@@ -413,6 +413,14 @@ h1, h2, p { margin: 0; }
 .address input { flex: 1; min-width: 0; padding: 8px 0; border: 0; background: transparent; color: var(--text); font-size: .84rem; }
 .address input:focus-visible { outline: none; }
 .address:focus-within { border-color: #555; }
+.browser-tabs { display: flex; align-items: center; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.browser-tab { display: flex; align-items: center; max-width: 220px; min-width: 0; border: 1px solid transparent; border-bottom: 0; border-radius: 10px 10px 0 0; color: var(--muted); }
+.browser-tab.active { border-color: var(--line-strong); background: var(--raised); color: var(--text); }
+.browser-tab:hover:not(.active) { background: var(--hover); }
+.browser-tab > button:first-child { flex: 1; min-width: 0; padding: 7px 4px 7px 12px; border: 0; background: transparent; color: inherit; font-size: .76rem; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab-close { display: grid; place-items: center; padding: 4px; margin-right: 4px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
+.tab-close:hover { background: var(--hover); color: var(--text); }
+.tab-new { flex: none; padding: 5px 8px; }
 .browser-apps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
 .app-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: #d4d4d4; font-size: .76rem; font-weight: 500; }
 .app-chip:hover { background: var(--hover); }
