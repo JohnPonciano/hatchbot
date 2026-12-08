@@ -3,7 +3,7 @@ import argparse
 from pydantic import ValidationError
 
 from .db import connect
-from .enterprise import InviteInput, audit, issue_invite
+from .enterprise import InviteInput, audit, create_workspace, issue_invite
 
 
 def main() -> None:
@@ -25,14 +25,9 @@ def main() -> None:
         ).fetchone()
         if exists:
             parser.error("Este e-mail já está vinculado a uma conta.")
-        company = conn.execute(
-            """INSERT INTO companies (id, name, allow_external_ai)
-               VALUES (gen_random_uuid(), %s, false) RETURNING id""",
-            (name,),
-        ).fetchone()
-        assert company is not None
-        audit(conn, company["id"], None, "workspace_created", name)
-        link = issue_invite(conn, company["id"], None, invite)
+        company_id = create_workspace(conn, name)
+        audit(conn, company_id, None, "workspace_created", name)
+        link = issue_invite(conn, company_id, None, invite)
     print(f"{args.url.rstrip('/')}/#convite={link.token}")
 
 

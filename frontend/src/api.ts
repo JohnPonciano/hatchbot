@@ -248,7 +248,11 @@ async function request<T>(
 
 export const api = {
   me: (signal: AbortSignal) => request<User>('/me', { signal }),
-  publicConfig: (signal: AbortSignal) => request<{ demo: boolean }>('/auth/config', { signal }),
+  publicConfig: (signal: AbortSignal) => request<{ demo: boolean; registration: boolean }>('/auth/config', { signal }),
+  requestRegistration: (email: string) =>
+    request<void>('/auth/registration/request', { method: 'POST', body: { email } }),
+  acceptRegistration: (token: string, company: string, name: string, password: string) =>
+    request<User>('/auth/registration/accept', { method: 'POST', body: { token, company, name, password } }),
   previewInvite: (token: string, signal: AbortSignal) =>
     request<InviteDetails>('/auth/invitations/preview', { method: 'POST', body: { token }, signal }),
   acceptInvite: (token: string, name: string, password: string) =>

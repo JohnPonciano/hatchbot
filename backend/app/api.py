@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
+from ipaddress import ip_address
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -14,6 +15,7 @@ from uuid import UUID
 import psycopg
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Cookie,
     Depends,
     FastAPI,
@@ -79,6 +81,15 @@ from .providers import (
     MockProvider,
     ProviderError,
 )
+from .registration import (
+    RegistrationAcceptance,
+    RegistrationRequest,
+    complete_registration,
+    registration_enabled,
+    registration_settings,
+    request_registration,
+    send_registration_email,
+)
 
 logger = logging.getLogger(__name__)
 app = FastAPI(title="Dot", docs_url=None, redoc_url=None, openapi_url=None)
@@ -94,7 +105,10 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
             status_code=422,
             content={"detail": "Confira o provedor, o modelo e o formato da chave."},
         )
-    if request.url.path.startswith("/api/auth/invitations") or request.url.path == "/api/login":
+    if (
+        request.url.path.startswith(("/api/auth/invitations", "/api/auth/registration"))
+        or request.url.path == "/api/login"
+    ):
         return JSONResponse(
             status_code=422, content={"detail": "Confira os dados de acesso informados."}
         )
@@ -256,7 +270,35 @@ WorkspaceAdmin = Annotated[User, Depends(require_admin)]
 
 @router.get("/auth/config")
 def public_config() -> dict[str, bool]:
-    return {"demo": demo_mode()}
+    return {"demo": demo_mode(), "registration": registration_enabled()}
+
+
+@router.post("/auth/registration/request", status_code=202)
+def start_registration(
+    payload: RegistrationRequest, request: Request, conn: DB, background: BackgroundTasks
+) -> Response:
+    source = request.headers.get("x-dot-client-ip") or (
+        request.client.host if request.client else ""
+    )
+    try:
+        client_ip = str(ip_address(source))
+    except ValueError:
+        client_ip = "unknown"
+    settings = registration_settings()
+    token = request_registration(conn, payload, client_ip)
+    if token is not None:
+        background.add_task(send_registration_email, settings, payload.email, token)
+    return Response(status_code=202)
+
+
+@router.post("/auth/registration/accept", status_code=201)
+def accept_registration(
+    payload: RegistrationAcceptance, response: Response, conn: DB, dot_session: SessionToken = None
+) -> User:
+    if not registration_enabled():
+        raise WorkspaceError(404, "Cadastro de empresas por convite.")
+    email = complete_registration(conn, payload)
+    return login(Login(email=email, password=payload.password), response, conn, dot_session)
 
 
 @router.post("/auth/invitations/preview")

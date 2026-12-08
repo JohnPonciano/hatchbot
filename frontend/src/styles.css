@@ -733,3 +733,11 @@ h1, h2, p { margin: 0; }
   .usage-bars { gap: 6px; height: 140px; }
 }
 @media (prefers-reduced-motion: reduce) { .meter i, .usage-bar-track i { transition: none; } }
+
+.signup-entry { margin-top: 10px; }
+.registration-card .login-heading { margin-bottom: 13px; }
+.registration-intro, .registration-status { color: var(--muted); font-size: .9rem; line-height: 1.55; }
+.registration-intro { margin-bottom: 18px; }
+.registration-status { display: grid; gap: 12px; }
+.registration-status .secondary { justify-self: start; }
+.registration-back { margin-top: 14px; }

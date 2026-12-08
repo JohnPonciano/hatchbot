@@ -74,6 +74,16 @@ def audit(
     )
 
 
+def create_workspace(conn: Connection, name: str) -> UUID:
+    row = conn.execute(
+        """INSERT INTO companies (id, name, allow_external_ai)
+           VALUES (gen_random_uuid(), %s, false) RETURNING id""",
+        (name,),
+    ).fetchone()
+    assert row is not None
+    return row["id"]
+
+
 def lock_workspace_admin(conn: Connection, company_id: UUID, actor_id: UUID) -> None:
     conn.execute("SELECT 1 FROM companies WHERE id = %s FOR UPDATE", (company_id,))
     row = conn.execute(

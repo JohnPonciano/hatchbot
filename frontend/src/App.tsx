@@ -15,6 +15,7 @@ import { Hatch } from './Hatch'
 import { IntegrationsView } from './Integrations'
 import { BotSuggestion } from './BotSuggestion'
 import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
+import { ConfirmRegistration, RequestRegistration } from './CompanyRegistration'
 import { UsageView } from './Usage'
 
 const dateFormat = new Intl.DateTimeFormat('pt-BR', {
@@ -44,9 +45,10 @@ function Feedback({ children }: { children: ReactNode }) {
   return <div className="feedback" role="alert">{children}</div>
 }
 
-function LoginView({ onLogin }: { onLogin: (user: User) => void }) {
+function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSignup: () => void }) {
   const [email, setEmail] = useState('')
   const [demo, setDemo] = useState(false)
+  const [registration, setRegistration] = useState(false)
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -55,7 +57,10 @@ function LoginView({ onLogin }: { onLogin: (user: User) => void }) {
   useEffect(() => {
     const controller = new AbortController()
     void api.publicConfig(controller.signal).then(config => {
-      if (!controller.signal.aborted) setDemo(config.demo)
+      if (!controller.signal.aborted) {
+        setDemo(config.demo)
+        setRegistration(config.registration)
+      }
     }).catch(failure => {
       if (!controller.signal.aborted) setError(errorMessage(failure))
     })
@@ -88,6 +93,9 @@ function LoginView({ onLogin }: { onLogin: (user: User) => void }) {
         {error && <Feedback>{error}</Feedback>}
         <button className="primary full" disabled={busy}>{busy ? 'Entrando…' : 'Entrar no Dot'}<ArrowRight size={17} /></button>
       </form>
+      {registration && <button className="secondary full signup-entry" type="button" onClick={onSignup}>
+        Cadastrar empresa
+      </button>}
       {demo && <div className="demo-accounts">
         <span>Contas de demonstração</span>
         <div>{demoEmails.map(account => <button className="text-button" type="button" key={account} onClick={() => {
@@ -444,10 +452,10 @@ function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch
   </aside>
 }
 
-function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
+function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () => void; initialPage: Page | null }) {
   const [bots, setBots] = useState<Bot[] | null>(null)
   const [active, setActive] = useState(HANNI.id)
-  const [page, setPage] = useState<Page | null>(null)
+  const [page, setPage] = useState<Page | null>(initialPage)
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [notices, setNotices] = useState<Notice[] | null>(null)
   const [busy, setBusy] = useState('')
@@ -662,10 +670,13 @@ export function App() {
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [invite, setInvite] = useState(() => new URLSearchParams(location.hash.slice(1)).get('convite'))
-  const logout = useCallback(() => setUser(null), [])
+  const [confirmation, setConfirmation] = useState(() => new URLSearchParams(location.hash.slice(1)).get('cadastro'))
+  const [signup, setSignup] = useState(false)
+  const [newWorkspace, setNewWorkspace] = useState(false)
+  const logout = useCallback(() => { setUser(null); setNewWorkspace(false) }, [])
 
   useEffect(() => {
-    if (invite) return
+    if (invite || confirmation) return
     const controller = new AbortController()
     void api.me(controller.signal).then(setUser).catch(error => {
       if (controller.signal.aborted) return
@@ -673,18 +684,24 @@ export function App() {
       else setError(errorMessage(error))
     })
     return () => controller.abort()
-  }, [attempt, invite])
+  }, [attempt, invite, confirmation])
 
   function leaveInvitation() {
     window.history.replaceState(null, '', location.pathname + location.search)
     setInvite(null)
+    setConfirmation(null)
   }
 
+  if (confirmation) return <ConfirmRegistration token={confirmation} onExit={leaveInvitation}
+    onAccept={accepted => { setNewWorkspace(true); setUser(accepted); leaveInvitation() }} />
   if (invite) return <InvitationView token={invite} onExit={leaveInvitation}
     onAccept={accepted => { setUser(accepted); leaveInvitation() }} />
 
   if (user === undefined) return <main className="login-shell stand-by"><DotMark />{error
     ? <><Feedback>{error}</Feedback><button className="secondary" onClick={() => { setError(''); setAttempt(value => value + 1) }}><CircleHelp size={16} /> Tentar novamente</button></>
     : <p role="status">Abrindo o Dot…</p>}</main>
-  return user === null ? <LoginView onLogin={setUser} /> : <Workspace key={user.id} user={user} onLogout={logout} />
+  if (user === null) return signup
+    ? <RequestRegistration onExit={() => setSignup(false)} />
+    : <LoginView onLogin={setUser} onSignup={() => setSignup(true)} />
+  return <Workspace key={user.id} user={user} onLogout={logout} initialPage={newWorkspace ? 'workspace' : null} />
 }

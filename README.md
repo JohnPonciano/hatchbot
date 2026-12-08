@@ -67,7 +67,32 @@ O chat usa as 12 últimas mensagens e até três checagens salvas da conversa. A
 
 ## Workspace B2B
 
-Para abrir um piloto sem contas de teste, defina `DOT_DEMO_MODE=0` no `.env`, suba o Compose e provisione o primeiro workspace pelo servidor:
+### Cadastro pelo site
+
+O primeiro administrador seleciona **Cadastrar empresa** no login, confirma seu e-mail de trabalho e escolhe o nome da empresa, seu nome e a senha. O link vale por uma hora e só pode ser usado uma vez. O Dot abre o painel **Workspace**, onde o administrador pode convidar a equipe. As pessoas entram na empresa pelo convite individual enviado pelo administrador.
+
+Para habilitar o cadastro pelo site, configure estas variáveis no `.env` da implantação:
+
+```dotenv
+DOT_DEMO_MODE=0
+COOKIE_SECURE=1
+DOT_SIGNUP_ENABLED=1
+DOT_PUBLIC_URL=https://dot.suaempresa.example
+DOT_SMTP_HOST=smtp.seuprovedor.example
+DOT_SMTP_PORT=587
+DOT_SMTP_SECURITY=starttls
+DOT_SMTP_FROM=dot@suaempresa.example
+DOT_SMTP_USER=
+DOT_SMTP_PASSWORD=
+```
+
+Use o endereço HTTPS em que as pessoas abrirão o Dot e o remetente autorizado pelo seu provedor SMTP. Preencha usuário e senha SMTP juntos quando o provedor exigir autenticação. Para SMTP com TLS implícito, use `DOT_SMTP_SECURITY=tls` e a porta indicada pelo provedor. O cadastro aplica limites por IP e e-mail. Se a entrega falhar, confira os logs da API e solicite um novo link depois de dois minutos.
+
+O Compose mantém a interface em loopback. Para publicar, coloque o proxy HTTPS à frente dela e preserve o IP de origem pelo proxy confiável, para que o limite por IP funcione por cliente. Configure valores próprios para `POSTGRES_PASSWORD` e `BROWSER_TOKEN` no ambiente publicado.
+
+### Piloto com cadastro por convite
+
+Com `DOT_SIGNUP_ENABLED=0`, o cadastro pelo site fica fechado. Para abrir um piloto sem contas de teste, defina `DOT_DEMO_MODE=0` no `.env`, suba o Compose e provisione o primeiro workspace pelo servidor:
 
 ```sh
 docker compose up --build -d

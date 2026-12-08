@@ -1,0 +1,95 @@
+import { ArrowLeft, ArrowRight, Building2, Mail } from 'lucide-react'
+import { useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { api, errorMessage } from './api'
+import type { User } from './api'
+
+function RegistrationCard({ title, children, onExit, icon }: {
+  title: string; children: ReactNode; onExit: () => void; icon: ReactNode;
+}) {
+  return <main className="login-shell"><section className="login-card registration-card">
+    <div className="brand"><span className="dot-mark">{icon}</span><strong>Dot</strong></div>
+    <div className="login-heading"><h1>{title}</h1></div>
+    {children}
+    <button className="text-button registration-back" type="button" onClick={onExit}>
+      <ArrowLeft size={16} /> Voltar ao login
+    </button>
+  </section></main>
+}
+
+export function RequestRegistration({ onExit }: { onExit: () => void }) {
+  const [email, setEmail] = useState('')
+  const [submitted, setSubmitted] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      await api.requestRegistration(email.trim())
+      setSubmitted(email.trim())
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <RegistrationCard title={submitted ? 'Confira sua caixa de entrada' : 'Cadastre sua empresa'}
+    icon={submitted ? <Mail size={21} /> : <Building2 size={21} />} onExit={onExit}>
+    {submitted ? <div className="registration-status" role="status">
+      <p>Se <strong>{submitted}</strong> estiver disponível para cadastro, você receberá um link para criar seu workspace.</p>
+      <p>O link vale por uma hora. Você também pode conferir a pasta de spam.</p>
+      <button className="secondary" type="button" onClick={() => setSubmitted('')}>Usar outro e-mail ou tentar novamente</button>
+    </div> : <form className="login-form" onSubmit={submit}>
+      <label>E-mail de trabalho<input type="email" autoComplete="email" maxLength={254} required value={email}
+        onChange={event => setEmail(event.target.value)} disabled={busy} /></label>
+      {error && <p className="feedback" role="alert">{error}</p>}
+      <button className="primary full" disabled={busy || !email.trim()}>
+        {busy ? 'Solicitando…' : 'Enviar link de confirmação'} <ArrowRight size={16} />
+      </button>
+    </form>}
+  </RegistrationCard>
+}
+
+export function ConfirmRegistration({ token, onAccept, onExit }: {
+  token: string; onAccept: (user: User) => void; onExit: () => void;
+}) {
+  const [company, setCompany] = useState('')
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      onAccept(await api.acceptRegistration(token, company.trim(), name.trim(), password))
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <RegistrationCard title="Crie seu workspace" icon={<Building2 size={21} />} onExit={onExit}>
+    <p className="registration-intro">Você será responsável por administrar o workspace e convidar as pessoas da equipe.</p>
+    <form className="login-form" onSubmit={submit}>
+      <label>Nome da empresa<input autoComplete="organization" maxLength={100} required value={company}
+        onChange={event => setCompany(event.target.value)} disabled={busy} /></label>
+      <label>Seu nome<input autoComplete="name" maxLength={80} required value={name}
+        onChange={event => setName(event.target.value)} disabled={busy} /></label>
+      <label>Crie uma senha<input type="password" autoComplete="new-password" minLength={12} maxLength={256}
+        required value={password} onChange={event => setPassword(event.target.value)} disabled={busy} /></label>
+      <p className="muted">Use pelo menos 12 caracteres.</p>
+      {error && <p className="feedback" role="alert">{error}</p>}
+      <button className="primary full" disabled={busy || !company.trim() || !name.trim()}>
+        {busy ? 'Criando…' : 'Criar empresa'} <ArrowRight size={16} />
+      </button>
+    </form>
+  </RegistrationCard>
+}

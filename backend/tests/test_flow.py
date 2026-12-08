@@ -641,7 +641,7 @@ def test_operator_provisions_enterprise_when_demo_is_disabled(database, monkeypa
     main()
     token = capsys.readouterr().out.strip().split("#convite=")[1]
     with client() as browser:
-        assert browser.get("/api/auth/config").json() == {"demo": False}
+        assert browser.get("/api/auth/config").json() == {"demo": False, "registration": False}
         assert (
             browser.post(
                 "/api/login", json={"email": "ana@demo.local", "password": PASSWORD}
@@ -683,3 +683,106 @@ def test_hanni_suggests_private_specialist_and_creates_it_once(database):
             if message["kind"] == "bot_suggestion"
         )
         assert stored["payload"]["created_bot_id"] == first.json()["id"]
+
+
+@pytest.fixture
+def registration_mail(monkeypatch):
+    for key, value in {
+        "DOT_DEMO_MODE": "0",
+        "DOT_SIGNUP_ENABLED": "1",
+        "DOT_PUBLIC_URL": "https://dot.example.test",
+        "COOKIE_SECURE": "1",
+        "DOT_SMTP_HOST": "smtp.example.test",
+        "DOT_SMTP_FROM": "dot@example.test",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    messages = []
+    monkeypatch.setattr(
+        "app.api.send_registration_email",
+        lambda settings, recipient, token: messages.append((settings.public_url, recipient, token)),
+    )
+    return messages
+
+
+def test_public_registration_creates_workspace_and_team(database, registration_mail):
+    from app.api import app
+
+    with TestClient(app, headers=HEADERS, base_url="https://dot.example.test") as owner:
+        assert owner.get("/api/auth/config").json() == {"demo": False, "registration": True}
+        response = owner.post(
+            "/api/auth/registration/request", json={"email": "FUNDADOR@empresa.local"}
+        )
+        assert response.status_code == 202 and not response.content
+        site, recipient, token = registration_mail[0]
+        assert site == "https://dot.example.test" and recipient == "fundador@empresa.local"
+        with database() as conn:
+            row = conn.execute("SELECT token_hash, email FROM company_registrations").fetchone()
+            assert row["email"] == recipient and row["token_hash"] != token
+            assert (
+                conn.execute("SELECT count(*) AS n FROM companies WHERE NOT is_demo").fetchone()[
+                    "n"
+                ]
+                == 0
+            )
+        submitted = {"token": token, "company": "Acme", "name": "Alex", "password": WORK_PASSWORD}
+        created = owner.post("/api/auth/registration/accept", json=submitted)
+        assert created.status_code == 201, created.text
+        assert created.json()["role"] == "admin" and created.json()["company"] == "Acme"
+        assert created.json()["email"] == recipient and created.json()["allow_external_ai"] is False
+        assert "Secure" in created.headers["set-cookie"]
+        assert owner.get("/api/workspace").json()["members"][0]["email"] == recipient
+        assert owner.post("/api/auth/registration/accept", json=submitted).status_code == 404
+
+        duplicate = owner.post("/api/auth/registration/request", json={"email": recipient})
+        assert duplicate.status_code == 202 and len(registration_mail) == 1
+        teammate_invite = invite_member(owner, "equipe@empresa.local")
+
+    with TestClient(app, headers=HEADERS, base_url="https://dot.example.test") as teammate:
+        joined = accept_member(teammate, teammate_invite)
+        assert joined["company"] == "Acme" and joined["role"] == "member"
+        assert teammate.get("/api/workspace").status_code == 403
+
+
+def test_registration_cooldown_expiry_and_rate_limit(database, registration_mail):
+    with client() as browser:
+        email = {"email": "cadastro@empresa.local"}
+        for _ in range(3):
+            assert browser.post("/api/auth/registration/request", json=email).status_code == 202
+        assert len(registration_mail) == 1
+        with database() as conn:
+            conn.execute("UPDATE company_registrations SET expires_at = clock_timestamp()")
+        stale = browser.post(
+            "/api/auth/registration/accept",
+            json={
+                "token": registration_mail[0][2],
+                "company": "Vencido",
+                "name": "Pessoa",
+                "password": WORK_PASSWORD,
+            },
+        )
+        assert stale.status_code == 404
+        for _ in range(17):
+            assert (
+                browser.post(
+                    "/api/auth/registration/request", json={"email": "ana@demo.local"}
+                ).status_code
+                == 202
+            )
+        assert browser.post("/api/auth/registration/request", json=email).status_code == 429
+        assert len(registration_mail) == 1
+
+
+def test_registration_disabled_or_misconfigured_provisions_nothing(
+    database, registration_mail, monkeypatch
+):
+    with client() as browser:
+        payload = {"email": "fundador@empresa.local"}
+        monkeypatch.setenv("DOT_SIGNUP_ENABLED", "0")
+        assert browser.post("/api/auth/registration/request", json=payload).status_code == 404
+        monkeypatch.setenv("DOT_SIGNUP_ENABLED", "1")
+        monkeypatch.setenv("DOT_PUBLIC_URL", "http://dot.example.test")
+        assert browser.post("/api/auth/registration/request", json=payload).status_code == 503
+        assert registration_mail == []
+    with database() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM company_registrations").fetchone()["n"] == 0
