@@ -1,0 +1,161 @@
+import json
+
+import httpx
+import pytest
+
+from app.local_providers import list_local_models, local_provider
+from app.providers import ChatContext, Check, ProviderError, Reply, parse_decision
+from app.usage import recording
+from tests.test_flow import client, login, pytestmark  # noqa: F401
+
+CONTEXT = ChatContext(history=[], recent_checks=[], message="Tem lead fora do CRM?")
+CHECK = '{"action":"check_missing_leads"}'
+
+
+def use_transport(monkeypatch, handler):
+    real = httpx.Client
+    seen: list[dict] = []
+
+    def fake(**options):
+        seen.append(options)
+        return real(transport=httpx.MockTransport(handler), **options)
+
+    monkeypatch.setattr("app.providers.httpx.Client", fake)
+    monkeypatch.setattr("app.local_providers.httpx.Client", fake)
+    return seen
+
+
+def chat_reply(content, usage=None):
+    body = {"choices": [{"message": {"content": content}}]}
+    if usage:
+        body["usage"] = usage
+    return body
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        CHECK,
+        f"```json\n{CHECK}\n```",
+        f"Claro! Aqui está a ação:\n{CHECK}\nQualquer coisa me avise.",
+        f"  ```\n{CHECK}\n```  ",
+    ],
+)
+def test_decisions_survive_local_model_formatting(text):
+    assert isinstance(parse_decision(text), Check)
+
+
+def test_parse_decision_still_rejects_garbage():
+    with pytest.raises(ValueError):
+        parse_decision("não sei responder")
+
+
+@pytest.mark.parametrize(
+    ("vendor", "env", "url"),
+    [
+        ("ollama", "OLLAMA_URL", "http://gpu-box:11434/v1"),
+        ("lmstudio", "LMSTUDIO_URL", "http://studio.local:1234/v1/"),
+    ],
+)
+def test_local_chat_uses_server_url_without_key(monkeypatch, vendor, env, url):
+    monkeypatch.setenv(env, url)
+
+    def handler(request):
+        assert str(request.url) == url.rstrip("/") + "/chat/completions"
+        assert "authorization" not in request.headers
+        assert json.loads(request.content)["model"] == "qwen2.5:7b"
+        return httpx.Response(
+            200, json=chat_reply(CHECK, {"prompt_tokens": 900, "completion_tokens": 12})
+        )
+
+    seen = use_transport(monkeypatch, handler)
+    with recording() as events:
+        assert isinstance(local_provider(vendor, "qwen2.5:7b").decide(CONTEXT), Check)
+    assert seen[0]["timeout"] >= 60  # modelo local tem mais tempo que uma API
+    [event] = events
+    assert (event.provider, event.tokens_in, event.tokens_out) == (vendor, 900, 12)
+
+
+def test_unreachable_local_server_explains_what_to_check(monkeypatch):
+    monkeypatch.setenv("OLLAMA_URL", "http://host.docker.internal:11434/v1")
+
+    def handler(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    use_transport(monkeypatch, handler)
+    with pytest.raises(ProviderError, match="OLLAMA_HOST=0.0.0.0"):
+        local_provider("ollama", "llama3.2").decide(CONTEXT)
+    with pytest.raises(ProviderError, match="Não consegui falar com o Ollama"):
+        list_local_models("ollama")
+
+
+def test_invalid_local_url_is_a_configuration_error(monkeypatch):
+    monkeypatch.setenv("LMSTUDIO_URL", "ftp://user:secret@studio/v1")
+    with pytest.raises(ProviderError, match="LMSTUDIO_URL"):
+        local_provider("lmstudio", "model")
+
+
+def test_lists_installed_models(monkeypatch):
+    def handler(request):
+        assert request.url.path == "/v1/models"
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "qwen2.5:7b"},
+                    {"id": "hf.co/org/modelo-gguf"},
+                    {"id": "llama3.2"},
+                    {"id": "bad id with spaces"},
+                    {"name": "no-id"},
+                ]
+            },
+        )
+
+    use_transport(monkeypatch, handler)
+    assert list_local_models("ollama") == ["hf.co/org/modelo-gguf", "llama3.2", "qwen2.5:7b"]
+
+
+def test_local_ai_works_even_when_external_ai_is_disabled(database, monkeypatch):
+    monkeypatch.setenv("OLLAMA_URL", "http://gpu-box:11434/v1")
+    reply = json.dumps({"action": "reply", "text": "Oi! Respondendo direto do Ollama."})
+
+    def handler(request):
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "llama3.2"}]})
+        return httpx.Response(
+            200, json=chat_reply(reply, {"prompt_tokens": 40, "completion_tokens": 9})
+        )
+
+    use_transport(monkeypatch, handler)
+    with client() as admin:
+        login(admin)
+        policy = admin.post("/api/workspace/ai-policy", json={"allow_external_ai": False})
+        assert policy.status_code == 204
+        blocked = admin.post("/api/integrations", json={"provider": "openai", "model": "gpt"})
+        assert blocked.status_code == 403
+        models = admin.post("/api/integrations/models", json={"provider": "ollama"})
+        assert models.json() == ["llama3.2"]
+        saved = admin.post("/api/integrations", json={"provider": "ollama", "model": "llama3.2"})
+        assert saved.json() == {"provider": "ollama", "model": "llama3.2", "has_key": False}
+        assert (
+            admin.post(
+                "/api/integrations/test", json={"provider": "ollama", "model": "llama3.2"}
+            ).status_code
+            == 204
+        )
+        assert admin.post("/api/chat", json={"content": "oi"}).status_code == 204
+        assert admin.get("/api/chat").json()[-1]["content"] == "Oi! Respondendo direto do Ollama."
+        [row] = admin.get("/api/usage").json()["models"]
+        assert (row["provider"], row["model"], row["tokens_in"]) == ("ollama", "llama3.2", 40)
+
+
+def test_local_integration_rejects_invalid_model(database):
+    with client() as browser:
+        login(browser)
+        response = browser.post("/api/integrations", json={"provider": "lmstudio", "model": "a b"})
+        assert response.status_code == 422
+
+
+def test_reply_parse_from_local_prose():
+    decision = parse_decision('Resposta: {"action": "reply", "text": "Oi"}')
+    assert isinstance(decision, Reply) and decision.text == "Oi"

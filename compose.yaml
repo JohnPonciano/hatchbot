@@ -1,0 +1,122 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dot
+      POSTGRES_DB: dot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dot-local-only}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "dot", "-d", "dot"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    networks: [data]
+    restart: unless-stopped
+
+  bootstrap:
+    build: ./backend
+    environment:
+      PGHOST: db
+      PGUSER: dot
+      PGDATABASE: dot
+      PGPASSWORD: ${POSTGRES_PASSWORD:-dot-local-only}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-dot-demo-local}
+      DOT_DEMO_MODE: ${DOT_DEMO_MODE:-1}
+      DOT_INTEGRATIONS_KEY_FILE: /var/lib/dot-secrets/integrations.key
+    volumes:
+      - integration-secrets:/var/lib/dot-secrets
+    command: ["python", "-m", "app.bootstrap"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [data]
+
+  api:
+    build: ./backend
+    environment:
+      PGHOST: db
+      PGUSER: dot
+      PGDATABASE: dot
+      PGPASSWORD: ${POSTGRES_PASSWORD:-dot-local-only}
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      DOT_DEMO_MODE: ${DOT_DEMO_MODE:-1}
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      DOT_INTEGRATIONS_KEY_FILE: /var/lib/dot-secrets/integrations.key
+      BROWSER_URL: http://browser:9000
+      BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/v1}
+      LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
+      LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
+    extra_hosts:
+      # Deixa o container falar com Ollama/LM Studio rodando na máquina host.
+      - host.docker.internal:host-gateway
+    volumes:
+      - integration-secrets:/var/lib/dot-secrets:ro
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    networks: [app, data, browser]
+    restart: unless-stopped
+
+  worker:
+    build: ./backend
+    environment:
+      PGHOST: db
+      PGUSER: dot
+      PGDATABASE: dot
+      PGPASSWORD: ${POSTGRES_PASSWORD:-dot-local-only}
+      DOT_DEMO_MODE: ${DOT_DEMO_MODE:-1}
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    networks: [data]
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8077:80"
+    depends_on: [api]
+    networks: [app]
+    restart: unless-stopped
+
+  browser:
+    build: ./browser
+    environment:
+      BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
+      BROWSER_MAX_SESSIONS: ${BROWSER_MAX_SESSIONS:-3}
+    volumes:
+      - browser-profiles:/profiles
+    shm_size: 1gb
+    networks: [browser]
+    restart: unless-stopped
+
+  test:
+    profiles: [test]
+    build:
+      context: ./backend
+      target: test
+    environment:
+      TEST_DATABASE_URL: "host=db user=dot dbname=dot"
+      PGPASSWORD: ${POSTGRES_PASSWORD:-dot-local-only}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [data]
+
+networks:
+  app:
+  data:
+    internal: true
+  browser:
+
+volumes:
+  postgres:
+  integration-secrets:
+  browser-profiles:
