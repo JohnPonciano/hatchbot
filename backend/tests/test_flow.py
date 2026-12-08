@@ -1,0 +1,685 @@
+import os
+import subprocess
+import sys
+import time
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"),
+    reason="Configure TEST_DATABASE_URL para rodar a integração com PostgreSQL.",
+)
+
+HEADERS = {"X-Dot-Request": "1"}
+PASSWORD = "local-test-fixture"
+CHECK = "Tem lead de formulário que não chegou no CRM?"
+SCHEDULE = "Me avisa em dois minutos se ainda tem lead faltando."
+RECALL = "E o lead de antes?"
+
+
+@pytest.fixture
+def database(monkeypatch):
+    from psycopg import connect, sql
+    from psycopg.conninfo import make_conninfo
+
+    from app.bootstrap import seed
+    from app.db import connect as app_connect
+    from app.db import migrate
+
+    admin_url = os.environ["TEST_DATABASE_URL"]
+    schema = "dot_test_" + uuid4().hex
+    conninfo = make_conninfo(admin_url, options=f"-csearch_path={schema}")
+    with connect(admin_url, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        try:
+            monkeypatch.setenv("DATABASE_URL", conninfo)
+            monkeypatch.setenv("LLM_PROVIDER", "mock")
+            with app_connect() as conn:
+                migrate(conn)
+                migrate(conn)
+                seed(conn, PASSWORD)
+            yield app_connect
+        finally:
+            admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+
+def client():
+    from app.api import app
+
+    return TestClient(app, headers=HEADERS)
+
+
+def login(browser, email="ana@demo.local"):
+    response = browser.post("/api/login", json={"email": email, "password": PASSWORD})
+    assert response.status_code == 200, response.text
+    assert "HttpOnly" in response.headers["set-cookie"]
+    return browser
+
+
+def send(browser, content):
+    response = browser.post("/api/chat", json={"content": content})
+    assert response.status_code == 204, response.text
+    return browser.get("/api/chat").json()[-1]
+
+
+def propose(browser):
+    message = send(browser, SCHEDULE)
+    assert message["proposal_id"]
+    assert message["run_at"]
+    assert message["task_id"] is None
+    return message["proposal_id"]
+
+
+def confirm(browser, proposal_id):
+    response = browser.post(f"/api/proposals/{proposal_id}/confirm")
+    assert response.status_code == 200, response.text
+    return response.json()["id"]
+
+
+def due_now(database, task_id):
+    with database() as conn:
+        conn.execute("UPDATE tasks SET run_at = clock_timestamp() WHERE id = %s", (task_id,))
+
+
+def run_worker(conn):
+    from app.worker import process_one
+
+    return process_one(conn)
+
+
+def test_demo_check_and_return_to_saved_result(database):
+    with client() as browser:
+        assert browser.get("/api/chat").status_code == 401
+        login(browser)
+        message = send(browser, CHECK)
+        assert "FORM-102 — Campanha de inverno" in message["content"]
+        assert "FORM-103 — Pedido de demonstração" in message["content"]
+        assert "FORM-101" not in message["content"]
+        assert "FORM-202" not in message["content"]
+        assert "demonstração" in message["content"] and "UTC" in message["content"]
+    with database() as conn:
+        conn.execute(
+            "INSERT INTO crm_records SELECT company_id, lead_id FROM form_leads ON CONFLICT DO NOTHING"
+        )
+    with client() as browser:
+        login(browser)
+        assert browser.get("/api/chat").json()[-1] == message
+        assert "FORM-102" in send(browser, RECALL)["content"]
+        assert "Todos os leads" in send(browser, CHECK)["content"]
+    with database() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM tool_results").fetchone()["n"] == 2
+
+
+def test_proposal_requires_explicit_approval_and_can_expire(database):
+    with client() as browser:
+        login(browser)
+        proposal = propose(browser)
+        assert browser.post(f"/api/proposals/{uuid4()}/confirm").status_code == 404
+        assert browser.post("/api/tasks", json={"proposal_id": proposal}).status_code == 405
+        assert "botão" in send(browser, "Confirmo")["content"]
+        assert browser.get("/api/tasks").json() == []
+        with database() as conn:
+            assert not run_worker(conn)
+            conn.execute(
+                "UPDATE proposals SET run_at = clock_timestamp() WHERE id = %s", (proposal,)
+            )
+        assert browser.post(f"/api/proposals/{proposal}/confirm").status_code == 409
+        assert browser.get("/api/tasks").json() == []
+
+
+def test_worker_runs_after_client_closes_and_reprocessing_is_idempotent(database):
+    with client() as browser:
+        login(browser)
+        proposal = propose(browser)
+        task = confirm(browser, proposal)
+        assert confirm(browser, proposal) == task
+        assert browser.get("/api/tasks").json()[0]["status"] == "pending"
+        session = browser.cookies.get("dot_session")
+
+    due_now(database, task)
+    worker = subprocess.Popen([sys.executable, "-m", "app.worker"])
+    try:
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            assert worker.poll() is None
+            with database() as conn:
+                count = conn.execute("SELECT count(*) AS n FROM notifications").fetchone()["n"]
+            if count:
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("O processo worker não notificou dentro do prazo.")
+    finally:
+        worker.terminate()
+        worker.wait(timeout=5)
+
+    with database() as conn:
+        conn.execute("UPDATE tasks SET status = 'pending' WHERE id = %s", (task,))
+        conn.commit()
+        assert run_worker(conn)
+        assert not run_worker(conn)
+        for table in ("executions", "tool_results", "notifications"):
+            from psycopg import sql
+
+            count = conn.execute(
+                sql.SQL("SELECT count(*) AS n FROM {}").format(sql.Identifier(table))
+            ).fetchone()["n"]
+            assert count == 1
+
+    with client() as reopened:
+        assert session is not None
+        reopened.cookies.set("dot_session", session)
+        assert reopened.get("/api/tasks").json()[0]["status"] == "completed"
+        notice = reopened.get("/api/notifications").json()[0]
+        assert "FORM-102" in notice["content"]
+        assert reopened.post(f"/api/notifications/{notice['id']}/read").status_code == 204
+        assert reopened.get("/api/notifications").json()[0]["read_at"]
+        assert "FORM-103" in send(reopened, RECALL)["content"]
+
+
+def test_clear_check_cancel_and_failure(database, monkeypatch):
+    with client() as browser:
+        login(browser)
+        cleared = confirm(browser, propose(browser))
+        cancelled = confirm(browser, propose(browser))
+        failed = confirm(browser, propose(browser))
+        assert browser.post(f"/api/tasks/{cancelled}/cancel").status_code == 204
+        with database() as conn:
+            conn.execute(
+                "INSERT INTO crm_records SELECT company_id, lead_id FROM form_leads ON CONFLICT DO NOTHING"
+            )
+        due_now(database, cleared)
+        due_now(database, cancelled)
+        with database() as conn:
+            assert run_worker(conn)
+            assert not run_worker(conn)
+        assert browser.get("/api/notifications").json() == []
+
+        def fail(*args):
+            raise RuntimeError("simulated check failure")
+
+        monkeypatch.setattr("app.worker.check_leads", fail)
+        due_now(database, failed)
+        with database() as conn:
+            assert run_worker(conn)
+        tasks = {task["id"]: task for task in browser.get("/api/tasks").json()}
+        assert tasks[cleared]["status"] == "completed" and tasks[cleared]["missing_count"] == 0
+        assert tasks[cancelled]["status"] == "cancelled" and tasks[cancelled]["finished_at"] is None
+        assert tasks[failed]["status"] == "failed" and tasks[failed]["error"]
+        assert browser.get("/api/notifications").json() == []
+
+
+def test_isolation_by_company_and_by_user_in_same_company(database):
+    from app.auth import hash_password
+    from app.bootstrap import COMPANY_A
+
+    with database() as conn:
+        conn.execute(
+            "INSERT INTO users VALUES (%s, %s, %s, %s, %s)",
+            (uuid4(), COMPANY_A, "other@demo.local", "Other", hash_password(PASSWORD)),
+        )
+    with client() as owner:
+        login(owner)
+        assert "FORM-102" in send(owner, CHECK)["content"]
+        proposal = propose(owner)
+        task = confirm(owner, proposal)
+        due_now(database, task)
+        with database() as conn:
+            assert run_worker(conn)
+        notice_id = owner.get("/api/notifications").json()[0]["id"]
+    for email in ("bruno@demo.local", "other@demo.local"):
+        with client() as another:
+            login(another, email)
+            assert another.get("/api/chat").json() == []
+            assert another.get("/api/tasks").json() == []
+            assert another.get("/api/notifications").json() == []
+            assert "Ainda não há" in send(another, RECALL)["content"]
+            assert another.post(f"/api/proposals/{proposal}/confirm").status_code == 404
+            assert another.post(f"/api/tasks/{task}/cancel").status_code == 404
+            assert another.post(f"/api/notifications/{notice_id}/read").status_code == 404
+            assert (
+                another.post(
+                    "/api/chat", json={"content": CHECK, "user_id": str(uuid4())}
+                ).status_code
+                == 422
+            )
+            if email == "bruno@demo.local":
+                assert "FORM-202" in send(another, CHECK)["content"]
+                assert "FORM-102" not in send(another, RECALL)["content"]
+
+
+def test_real_configuration_error_is_visible_without_fallback(database, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    with client() as browser:
+        login(browser)
+        response = browser.post("/api/chat", json={"content": CHECK})
+        assert response.status_code == 502
+        assert "LLM_BASE_URL" in browser.get("/api/chat").json()[-1]["content"]
+    with database() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM tool_results").fetchone()["n"] == 0
+
+
+def create_team_bot(
+    browser, name, focus="research", instructions="Divida o trabalho com a equipe."
+):
+    response = browser.post(
+        "/api/bots", json={"name": name, "focus": focus, "instructions": instructions}
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_bots_work_in_selected_order_and_reuse_a_check(database):
+    with client() as browser:
+        login(browser)
+        reviewer = create_team_bot(browser, "Lupa", "analysis")
+        researcher = create_team_bot(browser, "Radar")
+        response = browser.post(
+            "/api/chat",
+            json={
+                "content": CHECK,
+                "bot_ids": [researcher["id"], reviewer["id"]],
+            },
+        )
+        assert response.status_code == 204, response.text
+        messages = browser.get("/api/chat").json()
+        assert [message["bot_name"] for message in messages] == [None, "Radar", "Lupa"]
+        assert "FORM-102" in messages[1]["content"]
+        assert "Complementando Radar" in messages[2]["content"]
+        assert "Campanha de inverno (1)" in messages[2]["content"]
+
+        changed = browser.post(
+            f"/api/bots/{reviewer['id']}",
+            json={
+                "name": "Revisora",
+                "focus": "analysis",
+                "instructions": "Faça um resumo por origem.",
+            },
+        )
+        assert changed.status_code == 200, changed.text
+        assert browser.get("/api/bots").json()[0]["name"] == "Revisora"
+        assert browser.get("/api/chat").json()[-1]["bot_name"] == "Lupa"
+    with database() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM tool_results").fetchone()["n"] == 1
+
+
+def test_team_makes_one_proposal_and_requires_user_confirmation(database):
+    with client() as browser:
+        login(browser)
+        ids = [
+            create_team_bot(browser, "Radar")["id"],
+            create_team_bot(browser, "Vigia", "followup")["id"],
+            create_team_bot(browser, "Vigia secundário", "followup")["id"],
+        ]
+        response = browser.post("/api/chat", json={"content": SCHEDULE, "bot_ids": ids})
+        assert response.status_code == 204, response.text
+        proposals = [
+            message for message in browser.get("/api/chat").json() if message["proposal_id"]
+        ]
+        assert len(proposals) == 1 and proposals[0]["bot_name"] == "Vigia"
+        assert browser.get("/api/tasks").json() == []
+        task = confirm(browser, proposals[0]["proposal_id"])
+        assert browser.get("/api/tasks").json()[0]["id"] == task
+
+
+def test_bot_profiles_are_private_and_validated(database):
+    with client() as owner:
+        login(owner)
+        bot_id = create_team_bot(owner, "Radar")["id"]
+        duplicate = owner.post(
+            "/api/bots",
+            json={
+                "name": "radar",
+                "focus": "research",
+                "instructions": "Checar CRM.",
+            },
+        )
+        assert duplicate.status_code == 409
+        second_id = create_team_bot(owner, "Revisor", "analysis")["id"]
+        rename = owner.post(
+            f"/api/bots/{second_id}",
+            json={"name": "Radar", "focus": "analysis", "instructions": "Checar CRM."},
+        )
+        assert rename.status_code == 409
+        for ids in ([bot_id, bot_id], [bot_id] * 5, ["wrong"]):
+            assert (
+                owner.post("/api/chat", json={"content": CHECK, "bot_ids": ids}).status_code == 422
+            )
+        assert owner.get("/api/chat").json() == []
+
+    with client() as other:
+        assert other.get("/api/bots").status_code == 401
+        login(other, "bruno@demo.local")
+        assert other.get("/api/bots").json() == []
+        result = other.post("/api/chat", json={"content": CHECK, "bot_ids": [bot_id]})
+        assert result.status_code == 404
+        assert other.get("/api/chat").json() == []
+        overwrite = other.post(
+            f"/api/bots/{bot_id}",
+            json={
+                "name": "Bruno",
+                "focus": "analysis",
+                "instructions": "Checar CRM.",
+            },
+        )
+        assert overwrite.status_code == 404
+
+
+def test_bot_round_sends_profiles_and_teammate_context_to_provider(database, monkeypatch):
+    from app.providers import Check, Reply
+
+    received = []
+
+    class Provider:
+        def decide(self, context):
+            received.append(context.model_copy(deep=True))
+            if len(received) == 1:
+                return Check()
+            return Reply(text="Recebi a contribuição do primeiro bot.")
+
+    monkeypatch.setattr("app.chat.configured_provider", Provider)
+    with client() as browser:
+        login(browser)
+        analyst = create_team_bot(browser, "Lupa", "analysis", "Faça um resumo por origem.")
+        analyst_id = analyst["id"]
+        researcher_id = create_team_bot(browser, "Radar")["id"]
+        response = browser.post(
+            "/api/chat",
+            json={
+                "content": CHECK,
+                "bot_ids": [researcher_id, analyst_id],
+            },
+        )
+        assert response.status_code == 204, response.text
+        assert (
+            browser.get("/api/chat").json()[-1]["content"]
+            == "Recebi a contribuição do primeiro bot."
+        )
+    first, second = received
+    assert first.bot.name == "Radar"
+    assert not first.teammate_replies
+    assert second.bot.instructions == "Faça um resumo por origem."
+    assert second.teammate_replies[0].bot_name == "Radar"
+    assert second.turn_check.missing[0].lead_id == "FORM-102"
+
+
+def test_integrations_control_chat_without_exposing_keys(database, monkeypatch, tmp_path):
+    import json
+
+    import httpx
+
+    from app.secret_store import initialize_key
+
+    monkeypatch.setenv("DOT_INTEGRATIONS_KEY_FILE", str(tmp_path / "integration.key"))
+    initialize_key()
+    live_client = httpx.Client
+    requests = []
+
+    def handler(request):
+        assert request.headers["x-goog-api-key"] == "synthetic-private-token"
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {
+                            "name": "models/demo-model",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                    ]
+                },
+            )
+        data = json.loads(request.content)
+        context = json.loads(data["contents"][0]["parts"][0]["text"])
+        requests.append(context)
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {"text": '{"action":"reply","text":"Resposta da integração."}'},
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(
+        "app.native_providers.httpx.Client",
+        lambda **options: live_client(transport=httpx.MockTransport(handler), **options),
+    )
+    incoming = {
+        "provider": "gemini",
+        "model": "demo-model",
+        "api_key": "synthetic-private-token",
+    }
+    with client() as owner:
+        assert owner.get("/api/integrations").status_code == 401
+        login(owner)
+        assert owner.get("/api/integrations").json()["provider"] == "server"
+        assert owner.post("/api/integrations/models", json=incoming).json() == ["demo-model"]
+        assert owner.post("/api/integrations/test", json=incoming).status_code == 204
+        assert not requests[0]["history"]
+        assert owner.get("/api/chat").json() == []
+        response = owner.post("/api/integrations", json=incoming)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"provider": "gemini", "model": "demo-model", "has_key": True}
+        assert owner.get("/api/integrations").json() == response.json()
+        assert "Resposta da integração." in send(owner, "Olá")["content"]
+        assert requests[1]["message"] == "Olá"
+        assert (
+            owner.post(
+                "/api/integrations/test", json={"provider": "gemini", "model": "demo-model"}
+            ).status_code
+            == 204
+        )
+        invalid = owner.post(
+            "/api/integrations", json={**incoming, "api_key": "malformed private-key"}
+        )
+        assert invalid.status_code == 422 and "private-key" not in invalid.text
+
+    with database() as conn:
+        stored = conn.execute("SELECT encrypted_key FROM llm_integrations").fetchone()[
+            "encrypted_key"
+        ]
+        assert incoming["api_key"] not in stored
+
+    with client() as other:
+        login(other, "bruno@demo.local")
+        assert other.get("/api/integrations").json() == {
+            "provider": "server",
+            "model": "",
+            "has_key": False,
+        }
+        assert (
+            other.post("/api/integrations/models", json={"provider": "gemini"}).status_code == 422
+        )
+        assert "FORM-202" in send(other, CHECK)["content"]
+
+    with client() as owner:
+        login(owner)
+        assert owner.post("/api/integrations", json={"provider": "mock"}).json()["has_key"] is False
+        assert "FORM-102" in send(owner, CHECK)["content"]
+    with database() as conn:
+        assert (
+            conn.execute("SELECT encrypted_key FROM llm_integrations").fetchone()["encrypted_key"]
+            is None
+        )
+
+
+WORK_PASSWORD = "new-work-fixture-2026"
+HANNI_REQUEST = "Preciso de um bot para acompanhar os leads do CRM."
+
+
+def invite_member(admin, email="colega@empresa.local", role="member"):
+    response = admin.post("/api/workspace/invitations", json={"email": email, "role": role})
+    assert response.status_code == 201, response.text
+    return response.json()["token"]
+
+
+def accept_member(browser, token, name="Colega"):
+    response = browser.post(
+        "/api/auth/invitations/accept",
+        json={
+            "token": token,
+            "name": name,
+            "password": WORK_PASSWORD,
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_enterprise_invite_role_scope_and_one_time_link(database):
+    with client() as admin, client() as member, client() as outsider:
+        login(admin)
+        login(outsider, "bruno@demo.local")
+        token = invite_member(admin, "Colega@Empresa.local")
+        assert member.get("/api/workspace").status_code == 401
+        preview = member.post("/api/auth/invitations/preview", json={"token": token}).json()
+        assert preview["company"] == "Estúdio Aurora" and preview["email"] == "colega@empresa.local"
+        person = accept_member(member, token)
+        assert person["role"] == "member" and member.get("/api/me").status_code == 200
+        assert member.get("/api/workspace").status_code == 403
+        assert (
+            member.post(
+                "/api/workspace/invitations", json={"email": "outro@empresa.local"}
+            ).status_code
+            == 403
+        )
+        assert (
+            member.post("/api/auth/invitations/preview", json={"token": token}).status_code == 404
+        )
+        assert (
+            outsider.post(
+                f"/api/workspace/members/{person['id']}/access", json={"enabled": False}
+            ).status_code
+            == 404
+        )
+        overview = admin.get("/api/workspace").json()
+        assert token not in str(overview)
+        assert overview["invitations"][0]["status"] == "accepted"
+        assert any(event["action"] == "invite_accepted" for event in overview["audit"])
+        assert len(outsider.get("/api/workspace").json()["members"]) == 1
+    with database() as conn:
+        assert (
+            conn.execute("SELECT token_hash FROM workspace_invites").fetchone()["token_hash"]
+            != token
+        )
+
+
+def test_enterprise_revokes_invites_and_offboards_sessions_and_tasks(database):
+    with client() as admin, client() as member:
+        admin_id = login(admin).get("/api/me").json()["id"]
+        token = invite_member(admin)
+        invite_id = admin.get("/api/workspace").json()["invitations"][0]["id"]
+        assert admin.post(f"/api/workspace/invitations/{invite_id}/revoke").status_code == 204
+        assert (
+            member.post("/api/auth/invitations/preview", json={"token": token}).status_code == 404
+        )
+        person = accept_member(member, invite_member(admin))
+        task_id = confirm(member, propose(member))
+        route = f"/api/workspace/members/{person['id']}/access"
+        assert (
+            admin.post(
+                f"/api/workspace/members/{admin_id}/access", json={"enabled": False}
+            ).status_code
+            == 409
+        )
+        assert admin.post(route, json={"enabled": False}).status_code == 204
+        assert member.get("/api/me").status_code == 401
+        assert (
+            member.post(
+                "/api/login", json={"email": person["email"], "password": WORK_PASSWORD}
+            ).status_code
+            == 401
+        )
+        assert admin.post(route, json={"enabled": True}).status_code == 204
+        assert member.get("/api/me").status_code == 401
+        assert (
+            member.post(
+                "/api/login", json={"email": person["email"], "password": WORK_PASSWORD}
+            ).status_code
+            == 200
+        )
+        assert member.get("/api/tasks").json()[0]["id"] == task_id
+        assert member.get("/api/tasks").json()[0]["status"] == "cancelled"
+
+
+def test_workspace_policy_forces_mock_without_affecting_other_companies(database, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "broken-provider")
+    with client() as admin, client() as outsider:
+        login(admin)
+        login(outsider, "bruno@demo.local")
+        assert (
+            admin.post("/api/workspace/ai-policy", json={"allow_external_ai": False}).status_code
+            == 204
+        )
+        assert admin.post("/api/integrations/test", json={"provider": "server"}).status_code == 403
+        assert (
+            admin.post(
+                "/api/integrations/models", json={"provider": "gemini", "api_key": "fake-key"}
+            ).status_code
+            == 403
+        )
+        assert "FORM-102" in send(admin, CHECK)["content"]
+        assert outsider.post("/api/chat", json={"content": CHECK}).status_code == 502
+        assert admin.get("/api/workspace").json()["audit"][0]["action"] == "external_ai_disabled"
+
+
+def test_operator_provisions_enterprise_when_demo_is_disabled(database, monkeypatch, capsys):
+    from app.provision import main
+
+    monkeypatch.setenv("DOT_DEMO_MODE", "0")
+    monkeypatch.setattr("sys.argv", ["provision", "Empresa Piloto", "admin@empresa.local"])
+    main()
+    token = capsys.readouterr().out.strip().split("#convite=")[1]
+    with client() as browser:
+        assert browser.get("/api/auth/config").json() == {"demo": False}
+        assert (
+            browser.post(
+                "/api/login", json={"email": "ana@demo.local", "password": PASSWORD}
+            ).status_code
+            == 401
+        )
+        admin = accept_member(browser, token, "Operadora")
+        assert admin["company"] == "Empresa Piloto" and admin["role"] == "admin"
+        assert admin["allow_external_ai"] is False
+        assert browser.get("/api/workspace").json()["name"] == "Empresa Piloto"
+
+
+def test_hanni_suggests_private_specialist_and_creates_it_once(database):
+    with client() as owner, client() as colleague:
+        login(owner)
+        accept_member(colleague, invite_member(owner))
+        assert send(owner, HANNI_REQUEST)["bot_name"] == "HanniBOT"
+        suggestion = owner.get("/api/chat").json()[-1]
+        assert suggestion["kind"] == "bot_suggestion"
+        assert suggestion["payload"]["action"] == "suggest_bot"
+        assert owner.get("/api/bots").json() == []
+        assert colleague.get("/api/chat").json() == []
+        profile = {
+            "name": "Especialista dos leads",
+            "focus": "followup",
+            "instructions": "Acompanhe as pendências do formulário.",
+        }
+        path = f"/api/bot-suggestions/{suggestion['id']}/create"
+        assert colleague.post(path, json=profile).status_code == 404
+        first = owner.post(path, json=profile)
+        assert first.status_code == 201, first.text
+        second = owner.post(path, json={**profile, "name": "Duplicado"})
+        assert first.json()["id"] == second.json()["id"]
+        assert len(owner.get("/api/bots").json()) == 1
+        assert colleague.get("/api/bots").json() == []
+        stored = next(
+            message
+            for message in owner.get("/api/chat").json()
+            if message["kind"] == "bot_suggestion"
+        )
+        assert stored["payload"]["created_bot_id"] == first.json()["id"]

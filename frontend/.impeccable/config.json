@@ -1,0 +1,32 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "bounce-easing",
+        "value": "wobble",
+        "createdAt": "2026-12-08T20:31:25.520Z",
+        "reason": "assistant decision: literal egg-hatching motion requested by the user (egg wobbles, creature pops out and idles with a bounce)"
+      },
+      {
+        "rule": "bounce-easing",
+        "value": "bounce",
+        "createdAt": "2026-12-08T20:31:25.567Z",
+        "reason": "assistant decision: literal egg-hatching motion requested by the user (egg wobbles, creature pops out and idles with a bounce)"
+      },
+      {
+        "rule": "bounce-easing",
+        "value": "cubic-bezier(.2, .9, .3, 1.2)",
+        "createdAt": "2026-12-08T20:31:25.589Z",
+        "reason": "assistant decision: literal egg-hatching motion requested by the user (egg wobbles, creature pops out and idles with a bounce)"
+      },
+      {
+        "rule": "bounce-easing",
+        "value": "cubic-bezier(.2, 1.4, .4, 1)",
+        "createdAt": "2026-12-08T20:31:25.613Z",
+        "reason": "assistant decision: literal egg-hatching motion requested by the user (egg wobbles, creature pops out and idles with a bounce)"
+      }
+    ]
+  }
+}

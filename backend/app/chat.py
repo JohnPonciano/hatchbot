@@ -1,0 +1,149 @@
+from collections import Counter
+from collections.abc import Callable, Sequence
+from typing import Any, Literal
+from uuid import UUID
+
+from .actions import post, post_campaign_check
+from .db import Connection
+from .leads import check_leads, check_summary
+from .providers import (
+    HANNI_NAME,
+    BotProfile,
+    CampaignFailures,
+    ChatContext,
+    ChatMessage,
+    Check,
+    LLMProvider,
+    ProviderError,
+    Recall,
+    Review,
+    Schedule,
+    SuggestBot,
+    configured_provider,
+)
+
+
+def append_message(
+    conn: Connection, conversation_id: UUID, role: str, content: str, bot_name: str | None = None
+) -> int:
+    row = conn.execute(
+        """INSERT INTO messages (conversation_id, role, content, bot_name)
+           VALUES (%s, %s, %s, %s) RETURNING id""",
+        (conversation_id, role, content, bot_name),
+    ).fetchone()
+    assert row is not None
+    return row["id"]
+
+
+def review_check(context: ChatContext) -> str:
+    result = context.turn_check or next(iter(context.recent_checks), None)
+    if result is None:
+        return "Preciso do resultado de uma checagem para analisar as pendências."
+    previous = context.teammate_replies[-1].bot_name if context.teammate_replies else None
+    intro = f"Complementando {previous}, " if previous else "Na checagem salva, "
+    if not result.missing:
+        return f"{intro}todos os leads de demonstração chegaram ao CRM."
+    if context.bot and context.bot.focus == "followup":
+        return (
+            f"{intro}há {len(result.missing)} pendência(s) nos dados de demonstração. "
+            "Se quiser acompanhar, diga em quanto tempo devo propor uma nova checagem."
+        )
+    if context.bot and context.bot.focus == "research":
+        return f"{intro}a consulta desta rodada já cobre todos os formulários da empresa."
+    sources = Counter(lead.source for lead in result.missing)
+    breakdown = "; ".join(f"{origin} ({count})" for origin, count in sources.most_common())
+    return f"{intro}as origens das pendências de demonstração são {breakdown}."
+
+
+def run_turn(
+    conn: Connection,
+    company_id: UUID,
+    conversation_id: UUID,
+    context: ChatContext,
+    bots: Sequence[BotProfile | None],
+    provider_factory: Callable[[], LLMProvider] | None = None,
+) -> None:
+    has_proposal = False
+    provider = None
+    for bot in bots:
+        context.bot = bot
+        bot_name = HANNI_NAME if context.is_primary else (bot.name if bot else None)
+        try:
+            if provider is None:
+                provider = (provider_factory or configured_provider)()
+            decision = provider.decide(context)
+        except ProviderError as exc:
+            with conn.transaction():
+                append_message(conn, conversation_id, "assistant", str(exc), bot_name)
+            raise
+
+        if isinstance(decision, CampaignFailures):
+            with conn.transaction():
+                post(
+                    conn, conversation_id, "Conferindo os disparos da campanha…", bot_name, "status"
+                )
+            with conn.transaction():
+                content = post_campaign_check(conn, company_id, conversation_id, bot_name)
+            context.teammate_replies.append(
+                ChatMessage(role="assistant", content=content, bot_name=bot_name)
+            )
+            continue
+
+        with conn.transaction():
+            kind: Literal["text", "result", "bot_suggestion"] = "text"
+            payload: dict[str, Any] | None = None
+            schedule = isinstance(decision, Schedule) and not has_proposal
+            if isinstance(decision, Check) and context.turn_check is None:
+                _, context.turn_check = check_leads(conn, company_id, conversation_id)
+                content = check_summary(context.turn_check, "Comparei os formulários com o CRM.")
+                kind = "result"
+                payload = {
+                    "action": "check_missing_leads",
+                    "title": "Leads fora do CRM",
+                    "checked_at": context.turn_check.checked_at,
+                    "total": None,
+                    "routine": False,
+                    "rows": [
+                        {"lead_id": lead.lead_id, "source": lead.source}
+                        for lead in context.turn_check.missing
+                    ],
+                }
+            elif isinstance(decision, (Check, Review)):
+                content = review_check(context)
+            elif isinstance(decision, Recall):
+                content = (
+                    check_summary(
+                        context.recent_checks[0], "Na última checagem salva, este foi o resultado."
+                    )
+                    if context.recent_checks
+                    else "Ainda não há uma checagem salva nesta conversa."
+                )
+            elif isinstance(decision, SuggestBot):
+                content = (
+                    "Abra uma conversa com HanniBOT para receber uma sugestão de especialista."
+                )
+                if context.is_primary:
+                    content = decision.reason
+                    kind = "bot_suggestion"
+                    payload = decision.model_dump()
+            elif isinstance(decision, Schedule):
+                content = (
+                    "Vou comparar os formulários com o CRM de novo. Se ainda houver leads "
+                    "pendentes, vou avisar você por aqui. Confirme o agendamento para salvar a tarefa."
+                    if schedule
+                    else "A equipe já apresentou a proposta para essa checagem."
+                )
+            else:
+                content = decision.text
+            message_id = post(conn, conversation_id, content, bot_name, kind, payload)
+            if isinstance(decision, Schedule) and schedule:
+                conn.execute(
+                    """INSERT INTO proposals (conversation_id, message_id, action, run_at)
+                       VALUES (%s, %s, 'recheck_missing_leads',
+                           clock_timestamp() + %s * interval '1 minute')""",
+                    (conversation_id, message_id, decision.delay_minutes),
+                )
+                has_proposal = True
+        context.teammate_replies.append(
+            ChatMessage(role="assistant", content=content, bot_name=bot_name)
+        )

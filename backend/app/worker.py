@@ -1,0 +1,126 @@
+import logging
+import time
+
+from psycopg import Error
+
+from .actions import run_routine_action
+from .auth import demo_mode
+from .db import Connection, connect
+from .leads import check_leads, check_summary
+
+logger = logging.getLogger(__name__)
+
+
+def process_one(conn: Connection) -> bool:
+    with conn.transaction():
+        task = conn.execute(
+            """SELECT t.id, t.company_id, t.conversation_id FROM tasks t
+               JOIN users u ON u.company_id = t.company_id AND u.id = t.user_id
+               JOIN companies c ON c.id = t.company_id
+               WHERE t.status = 'pending' AND t.run_at <= clock_timestamp()
+                 AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
+               ORDER BY t.run_at, t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED""",
+            (demo_mode(),),
+        ).fetchone()
+        if task is None:
+            return False
+        task_id = task["id"]
+
+        existing = conn.execute(
+            "SELECT status, error FROM executions WHERE task_id = %s", (task_id,)
+        ).fetchone()
+        if existing:
+            conn.execute(
+                "UPDATE tasks SET status = %s, error = %s WHERE id = %s",
+                (existing["status"], existing["error"], task_id),
+            )
+            return True
+
+        try:
+            with conn.transaction():
+                result_id, result = check_leads(conn, task["company_id"], task["conversation_id"])
+                conn.execute(
+                    """INSERT INTO executions (task_id, checked_result_id, status)
+                       VALUES (%s, %s, 'completed')""",
+                    (task_id, result_id),
+                )
+                if result.missing:
+                    content = check_summary(result, "Ainda há pendências.")
+                    conn.execute(
+                        """INSERT INTO notifications (task_id, content) VALUES (%s, %s)
+                           ON CONFLICT (task_id) DO NOTHING""",
+                        (task_id, content),
+                    )
+        except Exception:
+            logger.exception("Falha ao executar tarefa %s", task_id)
+            error = "A checagem de leads falhou. Consulte o log do worker."
+            conn.execute(
+                "INSERT INTO executions (task_id, status, error) VALUES (%s, 'failed', %s)",
+                (task_id, error),
+            )
+            conn.execute(
+                "UPDATE tasks SET status = 'failed', error = %s WHERE id = %s", (error, task_id)
+            )
+        else:
+            conn.execute("UPDATE tasks SET status = 'completed' WHERE id = %s", (task_id,))
+        return True
+
+
+def process_routine(conn: Connection) -> bool:
+    """Roda uma rotina vencida. A rotina só consulta; ações continuam esperando aprovação."""
+    with conn.transaction():
+        routine = conn.execute(
+            """SELECT r.id, r.action, r.conversation_id, c.company_id, b.name AS bot_name
+               FROM routines r JOIN conversations c ON c.id = r.conversation_id
+               JOIN users u ON u.company_id = c.company_id AND u.id = c.user_id
+               JOIN companies company ON company.id = c.company_id
+               LEFT JOIN bots b ON b.id = c.bot_id
+               WHERE r.active AND r.next_run_at <= clock_timestamp()
+                 AND u.disabled_at IS NULL AND (NOT company.is_demo OR %s)
+               ORDER BY r.next_run_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED""",
+            (demo_mode(),),
+        ).fetchone()
+        if routine is None:
+            return False
+        error = None
+        try:
+            with conn.transaction():
+                run_routine_action(
+                    conn,
+                    routine["action"],
+                    routine["company_id"],
+                    routine["conversation_id"],
+                    routine["bot_name"],
+                )
+        except Exception:
+            logger.exception("Falha ao executar rotina %s", routine["id"])
+            error = "A rotina falhou. Consulte o log do worker."
+        conn.execute(
+            """UPDATE routines SET last_run_at = clock_timestamp(), last_error = %s,
+                   next_run_at = clock_timestamp() + interval_minutes * interval '1 minute'
+               WHERE id = %s""",
+            (error, routine["id"]),
+        )
+        return True
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO)
+    logger.info("Worker do Dot iniciado.")
+    while True:
+        try:
+            with connect() as conn:
+                while True:
+                    ran_task = process_one(conn)
+                    ran_routine = process_routine(conn)
+                    if not ran_task and not ran_routine:
+                        time.sleep(1)
+        except Error:
+            logger.exception(
+                "Falha de conexão ou transação no Postgres. Nova tentativa em 2 segundos."
+            )
+            time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()

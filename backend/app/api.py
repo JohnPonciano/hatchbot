@@ -1,0 +1,1081 @@
+import asyncio
+import json
+import logging
+import os
+import secrets
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from dataclasses import dataclass
+from datetime import datetime
+from functools import partial
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import psycopg
+from fastapi import (
+    APIRouter,
+    Cookie,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Path,
+    Query,
+    Response,
+    WebSocket,
+)
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from starlette.requests import Request
+
+from . import browser, usage
+from .actions import ROUTINE_TITLES, RoutineAction, post
+from .auth import demo_mode, token_hash, verify_password
+from .chat import append_message, run_turn
+from .db import Connection, connect
+from .enterprise import (
+    AccessInput,
+    InviteAcceptance,
+    InviteInput,
+    InvitePreview,
+    InviteToken,
+    NewInvite,
+    PolicyInput,
+    Role,
+    WorkspaceError,
+    accept_invite,
+    change_access,
+    change_ai_policy,
+    find_invite,
+    issue_invite,
+    lock_workspace_admin,
+    revoke_invite,
+    workspace_overview,
+)
+from .integrations import (
+    IntegrationInput,
+    IntegrationInputError,
+    IntegrationOwner,
+    IntegrationStatus,
+    load_integration,
+    provider_for_test,
+    requested_key,
+    save_integration,
+)
+from .leads import saved_check
+from .local_providers import is_local, list_local_models
+from .native_providers import list_models
+from .providers import (
+    HANNI_NAME,
+    BotColor,
+    BotFocus,
+    BotProfile,
+    BotShape,
+    BotTone,
+    ChatContext,
+    ChatMessage,
+    LLMProvider,
+    MockProvider,
+    ProviderError,
+)
+
+logger = logging.getLogger(__name__)
+app = FastAPI(title="Dot", docs_url=None, redoc_url=None, openapi_url=None)
+router = APIRouter(prefix="/api")
+SESSION_COOKIE = "dot_session"
+SESSION_SECONDS = 12 * 60 * 60
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    if request.url.path.startswith("/api/integrations"):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Confira o provedor, o modelo e o formato da chave."},
+        )
+    if request.url.path.startswith("/api/auth/invitations") or request.url.path == "/api/login":
+        return JSONResponse(
+            status_code=422, content={"detail": "Confira os dados de acesso informados."}
+        )
+    return await request_validation_exception_handler(request, exc)
+
+
+@app.exception_handler(WorkspaceError)
+async def workspace_error(request: Request, exc: WorkspaceError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+
+
+@app.exception_handler(IntegrationInputError)
+async def invalid_integration(request: Request, exc: IntegrationInputError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.exception_handler(ProviderError)
+async def integration_provider_error(request: Request, exc: ProviderError) -> JSONResponse:
+    return JSONResponse(status_code=502, content={"detail": str(exc)})
+
+
+@app.exception_handler(psycopg.Error)
+async def database_error(request: Request, exc: psycopg.Error) -> JSONResponse:
+    logger.error("Falha no Postgres em %s", request.url.path, exc_info=exc)
+    return JSONResponse(
+        status_code=503, content={"detail": "O banco está indisponível. Tente de novo."}
+    )
+
+
+@app.middleware("http")
+async def private_api(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    if (
+        request.method not in {"GET", "HEAD", "OPTIONS"}
+        and request.headers.get("x-dot-request") != "1"
+    ):
+        return JSONResponse(status_code=403, content={"detail": "Cabeçalho da aplicação ausente."})
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+class Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Login(Payload):
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
+    password: Annotated[str, StringConstraints(min_length=1, max_length=256)]
+
+
+BotId = Annotated[UUID, Field(strict=False)]
+
+
+class Message(Payload):
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    bot_ids: Annotated[list[BotId], Field(max_length=4)] = Field(default_factory=list)
+    bot_id: BotId | None = None
+
+
+class BotInput(Payload):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=48)]
+    instructions: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)
+    ]
+    focus: BotFocus
+    tone: BotTone = "friendly"
+    color: BotColor = "pearl"
+    shape: BotShape = "round"
+
+
+class Bot(BotProfile):
+    id: UUID
+    color: BotColor = "pearl"
+    shape: BotShape = "round"
+    pinned: bool = False
+
+
+class BotSummary(Bot):
+    last_message: str | None = None
+    last_at: datetime | None = None
+    working: bool = False
+    needs_you: bool = False
+    unread: int = 0
+
+
+class ReadInput(Payload):
+    bot_id: BotId | None = None
+
+
+class Decision(Payload):
+    decision: Literal["approve", "reject"]
+
+
+class RoutineInput(Payload):
+    bot_id: BotId | None = None
+    action: RoutineAction
+    interval_minutes: Annotated[int, Field(ge=1, le=10080)]
+
+
+class RoutineToggle(Payload):
+    active: bool
+
+
+BOT_COLUMNS = "id, name, instructions, focus, tone, color, shape, pinned_at IS NOT NULL AS pinned"
+MAX_PINNED = 3
+
+
+@dataclass(frozen=True)
+class User:
+    id: UUID
+    company_id: UUID
+    email: str
+    name: str
+    company: str
+    role: Role
+    allow_external_ai: bool
+
+
+def db_session() -> Iterator[Connection]:
+    with connect() as conn:
+        yield conn
+
+
+DB = Annotated[Connection, Depends(db_session)]
+SessionToken = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
+
+
+def require_user(conn: DB, dot_session: SessionToken = None) -> User:
+    if not dot_session:
+        raise HTTPException(401, "Entre para acessar o Dot.")
+    row = conn.execute(
+        """SELECT u.id, u.company_id, u.email, u.name, u.role, c.name AS company,
+                  c.allow_external_ai
+           FROM sessions s JOIN users u ON u.id = s.user_id
+           JOIN companies c ON c.id = u.company_id
+           WHERE s.token_hash = %s AND s.expires_at > clock_timestamp()
+             AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)""",
+        (token_hash(dot_session), demo_mode()),
+    ).fetchone()
+    conn.commit()
+    if not row:
+        raise HTTPException(401, "Entre para acessar o Dot.")
+    return User(**row)
+
+
+CurrentUser = Annotated[User, Depends(require_user)]
+
+
+def require_admin(user: CurrentUser) -> User:
+    if user.role != "admin":
+        raise WorkspaceError(403, "Esta ação exige acesso de administrador.")
+    return user
+
+
+WorkspaceAdmin = Annotated[User, Depends(require_admin)]
+
+
+@router.get("/auth/config")
+def public_config() -> dict[str, bool]:
+    return {"demo": demo_mode()}
+
+
+@router.post("/auth/invitations/preview")
+def preview_workspace_invite(payload: InviteToken, conn: DB) -> InvitePreview:
+    return InvitePreview(**find_invite(conn, payload.token))
+
+
+@router.post("/auth/invitations/accept", status_code=201)
+def accept_workspace_invite(
+    payload: InviteAcceptance, response: Response, conn: DB, dot_session: SessionToken = None
+) -> User:
+    email = accept_invite(conn, payload)
+    return login(Login(email=email, password=payload.password), response, conn, dot_session)
+
+
+@router.get("/workspace")
+def workspace(conn: DB, user: WorkspaceAdmin) -> dict:
+    return workspace_overview(conn, user.company_id)
+
+
+@router.post("/workspace/invitations", status_code=201)
+def invite_member(payload: InviteInput, conn: DB, user: WorkspaceAdmin) -> NewInvite:
+    with conn.transaction():
+        lock_workspace_admin(conn, user.company_id, user.id)
+        return issue_invite(conn, user.company_id, user.id, payload)
+
+
+@router.post("/workspace/invitations/{invite_id}/revoke", status_code=204)
+def remove_invitation(invite_id: UUID, conn: DB, user: WorkspaceAdmin) -> Response:
+    revoke_invite(conn, user.company_id, user.id, invite_id)
+    return Response(status_code=204)
+
+
+@router.post("/workspace/members/{member_id}/access", status_code=204)
+def member_access(
+    member_id: UUID, payload: AccessInput, conn: DB, user: WorkspaceAdmin
+) -> Response:
+    change_access(conn, user.company_id, user.id, member_id, payload.enabled)
+    return Response(status_code=204)
+
+
+@router.post("/workspace/ai-policy", status_code=204)
+def workspace_ai_policy(payload: PolicyInput, conn: DB, user: WorkspaceAdmin) -> Response:
+    change_ai_policy(conn, user.company_id, user.id, payload.allow_external_ai)
+    return Response(status_code=204)
+
+
+def allow_integration(user: User, provider: str) -> None:
+    # IA local (Ollama, LM Studio) não manda dados para fora, então vale mesmo com a
+    # política de APIs externas desligada.
+    if not user.allow_external_ai and provider not in {"mock", "server"} and not is_local(provider):
+        raise WorkspaceError(403, "As APIs externas de IA estão desativadas neste workspace.")
+
+
+@router.get("/integrations")
+def integration_status(conn: DB, user: CurrentUser) -> IntegrationStatus:
+    saved = load_integration(conn, IntegrationOwner(user.company_id, user.id))
+    return saved.public_status() if saved else IntegrationStatus()
+
+
+@router.post("/integrations")
+def change_integration(payload: IntegrationInput, conn: DB, user: CurrentUser) -> IntegrationStatus:
+    allow_integration(user, payload.provider)
+    return save_integration(conn, IntegrationOwner(user.company_id, user.id), payload)
+
+
+@router.post("/integrations/test", status_code=204)
+def test_integration(payload: IntegrationInput, conn: DB, user: CurrentUser) -> Response:
+    allow_integration(user, payload.provider)
+    if not user.allow_external_ai and payload.provider == "server":
+        raise WorkspaceError(403, "Este workspace usa apenas o modo mock.")
+    owner = IntegrationOwner(user.company_id, user.id)
+    with conn.transaction():
+        saved = load_integration(conn, owner)
+    provider_for_test(payload, saved, owner).decide(
+        ChatContext(history=[], recent_checks=[], message="Oi, confirme com uma saudação curta.")
+    )
+    return Response(status_code=204)
+
+
+@router.post("/integrations/models")
+def integration_models(payload: IntegrationInput, conn: DB, user: CurrentUser) -> list[str]:
+    provider = payload.provider
+    allow_integration(user, provider)
+    if provider == "server" or provider == "mock":
+        raise IntegrationInputError("Escolha um provedor com catálogo de modelos.")
+    if provider == "ollama" or provider == "lmstudio":
+        return list_local_models(provider)
+    owner = IntegrationOwner(user.company_id, user.id)
+    with conn.transaction():
+        saved = load_integration(conn, owner)
+    key = requested_key(provider, payload.api_key, saved, owner)
+    return list_models(provider, key)
+
+
+@router.get("/health")
+def health(conn: DB) -> dict[str, str]:
+    conn.execute("SELECT 1")
+    return {"status": "ok"}
+
+
+@router.post("/login")
+def login(payload: Login, response: Response, conn: DB, dot_session: SessionToken = None) -> User:
+    row = conn.execute(
+        """SELECT u.id, u.company_id, u.email, u.name, u.role, u.password_hash, c.name AS company,
+                  c.allow_external_ai
+           FROM users u JOIN companies c ON c.id = u.company_id
+           WHERE u.email = %s AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
+           FOR UPDATE OF u""",
+        (payload.email.lower(), demo_mode()),
+    ).fetchone()
+    if not row or not verify_password(payload.password, row.pop("password_hash")):
+        raise HTTPException(401, "E-mail ou senha inválidos.")
+    if dot_session:
+        conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(dot_session),))
+    conn.execute("DELETE FROM sessions WHERE expires_at <= clock_timestamp()")
+    token = secrets.token_urlsafe(32)
+    conn.execute(
+        """INSERT INTO sessions (token_hash, user_id, expires_at)
+           VALUES (%s, %s, clock_timestamp() + %s * interval '1 second')""",
+        (token_hash(token), row["id"], SESSION_SECONDS),
+    )
+    conn.commit()
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=SESSION_SECONDS,
+        httponly=True,
+        samesite="strict",
+        secure=os.getenv("COOKIE_SECURE") == "1",
+    )
+    return User(**row)
+
+
+@router.get("/me")
+def me(user: CurrentUser) -> User:
+    return user
+
+
+@router.post("/logout", status_code=204)
+def logout(conn: DB, dot_session: SessionToken = None) -> Response:
+    if dot_session:
+        conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(dot_session),))
+        conn.commit()
+    response = Response(status_code=204)
+    response.delete_cookie(SESSION_COOKIE)
+    return response
+
+
+def conversation_for(conn: Connection, user: User, bot_id: UUID | None = None) -> UUID:
+    owner = (user.company_id, user.id)
+    if bot_id is None:
+        conn.execute(
+            """INSERT INTO conversations (company_id, user_id) VALUES (%s, %s)
+               ON CONFLICT (company_id, user_id) WHERE bot_id IS NULL DO NOTHING""",
+            owner,
+        )
+    else:
+        conn.execute(
+            """INSERT INTO conversations (company_id, user_id, bot_id) VALUES (%s, %s, %s)
+               ON CONFLICT (company_id, user_id, bot_id) WHERE bot_id IS NOT NULL DO NOTHING""",
+            (*owner, bot_id),
+        )
+    row = conn.execute(
+        """SELECT id FROM conversations WHERE company_id = %s AND user_id = %s
+           AND bot_id IS NOT DISTINCT FROM %s""",
+        (*owner, bot_id),
+    ).fetchone()
+    assert row is not None
+    return row["id"]
+
+
+@router.get("/bots")
+def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
+    rows = conn.execute(
+        """SELECT b.id, b.name, b.instructions, b.focus, b.tone, b.color, b.shape,
+                  b.pinned_at IS NOT NULL AS pinned,
+                  last.content AS last_message, last.created_at AS last_at,
+                  COALESCE(c.busy_since > clock_timestamp() - interval '2 minutes', false)
+                      AS working,
+                  COALESCE(EXISTS (
+                      SELECT 1 FROM approvals a
+                      WHERE a.conversation_id = c.id AND a.status = 'pending'
+                  ) OR EXISTS (
+                      SELECT 1 FROM proposals p LEFT JOIN tasks t ON t.proposal_id = p.id
+                      WHERE p.conversation_id = c.id AND t.id IS NULL
+                          AND p.run_at > clock_timestamp()
+                  ), false) AS needs_you,
+                  (SELECT count(*) FROM messages m
+                   WHERE m.conversation_id = c.id AND m.role = 'assistant'
+                       AND m.kind <> 'status' AND m.id > c.read_message_id) AS unread
+           FROM bots b
+           LEFT JOIN conversations c ON c.bot_id = b.id
+               AND c.company_id = b.company_id AND c.user_id = b.user_id
+           LEFT JOIN LATERAL (
+               SELECT m.content, m.created_at FROM messages m
+               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1
+           ) last ON true
+           WHERE b.company_id = %s AND b.user_id = %s
+           ORDER BY b.pinned_at NULLS LAST, b.created_at, b.id""",
+        (user.company_id, user.id),
+    ).fetchall()
+    return [BotSummary(**row) for row in rows]
+
+
+def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
+    if payload.name.casefold() == HANNI_NAME.casefold():
+        raise HTTPException(409, "Este nome é reservado para o bot principal.")
+    row = conn.execute(
+        f"""INSERT INTO bots
+                   (company_id, user_id, name, instructions, focus, tone, color, shape)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
+               RETURNING {BOT_COLUMNS}""",
+        (
+            user.company_id,
+            user.id,
+            payload.name,
+            payload.instructions,
+            payload.focus,
+            payload.tone,
+            payload.color,
+            payload.shape,
+        ),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(409, "Já existe um bot com esse nome.")
+    return Bot(**row)
+
+
+@router.post("/bots", status_code=201)
+def create_bot(payload: BotInput, conn: DB, user: CurrentUser) -> Bot:
+    with conn.transaction():
+        return insert_bot(payload, conn, user)
+
+
+@router.post("/bot-suggestions/{message_id}/create", status_code=201)
+def create_suggested_bot(
+    message_id: Annotated[int, Path(gt=0, lt=2**63)], payload: BotInput, conn: DB, user: CurrentUser
+) -> Bot:
+    with conn.transaction():
+        message = conn.execute(
+            """SELECT m.payload->>'created_bot_id' AS created_bot_id, m.conversation_id
+               FROM messages m JOIN conversations c ON c.id = m.conversation_id
+               WHERE m.id = %s AND m.kind = 'bot_suggestion' AND c.bot_id IS NULL
+                   AND c.company_id = %s AND c.user_id = %s FOR UPDATE OF m""",
+            (message_id, user.company_id, user.id),
+        ).fetchone()
+        if not message:
+            raise HTTPException(404, "Sugestão não encontrada.")
+        if message["created_bot_id"]:
+            row = conn.execute(
+                f"""SELECT {BOT_COLUMNS} FROM bots
+                    WHERE id = %s AND company_id = %s AND user_id = %s""",
+                (message["created_bot_id"], user.company_id, user.id),
+            ).fetchone()
+            if not row:
+                raise HTTPException(409, "Esta sugestão já foi usada.")
+            return Bot(**row)
+        bot = insert_bot(payload, conn, user)
+        conn.execute(
+            """UPDATE messages SET payload = jsonb_set(payload, '{created_bot_id}', to_jsonb(%s::text))
+               WHERE id = %s""",
+            (str(bot.id), message_id),
+        )
+        post(
+            conn,
+            message["conversation_id"],
+            f"{bot.name} foi criado e já está disponível.",
+            HANNI_NAME,
+        )
+        return bot
+
+
+@router.post("/bots/{bot_id}")
+def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> Bot:
+    if payload.name.casefold() == HANNI_NAME.casefold():
+        raise HTTPException(409, "Este nome é reservado para o bot principal.")
+    try:
+        with conn.transaction():
+            row = conn.execute(
+                f"""UPDATE bots SET name = %s, instructions = %s, focus = %s, tone = %s,
+                       color = %s, shape = %s
+                   WHERE id = %s AND company_id = %s AND user_id = %s
+                   RETURNING {BOT_COLUMNS}""",
+                (
+                    payload.name,
+                    payload.instructions,
+                    payload.focus,
+                    payload.tone,
+                    payload.color,
+                    payload.shape,
+                    bot_id,
+                    user.company_id,
+                    user.id,
+                ),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(404, "Bot não encontrado.")
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(409, "Já existe um bot com esse nome.") from exc
+    return Bot(**row)
+
+
+class PinInput(Payload):
+    pinned: bool
+
+
+@router.post("/bots/{bot_id}/pin")
+def pin_bot(bot_id: UUID, payload: PinInput, conn: DB, user: CurrentUser) -> dict:
+    """Fixa o bot no topo da lista lateral (até MAX_PINNED por usuário)."""
+    with conn.transaction():
+        # Trava os bots do usuário para o limite valer com cliques simultâneos.
+        rows = conn.execute(
+            """SELECT id, pinned_at IS NOT NULL AS pinned FROM bots
+               WHERE company_id = %s AND user_id = %s FOR UPDATE""",
+            (user.company_id, user.id),
+        ).fetchall()
+        current = next((row for row in rows if row["id"] == bot_id), None)
+        if current is None:
+            raise HTTPException(404, "Bot não encontrado.")
+        if payload.pinned and not current["pinned"]:
+            if sum(row["pinned"] for row in rows) >= MAX_PINNED:
+                raise HTTPException(409, f"Dá para fixar até {MAX_PINNED} bots. Desafixe um antes.")
+            conn.execute("UPDATE bots SET pinned_at = clock_timestamp() WHERE id = %s", (bot_id,))
+        elif not payload.pinned:
+            conn.execute("UPDATE bots SET pinned_at = NULL WHERE id = %s", (bot_id,))
+    return {"id": str(bot_id), "pinned": payload.pinned}
+
+
+def owned_bot(conn: Connection, user: User, bot_id: UUID) -> None:
+    row = conn.execute(
+        "SELECT 1 FROM bots WHERE id = %s AND company_id = %s AND user_id = %s",
+        (bot_id, user.company_id, user.id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Bot não encontrado.")
+
+
+@router.get("/bots/{bot_id}/browser")
+def bot_browser(bot_id: UUID, conn: DB, user: CurrentUser) -> browser.BrowserStatus:
+    owned_bot(conn, user, bot_id)
+    return browser.status(bot_id)
+
+
+@router.post("/bots/{bot_id}/browser/reset", status_code=204)
+def reset_bot_browser(bot_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    owned_bot(conn, user, bot_id)
+    try:
+        browser.reset(bot_id)
+    except browser.BrowserUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return Response(status_code=204)
+
+
+def websocket_owner(token: str | None, origin: str | None, host: str | None, bot_id: UUID) -> bool:
+    if not token or not origin or not host or urlsplit(origin).netloc != host:
+        return False
+    with connect() as conn:
+        try:
+            user = require_user(conn, token)
+            owned_bot(conn, user, bot_id)
+        except HTTPException:
+            return False
+    return True
+
+
+APP_URLS = {app.id: app.url for app in browser.APPS}
+
+
+@app.websocket("/api/bots/{bot_id}/browser/stream")
+async def bot_browser_stream(websocket: WebSocket, bot_id: UUID, app_id: str | None = None) -> None:
+    allowed = await asyncio.to_thread(
+        websocket_owner,
+        websocket.cookies.get(SESSION_COOKIE),
+        websocket.headers.get("origin"),
+        websocket.headers.get("host"),
+        bot_id,
+    )
+    if not allowed:
+        await websocket.close(code=1008, reason="Sessão inválida.")
+        return
+    token = websocket.cookies.get(SESSION_COOKIE)
+
+    async def still_authorized() -> bool:
+        return await asyncio.to_thread(user_from_token, token) is not None
+
+    await websocket.accept()
+    await browser.proxy(websocket, bot_id, APP_URLS.get(app_id or ""), still_authorized)
+
+
+@router.get("/usage")
+def usage_summary(conn: DB, user: CurrentUser) -> dict:
+    """Admins veem a empresa inteira; membros veem o próprio uso."""
+    with conn.transaction():
+        result = usage.summary(conn, user.company_id, None if user.role == "admin" else user.id)
+    result["browser"] = browser.capacity()
+    return result
+
+
+@router.get("/chat")
+def chat(
+    conn: DB,
+    user: CurrentUser,
+    before: Annotated[int | None, Query(gt=0, lt=2**63)] = None,
+    bot_id: UUID | None = None,
+) -> list[dict]:
+    return conn.execute(
+        """SELECT recent.*, p.id AS proposal_id, p.action, p.run_at, t.id AS task_id,
+                  a.id AS approval_id, a.status AS approval_status
+           FROM (
+               SELECT m.id, m.role, m.content, m.bot_name, m.created_at, m.kind, m.payload
+               FROM messages m
+               JOIN conversations c ON c.id = m.conversation_id
+               WHERE c.company_id = %s AND c.user_id = %s
+                   AND c.bot_id IS NOT DISTINCT FROM %s::uuid
+                   AND (%s::bigint IS NULL OR m.id < %s)
+               ORDER BY m.id DESC LIMIT 50
+           ) recent
+           LEFT JOIN proposals p ON p.message_id = recent.id
+           LEFT JOIN tasks t ON t.proposal_id = p.id
+           LEFT JOIN approvals a ON a.message_id = recent.id
+           ORDER BY recent.id""",
+        (user.company_id, user.id, bot_id, before, before),
+    ).fetchall()
+
+
+@router.post("/chat")
+def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
+    if len(set(payload.bot_ids)) != len(payload.bot_ids):
+        raise HTTPException(422, "Selecione cada bot apenas uma vez.")
+    if payload.bot_id is not None:
+        if payload.bot_ids:
+            raise HTTPException(422, "Envie bot_id ou bot_ids, não os dois.")
+        payload = payload.model_copy(update={"bot_ids": [payload.bot_id]})
+
+    owner = IntegrationOwner(user.company_id, user.id)
+    bots: list[BotProfile | None] = []
+    with conn.transaction():
+        integration = load_integration(conn, owner)
+        if payload.bot_ids:
+            rows = conn.execute(
+                """SELECT id, name, instructions, focus, tone FROM bots
+                   WHERE company_id = %s AND user_id = %s AND id = ANY(%s::uuid[])""",
+                (user.company_id, user.id, payload.bot_ids),
+            ).fetchall()
+            found = {
+                row["id"]: BotProfile(**{k: v for k, v in row.items() if k != "id"}) for row in rows
+            }
+            if len(found) != len(payload.bot_ids):
+                raise HTTPException(404, "Um dos bots selecionados não foi encontrado.")
+            bots = [found[bot_id] for bot_id in payload.bot_ids]
+        conversation_id = conversation_for(conn, user, payload.bot_id)
+        history = conn.execute(
+            """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s
+               ORDER BY id DESC LIMIT 12""",
+            (conversation_id,),
+        ).fetchall()
+        checks = conn.execute(
+            """SELECT checked_at, missing FROM tool_results WHERE conversation_id = %s
+               ORDER BY checked_at DESC, id DESC LIMIT 3""",
+            (conversation_id,),
+        ).fetchall()
+        append_message(conn, conversation_id, "user", payload.content)
+        set_busy(conn, user, conversation_id, payload.bot_id, True)
+
+    context = ChatContext(
+        history=[ChatMessage(**row) for row in reversed(history)],
+        recent_checks=[saved_check(**row) for row in checks],
+        message=payload.content,
+        team_focuses=[bot.focus for bot in bots if bot],
+        is_primary=not payload.bot_ids,
+    )
+    with usage.recording() as calls:
+        try:
+            provider_factory: Callable[[], LLMProvider] | None = None
+            if integration and (user.allow_external_ai or integration.local):
+                provider_factory = partial(integration.build_provider, owner)
+            elif not user.allow_external_ai:
+                provider_factory = MockProvider
+            run_turn(
+                conn,
+                user.company_id,
+                conversation_id,
+                context,
+                bots or [None],
+                provider_factory,
+            )
+        except ProviderError as exc:
+            return JSONResponse(status_code=502, content={"detail": str(exc)})
+        finally:
+            if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+                conn.rollback()
+            with conn.transaction():
+                usage.save(conn, user.company_id, user.id, payload.bot_id, calls)
+                set_busy(conn, user, conversation_id, payload.bot_id, False)
+    return Response(status_code=204)
+
+
+def set_busy(
+    conn: Connection, user: User, conversation_id: UUID, bot_id: UUID | None, busy: bool
+) -> None:
+    conn.execute(
+        "UPDATE conversations SET busy_since = CASE WHEN %s THEN clock_timestamp() END WHERE id = %s",
+        (busy, conversation_id),
+    )
+    conn.execute(
+        "SELECT pg_notify('dot_events', %s)",
+        (
+            json.dumps(
+                {
+                    "type": "busy",
+                    "user_id": str(user.id),
+                    "bot_id": str(bot_id) if bot_id else None,
+                    "busy": busy,
+                }
+            ),
+        ),
+    )
+
+
+@router.post("/chat/read", status_code=204)
+def mark_read(payload: ReadInput, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        conn.execute(
+            """UPDATE conversations c SET read_message_id = COALESCE(
+                   (SELECT max(m.id) FROM messages m WHERE m.conversation_id = c.id), 0)
+               WHERE c.company_id = %s AND c.user_id = %s AND c.bot_id IS NOT DISTINCT FROM %s::uuid""",
+            (user.company_id, user.id, payload.bot_id),
+        )
+    return Response(status_code=204)
+
+
+@router.post("/approvals/{approval_id}/decide")
+def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        approval = conn.execute(
+            """SELECT a.id, a.status, a.payload, a.conversation_id, b.name AS bot_name
+               FROM approvals a JOIN conversations c ON c.id = a.conversation_id
+               LEFT JOIN bots b ON b.id = c.bot_id
+               WHERE a.id = %s AND c.company_id = %s AND c.user_id = %s
+               FOR UPDATE OF a""",
+            (approval_id, user.company_id, user.id),
+        ).fetchone()
+        if approval is None:
+            raise HTTPException(404, "Aprovação não encontrada.")
+        if approval["status"] != "pending":
+            return {"id": approval_id, "status": approval["status"]}
+        approved = payload.decision == "approve"
+        status = "approved" if approved else "rejected"
+        conn.execute(
+            "UPDATE approvals SET status = %s, decided_at = clock_timestamp() WHERE id = %s",
+            (status, approval_id),
+        )
+        if approved:
+            items = approval["payload"]["items"]
+            for item in items:
+                conn.execute(
+                    """INSERT INTO followup_tasks
+                           (company_id, user_id, approval_id, lead_id, lead_name, title)
+                       VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                    (
+                        user.company_id,
+                        user.id,
+                        approval_id,
+                        item["lead_id"],
+                        item["lead_name"],
+                        item["title"],
+                    ),
+                )
+            names = ", ".join(item["lead_name"] for item in items)
+            content = (
+                f"Feito. Criei {len(items)} {'tarefa' if len(items) == 1 else 'tarefas'} no CRM "
+                f"para {names}. Estão na tela Tarefas."
+            )
+        else:
+            content = "Combinado, não criei as tarefas."
+        post(conn, approval["conversation_id"], content, approval["bot_name"])
+    return {"id": approval_id, "status": status}
+
+
+@router.get("/followups")
+def followups(conn: DB, user: CurrentUser) -> list[dict]:
+    return conn.execute(
+        """SELECT f.id, f.lead_id, f.lead_name, f.title, f.created_at, b.name AS bot_name
+           FROM followup_tasks f JOIN approvals a ON a.id = f.approval_id
+           JOIN conversations c ON c.id = a.conversation_id LEFT JOIN bots b ON b.id = c.bot_id
+           WHERE f.company_id = %s AND f.user_id = %s
+           ORDER BY f.created_at DESC, f.lead_id LIMIT 100""",
+        (user.company_id, user.id),
+    ).fetchall()
+
+
+ROUTINE_COLUMNS = """r.id, r.action, r.interval_minutes, r.next_run_at, r.last_run_at,
+    r.last_error, r.active, c.bot_id, b.name AS bot_name"""
+
+
+@router.get("/routines")
+def routines(conn: DB, user: CurrentUser, bot_id: UUID | None = None) -> list[dict]:
+    return conn.execute(
+        f"""SELECT {ROUTINE_COLUMNS} FROM routines r
+            JOIN conversations c ON c.id = r.conversation_id LEFT JOIN bots b ON b.id = c.bot_id
+            WHERE c.company_id = %s AND c.user_id = %s
+                AND (%s::uuid IS NULL OR c.bot_id = %s::uuid)
+            ORDER BY r.created_at""",
+        (user.company_id, user.id, bot_id, bot_id),
+    ).fetchall()
+
+
+def every(minutes: int) -> str:
+    if minutes % 1440 == 0:
+        days = minutes // 1440
+        return "todo dia" if days == 1 else f"a cada {days} dias"
+    if minutes % 60 == 0:
+        hours = minutes // 60
+        return "a cada hora" if hours == 1 else f"a cada {hours} horas"
+    return "a cada minuto" if minutes == 1 else f"a cada {minutes} minutos"
+
+
+@router.post("/routines", status_code=201)
+def create_routine(payload: RoutineInput, conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        bot_name = HANNI_NAME
+        if payload.bot_id is not None:
+            bot = conn.execute(
+                "SELECT name FROM bots WHERE id = %s AND company_id = %s AND user_id = %s",
+                (payload.bot_id, user.company_id, user.id),
+            ).fetchone()
+            if bot is None:
+                raise HTTPException(404, "Bot não encontrado.")
+            bot_name = bot["name"]
+        conversation_id = conversation_for(conn, user, payload.bot_id)
+        conn.execute(
+            """INSERT INTO routines (conversation_id, action, interval_minutes, next_run_at)
+               VALUES (%s, %s, %s, clock_timestamp() + %s * interval '1 minute')
+               ON CONFLICT (conversation_id, action) DO UPDATE SET
+                   interval_minutes = excluded.interval_minutes,
+                   next_run_at = excluded.next_run_at, active = true, last_error = NULL""",
+            (conversation_id, payload.action, payload.interval_minutes, payload.interval_minutes),
+        )
+        post(
+            conn,
+            conversation_id,
+            f'Rotina criada: vou repetir "{ROUTINE_TITLES[payload.action]}" '
+            f"{every(payload.interval_minutes)}. A rotina só consulta; "
+            "se eu preparar alguma ação, ela espera o seu OK.",
+            bot_name,
+        )
+        row = conn.execute(
+            f"""SELECT {ROUTINE_COLUMNS} FROM routines r
+                JOIN conversations c ON c.id = r.conversation_id
+                LEFT JOIN bots b ON b.id = c.bot_id
+                WHERE r.conversation_id = %s AND r.action = %s""",
+            (conversation_id, payload.action),
+        ).fetchone()
+    assert row is not None
+    return row
+
+
+@router.post("/routines/{routine_id}")
+def toggle_routine(routine_id: UUID, payload: RoutineToggle, conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        row = conn.execute(
+            """UPDATE routines r SET active = %s,
+                   next_run_at = CASE WHEN %s AND NOT r.active
+                       THEN clock_timestamp() + r.interval_minutes * interval '1 minute'
+                       ELSE r.next_run_at END
+               FROM conversations c
+               WHERE c.id = r.conversation_id AND r.id = %s
+                   AND c.company_id = %s AND c.user_id = %s
+               RETURNING r.id, r.active""",
+            (payload.active, payload.active, routine_id, user.company_id, user.id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Rotina não encontrada.")
+    return row
+
+
+def user_from_token(token: str | None) -> User | None:
+    if not token:
+        return None
+    with connect() as conn:
+        try:
+            return require_user(conn, token)
+        except HTTPException:
+            return None
+
+
+@router.get("/events")
+async def events(dot_session: SessionToken = None) -> StreamingResponse:
+    """Server-Sent Events: avisa quando chega mensagem nova ou quando um bot começa/termina."""
+    user = await asyncio.to_thread(user_from_token, dot_session)
+    if user is None:
+        raise HTTPException(401, "Entre para acessar o Dot.")
+    me = str(user.id)
+
+    async def stream() -> AsyncIterator[str]:
+        async with await psycopg.AsyncConnection.connect(
+            os.getenv("DATABASE_URL", ""), autocommit=True
+        ) as listener:
+            await listener.execute("LISTEN dot_events")
+            yield "retry: 3000\n\n"
+            while True:
+                if await asyncio.to_thread(user_from_token, dot_session) is None:
+                    return
+                async for note in listener.notifies(timeout=15):
+                    try:
+                        event = json.loads(note.payload)
+                    except ValueError:
+                        continue
+                    if str(event.get("user_id")) != me:
+                        continue
+                    data = {key: event.get(key) for key in ("bot_id", "kind", "busy")}
+                    yield f"event: {event.get('type', 'message')}\ndata: {json.dumps(data)}\n\n"
+                yield ": ping\n\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/proposals/{proposal_id}/confirm")
+def confirm(proposal_id: UUID, conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        proposal = conn.execute(
+            """SELECT p.conversation_id, p.run_at, p.run_at > clock_timestamp() AS valid,
+                      b.name AS bot_name
+               FROM proposals p JOIN conversations c ON c.id = p.conversation_id
+               LEFT JOIN bots b ON b.id = c.bot_id
+               WHERE p.id = %s AND c.company_id = %s AND c.user_id = %s
+               FOR UPDATE OF p""",
+            (proposal_id, user.company_id, user.id),
+        ).fetchone()
+        if not proposal:
+            raise HTTPException(404, "Proposta não encontrada.")
+        existing = conn.execute(
+            "SELECT id FROM tasks WHERE proposal_id = %s", (proposal_id,)
+        ).fetchone()
+        if existing:
+            return existing
+        if not proposal["valid"]:
+            raise HTTPException(
+                409, "O horário da proposta passou. Peça um novo agendamento no chat."
+            )
+        row = conn.execute(
+            """INSERT INTO tasks (company_id, user_id, conversation_id, proposal_id, run_at)
+               VALUES (%s, %s, %s, %s, %s) RETURNING id""",
+            (
+                user.company_id,
+                user.id,
+                proposal["conversation_id"],
+                proposal_id,
+                proposal["run_at"],
+            ),
+        ).fetchone()
+        append_message(
+            conn,
+            proposal["conversation_id"],
+            "assistant",
+            "Agendamento confirmado. A próxima checagem está na aba Tarefas.",
+            proposal["bot_name"],
+        )
+        assert row is not None
+        return row
+
+
+@router.get("/tasks")
+def tasks(conn: DB, user: CurrentUser) -> list[dict]:
+    return conn.execute(
+        """SELECT t.id, t.status, t.run_at, t.error, e.finished_at,
+                  jsonb_array_length(r.missing) AS missing_count
+           FROM tasks t LEFT JOIN executions e ON e.task_id = t.id
+           LEFT JOIN tool_results r ON r.id = e.checked_result_id
+           WHERE t.company_id = %s AND t.user_id = %s
+           ORDER BY (t.status = 'pending') DESC, t.run_at DESC, t.id DESC LIMIT 100""",
+        (user.company_id, user.id),
+    ).fetchall()
+
+
+@router.post("/tasks/{task_id}/cancel", status_code=204)
+def cancel(task_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        row = conn.execute(
+            """SELECT status FROM tasks
+               WHERE id = %s AND company_id = %s AND user_id = %s FOR UPDATE""",
+            (task_id, user.company_id, user.id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Tarefa não encontrada.")
+        if row["status"] not in {"pending", "cancelled"}:
+            raise HTTPException(409, "A tarefa já foi executada.")
+        conn.execute("UPDATE tasks SET status = 'cancelled' WHERE id = %s", (task_id,))
+    return Response(status_code=204)
+
+
+@router.get("/notifications")
+def notifications(conn: DB, user: CurrentUser) -> list[dict]:
+    return conn.execute(
+        """SELECT n.id, n.content, n.created_at, n.read_at FROM notifications n
+           JOIN tasks t ON t.id = n.task_id
+           WHERE t.company_id = %s AND t.user_id = %s
+           ORDER BY n.created_at DESC, n.id DESC LIMIT 100""",
+        (user.company_id, user.id),
+    ).fetchall()
+
+
+@router.post("/notifications/{notification_id}/read", status_code=204)
+def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        result = conn.execute(
+            """UPDATE notifications n SET read_at = COALESCE(n.read_at, clock_timestamp())
+               FROM tasks t WHERE t.id = n.task_id AND n.id = %s
+               AND t.company_id = %s AND t.user_id = %s""",
+            (notification_id, user.company_id, user.id),
+        )
+        if not result.rowcount:
+            raise HTTPException(404, "Notificação não encontrada.")
+    return Response(status_code=204)
+
+
+app.include_router(router)

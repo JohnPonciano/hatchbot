@@ -1,0 +1,185 @@
+import re
+from dataclasses import dataclass, field
+from typing import Literal
+
+import httpx
+from pydantic import ValidationError
+
+from .providers import (
+    SYSTEM_PROMPT,
+    ChatCompletionsProvider,
+    ChatContext,
+    Decision,
+    LLMProvider,
+    ProviderError,
+    parse_decision,
+)
+from .usage import Timer, UsageEvent, rate_limits, record, token_counts
+
+NativeProviderName = Literal["openai", "gemini", "anthropic", "xai"]
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
+BASE_URLS: dict[NativeProviderName, str] = {
+    "openai": "https://api.openai.com/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta",
+    "anthropic": "https://api.anthropic.com/v1",
+    "xai": "https://api.x.ai/v1",
+}
+
+
+def auth_headers(provider: NativeProviderName, api_key: str) -> dict[str, str]:
+    if provider == "gemini":
+        return {"x-goog-api-key": api_key}
+    if provider == "anthropic":
+        return {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+    return {"Authorization": f"Bearer {api_key}"}
+
+
+def native_request(
+    provider: NativeProviderName,
+    api_key: str,
+    path: str,
+    body: dict | None = None,
+    model: str | None = None,
+) -> dict:
+    """Chama o provedor. Com `model`, a chamada conta como uso e é medida."""
+    timer = Timer()
+    try:
+        with httpx.Client(timeout=15, follow_redirects=False, trust_env=False) as client:
+            url = BASE_URLS[provider] + path
+            headers = auth_headers(provider, api_key)
+            response = (
+                client.get(url, headers=headers)
+                if body is None
+                else client.post(url, headers=headers, json=body)
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if model is not None:
+                tokens_in, tokens_out = token_counts(provider, payload)
+                record(
+                    UsageEvent(
+                        provider,
+                        model,
+                        response.status_code,
+                        timer.ms(),
+                        tokens_in,
+                        tokens_out,
+                        rate_limits(provider, response.headers),
+                    )
+                )
+            if not isinstance(payload, dict):
+                raise ProviderError(
+                    "O provedor de IA retornou uma resposta fora do formato esperado."
+                )
+            return payload
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if model is not None:
+            record(
+                UsageEvent(
+                    provider,
+                    model,
+                    status,
+                    timer.ms(),
+                    limits=rate_limits(provider, exc.response.headers),
+                )
+            )
+        hint = {
+            401: "Confira a chave da API.",
+            403: "Confira as permissões da chave e do projeto.",
+            404: "Confira o ID do modelo.",
+            429: "Confira a cota e os limites do provedor.",
+        }.get(status, "Confira a configuração do provedor.")
+        raise ProviderError(f"O provedor de IA retornou HTTP {status}. {hint}") from exc
+    except (httpx.RequestError, httpx.InvalidURL) as exc:
+        if model is not None:
+            record(UsageEvent(provider, model, 599, timer.ms()))
+        raise ProviderError("Falha de conexão ou tempo limite com o provedor de IA.") from exc
+    except ValueError as exc:
+        raise ProviderError(
+            "O provedor de IA retornou uma resposta fora do formato esperado."
+        ) from exc
+
+
+@dataclass(frozen=True)
+class NativeMessagesProvider:
+    provider: Literal["gemini", "anthropic"]
+    model: str
+    api_key: str = field(repr=False)
+
+    def decide(self, context: ChatContext) -> Decision:
+        message = context.model_dump_json()
+        try:
+            if self.provider == "gemini":
+                response = native_request(
+                    "gemini",
+                    self.api_key,
+                    f"/models/{self.model}:generateContent",
+                    {
+                        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                        "contents": [{"role": "user", "parts": [{"text": message}]}],
+                        "generationConfig": {"responseMimeType": "application/json"},
+                    },
+                    model=self.model,
+                )
+                parts = response["candidates"][0]["content"]["parts"]
+                text = "".join(
+                    part["text"] for part in parts if "text" in part and not part.get("thought")
+                )
+            else:
+                response = native_request(
+                    "anthropic",
+                    self.api_key,
+                    "/messages",
+                    {
+                        "model": self.model,
+                        "system": SYSTEM_PROMPT,
+                        "max_tokens": 1024,
+                        "messages": [{"role": "user", "content": message}],
+                    },
+                    model=self.model,
+                )
+                text = "".join(
+                    part["text"] for part in response["content"] if part["type"] == "text"
+                )
+            return parse_decision(text)
+        except (
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+            AttributeError,
+            ValidationError,
+        ) as exc:
+            raise ProviderError(
+                "O provedor de IA retornou uma resposta fora do formato esperado."
+            ) from exc
+
+
+def native_provider(provider: NativeProviderName, model: str, key: str) -> LLMProvider:
+    if provider == "gemini" or provider == "anthropic":
+        return NativeMessagesProvider(provider, model, key)
+    return ChatCompletionsProvider(BASE_URLS[provider], model, key, provider)
+
+
+def list_models(provider: NativeProviderName, key: str) -> list[str]:
+    response = native_request(provider, key, "/models")
+    entries = response.get("models" if provider == "gemini" else "data", [])
+    if not isinstance(entries, list):
+        raise ProviderError("O provedor retornou uma lista de modelos inválida.")
+    models: set[str] = set()
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        if provider == "gemini":
+            methods = item.get("supportedGenerationMethods")
+            if not isinstance(methods, list) or "generateContent" not in methods:
+                continue
+            model_id = item.get("name")
+            if isinstance(model_id, str):
+                model_id = model_id.removeprefix("models/")
+        else:
+            model_id = item.get("id")
+        if isinstance(model_id, str) and MODEL_ID.fullmatch(model_id):
+            models.add(model_id)
+    return sorted(models)

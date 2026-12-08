@@ -1,0 +1,316 @@
+export interface User {
+  id: string
+  company: string
+  email: string
+  name: string
+  role: WorkspaceRole
+  allow_external_ai: boolean
+}
+
+export type WorkspaceRole = 'admin' | 'member'
+
+export interface WorkspaceMember {
+  id: string
+  name: string
+  email: string
+  role: WorkspaceRole
+  enabled: boolean
+}
+
+export interface WorkspaceInvite {
+  id: string
+  email: string
+  role: WorkspaceRole
+  expires_at: string
+  status: 'pending' | 'accepted' | 'revoked' | 'expired'
+}
+
+export interface WorkspaceInfo {
+  name: string
+  allow_external_ai: boolean
+  members: WorkspaceMember[]
+  invitations: WorkspaceInvite[]
+  audit: { id: number; actor: string | null; created_at: string; action: string; subject: string }[]
+}
+
+export interface InviteDetails {
+  company: string
+  email: string
+  role: WorkspaceRole
+  expires_at: string
+}
+
+export interface Message {
+  id: number
+  role: 'assistant' | 'user'
+  bot_name: string | null
+  content: string
+  created_at: string
+  proposal_id: string | null
+  run_at: string | null
+  task_id: string | null
+  kind?: MessageKind
+  payload?: ResultPayload | ApprovalPayload | BotSuggestion | null
+  approval_id?: string | null
+  approval_status?: ApprovalStatus | null
+}
+
+export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion'
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
+export type RoutineAction = 'check_campaign_failures' | 'check_missing_leads'
+
+export interface ResultRow {
+  lead_id: string
+  name?: string
+  email?: string
+  campaign?: string
+  error?: string
+  source?: string
+  in_crm?: boolean
+}
+
+export interface ResultPayload {
+  action: RoutineAction
+  title: string
+  checked_at: string | null
+  total: number | null
+  routine: boolean
+  rows: ResultRow[]
+}
+
+export interface ApprovalItem {
+  lead_id: string
+  lead_name: string
+  email: string
+  title: string
+}
+
+export interface ApprovalPayload {
+  action: 'create_followup_tasks'
+  items: ApprovalItem[]
+}
+
+export interface Routine {
+  id: string
+  action: RoutineAction
+  interval_minutes: number
+  next_run_at: string
+  last_run_at: string | null
+  last_error: string | null
+  active: boolean
+  bot_id: string | null
+  bot_name: string | null
+}
+
+export interface Followup {
+  id: string
+  lead_id: string
+  lead_name: string
+  title: string
+  created_at: string
+  bot_name: string | null
+}
+
+export type BotFocus = 'research' | 'analysis' | 'followup'
+export type BotTone = 'direct' | 'friendly' | 'formal' | 'playful'
+export type BotColor = 'pearl' | 'ember' | 'moss' | 'sky' | 'violet' | 'gold' | 'teal' | 'pink'
+export type BotShape = 'round' | 'square' | 'flower' | 'star' | 'clover' | 'bean'
+
+export interface BotInput {
+  name: string
+  instructions: string
+  focus: BotFocus
+  tone: BotTone
+  color: BotColor
+  shape: BotShape
+}
+
+export interface BotSuggestion {
+  action: 'suggest_bot'
+  name: string
+  instructions: string
+  focus: BotFocus
+  reason: string
+  created_bot_id?: string
+}
+
+export interface BrowserApp {
+  id: string
+  name: string
+  url: string
+  connected: boolean
+}
+
+export interface BrowserStatus {
+  available: boolean
+  running: boolean
+  apps: BrowserApp[]
+}
+
+export interface UsageModel {
+  provider: string
+  model: string
+  calls: number
+  errors: number
+  rate_limited: number
+  tokens_in: number
+  tokens_out: number
+  avg_latency_ms: number
+  last_at: string
+}
+
+export interface UsageLimit {
+  provider: string
+  model: string
+  seen_at: string
+  limits: Partial<Record<'requests_limit' | 'requests_remaining' | 'tokens_limit' | 'tokens_remaining' | 'reset', number | string>>
+}
+
+export interface Usage {
+  scope: 'company' | 'user'
+  today: { calls: number; tokens: number }
+  week: { calls: number; tokens: number; errors: number; rate_limited: number }
+  credits: { used: number; monthly: number }
+  models: UsageModel[]
+  daily: { day: string; calls: number; tokens: number }[]
+  limits: UsageLimit[]
+  browser: { available: boolean; sessions: number; max: number }
+}
+
+export interface Bot extends BotInput {
+  id: string
+  pinned?: boolean
+  last_message?: string | null
+  last_at?: string | null
+  working?: boolean
+  needs_you?: boolean
+  unread?: number
+}
+
+export interface Task {
+  id: string
+  status: 'pending' | 'completed' | 'cancelled' | 'failed'
+  error: string | null
+  run_at: string
+  finished_at: string | null
+  missing_count: number | null
+}
+
+export interface Notice {
+  id: string
+  content: string
+  created_at: string
+  read_at: string | null
+}
+
+export type IntegrationProvider = 'server' | 'mock' | 'openai' | 'gemini' | 'anthropic' | 'xai' | 'ollama' | 'lmstudio'
+
+export interface IntegrationStatus {
+  provider: IntegrationProvider
+  model: string
+  has_key: boolean
+}
+
+export interface IntegrationInput {
+  provider: IntegrationProvider
+  model?: string
+  api_key?: string
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+  }
+}
+
+async function request<T>(
+  route: string,
+  options: { method?: 'POST'; body?: object; signal?: AbortSignal } = {},
+): Promise<T> {
+  const headers = new Headers({ Accept: 'application/json' })
+  if (options.method === 'POST') headers.set('X-Dot-Request', '1')
+  if (options.body) headers.set('Content-Type', 'application/json')
+  const response = await fetch('/api' + route, {
+    method: options.method,
+    body: JSON.stringify(options.body),
+    headers,
+    signal: options.signal,
+  })
+  if (!response.ok) {
+    const error: { detail?: unknown } = await response.json().catch(() => ({}))
+    throw new ApiError(
+      response.status,
+      typeof error.detail === 'string' ? error.detail : 'A solicitação falhou. Tente de novo.',
+    )
+  }
+  return response.status === 204 ? undefined as T : response.json()
+}
+
+export const api = {
+  me: (signal: AbortSignal) => request<User>('/me', { signal }),
+  publicConfig: (signal: AbortSignal) => request<{ demo: boolean }>('/auth/config', { signal }),
+  previewInvite: (token: string, signal: AbortSignal) =>
+    request<InviteDetails>('/auth/invitations/preview', { method: 'POST', body: { token }, signal }),
+  acceptInvite: (token: string, name: string, password: string) =>
+    request<User>('/auth/invitations/accept', { method: 'POST', body: { token, name, password } }),
+  workspace: (signal?: AbortSignal) => request<WorkspaceInfo>('/workspace', { signal }),
+  issueInvite: (email: string, role: WorkspaceRole) =>
+    request<{ token: string; expires_at: string }>('/workspace/invitations', { method: 'POST', body: { email, role } }),
+  revokeInvite: (id: string) => request<void>(`/workspace/invitations/${id}/revoke`, { method: 'POST' }),
+  memberAccess: (id: string, enabled: boolean) =>
+    request<void>(`/workspace/members/${id}/access`, { method: 'POST', body: { enabled } }),
+  aiPolicy: (allowed: boolean) =>
+    request<void>('/workspace/ai-policy', { method: 'POST', body: { allow_external_ai: allowed } }),
+  login: (email: string, password: string) =>
+    request<User>('/login', { method: 'POST', body: { email, password } }),
+  logout: () => request<void>('/logout', { method: 'POST' }),
+  chat: (botId: string | undefined, before?: number, signal?: AbortSignal) => {
+    const query = new URLSearchParams()
+    if (botId) query.set('bot_id', botId)
+    if (before !== undefined) query.set('before', String(before))
+    return request<Message[]>(`/chat?${query}`, { signal })
+  },
+  send: (content: string, botId?: string) =>
+    request<void>('/chat', { method: 'POST', body: { content, bot_id: botId } }),
+  bots: (signal?: AbortSignal) => request<Bot[]>('/bots', { signal }),
+  pinBot: (id: string, pinned: boolean) =>
+    request<{ id: string; pinned: boolean }>(`/bots/${id}/pin`, { method: 'POST', body: { pinned } }),
+  integration: (signal?: AbortSignal) => request<IntegrationStatus>('/integrations', { signal }),
+  saveIntegration: (input: IntegrationInput) =>
+    request<IntegrationStatus>('/integrations', { method: 'POST', body: input }),
+  testIntegration: (input: IntegrationInput) =>
+    request<void>('/integrations/test', { method: 'POST', body: input }),
+  integrationModels: (input: IntegrationInput) =>
+    request<string[]>('/integrations/models', { method: 'POST', body: input }),
+  saveBot: (input: BotInput, id?: string) =>
+    request<Bot>(id ? `/bots/${id}` : '/bots', { method: 'POST', body: input }),
+  createSuggestedBot: (messageId: number, input: BotInput) =>
+    request<Bot>(`/bot-suggestions/${messageId}/create`, { method: 'POST', body: input }),
+  browser: (id: string, signal?: AbortSignal) => request<BrowserStatus>(`/bots/${id}/browser`, { signal }),
+  resetBrowser: (id: string) => request<void>(`/bots/${id}/browser/reset`, { method: 'POST' }),
+  markRead: (botId?: string) => request<void>('/chat/read', { method: 'POST', body: { bot_id: botId } }),
+  decide: (id: string, decision: 'approve' | 'reject') =>
+    request<{ id: string; status: ApprovalStatus }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision } }),
+  followups: (signal?: AbortSignal) => request<Followup[]>('/followups', { signal }),
+  routines: (signal?: AbortSignal) => request<Routine[]>('/routines', { signal }),
+  usage: (signal?: AbortSignal) => request<Usage>('/usage', { signal }),
+  createRoutine: (botId: string | undefined, action: RoutineAction, intervalMinutes: number) =>
+    request<Routine>('/routines', { method: 'POST', body: { bot_id: botId, action, interval_minutes: intervalMinutes } }),
+  toggleRoutine: (id: string, active: boolean) =>
+    request<{ id: string; active: boolean }>(`/routines/${id}`, { method: 'POST', body: { active } }),
+  confirm: (id: string) => request<{ id: string }>(`/proposals/${id}/confirm`, { method: 'POST' }),
+  tasks: (signal?: AbortSignal) => request<Task[]>('/tasks', { signal }),
+  cancel: (id: string) => request<void>(`/tasks/${id}/cancel`, { method: 'POST' }),
+  notifications: (signal?: AbortSignal) => request<Notice[]>('/notifications', { signal }),
+  read: (id: string) => request<void>(`/notifications/${id}/read`, { method: 'POST' }),
+}
+
+export function errorMessage(error: unknown) {
+  return error instanceof ApiError ? error.message : 'Falha na conexão com o Dot. Tente de novo.'
+}
+
+export function browserStreamUrl(botId: string, appId?: string) {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+  const query = appId ? `?app_id=${encodeURIComponent(appId)}` : ''
+  return `${scheme}://${location.host}/api/bots/${botId}/browser/stream${query}`
+}

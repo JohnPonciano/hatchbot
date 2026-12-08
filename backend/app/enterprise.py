@@ -1,0 +1,248 @@
+import secrets
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, StringConstraints
+
+from .auth import demo_mode, hash_password, token_hash
+from .db import Connection
+
+Role = Literal["admin", "member"]
+Email = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        max_length=254,
+        pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$",
+    ),
+]
+
+
+class EnterpriseInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class InviteInput(EnterpriseInput):
+    email: Email
+    role: Role = "member"
+
+
+class InviteToken(EnterpriseInput):
+    token: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
+
+
+class InviteAcceptance(InviteToken):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    password: Annotated[str, StringConstraints(min_length=12, max_length=256)]
+
+
+class AccessInput(EnterpriseInput):
+    enabled: bool
+
+
+class PolicyInput(EnterpriseInput):
+    allow_external_ai: bool
+
+
+class InvitePreview(BaseModel):
+    company: str
+    email: str
+    role: Role
+    expires_at: datetime
+
+
+class NewInvite(BaseModel):
+    token: str
+    expires_at: datetime
+
+
+class WorkspaceError(Exception):
+    def __init__(self, status_code: int, detail: str):
+        super().__init__(detail)
+        self.status_code = status_code
+
+
+def audit(
+    conn: Connection, company_id: UUID, actor_id: UUID | None, action: str, subject: str
+) -> None:
+    conn.execute(
+        """INSERT INTO workspace_audit (company_id, actor_id, action, subject)
+           VALUES (%s, %s, %s, %s)""",
+        (company_id, actor_id, action, subject),
+    )
+
+
+def lock_workspace_admin(conn: Connection, company_id: UUID, actor_id: UUID) -> None:
+    conn.execute("SELECT 1 FROM companies WHERE id = %s FOR UPDATE", (company_id,))
+    row = conn.execute(
+        """SELECT 1 FROM users WHERE company_id = %s AND id = %s
+           AND role = 'admin' AND disabled_at IS NULL""",
+        (company_id, actor_id),
+    ).fetchone()
+    if row is None:
+        raise WorkspaceError(403, "Esta ação exige acesso de administrador.")
+
+
+def issue_invite(
+    conn: Connection, company_id: UUID, actor_id: UUID | None, payload: InviteInput
+) -> NewInvite:
+    member = conn.execute(
+        "SELECT 1 FROM users WHERE company_id = %s AND lower(email) = %s",
+        (company_id, payload.email),
+    ).fetchone()
+    if member:
+        raise WorkspaceError(409, "Este e-mail já é membro do workspace.")
+    conn.execute(
+        """UPDATE workspace_invites SET revoked_at = clock_timestamp()
+           WHERE company_id = %s AND email = %s AND accepted_at IS NULL
+             AND revoked_at IS NULL AND expires_at > clock_timestamp()""",
+        (company_id, payload.email),
+    )
+    token = secrets.token_urlsafe(32)
+    row = conn.execute(
+        """INSERT INTO workspace_invites (company_id, email, role, token_hash, expires_at)
+           VALUES (%s, %s, %s, %s, clock_timestamp() + interval '72 hours')
+           RETURNING expires_at""",
+        (company_id, payload.email, payload.role, token_hash(token)),
+    ).fetchone()
+    assert row is not None
+    audit(conn, company_id, actor_id, "invite_created", payload.email)
+    return NewInvite(token=token, expires_at=row["expires_at"])
+
+
+def find_invite(conn: Connection, token: str, *, lock: bool = False) -> dict:
+    query = """SELECT i.id, i.company_id, i.email, i.role, i.expires_at, c.name AS company
+               FROM workspace_invites i JOIN companies c ON c.id = i.company_id
+               WHERE i.token_hash = %s AND i.accepted_at IS NULL AND i.revoked_at IS NULL
+                 AND i.expires_at > clock_timestamp() AND (NOT c.is_demo OR %s)"""
+    row = conn.execute(
+        query + (" FOR UPDATE OF i" if lock else ""), (token_hash(token), demo_mode())
+    ).fetchone()
+    if row is None:
+        raise WorkspaceError(404, "Este convite expirou, foi cancelado ou já foi usado.")
+    return row
+
+
+def accept_invite(conn: Connection, payload: InviteAcceptance) -> str:
+    password_hash = hash_password(payload.password)
+    with conn.transaction():
+        initial = find_invite(conn, payload.token)
+        conn.execute("SELECT 1 FROM companies WHERE id = %s FOR UPDATE", (initial["company_id"],))
+        invite = find_invite(conn, payload.token, lock=True)
+        row = conn.execute(
+            """INSERT INTO users (id, company_id, email, name, password_hash, role)
+               VALUES (gen_random_uuid(), %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
+               RETURNING id""",
+            (invite["company_id"], invite["email"], payload.name, password_hash, invite["role"]),
+        ).fetchone()
+        if row is None:
+            raise WorkspaceError(409, "Este convite não pôde ser aceito. Fale com o administrador.")
+        conn.execute(
+            "UPDATE workspace_invites SET accepted_at = clock_timestamp() WHERE id = %s",
+            (invite["id"],),
+        )
+        audit(conn, invite["company_id"], row["id"], "invite_accepted", invite["email"])
+        return invite["email"]
+
+
+def revoke_invite(conn: Connection, company_id: UUID, actor_id: UUID, invite_id: UUID) -> None:
+    with conn.transaction():
+        lock_workspace_admin(conn, company_id, actor_id)
+        row = conn.execute(
+            """UPDATE workspace_invites SET revoked_at = clock_timestamp()
+               WHERE id = %s AND company_id = %s AND accepted_at IS NULL
+                 AND revoked_at IS NULL AND expires_at > clock_timestamp()
+               RETURNING email""",
+            (invite_id, company_id),
+        ).fetchone()
+        if row is None:
+            raise WorkspaceError(404, "Convite pendente não encontrado.")
+        audit(conn, company_id, actor_id, "invite_revoked", row["email"])
+
+
+def change_access(
+    conn: Connection, company_id: UUID, actor_id: UUID, user_id: UUID, enabled: bool
+) -> None:
+    with conn.transaction():
+        lock_workspace_admin(conn, company_id, actor_id)
+        if actor_id == user_id:
+            raise WorkspaceError(409, "Peça a outro administrador para alterar seu acesso.")
+        target = conn.execute(
+            "SELECT email, disabled_at FROM users WHERE id = %s AND company_id = %s",
+            (user_id, company_id),
+        ).fetchone()
+        if not target:
+            raise WorkspaceError(404, "Membro não encontrado.")
+        if enabled == (target["disabled_at"] is None):
+            return
+        conn.execute(
+            """UPDATE users SET disabled_at = CASE WHEN %s THEN NULL ELSE clock_timestamp() END
+               WHERE id = %s AND company_id = %s""",
+            (enabled, user_id, company_id),
+        )
+        if not enabled:
+            conn.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
+            conn.execute(
+                "UPDATE tasks SET status = 'cancelled' WHERE company_id = %s AND user_id = %s AND status = 'pending'",
+                (company_id, user_id),
+            )
+            conn.execute(
+                """UPDATE routines r SET active = false FROM conversations c
+                   WHERE r.conversation_id = c.id AND c.company_id = %s AND c.user_id = %s AND r.active""",
+                (company_id, user_id),
+            )
+        audit(
+            conn,
+            company_id,
+            actor_id,
+            "member_enabled" if enabled else "member_disabled",
+            target["email"],
+        )
+
+
+def workspace_overview(conn: Connection, company_id: UUID) -> dict:
+    company = conn.execute(
+        "SELECT name, allow_external_ai FROM companies WHERE id = %s", (company_id,)
+    ).fetchone()
+    assert company is not None
+    members = conn.execute(
+        """SELECT id, name, email, role, disabled_at IS NULL AS enabled
+           FROM users WHERE company_id = %s ORDER BY lower(name), id""",
+        (company_id,),
+    ).fetchall()
+    invitations = conn.execute(
+        """SELECT id, email, role, expires_at,
+               CASE WHEN accepted_at IS NOT NULL THEN 'accepted'
+                    WHEN revoked_at IS NOT NULL THEN 'revoked'
+                    WHEN expires_at <= clock_timestamp() THEN 'expired'
+                    ELSE 'pending' END AS status
+           FROM workspace_invites WHERE company_id = %s ORDER BY created_at DESC, id DESC LIMIT 50""",
+        (company_id,),
+    ).fetchall()
+    history = conn.execute(
+        """SELECT a.id, a.action, a.subject, u.email AS actor, a.created_at
+           FROM workspace_audit a LEFT JOIN users u ON u.company_id = a.company_id AND u.id = a.actor_id
+           WHERE a.company_id = %s ORDER BY a.id DESC LIMIT 50""",
+        (company_id,),
+    ).fetchall()
+    return {**company, "members": members, "invitations": invitations, "audit": history}
+
+
+def change_ai_policy(conn: Connection, company_id: UUID, actor_id: UUID, allowed: bool) -> None:
+    with conn.transaction():
+        lock_workspace_admin(conn, company_id, actor_id)
+        row = conn.execute(
+            """UPDATE companies SET allow_external_ai = %s
+               WHERE id = %s AND allow_external_ai IS DISTINCT FROM %s RETURNING name""",
+            (allowed, company_id, allowed),
+        ).fetchone()
+        if row:
+            audit(
+                conn,
+                company_id,
+                actor_id,
+                "external_ai_enabled" if allowed else "external_ai_disabled",
+                row["name"],
+            )

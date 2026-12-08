@@ -1,0 +1,690 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
+import {
+  ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3,
+  Database, Gauge, Globe, History, ListChecks, LogOut, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
+  Settings2, ShieldCheck, Sparkles, Timer, UserRound,
+} from 'lucide-react'
+import { api, ApiError, errorMessage } from './api'
+import type { Bot, BotInput, Followup, Message, Notice, Routine, Task, User } from './api'
+import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
+import { BotSettings } from './Bots'
+import { BrowserPanel } from './BrowserPanel'
+import { Creature } from './Egg'
+import { Hatch } from './Hatch'
+import { IntegrationsView } from './Integrations'
+import { BotSuggestion } from './BotSuggestion'
+import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
+import { UsageView } from './Usage'
+
+const dateFormat = new Intl.DateTimeFormat('pt-BR', {
+  dateStyle: 'short', timeStyle: 'medium',
+})
+const timeFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' })
+const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
+const formatDate = (value: string) => dateFormat.format(new Date(value))
+const demoEmails = ['ana@demo.local', 'bruno@demo.local']
+const pages = { tasks: 'Tarefas', notifications: 'Notificações', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace' }
+type Page = keyof typeof pages
+const HANNI: Bot = {
+  id: 'principal', name: 'HanniBOT', focus: 'research', tone: 'friendly', color: 'sky', shape: 'star',
+  instructions: 'Seu assistente principal. Conte o que você quer resolver e eu posso sugerir um bot especialista.',
+}
+const specialistPrompt = { icon: Plus, title: 'Delegar para um especialista', content: 'Preciso de um bot para acompanhar os leads do CRM.' }
+
+function DotMark({ className = '' }: { className?: string }) {
+  return <span className={`dot-mark ${className}`} aria-hidden="true"><Sparkles size={21} strokeWidth={2} /></span>
+}
+
+function Brand() {
+  return <div className="brand"><DotMark /><div><strong>Dot</strong><small>Sua equipe de bots</small></div></div>
+}
+
+function Feedback({ children }: { children: ReactNode }) {
+  return <div className="feedback" role="alert">{children}</div>
+}
+
+function LoginView({ onLogin }: { onLogin: (user: User) => void }) {
+  const [email, setEmail] = useState('')
+  const [demo, setDemo] = useState(false)
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const passwordInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api.publicConfig(controller.signal).then(config => {
+      if (!controller.signal.aborted) setDemo(config.demo)
+    }).catch(failure => {
+      if (!controller.signal.aborted) setError(errorMessage(failure))
+    })
+    return () => controller.abort()
+  }, [])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      onLogin(await api.login(email, password))
+    } catch (error) {
+      setError(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <main className="login-shell">
+    <section className="login-card">
+      <Brand />
+      <div className="login-heading">
+        <h1>Entre no seu espaço</h1>
+        <p>Entre com seu e-mail de trabalho ou abra o convite enviado pelo administrador.</p>
+      </div>
+      <form onSubmit={submit} className="login-form">
+        <label>E-mail<input value={email} type="email" autoComplete="username" onChange={e => setEmail(e.target.value)} required /></label>
+        <label>Senha<input ref={passwordInput} value={password} type="password" autoComplete="current-password" onChange={e => setPassword(e.target.value)} required /></label>
+        {error && <Feedback>{error}</Feedback>}
+        <button className="primary full" disabled={busy}>{busy ? 'Entrando…' : 'Entrar no Dot'}<ArrowRight size={17} /></button>
+      </form>
+      {demo && <div className="demo-accounts">
+        <span>Contas de demonstração</span>
+        <div>{demoEmails.map(account => <button className="text-button" type="button" key={account} onClick={() => {
+          setEmail(account)
+          passwordInput.current?.focus()
+        }}>{account}</button>)}</div>
+      </div>}
+    </section>
+    <p className="login-footer"><ShieldCheck size={16} />{demo ? 'Ambiente de demonstração' : 'Acesso privado ao workspace'}</p>
+  </main>
+}
+
+function Empty({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
+  return <div className="empty-state"><span className="empty-icon">{icon}</span><h2>{title}</h2><p>{children}</p></div>
+}
+
+const prompts = [
+  { icon: Megaphone, title: 'Disparos que falharam', content: 'Cruza os leads da campanha com os disparos que falharam e prepara tarefas.' },
+  { icon: Database, title: 'Checar o CRM', content: 'Tem lead de formulário que não chegou no CRM?' },
+  { icon: Timer, title: 'Agendar uma checagem', content: 'Me avisa em dois minutos se ainda tem lead faltando.' },
+  { icon: History, title: 'Rever a última checagem', content: 'E o lead de antes?' },
+]
+
+function gapSeparator(previous: Message | undefined, current: Message) {
+  if (!previous) return true
+  return Date.parse(current.created_at) - Date.parse(previous.created_at) > 30 * 60 * 1000
+}
+
+function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openBot }: {
+  user: User; bot: Bot; report: (error: unknown) => void; onSent: () => void; browse: () => void; pulse: number;
+  onBotCreated: (bot: Bot) => void; openBot: (id: string) => void;
+}) {
+  const [messages, setMessages] = useState<Message[]>([])
+  const [ready, setReady] = useState(false)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [working, setWorking] = useState('')
+  const [clock, setClock] = useState(() => Date.now())
+  const bottom = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const latest = messages.at(-1)?.id
+  const isPrimary = bot.id === HANNI.id
+  const botId = isPrimary ? undefined : bot.id
+
+  const apply = useCallback((recent: Message[]) => {
+    setMessages(current => {
+      const oldest = recent[0]?.id
+      const pending = current.filter(message => message.id === Number.MAX_SAFE_INTEGER)
+      const synced = recent.some(message => message.role === 'user' && pending.some(item => item.content === message.content))
+      return [
+        ...current.filter(message => oldest !== undefined && message.id < oldest),
+        ...recent,
+        ...(synced ? [] : pending),
+      ]
+    })
+    setReady(true)
+    if (recent.length === 50) setHasMore(true)
+  }, [])
+
+  const refresh = useCallback(async () => { apply(await api.chat(botId)) }, [apply, botId])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api.chat(botId, undefined, controller.signal)
+      .then(recent => {
+        if (controller.signal.aborted) return
+        apply(recent)
+        return api.markRead(botId).then(onSent)
+      })
+      .catch((error: unknown) => { if (!controller.signal.aborted) report(error) })
+    return () => controller.abort()
+  }, [apply, botId, report, pulse, onSent])
+
+  useEffect(() => { input.current?.focus() }, [bot.id])
+  useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }) }, [latest, working, ready])
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  async function send(content: string) {
+    if (!content.trim() || working) return
+    setDraft('')
+    setWorking('send')
+    const optimistic: Message = {
+      id: Number.MAX_SAFE_INTEGER, role: 'user', bot_name: null, content: content.trim(),
+      created_at: new Date().toISOString(), proposal_id: null, run_at: null, task_id: null,
+    }
+    setMessages(current => [...current, optimistic])
+    try {
+      await api.send(content.trim(), botId)
+    } catch (error) {
+      report(error)
+    } finally {
+      try {
+        await refresh()
+      } catch (error) {
+        report(error)
+      }
+      setMessages(current => current.filter(message => message.id !== Number.MAX_SAFE_INTEGER))
+      setWorking('')
+      onSent()
+    }
+  }
+
+  async function confirm(id: string) {
+    setWorking(id)
+    try {
+      await api.confirm(id)
+      await refresh()
+      onSent()
+    } catch (error) {
+      report(error)
+    } finally {
+      setWorking('')
+    }
+  }
+
+  async function loadOlder() {
+    setLoadingOlder(true)
+    try {
+      const previous = await api.chat(botId, messages[0]?.id)
+      setMessages(current => [...previous, ...current])
+      setHasMore(previous.length === 50)
+    } catch (error) {
+      report(error)
+    } finally {
+      setLoadingOlder(false)
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void send(draft)
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      void send(draft)
+    }
+  }
+
+  return <section className="chat" aria-label={`Conversa com ${bot.name}`}>
+    <div className="chat-scroll">
+      <div className="chat-inner">
+        {!ready ? <p className="loading">Carregando conversa…</p> : messages.length === 0
+          ? <div className="welcome">
+            <Creature shape={bot.shape} color={bot.color} size={88} className="bounce" />
+            <h1>Fale com {bot.name}</h1>
+            <p>{bot.instructions}</p>
+            <div className="prompts">
+              {(isPrimary ? [specialistPrompt, ...prompts] : prompts).map(({ icon: Icon, title, content }) => <button key={title} onClick={() => void send(content)} className="prompt">
+                <Icon size={17} /><span>{title}</span>
+              </button>)}
+            </div>
+          </div>
+          : <>
+            {hasMore && <button className="older text-button" disabled={loadingOlder} onClick={() => void loadOlder()}><History size={16} /> Mensagens anteriores</button>}
+            <div className="messages" role="log" aria-label="Histórico da conversa">
+              {messages.map((message, index) => <div key={message.id} className="message-group">
+                {gapSeparator(messages[index - 1], message) && <div className="day-separator">{dayFormat.format(new Date(message.created_at))}</div>}
+                <article className={`message ${message.role} kind-${message.kind ?? 'text'}`} title={timeFormat.format(new Date(message.created_at))}>
+                  {message.kind === 'status'
+                    ? <StatusLine text={message.content} live={index === messages.length - 1 && (working === 'send' || !!bot.working)} />
+                    : message.payload?.action === 'suggest_bot'
+                      ? <BotSuggestion suggestion={message.payload} onOpen={openBot} onCreate={async profile => {
+                        try {
+                          const created = await api.createSuggestedBot(message.id, profile)
+                          onBotCreated(created)
+                        } catch (error) {
+                          report(error)
+                        }
+                      }} />
+                    : message.kind === 'result' && message.payload && message.payload.action !== 'create_followup_tasks'
+                      ? <ResultCard result={message.payload} summary={message.content}
+                        onRoutine={async minutes => {
+                          const action = message.payload?.action === 'check_campaign_failures' ? 'check_campaign_failures' : 'check_missing_leads'
+                          try {
+                            await api.createRoutine(botId, action, minutes)
+                            await refresh()
+                            onSent()
+                          } catch (error) {
+                            report(error)
+                            throw error
+                          }
+                        }} />
+                      : message.kind === 'approval' && message.payload?.action === 'create_followup_tasks' && message.approval_id
+                        ? <ApprovalCard approval={message.payload} status={message.approval_status ?? 'pending'} text={message.content}
+                          onDecide={async decision => {
+                            try {
+                              await api.decide(message.approval_id!, decision)
+                              await refresh()
+                              onSent()
+                            } catch (error) {
+                              report(error)
+                            }
+                          }} />
+                        : <div className="bubble">{message.content}</div>}
+                  {message.proposal_id && message.run_at && <div className="proposal">
+                    <div className="proposal-heading"><CalendarClock size={18} /><strong>Rechecar leads do CRM</strong></div>
+                    <dl>
+                      <div><dt><Clock3 size={15} /> Horário</dt><dd>{formatDate(message.run_at)}</dd></div>
+                      <div><dt><UserRound size={15} /> Aviso para</dt><dd>{user.name} · {user.email}</dd></div>
+                    </dl>
+                    {message.task_id ? <span className="confirmed"><Check size={16} /> Agendado</span>
+                      : Date.parse(message.run_at) <= clock ? <span className="muted">Prazo de confirmação encerrado</span>
+                      : <div className="proposal-actions">
+                        <button className="primary" disabled={!!working} onClick={() => void confirm(message.proposal_id!)}>{working === message.proposal_id ? 'Agendando…' : 'Agendar'}</button>
+                        <button className="secondary" disabled={!!working} onClick={() => { setDraft('Muda o horário para '); input.current?.focus() }}>Editar antes</button>
+                      </div>}
+                  </div>}
+                </article>
+              </div>)}
+              {working === 'send' && messages.at(-1)?.kind !== 'status' && <div className="typing" aria-label={`${bot.name} está escrevendo`}><span /><span /><span /></div>}
+            </div>
+          </>}
+        <div ref={bottom} />
+      </div>
+    </div>
+    <div className="composer-area">
+      <form className="composer" onSubmit={submit}>
+        {!isPrimary && <button type="button" className="composer-plus" title={`Abrir o navegador de ${bot.name}`} aria-label={`Abrir o navegador de ${bot.name}`} onClick={browse}><Plus size={18} /></button>}
+        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name}`} rows={1} maxLength={2000} value={draft}
+          onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} />
+        <button className="primary send-button" disabled={!draft.trim() || !!working || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>
+      </form>
+    </div>
+  </section>
+}
+
+const statuses = { pending: 'Pendente', completed: 'Concluída', failed: 'Falhou', cancelled: 'Cancelada' }
+
+function every(minutes: number) {
+  return intervals.find(option => option.minutes === minutes)?.label ?? `A cada ${minutes} min`
+}
+
+function TasksView({ tasks, ready, busy, cancel, followups, routines, toggle }: {
+  tasks: Task[]; ready: boolean; busy: string; cancel: (id: string) => void;
+  followups: Followup[]; routines: Routine[]; toggle: (id: string, active: boolean) => void;
+}) {
+  return <div className="list-page">
+    <h1>Tarefas</h1><p className="page-intro">O que seus bots fizeram depois do seu OK, as rotinas e as checagens agendadas.</p>
+    <h2 className="section-title">Criadas no CRM</h2>
+    {followups.length === 0 ? <p className="muted section-empty">Nenhuma ainda. Aprove um card de tarefas no chat.</p>
+      : <ul className="item-list">{followups.map(item => <li key={item.id} className="list-item">
+        <span className="item-icon"><Check size={19} /></span>
+        <div className="item-body"><h2>{item.title}</h2><p>{item.lead_name} · {item.lead_id}{item.bot_name ? ` · preparada por ${item.bot_name}` : ''} · {formatDate(item.created_at)}</p></div>
+      </li>)}</ul>}
+    <h2 className="section-title">Rotinas</h2>
+    {routines.length === 0 ? <p className="muted section-empty">Nenhuma rotina. Use “Transformar em rotina” num resultado do chat.</p>
+      : <ul className="item-list">{routines.map(routine => <li key={routine.id} className="list-item">
+        <span className="item-icon"><Repeat size={19} /></span>
+        <div className="item-body">
+          <h2>{routine.action === 'check_campaign_failures' ? 'Disparos que falharam' : 'Leads fora do CRM'}{routine.bot_name ? ` · ${routine.bot_name}` : ''}</h2>
+          <p>{every(routine.interval_minutes)} · {routine.active ? `próxima ${formatDate(routine.next_run_at)}` : 'pausada'}{routine.last_run_at ? ` · última ${formatDate(routine.last_run_at)}` : ''}</p>
+          {routine.last_error && <p className="task-error">{routine.last_error}</p>}
+        </div>
+        <button className="secondary" disabled={!!busy} onClick={() => toggle(routine.id, !routine.active)}>
+          {routine.active ? <><Pause size={14} /> Pausar</> : <><Play size={14} /> Retomar</>}
+        </button>
+      </li>)}</ul>}
+    <h2 className="section-title">Checagens agendadas</h2>
+    {!ready ? <p className="loading">Carregando tarefas…</p> : tasks.length === 0
+      ? <Empty icon={<ListChecks size={23} />} title="Nenhuma tarefa ainda">Peça uma nova checagem na conversa e confirme o agendamento.</Empty>
+      : <ul className="item-list">{tasks.map(task => <li key={task.id} className="list-item">
+        <span className="item-icon"><CalendarClock size={20} /></span>
+        <div className="item-body">
+          <h2>Rechecar leads do CRM</h2>
+          <p>{task.status === 'pending' ? 'Próxima execução' : 'Horário agendado'} · {formatDate(task.run_at)}</p>
+          {task.finished_at && <p>Execução finalizada · {formatDate(task.finished_at)}</p>}
+          {task.missing_count !== null && <p>{task.missing_count === 0 ? 'Sem pendências. Nenhum aviso enviado.' : `Leads pendentes · ${task.missing_count}`}</p>}
+          {task.error && <p className="task-error">{task.error}</p>}
+        </div>
+        <div className="item-actions"><span className={`status ${task.status}`}>{statuses[task.status]}</span>
+          {task.status === 'pending' && <button className="secondary" disabled={!!busy} onClick={() => cancel(task.id)}>{busy === task.id ? 'Cancelando…' : 'Cancelar tarefa'}</button>}
+        </div>
+      </li>)}</ul>}
+  </div>
+}
+
+function NoticesView({ notices, ready, busy, read }: {
+  notices: Notice[]; ready: boolean; busy: string; read: (id: string) => void;
+}) {
+  return <div className="list-page">
+    <h1>Notificações</h1><p className="page-intro">Aqui aparecem os avisos de checagens agendadas.</p>
+    {!ready ? <p className="loading">Carregando notificações…</p> : notices.length === 0
+      ? <Empty icon={<Bell size={23} />} title="Tudo em dia">Quando uma tarefa encontrar leads pendentes, o Dot avisa você aqui.</Empty>
+      : <ul className="item-list">{notices.map(notice => <li key={notice.id} className={`list-item ${notice.read_at ? '' : 'unread'}`}>
+        <span className="item-icon"><Bell size={19} /></span>
+        <div className="item-body"><h2>Checagem de leads</h2><p><time dateTime={notice.created_at}>{formatDate(notice.created_at)}</time></p><p className="notice-content">{notice.content}</p></div>
+        {!notice.read_at && <button className="secondary" disabled={!!busy} onClick={() => read(notice.id)}>{busy === notice.id ? 'Salvando…' : 'Marcar como lida'}</button>}
+      </li>)}</ul>}
+  </div>
+}
+
+function statusLabel(bot: Bot) {
+  if (bot.working) return 'Trabalhando…'
+  if (bot.needs_you) return 'Precisa de você'
+  return null
+}
+
+function StatusBadge({ bot }: { bot: Bot }) {
+  if (bot.working) return <span className="badge working" aria-label="Trabalhando"><i /><i /><i /></span>
+  if (bot.needs_you) return <span className="badge needs" aria-label="Precisa de você" />
+  if (bot.unread) return <span className="badge unread" aria-label={`${bot.unread} novas`}>{bot.unread > 9 ? '9+' : bot.unread}</span>
+  return null
+}
+
+function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch, logout }: {
+  bots: Bot[]; active: string | null; page: Page | null; unread: number; user: User; busy: boolean;
+  open: (id: string) => void; openPage: (page: Page) => void; hatch: () => void; logout: () => void;
+}) {
+  const [query, setQuery] = useState('')
+  const [searching, setSearching] = useState(false)
+  const filtered = bots.filter(bot => bot.name.toLowerCase().includes(query.trim().toLowerCase()))
+  // Fixados ficam no topo com avatar grande; o resto vem na lista, com o principal primeiro.
+  const pinned = searching ? [] : filtered.filter(bot => bot.pinned)
+  const rest = searching ? filtered : filtered.filter(bot => !bot.pinned)
+  return <aside className="rail">
+    <div className="rail-top">
+      <button className="round-button" title="Buscar bots" aria-label="Buscar bots" aria-pressed={searching}
+        onClick={() => { setSearching(value => !value); setQuery('') }}><Search size={17} /></button>
+      <button className="round-button" title="Chocar novo bot" aria-label="Chocar novo bot" onClick={hatch}><Plus size={18} /></button>
+    </div>
+    {searching && <input className="rail-search" autoFocus placeholder="Buscar bot" value={query} onChange={event => setQuery(event.target.value)} />}
+    {pinned.length > 0 && <div className="rail-pinned">
+      {pinned.map(bot => <button key={bot.id} className={`pinned ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)}
+        title={statusLabel(bot) ?? bot.name}>
+        <span className="pinned-avatar"><Creature shape={bot.shape} color={bot.color} size={54} /><StatusBadge bot={bot} /></span><span>{bot.name}</span>
+      </button>)}
+    </div>}
+    <ul className="rail-list">
+      {rest.map(bot => <li key={bot.id}><button className={`rail-row ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)}>
+        <span className="pinned-avatar"><Creature shape={bot.shape} color={bot.color} size={36} /><StatusBadge bot={bot} /></span>
+        <span><strong>{bot.name}</strong><small className={bot.needs_you ? 'needs' : ''}>{statusLabel(bot) ?? bot.last_message ?? 'Diga oi'}</small></span>
+      </button></li>)}
+      {searching && filtered.length === 0 && <li className="rail-empty">Nenhum bot com esse nome.</li>}
+    </ul>
+    <nav className="rail-nav" aria-label="Atalhos">
+      {([['tasks', ListChecks], ['notifications', Bell], ['integrations', Plug], ['usage', Gauge]] as const).map(([key, Icon]) =>
+        <button key={key} className={`rail-link ${page === key ? 'active' : ''}`} onClick={() => openPage(key)}>
+          <Icon size={16} /><span>{pages[key]}</span>{key === 'notifications' && unread > 0 && <span className="count">{unread}</span>}
+        </button>)}
+      {user.role === 'admin' && <button className={`rail-link ${page === 'workspace' ? 'active' : ''}`}
+        onClick={() => openPage('workspace')}><ShieldCheck size={16} /><span>Workspace</span></button>}
+    </nav>
+    <div className="rail-user">
+      <span className="avatar">{user.name.slice(0, 2).toUpperCase()}</span>
+      <span className="rail-user-name" title={user.company}>{user.name}<small>{user.company}</small></span>
+      <button className="icon-button" aria-label="Sair" title="Sair" disabled={busy} onClick={logout}><LogOut size={16} /></button>
+    </div>
+  </aside>
+}
+
+function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const [bots, setBots] = useState<Bot[] | null>(null)
+  const [active, setActive] = useState(HANNI.id)
+  const [page, setPage] = useState<Page | null>(null)
+  const [tasks, setTasks] = useState<Task[] | null>(null)
+  const [notices, setNotices] = useState<Notice[] | null>(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [syncError, setSyncError] = useState('')
+  const [hatching, setHatching] = useState(false)
+  const [settings, setSettings] = useState(false)
+  const [browsing, setBrowsing] = useState(false)
+  const [pulse, setPulse] = useState(0)
+  const [followups, setFollowups] = useState<Followup[] | null>(null)
+  const [routines, setRoutines] = useState<Routine[] | null>(null)
+  const activeRef = useRef<string | null>(null)
+  useEffect(() => { activeRef.current = active }, [active])
+
+  const report = useCallback((error: unknown) => {
+    if (error instanceof ApiError && error.status === 401) onLogout()
+    else setError(errorMessage(error))
+  }, [onLogout])
+
+  const loadBots = useCallback(async (signal?: AbortSignal) => {
+    const result = await api.bots(signal)
+    if (!signal?.aborted) setBots(result)
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api.bots(controller.signal)
+      .then(result => { if (!controller.signal.aborted) setBots(result) })
+      .catch((error: unknown) => { if (!controller.signal.aborted) report(error) })
+    return () => controller.abort()
+  }, [report])
+
+  useEffect(() => {
+    const source = new EventSource('/api/events')
+    let timer: number | undefined
+    function refreshBots() {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => void api.bots().then(setBots).catch(() => undefined), 250)
+    }
+    function onEvent(event: MessageEvent<string>) {
+      let botId: unknown = null
+      try {
+        const data: unknown = JSON.parse(event.data)
+        if (typeof data === 'object' && data !== null && 'bot_id' in data) botId = data.bot_id
+      } catch {
+        return
+      }
+      if (event.type === 'message' && (botId ?? HANNI.id) === activeRef.current) setPulse(value => value + 1)
+      refreshBots()
+    }
+    source.addEventListener('message', onEvent)
+    source.addEventListener('busy', onEvent)
+    return () => {
+      window.clearTimeout(timer)
+      source.close()
+    }
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: number | undefined
+    async function poll() {
+      try {
+        const tasksPage = page === 'tasks'
+        const [nextNotices, nextTasks, nextFollowups, nextRoutines] = await Promise.all([
+          api.notifications(controller.signal),
+          tasksPage ? api.tasks(controller.signal) : Promise.resolve(null),
+          tasksPage ? api.followups(controller.signal) : Promise.resolve(null),
+          tasksPage ? api.routines(controller.signal) : Promise.resolve(null),
+        ])
+        if (controller.signal.aborted) return
+        setNotices(nextNotices)
+        if (nextTasks) setTasks(nextTasks)
+        if (nextFollowups) setFollowups(nextFollowups)
+        if (nextRoutines) setRoutines(nextRoutines)
+        setSyncError('')
+      } catch (error) {
+        if (controller.signal.aborted) return
+        if (error instanceof ApiError && error.status === 401) onLogout()
+        else setSyncError(errorMessage(error))
+      }
+      timer = window.setTimeout(() => void poll(), 4000)
+    }
+    void poll()
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [page, onLogout])
+
+  async function act(id: string, action: () => Promise<void>) {
+    setBusy(id)
+    setError('')
+    try {
+      await action()
+    } catch (error) {
+      report(error)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function storeBot(input: BotInput, id?: string): Promise<Bot | null> {
+    setBusy('bot')
+    setError('')
+    try {
+      const saved = await api.saveBot(input, id)
+      setBots(current => id
+        ? (current ?? []).map(bot => bot.id === id ? { ...bot, ...saved } : bot)
+        : [...(current ?? []), saved])
+      return saved
+    } catch (error) {
+      report(error)
+      return null
+    } finally {
+      setBusy('')
+    }
+  }
+
+  function finishHatch(bot: Bot | null) {
+    setHatching(false)
+    setError('')
+    if (bot) {
+      setActive(bot.id)
+      setPage(null)
+    }
+  }
+
+  async function togglePin(target: Bot) {
+    setBusy('pin')
+    setError('')
+    try {
+      await api.pinBot(target.id, !target.pinned)
+      await loadBots()
+    } catch (failure) {
+      report(failure)
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const refreshList = useCallback(() => { void loadBots().catch(report) }, [loadBots, report])
+  const unread = notices?.filter(notice => !notice.read_at).length ?? 0
+  const availableBots = [HANNI, ...(bots ?? [])]
+  const bot = availableBots.find(item => item.id === active) ?? HANNI
+  const isPrimary = bot.id === HANNI.id
+
+  function openBot(id: string) {
+    setActive(id)
+    setPage(null)
+    setError('')
+    setSettings(false)
+    setBrowsing(false)
+  }
+
+  function openCreatedBot(created: Bot) {
+    setBots(current => [...(current ?? []).filter(item => item.id !== created.id), created])
+    openBot(created.id)
+  }
+
+  if (hatching) {
+    return <>
+      {error && <div className="hatch-error"><Feedback>{error}<button className="text-button" onClick={() => setError('')}>Fechar</button></Feedback></div>}
+      <Hatch user={user} first={bots?.length === 0} save={storeBot} onFinish={finishHatch}
+        onCancel={() => setHatching(false)} />
+    </>
+  }
+
+  return <div className="messenger">
+    <BotRail bots={availableBots} active={active} page={page} unread={unread} user={user} busy={busy === 'logout'}
+      open={openBot} openPage={next => { setPage(next); setError('') }}
+      hatch={() => setHatching(true)} logout={() => void act('logout', async () => { await api.logout(); onLogout() })} />
+    <main className="stage">
+      <header className="stage-header">
+        {page ? <button className="icon-button" onClick={() => setPage(null)} aria-label="Voltar para a conversa"><ArrowLeft size={18} /></button> : <span />}
+        {page ? <span className="stage-title">{pages[page]}</span>
+          : isPrimary ? <span className="bot-pill"><Creature shape={bot.shape} color={bot.color} size={22} /><span>HanniBOT</span></span>
+          : <button className="bot-pill" onClick={() => setSettings(true)} title="Configurações do bot">
+            <Creature shape={bot.shape} color={bot.color} size={22} /><span>{bot.name}</span>
+          </button>}
+        {!page && !isPrimary ? <div className="stage-actions">
+          <button className="icon-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}
+            aria-pressed={!!bot.pinned} aria-label={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}
+            title={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}>{bot.pinned ? <PinOff size={17} /> : <Pin size={17} />}</button>
+          <button className="secondary small" onClick={() => setBrowsing(true)}><Globe size={15} /> Computador</button>
+          <button className="icon-button" onClick={() => setSettings(true)} aria-label="Configurações do bot" title="Configurações"><Settings2 size={17} /></button>
+        </div> : <span />}
+      </header>
+      {(error || syncError) && <div className="global-error"><Feedback>{error || syncError}<button className="text-button" onClick={() => {
+        setError('')
+        setSyncError('')
+        if (bots === null) void loadBots().catch(report)
+      }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
+      {!page && <BotChat key={bot.id} user={user} bot={bot} report={report} browse={() => setBrowsing(true)}
+        onSent={refreshList} pulse={pulse} onBotCreated={openCreatedBot} openBot={openBot} />}
+      {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
+        cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
+        toggle={(id, value) => void act(id, async () => { await api.toggleRoutine(id, value); setRoutines(await api.routines()) })} />}
+      {page === 'notifications' && <NoticesView notices={notices ?? []} ready={notices !== null} busy={busy} read={id => void act(id, async () => { await api.read(id); setNotices(await api.notifications()) })} />}
+      {page === 'integrations' && <IntegrationsView onExpired={onLogout} />}
+      {page === 'usage' && <UsageView onExpired={onLogout} />}
+      {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user} onExpired={onLogout} />}
+    </main>
+    {settings && !isPrimary && <BotSettings key={bot.id} bot={bot} saving={busy === 'bot'} save={async (input, id) => (await storeBot(input, id)) !== null}
+      close={() => setSettings(false)} browse={() => { setSettings(false); setBrowsing(true) }} />}
+    {browsing && !isPrimary && <BrowserPanel bot={bot} onClose={() => setBrowsing(false)} />}
+  </div>
+}
+
+export function App() {
+  const [user, setUser] = useState<User | null | undefined>(undefined)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [invite, setInvite] = useState(() => new URLSearchParams(location.hash.slice(1)).get('convite'))
+  const logout = useCallback(() => setUser(null), [])
+
+  useEffect(() => {
+    if (invite) return
+    const controller = new AbortController()
+    void api.me(controller.signal).then(setUser).catch(error => {
+      if (controller.signal.aborted) return
+      if (error instanceof ApiError && error.status === 401) setUser(null)
+      else setError(errorMessage(error))
+    })
+    return () => controller.abort()
+  }, [attempt, invite])
+
+  function leaveInvitation() {
+    window.history.replaceState(null, '', location.pathname + location.search)
+    setInvite(null)
+  }
+
+  if (invite) return <InvitationView token={invite} onExit={leaveInvitation}
+    onAccept={accepted => { setUser(accepted); leaveInvitation() }} />
+
+  if (user === undefined) return <main className="login-shell stand-by"><DotMark />{error
+    ? <><Feedback>{error}</Feedback><button className="secondary" onClick={() => { setError(''); setAttempt(value => value + 1) }}><CircleHelp size={16} /> Tentar novamente</button></>
+    : <p role="status">Abrindo o Dot…</p>}</main>
+  return user === null ? <LoginView onLogin={setUser} /> : <Workspace key={user.id} user={user} onLogout={logout} />
+}
