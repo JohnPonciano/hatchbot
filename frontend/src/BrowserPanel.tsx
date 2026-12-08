@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent } from 'react'
-import { ArrowLeft, ArrowRight, Globe, LockKeyhole, RotateCw, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Globe, LockKeyhole, Plus, RotateCw, Trash2, X } from 'lucide-react'
 import { api, browserStreamUrl, errorMessage } from './api'
 import type { Bot, BrowserStatus } from './api'
 import { BotAvatar } from './Egg'
@@ -11,10 +11,25 @@ const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'CapsLock', 'D
 const BUTTONS = ['left', 'middle', 'right'] as const
 
 type Link = 'connecting' | 'live' | 'closed'
+type Tab = { id: number; title: string; url: string; active: boolean }
 type Incoming =
   | { type: 'frame'; data: string }
-  | { type: 'state'; url: string; tabs: number }
+  | { type: 'state'; url: string; tabs: Tab[] }
   | { type: 'error'; message: string }
+
+function isTab(value: unknown): value is Tab {
+  return typeof value === 'object' && value !== null
+    && 'id' in value && typeof value.id === 'number'
+    && 'title' in value && typeof value.title === 'string'
+    && 'url' in value && typeof value.url === 'string'
+    && 'active' in value && typeof value.active === 'boolean'
+}
+
+function tabLabel(tab: Tab) {
+  if (tab.title) return tab.title
+  if (!tab.url || tab.url === 'about:blank') return 'Nova aba'
+  try { return new URL(tab.url).hostname } catch { return tab.url }
+}
 
 function parse(raw: unknown): Incoming | null {
   if (typeof raw !== 'string') return null
@@ -23,7 +38,7 @@ function parse(raw: unknown): Incoming | null {
     if (typeof value !== 'object' || value === null || !('type' in value)) return null
     if (value.type === 'frame' && 'data' in value && typeof value.data === 'string') return { type: 'frame', data: value.data }
     if (value.type === 'state' && 'url' in value && typeof value.url === 'string') {
-      return { type: 'state', url: value.url, tabs: 'tabs' in value && typeof value.tabs === 'number' ? value.tabs : 1 }
+      return { type: 'state', url: value.url, tabs: 'tabs' in value && Array.isArray(value.tabs) ? value.tabs.filter(isTab) : [] }
     }
     if (value.type === 'error' && 'message' in value && typeof value.message === 'string') return { type: 'error', message: value.message }
   } catch {
@@ -59,6 +74,7 @@ export function useBrowserStatus(botId: string, active = true) {
 export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialApp?: string; onClose: () => void }) {
   const [frame, setFrame] = useState<string | null>(null)
   const [url, setUrl] = useState('')
+  const [tabs, setTabs] = useState<Tab[]>([])
   const [address, setAddress] = useState('')
   const [editing, setEditing] = useState(false)
   const [link, setLink] = useState<Link>('connecting')
@@ -80,7 +96,7 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
       const message = parse(event.data)
       if (!message) return
       if (message.type === 'frame') setFrame(`data:image/jpeg;base64,${message.data}`)
-      else if (message.type === 'state') setUrl(message.url)
+      else if (message.type === 'state') { setUrl(message.url); setTabs(message.tabs) }
       else setNotice(message.message)
     }
     ws.onclose = event => {
@@ -180,9 +196,19 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
         </div>
         <button className="icon-button" title="Fechar" aria-label="Fechar navegador" onClick={onClose}><X size={19} /></button>
       </header>
+      <div className="browser-tabs" role="tablist" aria-label="Abas">
+        {tabs.map(tab => <div key={tab.id} className={`browser-tab ${tab.active ? 'active' : ''}`}>
+          <button role="tab" aria-selected={tab.active} title={tab.url} onClick={() => send({ type: 'switch_tab', id: tab.id })}>
+            {tabLabel(tab)}
+          </button>
+          <button className="tab-close" title="Fechar aba" aria-label={`Fechar aba ${tabLabel(tab)}`} onClick={() => send({ type: 'close_tab', id: tab.id })}><X size={13} /></button>
+        </div>)}
+        <button className="icon-button tab-new" title="Nova aba" aria-label="Nova aba" onClick={() => send({ type: 'new_tab' })}><Plus size={16} /></button>
+      </div>
       <div className="browser-apps" aria-label="Apps">
         {(status?.apps ?? []).map(app => <button key={app.id} className={`app-chip ${app.connected ? 'connected' : ''}`}
-          onClick={() => send({ type: 'navigate', url: app.url })}>
+          title="Clique para abrir aqui; Ctrl+clique abre em nova aba"
+          onClick={event => send({ type: event.ctrlKey || event.metaKey ? 'new_tab' : 'navigate', url: app.url })}>
           <span className="app-dot" />{app.name}{app.connected && <small>conectado</small>}
         </button>)}
         {status && !status.available && <span className="browser-warning">Serviço de navegador fora do ar</span>}

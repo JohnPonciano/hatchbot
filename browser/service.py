@@ -38,6 +38,7 @@ from playwright.async_api import Error as PlaywrightError
 logger = logging.getLogger("browser")
 PROFILE_DIR = Path(os.getenv("PROFILE_DIR", "/profiles"))
 MAX_SESSIONS = int(os.getenv("BROWSER_MAX_SESSIONS", "3"))
+MAX_TABS = int(os.getenv("BROWSER_MAX_TABS", "6"))
 IDLE_SECONDS = int(os.getenv("BROWSER_IDLE_SECONDS", "600"))
 VIEWPORT = {"width": 1280, "height": 800}
 USER_AGENT = (
@@ -103,6 +104,8 @@ class Session:
         self.last_used = time.monotonic()
         self.last_frame: str | None = None
         self.switching = asyncio.Lock()
+        self.tab_ids: dict[Page, int] = {}
+        self.next_tab = 1
 
     def broadcast(self, message: str) -> None:
         for queue in list(self.viewers):
@@ -111,30 +114,74 @@ class Session:
                     queue.get_nowait()
             queue.put_nowait(message)
 
-    def state(self) -> str:
-        pages = [page for page in self.context.pages if not page.is_closed()]
+    def pages(self) -> list[Page]:
+        return [page for page in self.context.pages if not page.is_closed()]
+
+    def find(self, tab_id: Any) -> Page | None:
+        for page, value in self.tab_ids.items():
+            if value == tab_id and not page.is_closed():
+                return page
+        return None
+
+    async def state(self) -> str:
+        tabs = []
+        for page in self.pages():
+            title = ""
+            with contextlib.suppress(PlaywrightError, TimeoutError):
+                title = await asyncio.wait_for(page.title(), 1.5)
+            tabs.append({
+                "id": self.tab_ids.get(page, 0),
+                "title": title[:120],
+                "url": page.url,
+                "active": page is self.page,
+            })
         return json.dumps({
             "type": "state",
             "url": self.page.url if self.page and not self.page.is_closed() else "",
-            "tabs": len(pages),
+            "tabs": tabs,
         })
 
+    async def publish(self) -> None:
+        self.broadcast(await self.state())
+
+    def track(self, page: Page) -> None:
+        """Registra a aba uma única vez e avisa os espectadores quando ela muda."""
+        if page in self.tab_ids:
+            return
+        self.tab_ids[page] = self.next_tab
+        self.next_tab += 1
+        page.on("close", lambda _: asyncio.create_task(self._closed(page)))
+        page.on("framenavigated", lambda frame: frame == page.main_frame and asyncio.create_task(self.publish()))
+        page.on("load", lambda _: asyncio.create_task(self.publish()))
+
+    async def opened(self, page: Page) -> None:
+        """Aba aberta pelo próprio site (popup, target=_blank)."""
+        self.track(page)
+        if len(self.pages()) > MAX_TABS:
+            with contextlib.suppress(PlaywrightError):
+                await page.close()
+            self.broadcast(json.dumps({"type": "error", "message": f"Limite de {MAX_TABS} abas abertas."}))
+            return
+        await self.attach(page)
+
     async def attach(self, page: Page) -> None:
+        self.track(page)
         async with self.switching:
             if self.cdp is not None:
                 with contextlib.suppress(PlaywrightError):
                     await self.cdp.detach()
+                self.cdp = None
             self.page = page
+            with contextlib.suppress(PlaywrightError):
+                await page.bring_to_front()
             cdp = await self.context.new_cdp_session(page)
             self.cdp = cdp
             cdp.on("Page.screencastFrame", lambda params: asyncio.create_task(self._frame(cdp, params)))
-            page.on("close", lambda _: asyncio.create_task(self._fallback(page)))
-            page.on("framenavigated", lambda frame: frame == page.main_frame and self.broadcast(self.state()))
             await cdp.send("Page.startScreencast", {
                 "format": "jpeg", "quality": 62,
                 "maxWidth": VIEWPORT["width"], "maxHeight": VIEWPORT["height"],
             })
-            self.broadcast(self.state())
+        await self.publish()
 
     async def _frame(self, cdp: CDPSession, params: dict[str, Any]) -> None:
         with contextlib.suppress(PlaywrightError):
@@ -144,19 +191,49 @@ class Session:
         self.last_frame = json.dumps({"type": "frame", "data": params["data"]})
         self.broadcast(self.last_frame)
 
-    async def _fallback(self, closed: Page) -> None:
+    async def _closed(self, closed: Page) -> None:
+        self.tab_ids.pop(closed, None)
         if self.page is not closed:
+            await self.publish()
             return
         with contextlib.suppress(PlaywrightError):
-            pages = [page for page in self.context.pages if not page.is_closed()]
+            pages = self.pages()
             await self.attach(pages[-1] if pages else await self.context.new_page())
+
+    async def new_tab(self, raw_url: Any) -> None:
+        if len(self.pages()) >= MAX_TABS:
+            self.broadcast(json.dumps({"type": "error", "message": f"Limite de {MAX_TABS} abas abertas."}))
+            return
+        url = normalize_url(raw_url) if isinstance(raw_url, str) and raw_url.strip() else None
+        if isinstance(raw_url, str) and raw_url.strip() and url is None:
+            self.broadcast(json.dumps({"type": "error", "message": "Endereço não permitido."}))
+            return
+        # O evento "page" do contexto chama opened(), que já torna a nova aba ativa.
+        page = await self.context.new_page()
+        if url:
+            await page.goto(url, wait_until="commit", timeout=25_000)
 
     async def handle(self, event: dict[str, Any]) -> None:
         self.last_used = time.monotonic()
+        kind = event.get("type")
+        if kind == "new_tab":
+            await self.new_tab(event.get("url"))
+            return
+        if kind == "switch_tab":
+            target = self.find(event.get("id"))
+            if target is not None and target is not self.page:
+                await self.attach(target)
+            return
+        if kind == "close_tab":
+            target = self.find(event.get("id"))
+            if target is not None:
+                if len(self.pages()) == 1:
+                    await self.context.new_page()
+                await target.close()
+            return
         page = self.page
         if page is None or page.is_closed():
             return
-        kind = event.get("type")
         x = number(event.get("x"), 0, VIEWPORT["width"])
         y = number(event.get("y"), 0, VIEWPORT["height"])
         if kind == "mouse":
@@ -226,7 +303,7 @@ async def get_session(key: str) -> Session:
         )
         await context.route(is_internal, block_internal)
         session = Session(key, context)
-        context.on("page", lambda page: asyncio.create_task(session.attach(page)))
+        context.on("page", lambda page: asyncio.create_task(session.opened(page)))
         page = context.pages[0] if context.pages else await context.new_page()
         await session.attach(page)
         sessions[key] = session
@@ -331,7 +408,7 @@ async def stream(websocket: WebSocket, bot_id: UUID) -> None:
 
     queue: asyncio.Queue[str] = asyncio.Queue(maxsize=4)
     session.viewers.add(queue)
-    queue.put_nowait(session.state())
+    queue.put_nowait(await session.state())
     if session.last_frame:
         queue.put_nowait(session.last_frame)
 
