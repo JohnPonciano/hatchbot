@@ -280,6 +280,62 @@ docker compose exec api python -m app.platform demote voce@empresa.com
 
 A pessoa precisa ter conta antes. Ninguém consegue suspender a própria empresa, se desativar ou tirar o próprio acesso de super admin, e toda empresa fica com pelo menos um admin.
 
+### Máquina de desenvolvimento (ZaiBot dev)
+
+Um bot pode ter um computador de desenvolvimento: um ambiente Linux com git, Node 22,
+Python 3, ripgrep e os agentes [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
+e [Codex](https://github.com/openai/codex). Ligue o serviço com o perfil `workstation`:
+
+```sh
+WORKSTATION_URL=http://workstation:9100 docker compose --profile workstation up --build -d
+```
+
+Defina também `WORKSTATION_TOKEN` com um valor aleatório. Nas configurações do bot,
+em **Máquina de desenvolvimento**, preencha:
+
+- o repositório (`dono/nome`);
+- a branch base (por exemplo `main` ou `dev`);
+- o agente;
+- um token *fine-grained* do GitHub, só desse repositório, com Contents de leitura e
+  escrita;
+- a chave da Anthropic (Claude Code) ou da OpenAI (Codex). Sem essa chave, a máquina
+  usa a de **Integrações** quando o provedor bate.
+
+No chat, peça algo como "implementa um rodapé com o telefone da loja". O bot:
+
+1. Busca o repositório e cria uma branch `zaizai/…` a partir da branch base.
+2. Roda o agente de código, que pode instalar dependências e rodar testes leves.
+   O cartão mostra o andamento ao vivo.
+3. Faz um commit na máquina e mostra os arquivos alterados e o resumo do agente.
+   Ele avisa quando a mudança mexe em `.github/workflows`.
+4. Pergunta antes de subir: **Subir para dev**, **Só enviar a branch** (para você
+   abrir um PR) ou **Manter na máquina**. Nada vai para o GitHub sem esse OK.
+   Se a branch base andou, o envio é recusado e o bot avisa.
+
+Persistência e isolamento:
+
+- Cada bot tem a pasta `/work/<id do bot>` no volume `workstations`, com um usuário
+  Linux só dele (`0700`). Os arquivos sobrevivem a reinícios e atualizações. Sobras de
+  uma tarefa anterior vão para um `git stash`, nunca são apagadas.
+- Um bot não lê a pasta de outro bot.
+- O agente roda sem privilégios (`setpriv --no-new-privs`), com limites de processos
+  e de tamanho de arquivo.
+- A internet do agente sai só pelo proxy HTTPS do navegador: endereços públicos na
+  porta 443, sem acesso à rede interna (banco, API).
+- O token do GitHub nunca chega ao agente. Clone, fetch e push com token rodam num
+  espelho bare do gerenciador, que o bot só lê. Para subir, o gerenciador lê a branch
+  do bot rodando o `git-upload-pack` com o usuário do bot. Hooks e config que o agente
+  plantar no repositório nunca rodam como root nem perto do token.
+- A chave da IA fica no ambiente do agente, porque o CLI precisa dela. Use uma chave
+  com limite de gasto.
+- Excluir o bot apaga a máquina e impede que ela volte. **Apagar máquina** apaga os
+  arquivos e as chaves; o que já está no GitHub fica.
+- Limites: `WORKSTATION_MAX_JOBS` (tarefas simultâneas, padrão 2),
+  `WORKSTATION_JOB_TIMEOUT` (padrão 30 min), `WORKSTATION_MAX_MB` (disco por bot,
+  padrão 4 GB) e `WORKSTATION_MEMORY` (padrão 4 GB).
+- Testes: `cd workstation && sudo python -m pytest tests`. Eles precisam de root para
+  trocar de usuário.
+
 ### Ferramentas MCP
 
 Em **Integrações → Servidores MCP**, conecte servidores

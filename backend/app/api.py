@@ -32,7 +32,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
-from . import attachments, browser, credits, jobs, mcp, platform, push, templates, usage, watch
+from . import (
+    attachments, browser, credits, jobs, mcp, platform, push, templates, usage, watch, workstation,
+)
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
 from .chat import ToolHooks, append_message, mentioned, run_turn
@@ -89,6 +91,7 @@ from .providers import (
     ToolResult,
     ToolSpec,
     UseTool,
+    Develop,
     server_ai_is_local,
 )
 from .templates import BotInput
@@ -235,6 +238,8 @@ class ReadInput(Payload):
 
 class Decision(Payload):
     decision: Literal["approve", "reject"]
+    # Máquina dev: subir para a branch base ou só enviar a branch do bot.
+    option: Literal["base", "branch"] = "base"
 
 
 class RoutineInput(Payload):
@@ -595,7 +600,78 @@ def chat_tools(
             )
         return None
 
-    return ToolHooks(specs, run)
+    machines: dict[UUID, str | None] = {}
+
+    def dev_repo(bot: BotProfile | None) -> str | None:
+        bot_id = bot_ids.get(id(bot)) if bot is not None else None
+        if bot_id is None:
+            return None
+        if bot_id not in machines:
+            with conn.transaction():
+                machine = workstation.load(conn, owner, bot_id)
+            machines[bot_id] = machine.repo if machine else None
+        return machines[bot_id]
+
+    def develop(bot: BotProfile | None, decision: Develop, bot_name: str) -> str:
+        assert bot is not None
+        bot_id = bot_ids[id(bot)]
+        with conn.transaction():
+            machine = workstation.load(conn, owner, bot_id)
+            if machine is None:
+                text = "Configure a máquina de desenvolvimento nas configurações do bot."
+                post(conn, conversation_id, text, bot_name)
+                return text
+            branch = workstation.branch_for(decision.goal)
+            payload = {
+                "bot_id": str(bot_id), "bot_name": bot_name, "goal": decision.goal, "repo": machine.repo,
+                "base": machine.base_branch, "branch": branch, "agent": machine.agent,
+                "status": "queued", "step": "Na fila da máquina…", "log": [],
+            }
+            card_id = post(conn, conversation_id, f"Programando em {machine.repo}: {decision.goal}",
+                           bot_name, "dev", payload)
+            jobs.enqueue(conn, conversation_id, card_id, bot_id, bot_name, "dev", decision.goal, payload=payload)
+        return f"Comecei a programar em {machine.repo}, na branch {branch}."
+
+    return ToolHooks(specs, run, dev_repo, develop)
+
+
+@router.get("/bots/{bot_id}/machine")
+def bot_machine(bot_id: UUID, conn: DB, user: CurrentUser) -> dict:
+    owner = IntegrationOwner(user.company_id, user.id)
+    with conn.transaction():
+        owned_bot(conn, user, bot_id)
+        config = workstation.describe(conn, owner, bot_id)
+    return {
+        "config": config,
+        "status": workstation.status(bot_id),
+        "configured": workstation.configured(),
+        "demo_agent": workstation.demo_agent_allowed(),
+    }
+
+
+@router.post("/bots/{bot_id}/machine")
+def save_bot_machine(bot_id: UUID, payload: workstation.MachineInput, conn: DB, user: CurrentUser) -> dict:
+    try:
+        return workstation.save(
+            conn, IntegrationOwner(user.company_id, user.id), bot_id, payload, user.allow_external_ai
+        )
+    except LookupError as exc:
+        raise HTTPException(404, "Bot não encontrado.") from exc
+    except workstation.SetupError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/bots/{bot_id}/machine", status_code=204)
+def delete_bot_machine(bot_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    """Apaga os arquivos da máquina e esquece repositório e chaves."""
+    with conn.transaction():
+        owned_bot(conn, user, bot_id)
+    try:
+        workstation.reset(bot_id)
+    except (workstation.Unavailable, workstation.SetupError) as exc:
+        raise HTTPException(503, str(exc)) from exc
+    workstation.forget(conn, IntegrationOwner(user.company_id, user.id), bot_id)
+    return Response(status_code=204)
 
 
 @router.get("/health")
@@ -919,6 +995,12 @@ def delete_bot(bot_id: UUID, conn: DB, user: CurrentUser) -> Response:
         except browser.BrowserUnavailable as exc:
             raise HTTPException(
                 503, "O bot foi mantido porque não foi possível limpar o navegador. Tente novamente."
+            ) from exc
+        try:
+            workstation.reset(bot_id, retire=True)
+        except (workstation.Unavailable, workstation.SetupError) as exc:
+            raise HTTPException(
+                503, "O bot foi mantido porque não foi possível apagar a máquina de desenvolvimento."
             ) from exc
         conn.execute(
             "SELECT pg_notify('dot_events', %s)",
@@ -1578,6 +1660,23 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                 jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
                              "delegate", data["task"])
             jobs.update_card(conn, card_id, "queued" if approved else "rejected")
+            return {"id": approval_id, "status": status}
+        if approval["action"] == "dev_push":
+            card_id = approval["message_id"]
+            data = approval["payload"]
+            if approved:
+                target = UUID(data["bot_id"])
+                owned_bot(conn, user, target)
+                push_to = data["base"] if payload.option == "base" else data["branch"]
+                jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
+                             "dev_push", f"Subir {data['branch']} para {push_to}",
+                             payload={**data, "target": push_to})
+                jobs.update_card(conn, card_id, "pushing", target=push_to)
+            else:
+                jobs.update_card(conn, card_id, "kept")
+                post(conn, approval["conversation_id"],
+                     f"Combinado, não subi nada. O trabalho continua na branch {data['branch']} da minha máquina.",
+                     data["bot_name"])
             return {"id": approval_id, "status": status}
         if approval["action"] == "mcp_call":
             card_id = approval["message_id"]

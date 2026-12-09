@@ -26,6 +26,7 @@ from .providers import (
     Schedule,
     SuggestBot,
     Delegate,
+    Develop,
     ToolResult,
     ToolSpec,
     UseTool,
@@ -114,6 +115,9 @@ class ToolHooks:
 
     specs: Callable[[BotProfile | None], list[ToolSpec]]
     run: Callable[[BotProfile | None, UseTool, str], ToolResult | None]
+    # Máquina de desenvolvimento: o repositório do bot e o que fazer com um pedido de código.
+    dev_repo: Callable[[BotProfile | None], str | None] = lambda _bot: None
+    develop: Callable[[BotProfile | None, Develop, str], str] | None = None
 
 
 def run_turn(
@@ -151,6 +155,7 @@ def run_turn(
         context.bot = bot
         context.is_primary = bot is None
         context.tools = tools.specs(bot) if tools and tool_calls < MAX_TOOL_CALLS else []
+        context.dev_repo = tools.dev_repo(bot) if tools else None
         bot_name = HANNI_NAME if bot is None else bot.name
         try:
             if billing is not None:
@@ -174,6 +179,19 @@ def run_turn(
                 if on_delegate and on_delegate(bot, decision):
                     continue
                 post(conn, conversation_id, "Escolha outro bot da equipe para delegar a tarefa.", bot_name)
+            continue
+
+        if isinstance(decision, Develop):
+            if tools is not None and tools.develop is not None and context.dev_repo:
+                content = tools.develop(bot, decision, bot_name)
+            else:
+                content = (
+                    "Ainda não tenho máquina de desenvolvimento. Configure o repositório nas "
+                    "configurações do bot, em Máquina de desenvolvimento."
+                )
+                with conn.transaction():
+                    post(conn, conversation_id, content, bot_name)
+            context.teammate_replies.append(ChatMessage(role="assistant", content=content, bot_name=bot_name))
             continue
 
         if isinstance(decision, UseTool):

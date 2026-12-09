@@ -51,12 +51,12 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | DevPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
 
-export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion' | 'browse' | 'watch' | 'alert' | 'mcp'
+export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion' | 'browse' | 'watch' | 'alert' | 'mcp' | 'dev'
 
 export interface Attachment {
   id: string
@@ -214,6 +214,50 @@ export interface McpCallPayload {
   read_only?: boolean
   result?: string
   status: 'review' | 'queued' | 'running' | 'done' | 'rejected' | 'error'
+}
+
+export type DevAgent = 'claude' | 'codex' | 'demo'
+
+export interface MachineConfig {
+  repo: string
+  base_branch: string
+  agent: DevAgent
+  agent_label: string
+  has_github_token: boolean
+  has_agent_key: boolean
+  uses_workspace_key: boolean
+}
+
+export interface MachineInfo {
+  config: MachineConfig | null
+  status: { available: boolean; exists: boolean; disk_mb: number; repos: string[]; busy: boolean }
+  configured: boolean
+  demo_agent: boolean
+}
+
+export interface MachineInput {
+  repo: string
+  base_branch: string
+  agent: DevAgent
+  github_token?: string
+  agent_key?: string
+  clear_agent_key?: boolean
+}
+
+export interface DevPayload {
+  action?: undefined
+  bot_id: string
+  bot_name: string
+  goal: string
+  repo: string
+  base: string
+  branch: string
+  agent: DevAgent
+  status: 'queued' | 'running' | 'review' | 'pushing' | 'pushed' | 'push_error' | 'kept' | 'done' | 'error'
+  step: string | null
+  log?: string[]
+  target?: string
+  result?: { changed: boolean; commit: string; files: string[]; stat: string; summary: string; workflows: boolean }
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
@@ -642,8 +686,11 @@ export const api = {
   browser: (id: string, signal?: AbortSignal) => request<BrowserStatus>(`/bots/${id}/browser`, { signal }),
   resetBrowser: (id: string) => request<void>(`/bots/${id}/browser/reset`, { method: 'POST' }),
   markRead: (botId?: string) => request<void>('/chat/read', { method: 'POST', body: { bot_id: botId } }),
-  decide: (id: string, decision: 'approve' | 'reject') =>
-    request<{ id: string; status: ApprovalStatus }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision } }),
+  decide: (id: string, decision: 'approve' | 'reject', option?: 'base' | 'branch') =>
+    request<{ id: string; status: ApprovalStatus }>(`/approvals/${id}/decide`, { method: 'POST', body: option ? { decision, option } : { decision } }),
+  machine: (botId: string, signal?: AbortSignal) => request<MachineInfo>(`/bots/${botId}/machine`, { signal }),
+  saveMachine: (botId: string, input: MachineInput) => request<MachineConfig>(`/bots/${botId}/machine`, { method: 'POST', body: input }),
+  deleteMachine: (botId: string) => request<void>(`/bots/${botId}/machine`, { method: 'DELETE' }),
   followups: (signal?: AbortSignal) => request<Followup[]>('/followups', { signal }),
   routines: (signal?: AbortSignal) => request<Routine[]>('/routines', { signal }),
   usage: (signal?: AbortSignal) => request<Usage>('/usage', { signal }),

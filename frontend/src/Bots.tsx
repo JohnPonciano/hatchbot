@@ -5,6 +5,7 @@ import { api } from './api'
 import type { Bot, BotInput, ModelTier } from './api'
 import { useBrowserStatus } from './BrowserPanel'
 import { focusOptions, focuses, modelTiers, tierOptions, toneOptions, tones } from './catalog'
+import { MachineSection } from './Dev'
 import { BotMcpPicker } from './Mcp'
 
 /** Créditos por resposta típica de cada nível, vindos do servidor. */
@@ -95,6 +96,7 @@ export function BotSettings({ bot, saving, save, close, browse }: {
           <button className="secondary" type="button" onClick={browse}><Globe size={15} /> Abrir navegador de {bot.name}</button>
         </div>
         <BotMcpPicker botId={bot.id} botName={bot.name} />
+        <MachineSection botId={bot.id} />
         <div className="drawer-actions">
           <button className="primary" disabled={saving || !profile.name.trim() || !profile.instructions.trim()}>
             <Check size={17} /> {saving ? 'Salvando…' : 'Salvar'}

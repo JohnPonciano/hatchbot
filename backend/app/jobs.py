@@ -9,7 +9,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, browser, credits, mcp, usage
+from . import agent, browser, credits, mcp, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .db import Connection, connect
@@ -116,6 +116,12 @@ def execute(conn: Connection, job: dict) -> None:
     if job["kind"] == "mcp":
         run_tool(conn, job, owner, bot, build, byok)
         return
+    if job["kind"] == "dev":
+        develop(conn, job, owner, bot)
+        return
+    if job["kind"] == "dev_push":
+        push_work(conn, job, owner)
+        return
 
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
     try:
@@ -181,6 +187,130 @@ def run_tool(
     except (credits.LimitReached, ProviderError):
         text = fallback
     conclude(conn, job, status, text)
+
+
+DEV_POLL_SECONDS = 3
+DEV_MAX_SECONDS = 45 * 60
+
+
+def develop(conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile) -> None:
+    """Programa na máquina do bot, mostra o resultado e pede para subir. Nunca sobe sozinho."""
+    # Se o worker reiniciar no meio, job_id já está salvo e ele volta a acompanhar a mesma tarefa.
+    data = dict(job["payload"] or {})
+    with conn.transaction():
+        conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
+        machine = workstation.load(conn, owner, job["bot_id"])
+        try:
+            if machine is None:
+                raise workstation.SetupError("A máquina de desenvolvimento deste bot foi removida.")
+            if machine.agent != "demo" and not job["allow_external_ai"]:
+                raise workstation.SetupError("O administrador desligou as APIs externas.")
+            github, key = workstation.secrets_for(conn, owner, machine)
+        except workstation.SetupError as exc:
+            conclude(conn, job, "error", str(exc))
+            return
+    try:
+        if not data.get("job_id"):
+            started = workstation.start(job["bot_id"], {
+                "repo": machine.repo, "base": machine.base_branch, "branch": data["branch"],
+                "goal": job["goal"], "agent": machine.agent, "agent_key": key, "github_token": github,
+                "author": bot.name,
+            })
+            data["job_id"] = started["id"]
+            with conn.transaction():
+                conn.execute(
+                    "UPDATE agent_jobs SET payload = payload || %s WHERE id = %s",
+                    (Jsonb({"job_id": started["id"]}), job["id"]),
+                )
+        deadline = time.monotonic() + DEV_MAX_SECONDS
+        last_step = None
+        while True:
+            state = workstation.job(job["bot_id"], data["job_id"])
+            snapshot = (state["step"], len(state.get("log") or []), (state.get("log") or [""])[-1:])
+            if snapshot != last_step:
+                last_step = snapshot
+                with conn.transaction():
+                    update_card(conn, job["card_id"], "running", step=state["step"])
+                    conn.execute(
+                        "UPDATE messages SET payload = payload || %s WHERE id = %s",
+                        (Jsonb({"log": (state.get("log") or [])[-12:]}), job["card_id"]),
+                    )
+            if state["state"] in ("done", "error") or time.monotonic() > deadline:
+                break
+            time.sleep(DEV_POLL_SECONDS)
+    except (workstation.Unavailable, workstation.SetupError) as exc:
+        conclude(conn, job, "error", f"A máquina de desenvolvimento falhou: {exc}")
+        return
+    if state["state"] != "done":
+        conclude(conn, job, "error", state.get("error") or "A tarefa passou do tempo limite.")
+        return
+    result = state["result"] or {}
+    summary = str(result.get("summary") or "").strip()
+    with conn.transaction():
+        conn.execute(
+            "UPDATE messages SET payload = payload || %s WHERE id = %s",
+            (Jsonb({"result": result}), job["card_id"]),
+        )
+        if not result.get("changed"):
+            conclude(conn, job, "done", "Terminei sem mudar nenhum arquivo. " + (summary[-600:] or ""))
+            return
+        approval = {
+            "action": "dev_push", "bot_id": str(job["bot_id"]), "bot_name": job["bot_name"],
+            "repo": data["repo"], "base": data["base"], "branch": data["branch"],
+            "commit": result.get("commit"),
+        }
+        conn.execute(
+            """INSERT INTO approvals (conversation_id, message_id, action, payload)
+               VALUES (%s, %s, 'dev_push', %s)""",
+            (job["conversation_id"], job["card_id"], Jsonb(approval)),
+        )
+        files = result.get("files") or []
+        warning = (
+            " Atenção: mexi em workflows do GitHub Actions (.github/workflows)."
+            if result.get("workflows") else ""
+        )
+        conclude(
+            conn, job, "review",
+            f"Terminei na branch {data['branch']}: {len(files)} "
+            f"{'arquivo alterado' if len(files) == 1 else 'arquivos alterados'}.{warning} "
+            f"Posso subir para {data['base']}? Se preferir, envio só a branch para você revisar.",
+        )
+
+
+def push_work(conn: Connection, job: dict, owner: IntegrationOwner) -> None:
+    data = job["payload"] or {}
+    if job["state"] == "running":
+        conclude(conn, job, "push_error", "O envio foi interrompido por um reinício. Confira no GitHub "
+                 "e peça de novo se precisar.")
+        return
+    with conn.transaction():
+        conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
+        machine = workstation.load(conn, owner, job["bot_id"])
+        try:
+            if machine is None or machine.repo != data.get("repo"):
+                raise workstation.SetupError("A máquina deste bot mudou de repositório.")
+            github, _key = workstation.secrets_for(conn, owner, machine)
+        except workstation.SetupError as exc:
+            conclude(conn, job, "push_error", str(exc))
+            return
+    if not github:
+        conclude(conn, job, "push_error", "Falta o token do GitHub na máquina deste bot.")
+        return
+    try:
+        pushed = workstation.push(job["bot_id"], {
+            "repo": data["repo"], "branch": data["branch"], "target": data["target"], "github_token": github,
+        })
+    except (workstation.Unavailable, workstation.SetupError) as exc:
+        message = str(exc)
+        if "rejected" in message or "non-fast-forward" in message or "fetch first" in message:
+            message = (f"{data['target']} andou desde que comecei. Peça para eu atualizar a branch "
+                       "ou envie só a branch e abra um PR.")
+        conclude(conn, job, "push_error", f"Não consegui subir: {message}")
+        return
+    commit = str(pushed.get("commit") or "")[:10]
+    with conn.transaction():
+        update_card(conn, job["card_id"], "pushed", target=data["target"])
+    conclude(conn, job, "pushed", f"Subi para {data['target']} em {data['repo']} (commit {commit}).")
 
 
 def process_one(conn: Connection) -> bool:

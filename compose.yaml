@@ -86,6 +86,9 @@ services:
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
       # Hosts internos (separados por vírgula) que podem ser servidores MCP. O resto precisa ser HTTPS público.
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+      # Máquina de desenvolvimento dos bots (perfil workstation): http://workstation:9100.
+      WORKSTATION_URL: ${WORKSTATION_URL:-}
+      WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
     extra_hosts:
       # Deixa o container falar com Ollama/LM Studio rodando na máquina host.
       - host.docker.internal:host-gateway
@@ -94,7 +97,7 @@ services:
     depends_on:
       bootstrap:
         condition: service_completed_successfully
-    networks: [app, data, browser]
+    networks: [app, data, browser, workstation]
     restart: unless-stopped
 
   agent-worker:
@@ -126,6 +129,9 @@ services:
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
       # Hosts internos (separados por vírgula) que podem ser servidores MCP. O resto precisa ser HTTPS público.
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+      # Máquina de desenvolvimento dos bots (perfil workstation): http://workstation:9100.
+      WORKSTATION_URL: ${WORKSTATION_URL:-}
+      WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
     extra_hosts:
       - host.docker.internal:host-gateway
     volumes:
@@ -134,7 +140,7 @@ services:
     depends_on:
       bootstrap:
         condition: service_completed_successfully
-    networks: [app, data, browser]
+    networks: [app, data, browser, workstation]
     restart: unless-stopped
 
   worker:
@@ -185,7 +191,30 @@ services:
     build:
       context: ./browser
       target: egress
-    networks: [browser, egress]
+    networks: [browser, egress, workstation]
+    restart: unless-stopped
+
+  # Máquina de desenvolvimento dos bots: git, Node, Python, Claude Code e Codex. Cada bot roda com
+  # um usuário próprio em /work/<bot>; a internet sai só pelo proxy HTTPS (sem rede interna).
+  workstation:
+    profiles: [workstation]
+    build: ./workstation
+    environment:
+      WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
+      WORKSTATION_EGRESS_PROXY: http://browser-egress:9001
+      WORKSTATION_MAX_JOBS: ${WORKSTATION_MAX_JOBS:-2}
+      WORKSTATION_JOB_TIMEOUT: ${WORKSTATION_JOB_TIMEOUT:-1800}
+      WORKSTATION_MAX_MB: ${WORKSTATION_MAX_MB:-4096}
+    volumes:
+      - workstations:/work
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 2048
+    mem_limit: ${WORKSTATION_MEMORY:-4g}
+    stop_grace_period: 30s
+    depends_on: [browser-egress]
+    networks: [workstation]
     restart: unless-stopped
 
   # IA local: ative o perfil ollama e selecione Docker em Integrações.
@@ -252,12 +281,15 @@ networks:
     internal: ${DATA_INTERNAL:-true}
   browser:
     internal: true
+  workstation:
+    internal: true
   egress:
 
 volumes:
   postgres:
   integration-secrets:
   browser-profiles:
+  workstations:
   ollama-models:
   caddy-data:
   caddy-config:

@@ -1316,3 +1316,28 @@ h1, h2, p { margin: 0; }
 .mcp-hint { font-size: 12.5px; }
 .spin { animation: mcp-spin 0.9s linear infinite; }
 @keyframes mcp-spin { to { transform: rotate(360deg); } }
+
+/* Máquina de desenvolvimento */
+.dev-card { display: grid; gap: 8px; }
+.dev-branch { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); font-family: ui-monospace, monospace; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-status { color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.dev-status.pushed, .dev-status.review { color: #3c9a5f; }
+.dev-status.error, .dev-status.push_error { color: #d64545; }
+.dev-pulse { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: dev-pulse 1.2s ease-in-out infinite; }
+@keyframes dev-pulse { 50% { opacity: .25; } }
+.dev-log, .dev-summary pre { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(127, 127, 127, 0.1); }
+.dev-files summary, .dev-summary summary { cursor: pointer; font-size: 13px; }
+.dev-files ul { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; display: grid; gap: 2px; }
+.dev-warning { display: flex; gap: 6px; align-items: center; margin: 0; font-size: 13px; color: #e0a030; }
+.dev-actions { flex-wrap: wrap; }
+.dev-machine { display: grid; gap: 10px; }
+.dev-machine label { display: grid; gap: 4px; }
+.dev-machine label small { color: var(--muted); font-weight: 400; }
+.dev-row { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+.dev-row label { flex: 1; min-width: 120px; }
+.dev-intro, .dev-hint, .dev-disk { margin: 0; font-size: 12.5px; display: flex; gap: 6px; align-items: flex-start; }
+.dev-saved { margin: 0; font-size: 13px; color: #3c9a5f; display: flex; gap: 6px; align-items: center; }
+.text-button.danger { color: #d64545; display: inline-flex; gap: 6px; align-items: center; }
+.drawer .mcp-pick label { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; }
+.drawer .mcp-pick input[type=checkbox] { width: 18px; height: 18px; flex: none; margin: 0; }
+.dev-intro svg { flex: none; margin-top: 2px; }

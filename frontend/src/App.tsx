@@ -6,9 +6,10 @@ import {
   ShieldCheck, Sparkles, Store, Timer, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
-import type { AlertPayload, Bot, BotInput, BrowsePayload, CreditStatus, Followup, McpCallPayload, Message, Notice, Routine, Task, User, WatchProposal } from './api'
+import type { AlertPayload, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, Followup, McpCallPayload, Message, Notice, Routine, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { McpCallCard } from './Mcp'
+import { DevCard } from './Dev'
 import { modeText } from './Credits'
 import { PlatformView } from './Platform'
 import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
@@ -412,6 +413,9 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                         const id = payload.bot_id ?? byName.get(payload.bot_name.toLowerCase())?.id
                         if (id) browse({ id, takeOver })
                       }} />
+                    : message.kind === 'dev' && message.payload && 'branch' in message.payload
+                      ? <DevCard payload={message.payload as DevPayload} approvalId={message.approval_id}
+                        report={report} onChanged={() => { void refresh(); onSent() }} />
                     : (message.kind === 'mcp' || message.payload?.action === 'mcp_call') && message.payload && 'tool' in message.payload
                       ? <McpCallCard payload={message.payload as McpCallPayload} approvalId={message.approval_id}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
