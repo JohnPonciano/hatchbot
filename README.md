@@ -80,6 +80,29 @@ docker compose logs -f api worker
 docker compose down
 ```
 
+## Atualizar uma instalação existente
+
+Abra o terminal na mesma pasta usada para instalar o Dot e mantenha o mesmo nome de projeto do Docker Compose. Se você usou `-p` ou `COMPOSE_PROJECT_NAME` ao instalar, continue usando o mesmo valor. Mantenha o `.env` da instalação. O banco, os perfis dos bots e a chave das integrações ficam nos volumes do Compose. Atualizar os arquivos e recriar os contêineres reaproveita esses volumes.
+
+Com o PostgreSQL local em execução, faça uma cópia do banco antes de trocar a versão. Guarde o arquivo e uma cópia do `.env` em um local privado. Use um nome diferente para cada backup.
+
+```sh
+docker compose exec -T db pg_dump -U dot -d dot -Fc -f /tmp/dot-antes-da-atualizacao.dump
+docker compose exec -T db pg_restore -l /tmp/dot-antes-da-atualizacao.dump
+docker compose cp db:/tmp/dot-antes-da-atualizacao.dump ../dot-antes-da-atualizacao.dump
+```
+
+Para banco externo, faça o backup no provedor. Para uma cópia completa da instalação, inclua os volumes `integration-secrets` e `browser-profiles`. O dump cobre o banco. Esses volumes guardam a chave para ler as integrações salvas e os dados dos navegadores dos bots.
+
+Em uma instalação clonada com Git, confira a branch e atualize o código. Se usou um ZIP, copie os arquivos da versão nova para a pasta da instalação e mantenha o `.env`. Em seguida, execute:
+
+```sh
+docker compose up -d --build
+docker compose ps -a
+```
+
+O `bootstrap` aplica as migrações pendentes e termina com código 0. Em seguida, abra **http://127.0.0.1:8077** e verifique se as conversas estão no histórico. Evite `docker compose down -v`, que remove os volumes e pode apagar o banco local, a chave de integração e os perfis dos navegadores.
+
 ## Validar a demo
 
 1. Entre como Ana e pergunte **Tem lead de formulário que não chegou no CRM?**. A resposta deve indicar `FORM-102` (Campanha de inverno), `FORM-103` (Pedido de demonstração) e o horário da checagem em UTC. `FORM-101` já está no CRM.
