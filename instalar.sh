@@ -4,7 +4,7 @@
 #   ./instalar.sh
 #
 # Pergunta como você quer rodar (só nesta máquina ou publicado com domínio e HTTPS),
-# se quer IA 100% local com Ollama, gera o .env com senhas aleatórias e sobe tudo com Docker.
+# se quer ligar um Ollama que já está rodando, gera o .env com senhas aleatórias e sobe tudo com Docker.
 # Pode rodar de novo quando quiser: ele mantém o .env existente se você pedir.
 set -euo pipefail
 
@@ -199,25 +199,25 @@ if [ "$configure" = 1 ]; then
   fi
 
   echo
-  info "IA 100% local: o Ollama roda em um container e nenhuma mensagem sai da máquina."
-  info "Precisa de uns 8 GB de RAM livres para um modelo de 7B. Sem GPU, as respostas ficam mais lentas."
-  if yes_no "Instalar a IA local (Ollama)?" n; then
-    profiles+=(ollama)
-    set_env OLLAMA_URL "http://ollama:11434/v1"
+  info "IA local: o ZaiZai se conecta a um Ollama que já está rodando, nesta máquina ou em outro"
+  info "computador (na rede ou pela internet). Instale o Ollama em https://ollama.com/download."
+  if yes_no "Conectar a um Ollama e usar como padrão de todos os bots?" n; then
+    info "Nesta máquina: deixe o padrão. Em outro computador: use o endereço dele, por exemplo"
+    info "http://192.168.1.50:11434/v1. Lá, rode o Ollama com OLLAMA_HOST=0.0.0.0."
+    set_env OLLAMA_URL "$(ask "Endereço da API do Ollama" "http://host.docker.internal:11434/v1")"
     set_env LOCAL_LLM_TIMEOUT 300
     info "Modelos sugeridos: qwen2.5:7b (melhor qualidade) ou qwen2.5:3b (máquinas mais fracas)."
-    set_env DOT_OLLAMA_MODEL "$(ask "Modelo" "qwen2.5:7b")"
-    # Já deixa a IA local como padrão de todos os bots, sem passo extra em Integrações.
+    info "Baixe o modelo no computador do Ollama com: ollama pull <modelo>"
     set_env LLM_PROVIDER ollama
-    set_env LLM_MODEL "$(get_env DOT_OLLAMA_MODEL)"
+    set_env LLM_MODEL "$(ask "Modelo" "qwen2.5:7b")"
   else
     set_env OLLAMA_URL "http://host.docker.internal:11434/v1"
-    set_env DOT_OLLAMA_MODEL ""
     if [ "$(get_env LLM_PROVIDER)" = ollama ]; then
       set_env LLM_PROVIDER mock
       set_env LLM_MODEL ""
     fi
   fi
+  set_env DOT_OLLAMA_MODEL ""
 
   set_env COMPOSE_PROFILES "$(IFS=,; echo "${profiles[*]-}")"
 else
@@ -225,6 +225,16 @@ else
   [ -n "$domain" ] && public_url="https://$domain"
 fi
 echo
+
+# O container do Ollama saiu do ZaiZai: instalações antigas passam a usar o Ollama da máquina.
+if [ "$(get_env OLLAMA_URL)" = "http://ollama:11434/v1" ]; then
+  set_env OLLAMA_URL "http://host.docker.internal:11434/v1"
+  warn "O Ollama não roda mais dentro do ZaiZai. Instale em https://ollama.com/download"
+  warn "e baixe o modelo com: ollama pull $(get_env LLM_MODEL)"
+fi
+if [[ ",$(get_env COMPOSE_PROFILES)," == *",ollama,"* ]]; then
+  set_env COMPOSE_PROFILES "$(get_env COMPOSE_PROFILES | tr ',' '\n' | grep -vx ollama | paste -sd, -)"
+fi
 
 # --- Subir --------------------------------------------------------------------
 bold "3. Subindo o Dot (a primeira vez demora alguns minutos)"
@@ -247,12 +257,6 @@ if [ "$ready" != 1 ]; then
 fi
 info "API pronta."
 
-model="$(get_env DOT_OLLAMA_MODEL)"
-if [[ ",$(get_env COMPOSE_PROFILES)," == *",ollama,"* ]] && [ -n "$model" ]; then
-  info "Baixando o modelo $model (pode levar vários minutos)..."
-  "${COMPOSE[@]}" exec -T ollama ollama pull "$model" || warn "Não consegui baixar o modelo. Tente: docker compose exec ollama ollama pull $model"
-fi
-
 invite=""
 if [ -n "$admin_company" ] && [ -n "$admin_email" ]; then
   invite="$("${COMPOSE[@]}" exec -T api python -m app.provision "$admin_company" "$admin_email" --url "$public_url" 2>&1)" \
@@ -272,8 +276,8 @@ fi
 if [ "$(get_env DOT_LOCAL_SIGNUP)" = 1 ]; then
   info "Abra Cadastrar no login para criar o primeiro workspace, se ainda não houver um."
 fi
-if [ -n "$model" ]; then
-  info "IA local ligada para todos os bots: Ollama com o modelo $model."
+if [ "$(get_env LLM_PROVIDER)" = ollama ]; then
+  info "IA local ligada para todos os bots: Ollama em $(get_env OLLAMA_URL) com o modelo $(get_env LLM_MODEL)."
 fi
 echo
 info "Comandos úteis:"

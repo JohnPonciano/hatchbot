@@ -20,7 +20,13 @@ DEFAULT_URLS: dict[LocalProviderName, str] = {
     "lmstudio": "http://host.docker.internal:1234/v1",
 }
 ENV_KEYS: dict[LocalProviderName, str] = {"ollama": "OLLAMA_URL", "lmstudio": "LMSTUDIO_URL"}
-DOCKER_OLLAMA_URL = "http://ollama:11434/v1"
+# Valor antigo da opção "Ollama no Docker do ZaiZai", que saiu: o ZaiZai só se conecta a um Ollama já rodando.
+LEGACY_DOCKER_ENDPOINT = "docker"
+LEGACY_DOCKER_URL = "http://ollama:11434/v1"
+LEGACY_DOCKER_MESSAGE = (
+    "O Ollama não roda mais dentro do ZaiZai. Em Integrações, escolha onde o seu Ollama está "
+    "rodando (configuração do servidor ou outro computador) e salve de novo."
+)
 LAN_NETWORKS = tuple(IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 # Modelos locais rodam em CPU/GPU do cliente e podem demorar bem mais que uma API.
@@ -59,10 +65,8 @@ def lan_url(provider: LocalProviderName, url: str) -> str:
 
 
 def base_url(provider: LocalProviderName, endpoint: str | None = None) -> str:
-    if endpoint == "docker":
-        if provider != "ollama":
-            raise ProviderError("A opção Docker está disponível apenas para o Ollama.")
-        return DOCKER_OLLAMA_URL
+    if endpoint == LEGACY_DOCKER_ENDPOINT:
+        raise ProviderError(LEGACY_DOCKER_MESSAGE)
     if endpoint:
         return lan_url(provider, endpoint)
 
@@ -83,15 +87,15 @@ def base_url(provider: LocalProviderName, endpoint: str | None = None) -> str:
         raise ProviderError(
             f"Configure {ENV_KEYS[provider]} com a URL da API do {LABELS[provider]}."
         )
+    if url.rstrip("/") == LEGACY_DOCKER_URL:
+        raise ProviderError(
+            f"O Ollama não roda mais dentro do ZaiZai. Ajuste {ENV_KEYS[provider]} no servidor "
+            "para o endereço de um Ollama já instalado."
+        )
     return url.rstrip("/")
 
 
 def unreachable_message(provider: LocalProviderName, url: str) -> str:
-    if url == DOCKER_OLLAMA_URL:
-        return (
-            "Não consegui falar com o Ollama do Docker. Confira se o serviço ollama "
-            "está rodando no mesmo projeto Docker Compose que o ZaiZai."
-        )
     return (
         f"Não consegui falar com o {LABELS[provider]} em {url}. "
         "Confira se o servidor está ligado e aceitando conexões da rede "

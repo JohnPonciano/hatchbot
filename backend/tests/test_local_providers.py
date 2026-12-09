@@ -199,24 +199,31 @@ def test_server_default_can_be_local_ollama(monkeypatch):
 
     monkeypatch.setenv("LLM_PROVIDER", "ollama")
     monkeypatch.setenv("LLM_MODEL", "qwen2.5:7b")
-    monkeypatch.setenv("OLLAMA_URL", "http://ollama:11434/v1")
-    use_transport(monkeypatch, lambda request: httpx.Response(200, json=chat_reply(CHECK)))
+    # Ollama em outro computador, configurado no servidor.
+    monkeypatch.setenv("OLLAMA_URL", "https://ollama.example.com/v1")
+
+    def handler(request):
+        assert request.url.host == "ollama.example.com"
+        return httpx.Response(200, json=chat_reply(CHECK))
+
+    use_transport(monkeypatch, handler)
     assert server_ai_is_local()
     assert isinstance(configured_provider().decide(CONTEXT), Check)
 
 
-def test_docker_connection_uses_compose_service_even_with_host_default(monkeypatch):
-    monkeypatch.setenv("OLLAMA_URL", "http://host.docker.internal:11434/v1")
+def test_old_docker_option_asks_to_reconfigure(monkeypatch):
+    """A opção "Ollama no Docker do ZaiZai" saiu: conexões salvas com ela pedem nova configuração."""
+    use_transport(monkeypatch, lambda request: pytest.fail("não deveria chamar a rede"))
+    with pytest.raises(ProviderError, match="não roda mais dentro do ZaiZai"):
+        list_local_models("ollama", "docker")
+    with pytest.raises(ProviderError, match="não roda mais dentro do ZaiZai"):
+        local_provider("ollama", "llama3.2", "docker")
 
-    def handler(request):
-        assert request.url.host == "ollama"
-        if request.url.path == "/v1/models":
-            return httpx.Response(200, json={"data": [{"id": "llama3.2"}]})
-        return httpx.Response(200, json=chat_reply(CHECK))
 
-    use_transport(monkeypatch, handler)
-    assert list_local_models("ollama", "docker") == ["llama3.2"]
-    assert isinstance(local_provider("ollama", "llama3.2", "docker").decide(CONTEXT), Check)
+def test_old_docker_url_on_server_asks_to_adjust(monkeypatch):
+    monkeypatch.setenv("OLLAMA_URL", "http://ollama:11434/v1")
+    with pytest.raises(ProviderError, match="Ajuste OLLAMA_URL"):
+        local_provider("ollama", "llama3.2")
 
 
 @pytest.mark.parametrize(

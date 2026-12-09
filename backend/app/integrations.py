@@ -186,9 +186,9 @@ def local_options(
             url = base_url(provider, endpoint)
         except ProviderError as exc:
             raise IntegrationInputError(str(exc)) from exc
-        endpoint = "docker" if endpoint == "docker" else url
+        endpoint = url
     if payload.api_key is not None:
-        if not endpoint or endpoint == "docker":
+        if not endpoint:
             raise IntegrationInputError("A chave local só é usada na opção Outro computador.")
         return endpoint, payload.api_key.get_secret_value()
     if (

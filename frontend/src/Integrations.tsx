@@ -5,11 +5,11 @@ import { api, ApiError, errorMessage } from './api'
 import type { IntegrationInput, IntegrationProvider, IntegrationStatus } from './api'
 import { McpSection } from './Mcp'
 
-type LocalSource = 'server' | 'docker' | 'lan'
+type LocalSource = 'server' | 'lan'
 
+/** "docker" é da antiga opção Ollama no Docker do ZaiZai, que saiu: volta para a do servidor. */
 function localSource(endpoint: string): LocalSource {
-  if (endpoint === 'docker') return 'docker'
-  return endpoint ? 'lan' : 'server'
+  return endpoint && endpoint !== 'docker' ? 'lan' : 'server'
 }
 
 const providers: { id: IntegrationProvider; label: string; keyPage?: string; local?: boolean; site?: string }[] = [
@@ -105,7 +105,7 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
         input.model_advanced = advanced.trim()
       }
     }
-    if (local && source !== 'server') input.local_endpoint = source === 'docker' ? 'docker' : endpoint.trim()
+    if (local && source === 'lan') input.local_endpoint = endpoint.trim()
     if ((native || remoteLocal) && key.trim()) input.api_key = key.trim()
     if (remoteLocal && clearKey) input.clear_api_key = true
     try {
@@ -157,11 +157,9 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
             resetLocalFields()
           }}>
             <option value="server">Configuração do servidor</option>
-            {provider === 'ollama' && <option value="docker">Ollama no Docker do ZaiZai</option>}
             <option value="lan">Outro computador na rede</option>
           </select>
         </label>
-        {source === 'docker' && <p className="integration-help">O serviço Ollama precisa estar ligado no mesmo projeto Docker Compose do ZaiZai.</p>}
         {remoteLocal && <>
           <label>Endereço da API
             <input type="url" value={endpoint} maxLength={255} disabled={!!busy}
@@ -235,7 +233,7 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
       <h2>Configuração ativa</h2>
       <p>{currentName}</p>
       {active.local_endpoint && <p className="integration-help">
-        {active.local_endpoint === 'docker' ? 'Docker do ZaiZai' : active.local_endpoint}
+        {active.local_endpoint === 'docker' ? 'Ollama do Docker do ZaiZai (removido: configure de novo)' : active.local_endpoint}
       </p>}
       {active.model && <p className="integration-model">{active.model}</p>}
       {(active.model_fast || active.model_advanced) && <p className="integration-help">

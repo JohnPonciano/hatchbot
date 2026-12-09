@@ -91,6 +91,7 @@ services:
       WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
     extra_hosts:
       # Deixa o container falar com Ollama/LM Studio rodando na máquina host.
+      # Para um Ollama em outro computador, aponte OLLAMA_URL para o endereço dele.
       - host.docker.internal:host-gateway
     volumes:
       - integration-secrets:/var/lib/dot-secrets:ro
@@ -242,19 +243,6 @@ services:
     networks: [workstation]
     restart: unless-stopped
 
-  # IA local: ative o perfil ollama e selecione Docker em Integrações.
-  ollama:
-    profiles: [ollama]
-    image: ollama/ollama:latest
-    environment:
-      # O padrão do Ollama corta o contexto e some com parte das instruções dos bots.
-      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
-      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
-    volumes:
-      - ollama-models:/root/.ollama
-    networks: [app]
-    restart: unless-stopped
-
   # Publicação com HTTPS automático: ative com COMPOSE_PROFILES=public e DOT_DOMAIN.
   caddy:
     profiles: [public]
@@ -315,6 +303,5 @@ volumes:
   integration-secrets:
   browser-profiles:
   workstations:
-  ollama-models:
   caddy-data:
   caddy-config:

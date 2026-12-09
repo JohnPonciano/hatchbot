@@ -4,7 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File .\instalar.ps1
 #
 # Gera o .env com senhas aleatórias, pergunta se você quer contas de demonstração
-# e IA 100% local (Ollama), e sobe tudo com Docker. Pode rodar de novo quando quiser.
+# e se liga a um Ollama que já está rodando, e sobe tudo com Docker. Pode rodar de novo quando quiser.
 # 'Continue': no Windows PowerShell 5.1, stderr de programas externos (docker) vira erro com 'Stop'.
 $ErrorActionPreference = 'Continue'
 Set-Location -LiteralPath $PSScriptRoot
@@ -135,29 +135,36 @@ if ($configure) {
     }
 
     Write-Host ''
-    Info 'IA 100% local: o Ollama roda em um container e nenhuma mensagem sai da máquina.'
-    Info 'Precisa de uns 8 GB de RAM livres para um modelo de 7B. Sem GPU, as respostas ficam mais lentas.'
-    Info 'Se você já usa o Ollama instalado no Windows, responda "n" e escolha Ollama em Integrações.'
-    if (YesNo 'Instalar a IA local (Ollama em container)?' 'n') {
-        Set-EnvValue 'COMPOSE_PROFILES' 'ollama'
-        Set-EnvValue 'OLLAMA_URL' 'http://ollama:11434/v1'
+    Info 'IA local: o ZaiZai se conecta a um Ollama que já está rodando, nesta máquina ou em outro'
+    Info 'computador (na rede ou pela internet). Instale o Ollama em https://ollama.com/download.'
+    if (YesNo 'Conectar a um Ollama e usar como padrão de todos os bots?' 'n') {
+        Info 'Nesta máquina: deixe o padrão. Em outro computador: use o endereço dele, por exemplo'
+        Info 'http://192.168.1.50:11434/v1. Lá, rode o Ollama com OLLAMA_HOST=0.0.0.0.'
+        Set-EnvValue 'OLLAMA_URL' (Ask 'Endereço da API do Ollama' 'http://host.docker.internal:11434/v1')
         Set-EnvValue 'LOCAL_LLM_TIMEOUT' '300'
         Info 'Modelos sugeridos: qwen2.5:7b (melhor qualidade) ou qwen2.5:3b (máquinas mais fracas).'
-        Set-EnvValue 'DOT_OLLAMA_MODEL' (Ask 'Modelo' 'qwen2.5:7b')
-        # Ja deixa a IA local como padrao de todos os bots.
+        Info 'Baixe o modelo no computador do Ollama com: ollama pull <modelo>'
         Set-EnvValue 'LLM_PROVIDER' 'ollama'
-        Set-EnvValue 'LLM_MODEL' (Get-EnvValue 'DOT_OLLAMA_MODEL')
+        Set-EnvValue 'LLM_MODEL' (Ask 'Modelo' 'qwen2.5:7b')
     } else {
-        Set-EnvValue 'COMPOSE_PROFILES' ''
         Set-EnvValue 'OLLAMA_URL' 'http://host.docker.internal:11434/v1'
-        Set-EnvValue 'DOT_OLLAMA_MODEL' ''
         if ((Get-EnvValue 'LLM_PROVIDER') -eq 'ollama') {
             Set-EnvValue 'LLM_PROVIDER' 'mock'
             Set-EnvValue 'LLM_MODEL' ''
         }
     }
+    Set-EnvValue 'DOT_OLLAMA_MODEL' ''
 }
 Write-Host ''
+
+# O container do Ollama saiu do ZaiZai: instalações antigas passam a usar o Ollama da máquina.
+if ((Get-EnvValue 'OLLAMA_URL') -eq 'http://ollama:11434/v1') {
+    Set-EnvValue 'OLLAMA_URL' 'http://host.docker.internal:11434/v1'
+    Warn 'O Ollama não roda mais dentro do ZaiZai. Instale em https://ollama.com/download'
+    Warn "e baixe o modelo com: ollama pull $(Get-EnvValue 'LLM_MODEL')"
+}
+$profiles = @((Get-EnvValue 'COMPOSE_PROFILES') -split ',' | Where-Object { $_ -and $_ -ne 'ollama' })
+Set-EnvValue 'COMPOSE_PROFILES' ($profiles -join ',')
 
 # --- Subir --------------------------------------------------------------------
 Bold '3. Subindo o Dot (a primeira vez demora alguns minutos)'
@@ -180,13 +187,6 @@ if (-not $ready) {
 }
 Info 'API pronta.'
 
-$model = Get-EnvValue 'DOT_OLLAMA_MODEL'
-if ((",$(Get-EnvValue 'COMPOSE_PROFILES')," -like '*,ollama,*') -and $model) {
-    Info "Baixando o modelo $model (pode levar vários minutos)..."
-    Compose exec -T ollama ollama pull $model
-    if ($LASTEXITCODE -ne 0) { Warn "Não consegui baixar o modelo. Tente: docker compose exec ollama ollama pull $model" }
-}
-
 Write-Host ''
 
 # --- Resumo -------------------------------------------------------------------
@@ -198,7 +198,9 @@ if ((Get-EnvValue 'DOT_DEMO_MODE') -eq '1') {
 if ((Get-EnvValue 'DOT_LOCAL_SIGNUP') -eq '1') {
     Info 'Abra Cadastrar no login para criar o primeiro workspace, se ainda não houver um.'
 }
-if ($model) { Info "IA local ligada para todos os bots: Ollama com o modelo $model." }
+if ((Get-EnvValue 'LLM_PROVIDER') -eq 'ollama') {
+    Info "IA local ligada para todos os bots: Ollama em $(Get-EnvValue 'OLLAMA_URL') com o modelo $(Get-EnvValue 'LLM_MODEL')."
+}
 Write-Host ''
 Info 'Para iniciar de novo depois: dê dois cliques em iniciar-dot.cmd'
 Info 'Para parar: docker compose down'

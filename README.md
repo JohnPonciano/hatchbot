@@ -15,9 +15,9 @@ O instalador pergunta:
 
 1. **Onde rodar.** *Local* deixa o Dot só nesta máquina, em http://127.0.0.1:8077. *Servidor* (só no `instalar.sh`) publica com domínio e HTTPS automático pelo Caddy. O DNS do domínio precisa apontar para o servidor, com as portas 80 e 443 liberadas.
 2. **Contas.** Contas de demonstração, ou o seu workspace de verdade: o instalador cria a empresa e mostra o link de convite do primeiro administrador.
-3. **IA 100% local.** Sobe o Ollama em um container e baixa o modelo escolhido (padrão `qwen2.5:7b`, uns 8 GB de RAM). Depois, em **Integrações**, escolha **Ollama**. Nenhuma mensagem sai da máquina. Sem o Ollama, use as APIs externas em **Integrações**.
+3. **IA local.** O ZaiZai não roda o modelo: ele se conecta a um Ollama que já está rodando, nesta máquina ou em outro computador. O instalador pergunta o endereço da API (padrão `http://host.docker.internal:11434/v1`) e o modelo (padrão `qwen2.5:7b`), e deixa o Ollama como IA padrão de todos os bots. Baixe o modelo no computador do Ollama com `ollama pull qwen2.5:7b`. Sem o Ollama, use as APIs externas em **Integrações**.
 
-Os serviços opcionais são ativados por `COMPOSE_PROFILES` no `.env`: `ollama` para a IA local e `public` para o Caddy com HTTPS.
+Os serviços opcionais são ativados por `COMPOSE_PROFILES` no `.env`: `public` para o Caddy com HTTPS.
 
 ### Atualizar uma instalação existente
 
@@ -175,9 +175,12 @@ A interface mostra o provedor, o modelo e se existe uma chave salva. A chave fic
 
 O Google Gemini usa a chave da API do Google AI Studio. Para detalhes dos formatos, consulte a [API Gemini](https://ai.google.dev/api/generate-content), a [API de mensagens do Claude](https://platform.claude.com/docs/en/api/messages/create) e a [documentação da API xAI](https://docs.x.ai/developers).
 
-### Ollama no Docker ou IA em outro computador
+### IA local (Ollama ou LM Studio) nesta máquina ou em outro computador
 
-Para o Ollama do próprio Docker Compose, abra **Integrações → Ollama → Ollama no Docker do ZaiZai** e clique em **Buscar modelos instalados**. O backend acessa `http://ollama:11434/v1` pela rede do Compose. O serviço pode estar ativo sem aparecer em `localhost:11434`, pois o Compose mantém a porta interna. Para verificar os modelos, use `docker compose --profile ollama exec ollama ollama list`.
+O ZaiZai não traz mais um Ollama no Docker Compose: ele só se conecta a um Ollama ou LM Studio já instalado. Há dois jeitos:
+
+- **Configuração do servidor:** `OLLAMA_URL` ou `LMSTUDIO_URL` no `.env`. Vale para qualquer endereço, inclusive um servidor remoto (por exemplo `https://ollama.suaempresa.com/v1`, de preferência com HTTPS e autenticação na frente). Aplique com `docker compose up -d api agent-worker worker`.
+- **Outro computador na rede**, escolhido por cada pessoa em **Integrações**, com o IP autorizado pelo administrador. Passo a passo abaixo.
 
 Se o Ollama ou o LM Studio roda em outro computador da mesma rede:
 
@@ -185,7 +188,7 @@ Se o Ollama ou o LM Studio roda em outro computador da mesma rede:
 2. No `.env` do ZaiZai, adicione o IP desse computador em `LOCAL_LLM_ALLOWED_HOSTS`, por exemplo `LOCAL_LLM_ALLOWED_HOSTS=192.168.1.50`. Para mais de um IP, separe por vírgulas. Aplique a configuração com `docker compose up -d api`.
 3. Dentro de **Integrações**, escolha o provedor e **Outro computador na rede**. Informe `http://192.168.1.50:11434/v1` para Ollama ou `http://192.168.1.50:1234/v1` para LM Studio. Preencha a chave se o servidor exigir autenticação. Busque os modelos, selecione um e clique em **Testar conexão**. Depois, clique em **Salvar e ativar**.
 
-A opção **Configuração do servidor** continua usando `OLLAMA_URL` ou `LMSTUDIO_URL` do `.env`. Em todos os casos, a conexão parte do servidor do ZaiZai, que precisa alcançar o computador do modelo.
+A opção **Configuração do servidor** usa `OLLAMA_URL` ou `LMSTUDIO_URL` do `.env`. Quem usava a antiga opção **Ollama no Docker do ZaiZai** recebe um aviso e precisa escolher uma das duas opções e salvar de novo; o instalador e o `.env` antigos com `http://ollama:11434/v1` passam a apontar para o Ollama da máquina. Em todos os casos, a conexão parte do servidor do ZaiZai, que precisa alcançar o computador do modelo.
 
 ### Provedor padrão do servidor
 
