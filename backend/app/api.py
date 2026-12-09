@@ -9,7 +9,7 @@ from datetime import datetime
 from functools import partial
 from ipaddress import ip_address
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 import psycopg
@@ -19,10 +19,13 @@ from fastapi import (
     Cookie,
     Depends,
     FastAPI,
+    File,
+    Form,
     HTTPException,
     Path,
     Query,
     Response,
+    UploadFile,
     WebSocket,
 )
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -33,6 +36,7 @@ from starlette.requests import Request
 
 from . import browser, push, usage
 from .actions import ROUTINE_TITLES, RoutineAction, post
+from .attachments import MAX_BYTES, MAX_FILES, Attachment, prepare_attachment
 from .auth import demo_mode, token_hash, verify_password
 from .chat import append_message, mentioned, run_turn
 from .db import Connection, connect
@@ -149,6 +153,12 @@ async def private_api(
         and request.headers.get("x-dot-request") != "1"
     ):
         return JSONResponse(status_code=403, content={"detail": "Cabeçalho da aplicação ausente."})
+    if request.method == "POST" and request.url.path == "/api/chat/attachments":
+        size = request.headers.get("content-length", "")
+        if not size.isdigit():
+            return JSONResponse(status_code=411, content={"detail": "Tamanho do envio ausente."})
+        if int(size) > MAX_BYTES + 64 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Envie até 5 MB em anexos."})
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -753,7 +763,12 @@ def chat(
 ) -> list[dict]:
     return conn.execute(
         """SELECT recent.*, p.id AS proposal_id, p.action, p.run_at, t.id AS task_id,
-                  a.id AS approval_id, a.status AS approval_status
+                  a.id AS approval_id, a.status AS approval_status,
+                  COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                      'id', f.id, 'name', f.name, 'mime_type', f.mime_type,
+                      'size', octet_length(f.data)
+                  ) ORDER BY f.position) FROM chat_attachments f WHERE f.message_id = recent.id),
+                  '[]'::jsonb) AS attachments
            FROM (
                SELECT m.id, m.role, m.content, m.bot_name, m.created_at, m.kind, m.payload
                FROM messages m
@@ -773,6 +788,57 @@ def chat(
 
 @router.post("/chat")
 def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
+    return send_chat(payload, conn, user)
+
+
+@router.post("/chat/attachments")
+def send_attachments(
+    conn: DB,
+    user: CurrentUser,
+    files: Annotated[list[UploadFile], File(min_length=1, max_length=MAX_FILES)],
+    content: Annotated[str, Form(max_length=2000)] = "",
+    bot_id: Annotated[UUID | None, Form()] = None,
+) -> Response:
+    remaining = MAX_BYTES
+    uploads = []
+    for file in files:
+        data = file.file.read(remaining + 1)
+        remaining -= len(data)
+        if remaining < 0:
+            raise HTTPException(413, "Envie até 5 MB em anexos.")
+        uploads.append((file.filename or "", data))
+    try:
+        attachments = tuple(prepare_attachment(name, data) for name, data in uploads)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    payload = Message(content=content.strip() or "Analise os arquivos anexados.", bot_id=bot_id)
+    return send_chat(payload, conn, user, attachments)
+
+
+@router.get("/chat/attachments/{attachment_id}")
+def download_attachment(attachment_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    attachment = conn.execute(
+        """SELECT f.name, f.mime_type, f.data
+           FROM chat_attachments f JOIN messages m ON m.id = f.message_id
+           JOIN conversations c ON c.id = m.conversation_id
+           WHERE f.id = %s AND c.company_id = %s AND c.user_id = %s""",
+        (attachment_id, user.company_id, user.id),
+    ).fetchone()
+    if attachment is None:
+        raise HTTPException(404, "Anexo não encontrado.")
+    disposition = "inline" if attachment["mime_type"].startswith("image/") else "attachment"
+    return Response(
+        content=attachment["data"], media_type=attachment["mime_type"],
+        headers={
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(attachment['name'], safe='')}",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+def send_chat(
+    payload: Message, conn: DB, user: User, attachments: tuple[Attachment, ...] = ()
+) -> Response:
     if len(set(payload.bot_ids)) != len(payload.bot_ids):
         raise HTTPException(422, "Selecione cada bot apenas uma vez.")
     if payload.bot_id is not None:
@@ -813,13 +879,22 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                ORDER BY checked_at DESC, id DESC LIMIT 3""",
             (conversation_id,),
         ).fetchall()
-        append_message(conn, conversation_id, "user", payload.content)
+        message_id = append_message(conn, conversation_id, "user", payload.content)
+        if attachments:
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    """INSERT INTO chat_attachments (message_id, position, name, mime_type, data)
+                       VALUES (%s, %s, %s, %s, %s)""",
+                    [(message_id, index, file.name, file.mime_type, file.data)
+                     for index, file in enumerate(attachments)],
+                )
         set_busy(conn, user, conversation_id, payload.bot_id, True)
 
     context = ChatContext(
         history=[ChatMessage(**row) for row in reversed(history)],
         recent_checks=[saved_check(**row) for row in checks],
         message=payload.content,
+        attachments=attachments,
         team_focuses=[bot.focus for bot in bots if bot],
         is_primary=bots == [None],
         team=[Teammate(name=name, focus=bot.focus if bot else "guide") for name, bot in roster],

@@ -40,6 +40,17 @@ export interface InviteDetails {
   expires_at: string
 }
 
+export interface ChatAttachment {
+  id: string
+  name: string
+  mime_type: string
+  size: number
+}
+
+export function attachmentUrl(id: string) {
+  return '/api/chat/attachments/' + encodeURIComponent(id)
+}
+
 export interface Message {
   id: number
   role: 'assistant' | 'user'
@@ -51,6 +62,7 @@ export interface Message {
   task_id: string | null
   kind?: MessageKind
   payload?: ResultPayload | ApprovalPayload | BotSuggestion | null
+  attachments?: ChatAttachment[]
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
@@ -229,10 +241,11 @@ async function request<T>(
 ): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' })
   if (options.method === 'POST') headers.set('X-Dot-Request', '1')
-  if (options.body) headers.set('Content-Type', 'application/json')
+  const multipart = options.body instanceof FormData
+  if (options.body && !multipart) headers.set('Content-Type', 'application/json')
   const response = await fetch('/api' + route, {
     method: options.method,
-    body: JSON.stringify(options.body),
+    body: multipart ? options.body as FormData : JSON.stringify(options.body),
     headers,
     signal: options.signal,
   })
@@ -282,6 +295,13 @@ export const api = {
   },
   send: (content: string, botId?: string) =>
     request<void>('/chat', { method: 'POST', body: { content, bot_id: botId } }),
+  sendAttachments: (content: string, files: File[], botId?: string) => {
+    const body = new FormData()
+    body.set('content', content)
+    if (botId) body.set('bot_id', botId)
+    for (const file of files) body.append('files', file)
+    return request<void>('/chat/attachments', { method: 'POST', body })
+  },
   bots: (signal?: AbortSignal) => request<Bot[]>('/bots', { signal }),
   pinBot: (id: string, pinned: boolean) =>
     request<{ id: string; pinned: boolean }>(`/bots/${id}/pin`, { method: 'POST', body: { pinned } }),

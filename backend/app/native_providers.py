@@ -108,7 +108,8 @@ class NativeMessagesProvider:
     api_key: str = field(repr=False)
 
     def decide(self, context: ChatContext) -> Decision:
-        message = context.model_dump_json()
+        message = context.text_with_attachments()
+        images = [file for file in context.attachments if file.is_image]
         try:
             if self.provider == "gemini":
                 response = native_request(
@@ -117,7 +118,11 @@ class NativeMessagesProvider:
                     f"/models/{self.model}:generateContent",
                     {
                         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-                        "contents": [{"role": "user", "parts": [{"text": message}]}],
+                        "contents": [{"role": "user", "parts": [
+                            {"text": message},
+                            *[{"inlineData": {"mimeType": file.mime_type, "data": file.inline_data()}}
+                              for file in images],
+                        ]}],
                         "generationConfig": {"responseMimeType": "application/json"},
                     },
                     model=self.model,
@@ -135,7 +140,13 @@ class NativeMessagesProvider:
                         "model": self.model,
                         "system": SYSTEM_PROMPT,
                         "max_tokens": 1024,
-                        "messages": [{"role": "user", "content": message}],
+                        "messages": [{"role": "user", "content": (
+                            [{"type": "text", "text": message}, *[
+                                {"type": "image", "source": {"type": "base64",
+                                 "media_type": file.mime_type, "data": file.inline_data()}}
+                                for file in images
+                            ]] if images else message
+                        )}],
                     },
                     model=self.model,
                 )

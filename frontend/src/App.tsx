@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3,
-  Database, Gauge, Globe, History, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
-  Settings2, ShieldCheck, Sparkles, Timer, UserRound,
+  Database, FileText, Gauge, Globe, History, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
+  Settings2, ShieldCheck, Sparkles, Timer, UserRound, X,
 } from 'lucide-react'
-import { api, ApiError, errorMessage } from './api'
+import { api, ApiError, attachmentUrl, errorMessage } from './api'
 import type { Bot, BotInput, Followup, Message, Notice, Routine, Task, User } from './api'
 import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
@@ -156,8 +156,12 @@ function gapSeparator(previous: Message | undefined, current: Message) {
   return Date.parse(current.created_at) - Date.parse(previous.created_at) > 30 * 60 * 1000
 }
 
-function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot, railOpen }: {
-  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: () => void; pulse: number;
+const attachmentFormats = '.png,.jpg,.jpeg,.webp,.pdf,.docx,.txt,.csv,.md'
+const acceptedExtensions = attachmentFormats.split(',')
+const maxAttachmentBytes = 5 * 1024 * 1024
+
+function BotChat({ user, bot, team, report, onSent, pulse, onBotCreated, openBot, railOpen }: {
+  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; pulse: number;
   onBotCreated: (bot: Bot) => void; openBot: (id: string) => void; railOpen: boolean;
 }) {
   const [picked, setPicked] = useState(0)
@@ -168,6 +172,9 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [hasMore, setHasMore] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [draft, setDraft] = useState('')
+  const [files, setFiles] = useState<File[]>([])
+  const [fileError, setFileError] = useState('')
+  const picker = useRef<HTMLInputElement>(null)
   const [working, setWorking] = useState('')
   const [clock, setClock] = useState(() => Date.now())
   const names = team.map(member => member.name)
@@ -237,18 +244,46 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     return () => window.clearInterval(timer)
   }, [])
 
-  async function send(content: string) {
-    if (!content.trim() || working) return
-    setDraft('')
+  function addFiles(selection: FileList | null) {
+    if (!selection?.length) return
+    const next = [...files, ...Array.from(selection)]
+    if (next.length > 3 || next.reduce((size, file) => size + file.size, 0) > maxAttachmentBytes) {
+      setFileError('Escolha até três arquivos, somando no máximo 5 MB.')
+      return
+    }
+    if (next.some(file => !file.size || !acceptedExtensions.some(ext => file.name.toLowerCase().endsWith(ext)))) {
+      setFileError('Use arquivos não vazios em PNG, JPG, WebP, PDF, DOCX, TXT, CSV ou Markdown.')
+      return
+    }
+    setFileError('')
+    setFiles(next)
+  }
+
+  async function send(content: string, includeFiles = false) {
+    const selected = includeFiles ? files : []
+    if ((!content.trim() && !selected.length) || working || !ready) return
+    if (!selected.length) setDraft('')
+    setFileError('')
     setWorking('send')
     const optimistic: Message = {
       id: Number.MAX_SAFE_INTEGER, role: 'user', bot_name: null, content: content.trim(),
       created_at: new Date().toISOString(), proposal_id: null, run_at: null, task_id: null,
     }
-    setMessages(current => [...current, optimistic])
+    if (!selected.length) setMessages(current => [...current, optimistic])
     try {
-      await api.send(content.trim(), botId)
+      if (selected.length) {
+        await api.sendAttachments(content.trim(), selected, botId)
+        setFiles([])
+        setDraft('')
+      } else {
+        await api.send(content.trim(), botId)
+      }
     } catch (error) {
+      if (selected.length && error instanceof ApiError && error.status === 502) {
+        // A mensagem já foi salva antes de o provedor tentar responder.
+        setFiles([])
+        setDraft('')
+      }
       report(error)
     } finally {
       try {
@@ -290,7 +325,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    void send(draft)
+    void send(draft, true)
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -314,7 +349,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
-      void send(draft)
+      void send(draft, true)
     }
   }
 
@@ -380,7 +415,18 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                               report(error)
                             }
                           }} />
-                        : <div className="bubble">{withMentions(message.content, names)}</div>}
+                        : <div className="bubble">{withMentions(message.content, names)}
+                          {!!message.attachments?.length && <ul className="message-attachments">
+                            {message.attachments.map(file => <li key={file.id}>
+                              <a href={attachmentUrl(file.id)} download={file.name}>
+                                {file.mime_type.startsWith('image/')
+                                  ? <img src={attachmentUrl(file.id)} alt="" loading="lazy" />
+                                  : <FileText size={18} aria-hidden="true" />}
+                                <span>{file.name}</span>
+                              </a>
+                            </li>)}
+                          </ul>}
+                        </div>}
                   {message.proposal_id && message.run_at && <div className="proposal">
                     <div className="proposal-heading"><CalendarClock size={18} /><strong>Rechecar leads do CRM</strong></div>
                     <dl>
@@ -410,12 +456,25 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           </button>
         </li>)}
       </ul>}
+      {fileError && <p className="attachment-error" role="alert">{fileError}</p>}
+      {files.length > 0 && <ul className="composer-attachments" aria-label="Arquivos selecionados">
+        {files.map((file, index) => <li key={index}>
+          <FileText size={16} aria-hidden="true" /><span title={file.name}>{file.name}</span>
+          <button type="button" className="icon-button" disabled={!!working} aria-label={`Remover ${file.name}`}
+            onClick={() => { setFiles(files.filter((_, position) => position !== index)); setFileError('') }}><X size={16} /></button>
+        </li>)}
+      </ul>}
       <form className="composer" onSubmit={submit}>
-        {!isPrimary && <button type="button" className="composer-plus" title={`Abrir o navegador de ${bot.name}`} aria-label={`Abrir o navegador de ${bot.name}`} onClick={browse}><Plus size={18} /></button>}
-        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} enterKeyHint="send" maxLength={2000} value={draft}
+        <input ref={picker} type="file" accept={attachmentFormats} multiple hidden onChange={event => {
+          addFiles(event.currentTarget.files)
+          event.currentTarget.value = ''
+        }} />
+        <button type="button" className="composer-plus" title="Anexar imagens ou documentos" aria-label="Anexar imagens ou documentos"
+          disabled={!!working || files.length >= 3} onClick={() => picker.current?.click()}><Plus size={18} /></button>
+        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} readOnly={working === 'send' && files.length > 0} enterKeyHint="send" maxLength={2000} value={draft}
           onChange={event => { setDraft(event.target.value); setCaret(event.target.selectionStart); setPicked(0); setMenuClosed(false) }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} />
-        <button className="primary send-button" disabled={!draft.trim() || !!working || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>
+        <button className="primary send-button" disabled={(!draft.trim() && !files.length) || !!working || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>
       </form>
     </div>
   </section>
@@ -816,7 +875,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
         if (bots === null) void loadBots().catch(report)
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
       {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
-      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={() => setBrowsing(true)}
+      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report}
         onSent={refreshList} pulse={pulse} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
         cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
