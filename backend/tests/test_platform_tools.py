@@ -1,0 +1,152 @@
+"""Gestão da Plataforma: métricas, ficha da empresa, avisos, sessões e "entrar como"."""
+
+from tests.test_flow import accept_member, client, database, login  # noqa: F401
+from tests.test_flow import pytestmark as needs_database
+
+pytestmark = needs_database
+
+BRUNO = "00000000-0000-4000-8000-000000000012"
+
+
+def bruno_company(ana):
+    return ana.get("/api/platform/users", params={"q": "bruno@demo.local"}).json()[0]["company_id"]
+
+
+def test_metrics_and_company_profile(database):  # noqa: F811
+    ana = login(client())
+    login(client(), "bruno@demo.local")
+    data = ana.get("/api/platform/metrics").json()
+    assert len(data["series"]) == 30
+    assert data["kpis"]["dau"] >= 2 and data["kpis"]["mau"] >= 2
+    assert {"calls", "errors", "tokens", "latency_ms"} <= set(data["kpis"]["ai"])
+    assert "browser" in data["services"] and "jobs" in data["health"]
+    assert login(client(), "bruno@demo.local").get("/api/platform/metrics").status_code == 403
+
+    company_id = bruno_company(ana)
+    profile = ana.get(f"/api/platform/companies/{company_id}").json()
+    assert profile["name"] == "Estúdio Horizonte" and len(profile["usage"]) == 6
+    assert any(m["email"] == "bruno@demo.local" and m["last_seen_at"] for m in profile["members"])
+
+    changed = ana.post(
+        f"/api/platform/companies/{company_id}",
+        json={"name": "Horizonte Ltda", "notes": "Cliente piloto, fala com o Bruno."},
+    )
+    assert changed.status_code == 204
+    profile = ana.get(f"/api/platform/companies/{company_id}").json()
+    assert profile["name"] == "Horizonte Ltda" and profile["notes"].startswith("Cliente piloto")
+    actions = [row["action"] for row in ana.get("/api/platform/audit").json()]
+    assert actions[:2] == ["company.notes", "company.renamed"]
+    filtered = ana.get("/api/platform/audit", params={"action": "company.renamed"}).json()
+    assert [row["action"] for row in filtered] == ["company.renamed"]
+    assert ana.get("/api/platform/audit", params={"action": "DROP"}).status_code == 422
+
+
+def test_create_company_and_invite(database):  # noqa: F811
+    ana = login(client())
+    created = ana.post(
+        "/api/platform/companies", json={"name": "Padaria Sol", "email": "dono@padaria.example"}
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["emailed"] is False
+    again = ana.post(
+        "/api/platform/companies", json={"name": "Outra", "email": "bruno@demo.local"}
+    )
+    assert again.status_code == 409
+
+    owner = client()
+    assert accept_member(owner, body["link"].split("#convite=")[1], "Dono")["role"] == "admin"
+    extra = ana.post(
+        f"/api/platform/companies/{body['company_id']}/invite",
+        json={"email": "socio@padaria.example", "role": "member"},
+    )
+    assert extra.status_code == 201
+    assert accept_member(client(), extra.json()["link"].split("#convite=")[1])["role"] == "member"
+
+
+def test_end_sessions_and_impersonation(database):  # noqa: F811
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    assert ana.post(f"/api/platform/users/{BRUNO}/sessions/end").json()["ended"] >= 1
+    assert bruno.get("/api/me").status_code == 401
+
+    bruno = login(client(), "bruno@demo.local")
+    assert ana.post(f"/api/platform/companies/{bruno_company(ana)}/sessions/end").status_code == 200
+    assert bruno.get("/api/me").status_code == 401
+
+    me = ana.get("/api/me").json()
+    assert ana.post(f"/api/platform/users/{me['id']}/impersonate").status_code == 409
+    assert ana.post(f"/api/platform/users/{BRUNO}/impersonate").status_code == 200
+    seen = ana.get("/api/me").json()
+    assert seen["email"] == "bruno@demo.local" and seen["impersonated_by"] == me["name"]
+    assert ana.get("/api/platform/overview").status_code == 403
+    assert ana.post("/api/impersonation/end").status_code == 204
+    back = ana.get("/api/me").json()
+    assert back["email"] == "ana@demo.local" and back["impersonated_by"] is None
+    actions = [row["action"] for row in ana.get("/api/platform/audit").json()]
+    assert actions[0] == "user.impersonated"
+
+
+def test_announcements(database):  # noqa: F811
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    company_id = bruno_company(ana)
+    assert ana.post(
+        "/api/platform/announcements", json={"message": "Manutenção às 22h", "level": "warning"}
+    ).status_code == 201
+    assert ana.post(
+        "/api/platform/announcements",
+        json={"message": "Só para o Horizonte", "company_id": company_id, "days": 3},
+    ).status_code == 201
+    assert {a["message"] for a in bruno.get("/api/announcements").json()} == {
+        "Manutenção às 22h", "Só para o Horizonte"
+    }
+    assert [a["message"] for a in ana.get("/api/announcements").json()] == ["Manutenção às 22h"]
+    listed = ana.get("/api/platform/announcements").json()
+    warning = next(a for a in listed if a["level"] == "warning")
+    assert warning["live"] is True
+    assert ana.post(f"/api/platform/announcements/{warning['id']}/end").status_code == 204
+    assert ana.post(f"/api/platform/announcements/{warning['id']}/end").status_code == 404
+    assert [a["message"] for a in bruno.get("/api/announcements").json()] == ["Só para o Horizonte"]
+    assert bruno.post("/api/platform/announcements", json={"message": "x"}).status_code == 403
+
+
+def test_error_report_and_company_consumption(database):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    from app.api import app
+    from tests.test_flow import HEADERS
+
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    company_id = bruno_company(ana)
+    with database() as conn, conn.transaction():
+        conn.execute(
+            """INSERT INTO llm_usage (company_id, user_id, provider, model, status, latency_ms)
+               VALUES (%s, %s, 'openai', 'gpt-x', 429, 30),
+                      (%s, %s, 'openai', 'gpt-x', 200, 900)""",
+            (company_id, BRUNO, company_id, BRUNO),
+        )
+
+    def broken() -> None:
+        raise RuntimeError("quebrou de propósito")
+
+    if not any(getattr(route, "path", "") == "/api/test-broken" for route in app.routes):
+        app.add_api_route("/api/test-broken", broken)
+    cookies = dict(bruno.cookies)
+    with TestClient(app, headers=HEADERS, raise_server_exceptions=False, cookies=cookies) as crash:
+        response = crash.get("/api/test-broken")
+    assert response.status_code == 500 and "registramos" in response.json()["detail"]
+
+    report = ana.get("/api/platform/errors", params={"company": company_id}).json()
+    assert report["summary"]["ai_errors"] == 1 and report["summary"]["ai_calls"] == 2
+    assert report["groups"][0]["status"] == 429 and report["groups"][0]["total"] == 1
+    app_error = next(e for e in report["app"] if e["path"] == "/api/test-broken")
+    assert app_error["company"] == "Estúdio Horizonte" and "RuntimeError" in app_error["error"]
+    assert "quebrou de propósito" in app_error["detail"]
+    other = ana.get("/api/platform/errors", params={"days": 1, "company": BRUNO}).json()
+    assert other["summary"]["ai_errors"] == 0
+    assert bruno.get("/api/platform/errors").status_code == 403
+
+    profile = ana.get(f"/api/platform/companies/{company_id}").json()
+    assert profile["consumption"]["ai"]["calls"] == 2 and profile["consumption"]["ai"]["errors"] == 1

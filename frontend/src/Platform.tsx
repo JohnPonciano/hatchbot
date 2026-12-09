@@ -1,41 +1,30 @@
-import { Ban, Building2, Check, Coins, Copy, Crown, History, Inbox, RotateCcw, Search, UserCheck, UserX, Users, X } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import {
+  AlertTriangle, Ban, Building2, Check, Coins, Crown, Download, FileText, History, Inbox, LayoutDashboard, LogIn, LogOut,
+  Megaphone, Plus, RotateCcw, Search, UserCheck, UserX, Users, X,
+} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage, signupSources } from './api'
-import type { ApprovedSignup, PlatformCompany, PlatformEvent, PlatformOverview, PlatformSignup, PlatformUser, SignupStatus, User } from './api'
+import type {
+  ApprovedSignup, PlatformAnnouncement, PlatformCompany, PlatformEvent, PlatformMetrics, PlatformOverview, PlatformSignup,
+  PlatformUser, SignupStatus, User,
+} from './api'
+import { CompanyDrawer } from './PlatformCompany'
+import { ErrorsView } from './PlatformErrors'
+import { PlatformOverviewView } from './PlatformOverview'
+import { actions, ago, ApprovedNotice, day, downloadCsv, number, when } from './PlatformShared'
+import type { Run } from './PlatformShared'
 
-const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
-const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
-const when = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
-const day = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' })
-
-type Tab = 'signups' | 'companies' | 'users' | 'audit'
-
-const actions: Record<string, string> = {
-  'company.suspended': 'Suspendeu a empresa',
-  'company.reactivated': 'Reativou a empresa',
-  'company.plan': 'Mudou a franquia',
-  'credits.grant': 'Liberou créditos',
-  'user.enabled': 'Reativou o usuário',
-  'user.disabled': 'Desativou o usuário',
-  'user.role': 'Mudou o papel',
-  'user.platform_admin': 'Tornou super admin',
-  'user.platform_member': 'Tirou o super admin',
-  'signup.approved': 'Aprovou o cadastro',
-  'signup.rejected': 'Recusou o cadastro',
-}
+type Tab = 'overview' | 'signups' | 'companies' | 'users' | 'errors' | 'announcements' | 'audit'
 
 const statusNames: Record<SignupStatus, string> = { pending: 'Aguardando', approved: 'Aprovados', rejected: 'Recusados' }
 
-function Total({ icon, label, value, note }: { icon: ReactNode; label: string; value: string; note?: string }) {
-  return <div className="usage-stat">
-    <span className="usage-stat-label">{icon}{label}</span>
-    <strong>{value}</strong>
-    {note && <small>{note}</small>}
-  </div>
-}
+const actionGroups: [string, string][] = [
+  ['', 'Todas as ações'], ['signup.', 'Cadastros'], ['company.', 'Empresas'], ['credits.', 'Créditos'],
+  ['user.impersonated', 'Entrar como'], ['user.', 'Usuários'], ['announcement.', 'Avisos'],
+]
 
-function CompanyRow({ company, run }: { company: PlatformCompany; run: (work: () => Promise<unknown>, done: string) => Promise<void> }) {
+function CompanyRow({ company, run, open }: { company: PlatformCompany; run: Run; open: () => void }) {
   const [plan, setPlan] = useState(String(company.monthly_credits))
   const [grant, setGrant] = useState('')
   const [note, setNote] = useState('')
@@ -59,16 +48,19 @@ function CompanyRow({ company, run }: { company: PlatformCompany; run: (work: ()
   return <li className={`platform-company ${suspended ? 'suspended' : ''}`}>
     <div className="platform-company-head">
       <div>
-        <strong>{company.name}</strong>
+        <button type="button" className="link-button platform-company-name" onClick={open}>{company.name}</button>
         <small>{company.is_demo && <span className="platform-tag">demonstração</span>}
           {suspended && <span className="platform-tag danger">suspensa desde {day.format(new Date(company.suspended_at!))}</span>}
           {company.users} {company.users === 1 ? 'pessoa' : 'pessoas'} · {company.bots} bots · desde {day.format(new Date(company.created_at))}
-          {company.last_activity ? ` · última atividade ${when.format(new Date(company.last_activity))}` : ' · sem atividade'}</small>
+          {company.last_activity ? ` · última atividade ${ago(company.last_activity)}` : ' · sem atividade'}</small>
       </div>
-      <button className={suspended ? 'secondary' : 'text-button danger-text'} onClick={() => {
-        if (!suspended && !window.confirm(`Suspender ${company.name}? Todo mundo dela sai do ZaiZai na hora.`)) return
-        void run(() => api.platformCompany(company.id, { suspended: !suspended }), suspended ? `${company.name} reativada.` : `${company.name} suspensa.`)
-      }}>{suspended ? <><RotateCcw size={15} /> Reativar</> : <><Ban size={15} /> Suspender</>}</button>
+      <div className="platform-company-buttons">
+        <button className="secondary" onClick={open}><FileText size={15} /> Ficha</button>
+        <button className={suspended ? 'secondary' : 'text-button danger-text'} onClick={() => {
+          if (!suspended && !window.confirm(`Suspender ${company.name}? Todo mundo dela sai do ZaiZai na hora.`)) return
+          void run(() => api.platformCompany(company.id, { suspended: !suspended }), suspended ? `${company.name} reativada.` : `${company.name} suspensa.`)
+        }}>{suspended ? <><RotateCcw size={15} /> Reativar</> : <><Ban size={15} /> Suspender</>}</button>
+      </div>
     </div>
     <div className="platform-credits">
       <span>{number.format(company.credits_used)} de {number.format(company.monthly_credits)} créditos no mês
@@ -89,11 +81,44 @@ function CompanyRow({ company, run }: { company: PlatformCompany; run: (work: ()
   </li>
 }
 
-function SignupRow({ signup, run, onApproved }: {
-  signup: PlatformSignup
-  run: (work: () => Promise<unknown>, done: string) => Promise<void>
-  onApproved: (approved: ApprovedSignup) => void
+function UserRow({ person, me, run, impersonate, openCompany }: {
+  person: PlatformUser; me: User; run: Run; impersonate: (id: string, name: string) => void; openCompany: (id: string) => void
 }) {
+  const disabled = Boolean(person.disabled_at)
+  const self = person.id === me.id
+  const online = Boolean(person.session_until && new Date(person.session_until) > new Date())
+  return <li className={`list-item platform-user ${disabled ? 'disabled' : ''}`}>
+    <div className="platform-user-info">
+      <strong>{person.name}{person.platform_admin && <span className="platform-tag gold"><Crown size={11} /> super admin</span>}
+        {disabled && <span className="platform-tag danger">desativado</span>}</strong>
+      <small>{person.email} · <button type="button" className="link-button" onClick={() => openCompany(person.company_id)}>{person.company}</button>
+        {person.suspended_at ? ' (suspensa)' : ''}</small>
+      <small>{online ? <span className="platform-online">conectado</span> : 'sem sessão'} · visto {ago(person.last_seen_at)} · conta desde {day.format(new Date(person.created_at))}</small>
+    </div>
+    <div className="platform-user-actions">
+      <select aria-label={`Papel de ${person.name}`} value={person.role}
+        onChange={event => void run(() => api.platformUser(person.id, { role: event.target.value === 'admin' ? 'admin' : 'member' }), `Papel de ${person.name} atualizado.`)}>
+        <option value="admin">Admin da empresa</option>
+        <option value="member">Membro</option>
+      </select>
+      {!self && !person.platform_admin && !disabled && !person.suspended_at &&
+        <button className="text-button" onClick={() => impersonate(person.id, person.name)}><LogIn size={15} /> Entrar como</button>}
+      {!self && online && <button className="text-button" onClick={() => void run(() => api.platformEndUserSessions(person.id), `${person.name} foi desconectado.`)}>
+        <LogOut size={15} /> Desconectar</button>}
+      <button className="text-button" disabled={self} title={self ? 'Peça a outro super admin' : undefined}
+        onClick={() => {
+          if (!person.platform_admin && !window.confirm(`Tornar ${person.name} super admin? Essa pessoa vai poder gerenciar todas as empresas.`)) return
+          void run(() => api.platformUser(person.id, { platform_admin: !person.platform_admin }), 'Acesso de super admin atualizado.')
+        }}><Crown size={15} /> {person.platform_admin ? 'Tirar super admin' : 'Tornar super admin'}</button>
+      <button className={disabled ? 'secondary' : 'text-button danger-text'} disabled={self}
+        onClick={() => void run(() => api.platformUser(person.id, { enabled: disabled }), disabled ? `${person.name} reativado.` : `${person.name} desativado.`)}>
+        {disabled ? <><UserCheck size={15} /> Reativar</> : <><UserX size={15} /> Desativar</>}
+      </button>
+    </div>
+  </li>
+}
+
+function SignupRow({ signup, run, onApproved }: { signup: PlatformSignup; run: Run; onApproved: (approved: ApprovedSignup) => void }) {
   const [company, setCompany] = useState(signup.company ?? '')
   const source = signupSources[signup.source] ?? signup.source
   const pending = signup.status === 'pending'
@@ -108,7 +133,7 @@ function SignupRow({ signup, run, onApproved }: {
     <div className="platform-user-info">
       <strong>{signup.name}</strong>
       <small>{signup.email}{signup.company ? ` · ${signup.company}` : ' · sem empresa informada'}</small>
-      <small>Conheceu por {source}{signup.source_detail ? ` (${signup.source_detail})` : ''} · pediu em {when.format(new Date(signup.created_at))}</small>
+      <small>Conheceu por {source}{signup.source_detail ? ` (${signup.source_detail})` : ''} · pediu {ago(signup.created_at)}</small>
       {!pending && <small>{signup.status === 'approved' ? 'Aprovado' : 'Recusado'}{signup.decided_by ? ` por ${signup.decided_by}` : ''}
         {signup.decided_at ? ` em ${when.format(new Date(signup.decided_at))}` : ''}</small>}
     </div>
@@ -124,61 +149,80 @@ function SignupRow({ signup, run, onApproved }: {
   </li>
 }
 
-function ApprovedNotice({ approved, onClose }: { approved: ApprovedSignup; onClose: () => void }) {
-  const [copied, setCopied] = useState(false)
-  return <div className="platform-approved" role="status">
-    <p><strong>{approved.company}</strong> foi criada. {approved.emailed
-      ? <>O convite foi enviado para {approved.email}.</>
-      : <>O e-mail não está configurado: mande este link para {approved.email}.</>} Ele vale até {when.format(new Date(approved.expires_at))} e só aparece agora.</p>
-    <div className="platform-approved-link">
-      <input readOnly value={approved.link} aria-label="Link do convite" onFocus={event => event.target.select()} />
-      <button className="secondary" type="button" onClick={() => {
-        void navigator.clipboard?.writeText(approved.link).then(() => setCopied(true))
-      }}><Copy size={15} /> {copied ? 'Copiado' : 'Copiar'}</button>
-      <button className="text-button" type="button" onClick={onClose}>Fechar</button>
-    </div>
-  </div>
+function NewCompanyForm({ run, onCreated, onClose }: { run: Run; onCreated: (created: ApprovedSignup) => void; onClose: () => void }) {
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  return <form className="platform-inline-form platform-new-company" onSubmit={event => {
+    event.preventDefault()
+    void run(async () => { onCreated(await api.platformCreateCompany(name.trim(), email.trim())); onClose() }, `${name.trim()} criada.`)
+  }}>
+    <label>Nome da empresa<input required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></label>
+    <label>E-mail do admin<input type="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></label>
+    <button className="primary"><Plus size={15} /> Criar e convidar</button>
+    <button type="button" className="text-button" onClick={onClose}>Cancelar</button>
+  </form>
 }
 
-function UserRow({ person, me, run }: { person: PlatformUser; me: User; run: (work: () => Promise<unknown>, done: string) => Promise<void> }) {
-  const disabled = Boolean(person.disabled_at)
-  const self = person.id === me.id
-  return <li className={`list-item platform-user ${disabled ? 'disabled' : ''}`}>
-    <div className="platform-user-info">
-      <strong>{person.name}{person.platform_admin && <span className="platform-tag gold"><Crown size={11} /> super admin</span>}
-        {disabled && <span className="platform-tag danger">desativado</span>}</strong>
-      <small>{person.email} · {person.company}{person.suspended_at ? ' (suspensa)' : ''}</small>
-      <small>{person.session_until && new Date(person.session_until) > new Date() ? 'Com sessão aberta' : 'Sem sessão aberta'}</small>
-    </div>
-    <div className="platform-user-actions">
-      <select aria-label={`Papel de ${person.name}`} value={person.role}
-        onChange={event => void run(() => api.platformUser(person.id, { role: event.target.value === 'admin' ? 'admin' : 'member' }), `Papel de ${person.name} atualizado.`)}>
-        <option value="admin">Admin da empresa</option>
-        <option value="member">Membro</option>
-      </select>
-      <button className="text-button" disabled={self} title={self ? 'Peça a outro super admin' : undefined}
-        onClick={() => {
-          if (!person.platform_admin && !window.confirm(`Tornar ${person.name} super admin? Essa pessoa vai poder gerenciar todas as empresas.`)) return
-          void run(() => api.platformUser(person.id, { platform_admin: !person.platform_admin }), 'Acesso de super admin atualizado.')
-        }}><Crown size={15} /> {person.platform_admin ? 'Tirar super admin' : 'Tornar super admin'}</button>
-      <button className={disabled ? 'secondary' : 'text-button danger-text'} disabled={self}
-        onClick={() => void run(() => api.platformUser(person.id, { enabled: disabled }), disabled ? `${person.name} reativado.` : `${person.name} desativado.`)}>
-        {disabled ? <><UserCheck size={15} /> Reativar</> : <><UserX size={15} /> Desativar</>}
-      </button>
-    </div>
-  </li>
+function AnnouncementsView({ list, companies, run }: { list: PlatformAnnouncement[] | null; companies: { id: string; name: string }[]; run: Run }) {
+  const [message, setMessage] = useState('')
+  const [level, setLevel] = useState<'info' | 'warning'>('info')
+  const [company, setCompany] = useState('')
+  const [days, setDays] = useState('7')
+
+  return <>
+    <form className="platform-announce" onSubmit={event => {
+      event.preventDefault()
+      void run(async () => {
+        await api.platformCreateAnnouncement({ message: message.trim(), level, company_id: company || null, days: Number(days) })
+        setMessage('')
+      }, 'Aviso publicado.')
+    }}>
+      <label>Mensagem<textarea required maxLength={280} rows={2} value={message} placeholder="Ex.: Manutenção hoje às 22h, o ZaiZai fica fora do ar por 10 minutos."
+        onChange={event => setMessage(event.target.value)} /></label>
+      <div className="platform-announce-row">
+        <label>Tipo<select value={level} onChange={event => setLevel(event.target.value === 'warning' ? 'warning' : 'info')}>
+          <option value="info">Informação</option><option value="warning">Alerta</option></select></label>
+        <label>Para<select value={company} onChange={event => setCompany(event.target.value)}>
+          <option value="">Todo mundo</option>{companies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label>Duração<select value={days} onChange={event => setDays(event.target.value)}>
+          <option value="1">1 dia</option><option value="3">3 dias</option><option value="7">7 dias</option><option value="30">30 dias</option><option value="0">Até eu encerrar</option></select></label>
+        <button className="primary" disabled={!message.trim()}><Megaphone size={15} /> Publicar</button>
+      </div>
+      <small className="platform-hint">O aviso aparece no topo do ZaiZai para as pessoas escolhidas, que podem dispensá-lo.</small>
+    </form>
+    {!list ? <p className="loading" role="status">Carregando avisos…</p>
+      : list.length === 0 ? <p className="usage-empty">Nenhum aviso publicado.</p>
+        : <ul className="item-list">{list.map(item => <li key={item.id} className={`list-item platform-announcement ${item.live ? '' : 'ended'}`}>
+          <div className="platform-user-info">
+            <strong>{item.level === 'warning' && <AlertTriangle size={14} aria-label="Alerta" />} {item.message}</strong>
+            <small>{item.company ?? 'Todo mundo'} · por {item.created_by ?? '—'} · {when.format(new Date(item.created_at))}
+              {item.ends_at ? ` · ${item.live ? 'até' : 'encerrado em'} ${when.format(new Date(item.ends_at))}` : ' · sem prazo'}</small>
+          </div>
+          {item.live ? <button className="text-button danger-text" onClick={() => void run(() => api.platformEndAnnouncement(item.id), 'Aviso encerrado.')}>
+            <X size={15} /> Encerrar</button> : <span className="platform-tag">encerrado</span>}
+        </li>)}</ul>}
+  </>
 }
 
 export function PlatformView({ user, onExpired }: { user: User; onExpired: () => void }) {
-  const [tab, setTab] = useState<Tab>('signups')
-  const [signups, setSignups] = useState<PlatformSignup[] | null>(null)
-  const [signupStatus, setSignupStatus] = useState<SignupStatus>('pending')
-  const [approved, setApproved] = useState<ApprovedSignup | null>(null)
+  const [tab, setTab] = useState<Tab>('overview')
+  const [metrics, setMetrics] = useState<PlatformMetrics | null>(null)
   const [overview, setOverview] = useState<PlatformOverview | null>(null)
   const [people, setPeople] = useState<PlatformUser[] | null>(null)
   const [events, setEvents] = useState<PlatformEvent[] | null>(null)
+  const [signups, setSignups] = useState<PlatformSignup[] | null>(null)
+  const [notices, setNotices] = useState<PlatformAnnouncement[] | null>(null)
+  const [signupStatus, setSignupStatus] = useState<SignupStatus>('pending')
+  const [approved, setApproved] = useState<ApprovedSignup | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [drawer, setDrawer] = useState<string | null>(null)
+  const [errorCompany, setErrorCompany] = useState('')
+  const [companyFilter, setCompanyFilter] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')
+  const [auditQuery, setAuditQuery] = useState('')
+  const [auditText, setAuditText] = useState('')
+  const [auditAction, setAuditAction] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [version, setVersion] = useState(0)
@@ -188,19 +232,27 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
     else setError(errorMessage(failure))
   }, [onExpired])
 
+  // A lista de empresas serve de base para filtros, avisos e a contagem de cadastros.
   useEffect(() => {
     const controller = new AbortController()
+    api.platformOverview(controller.signal).then(setOverview).catch(failure => { if (!controller.signal.aborted) fail(failure) })
+    return () => controller.abort()
+  }, [version, fail])
+
+  useEffect(() => {
+    if (tab === 'companies' || tab === 'errors') return
+    const controller = new AbortController()
     const signal = controller.signal
-    if (tab === 'signups') api.platformOverview(signal).then(setOverview).catch(() => undefined)
-    const load = tab === 'signups' ? api.platformSignups(signupStatus, signal).then(setSignups)
-      : tab === 'companies' ? api.platformOverview(signal).then(setOverview)
-      : tab === 'users' ? api.platformUsers(query, signal).then(setPeople)
-        : api.platformAudit(signal).then(setEvents)
+    const load = tab === 'overview' ? api.platformMetrics(signal).then(setMetrics)
+      : tab === 'signups' ? api.platformSignups(signupStatus, signal).then(setSignups)
+        : tab === 'users' ? api.platformUsers(query, signal).then(setPeople)
+          : tab === 'announcements' ? api.platformAnnouncements(signal).then(setNotices)
+            : api.platformAudit({ q: auditQuery, action: auditAction }, signal).then(setEvents)
     load.catch(failure => { if (!signal.aborted) fail(failure) })
     return () => controller.abort()
-  }, [tab, query, signupStatus, version, fail])
+  }, [tab, query, signupStatus, auditQuery, auditAction, version, fail])
 
-  const run = useCallback(async (work: () => Promise<unknown>, done: string) => {
+  const run = useCallback<Run>(async (work, done) => {
     setError('')
     setNotice('')
     try {
@@ -212,57 +264,126 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
     }
   }, [fail])
 
-  const totals = overview?.totals
+  const impersonate = useCallback((id: string, name: string) => {
+    if (!window.confirm(`Entrar como ${name}? Você vai ver o ZaiZai exatamente como essa pessoa por até 1 hora. Fica registrado.`)) return
+    void run(async () => {
+      await api.platformImpersonate(id)
+      window.location.assign('/')
+    }, `Entrando como ${name}…`)
+  }, [run])
+
+  const companies = useMemo(() => (overview?.companies ?? []).map(item => ({ id: item.id, name: item.name }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')), [overview])
+  const shownCompanies = useMemo(() => {
+    const term = companyFilter.trim().toLowerCase()
+    return (overview?.companies ?? []).filter(item => !term || item.name.toLowerCase().includes(term))
+  }, [overview, companyFilter])
+  const pending = overview?.totals.signups_pending ?? 0
+
+  const tabs: [Tab, string, typeof Building2][] = [
+    ['overview', 'Visão geral', LayoutDashboard], ['signups', 'Cadastros', Inbox], ['companies', 'Empresas', Building2],
+    ['users', 'Usuários', Users], ['errors', 'Erros', AlertTriangle], ['announcements', 'Avisos', Megaphone], ['audit', 'Registro', History],
+  ]
+
   return <section className="list-page platform-page">
     <h1>Plataforma</h1>
     <p className="page-intro">Todas as empresas e pessoas do ZaiZai. Só super admins veem esta área, e cada ação fica registrada.</p>
-    {totals && <div className="usage-stats">
-      <Total icon={<Building2 size={15} />} label="Empresas" value={number.format(totals.companies)}
-        note={totals.suspended ? `${totals.suspended} suspensa${totals.suspended === 1 ? '' : 's'}` : 'Nenhuma suspensa'} />
-      <Total icon={<Users size={15} />} label="Pessoas ativas" value={number.format(totals.users)} note={`${number.format(totals.bots)} bots criados`} />
-      <Total icon={<Coins size={15} />} label="Créditos no mês" value={number.format(totals.credits_month)} note="Da franquia de todas as empresas" />
-      <Total icon={<Coins size={15} />} label="Créditos extras vendidos" value={money.format(totals.packs_revenue_cents / 100)}
-        note={totals.packs_pending ? `${totals.packs_pending} aguardando pagamento` : 'Neste mês'} />
-    </div>}
     <div className="platform-tabs" role="tablist">
-      {([['signups', 'Cadastros', Inbox], ['companies', 'Empresas', Building2], ['users', 'Usuários', Users], ['audit', 'Registro', History]] as const).map(([key, label, Icon]) =>
-        <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} onClick={() => { setTab(key); setNotice('') }}>
+      {tabs.map(([key, label, Icon]) =>
+        <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} onClick={() => { setTab(key); setNotice(''); setError('') }}>
           <Icon size={15} /> {label}
-          {key === 'signups' && totals?.signups_pending ? <span className="platform-count">{totals.signups_pending}</span> : null}
+          {key === 'signups' && pending > 0 && <span className="platform-count">{pending}</span>}
         </button>)}
     </div>
     {error && <div className="feedback" role="alert">{error}</div>}
     {notice && <p className="integration-success" role="status">{notice}</p>}
+    {approved && <ApprovedNotice approved={approved} onClose={() => setApproved(null)} />}
+
+    {tab === 'overview' && (!metrics ? <p className="loading" role="status">Carregando métricas…</p>
+      : <PlatformOverviewView data={metrics} openCompany={setDrawer} openSignups={() => setTab('signups')} />)}
+
     {tab === 'signups' && <>
-      {approved && <ApprovedNotice approved={approved} onClose={() => setApproved(null)} />}
       <div className="platform-filter" role="group" aria-label="Situação dos pedidos">
         {(Object.keys(statusNames) as SignupStatus[]).map(key =>
           <button key={key} type="button" className={signupStatus === key ? 'secondary active' : 'text-button'}
             aria-pressed={signupStatus === key} onClick={() => { setSignups(null); setSignupStatus(key) }}>{statusNames[key]}</button>)}
+        {signups && signups.length > 0 && <button type="button" className="text-button platform-push" onClick={() => downloadCsv('cadastros',
+          ['Pedido em', 'Nome', 'E-mail', 'Empresa', 'Como conheceu', 'Detalhe', 'Situação'],
+          signups.map(row => [when.format(new Date(row.created_at)), row.name, row.email, row.company, signupSources[row.source] ?? row.source, row.source_detail, statusNames[row.status]]))}>
+          <Download size={15} /> Exportar CSV</button>}
       </div>
       {!signups ? <p className="loading" role="status">Carregando pedidos…</p>
         : signups.length === 0 ? <p className="usage-empty">{signupStatus === 'pending' ? 'Nenhum pedido esperando avaliação.' : 'Nenhum pedido aqui.'}</p>
           : <ul className="item-list">{signups.map(signup =>
             <SignupRow key={signup.id} signup={signup} run={run} onApproved={setApproved} />)}</ul>}
     </>}
-    {tab === 'companies' && (!overview ? <p className="loading" role="status">Carregando empresas…</p>
-      : <ul className="platform-companies">{overview.companies.map(company =>
-        <CompanyRow key={`${company.id}-${company.monthly_credits}`} company={company} run={run} />)}</ul>)}
+
+    {tab === 'companies' && <>
+      <div className="platform-toolbar">
+        <div className="platform-search"><Search size={15} />
+          <input aria-label="Filtrar empresas" value={companyFilter} placeholder="Filtrar por nome" onChange={event => setCompanyFilter(event.target.value)} /></div>
+        <button className="secondary" onClick={() => setCreating(value => !value)}><Plus size={15} /> Nova empresa</button>
+        {overview && <button className="text-button" onClick={() => downloadCsv('empresas',
+          ['Empresa', 'Criada em', 'Pessoas', 'Bots', 'Franquia', 'Créditos no mês', 'Extras', 'Última atividade', 'Suspensa', 'Demonstração'],
+          overview.companies.map(row => [row.name, day.format(new Date(row.created_at)), row.users, row.bots, row.monthly_credits, Math.round(row.credits_used),
+            Math.round(row.packs_left), row.last_activity ? when.format(new Date(row.last_activity)) : '', row.suspended_at ? 'sim' : 'não', row.is_demo ? 'sim' : 'não']))}>
+          <Download size={15} /> Exportar CSV</button>}
+      </div>
+      {creating && <NewCompanyForm run={run} onCreated={setApproved} onClose={() => setCreating(false)} />}
+      {!overview ? <p className="loading" role="status">Carregando empresas…</p>
+        : shownCompanies.length === 0 ? <p className="usage-empty">Nenhuma empresa encontrada.</p>
+          : <ul className="platform-companies">{shownCompanies.map(company =>
+            <CompanyRow key={`${company.id}-${company.monthly_credits}`} company={company} run={run} open={() => setDrawer(company.id)} />)}</ul>}
+    </>}
+
     {tab === 'users' && <>
-      <form className="platform-search" onSubmit={event => { event.preventDefault(); setQuery(filter.trim()) }}>
-        <Search size={15} />
-        <input aria-label="Buscar usuários" value={filter} placeholder="Buscar por nome, e-mail ou empresa" onChange={event => setFilter(event.target.value)} />
-        <button className="secondary">Buscar</button>
-      </form>
+      <div className="platform-toolbar">
+        <form className="platform-search" onSubmit={event => { event.preventDefault(); setQuery(filter.trim()) }}>
+          <Search size={15} />
+          <input aria-label="Buscar usuários" value={filter} placeholder="Buscar por nome, e-mail ou empresa" onChange={event => setFilter(event.target.value)} />
+          <button className="secondary">Buscar</button>
+        </form>
+        {people && people.length > 0 && <button className="text-button" onClick={() => downloadCsv('usuarios',
+          ['Nome', 'E-mail', 'Empresa', 'Papel', 'Super admin', 'Ativo', 'Conta desde', 'Visto por último'],
+          people.map(row => [row.name, row.email, row.company, row.role, row.platform_admin ? 'sim' : 'não', row.disabled_at ? 'não' : 'sim',
+            day.format(new Date(row.created_at)), row.last_seen_at ? when.format(new Date(row.last_seen_at)) : 'nunca']))}>
+          <Download size={15} /> Exportar CSV</button>}
+      </div>
       {!people ? <p className="loading" role="status">Carregando usuários…</p>
         : people.length === 0 ? <p className="usage-empty">Ninguém encontrado.</p>
-          : <ul className="item-list">{people.map(person => <UserRow key={person.id} person={person} me={user} run={run} />)}</ul>}
+          : <ul className="item-list">{people.map(person =>
+            <UserRow key={person.id} person={person} me={user} run={run} impersonate={impersonate} openCompany={setDrawer} />)}</ul>}
     </>}
-    {tab === 'audit' && (!events ? <p className="loading" role="status">Carregando registro…</p>
-      : events.length === 0 ? <p className="usage-empty">Nenhuma ação ainda.</p>
-        : <ul className="item-list platform-audit">{events.map(event => <li key={event.id} className="list-item">
-          <div><strong>{actions[event.action] ?? event.action}</strong><small>{event.subject}</small></div>
-          <small>{event.actor} · {when.format(new Date(event.created_at))}</small>
-        </li>)}</ul>)}
+
+    {tab === 'errors' && <ErrorsView companies={companies} company={errorCompany} setCompany={setErrorCompany} openCompany={setDrawer} fail={fail} />}
+
+    {tab === 'announcements' && <AnnouncementsView list={notices} companies={companies} run={run} />}
+
+    {tab === 'audit' && <>
+      <div className="platform-toolbar">
+        <form className="platform-search" onSubmit={event => { event.preventDefault(); setAuditQuery(auditText.trim()) }}>
+          <Search size={15} />
+          <input aria-label="Buscar no registro" value={auditText} placeholder="Buscar por pessoa, empresa ou detalhe" onChange={event => setAuditText(event.target.value)} />
+          <button className="secondary">Buscar</button>
+        </form>
+        <select aria-label="Tipo de ação" value={auditAction} onChange={event => setAuditAction(event.target.value)}>
+          {actionGroups.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        {events && events.length > 0 && <button className="text-button" onClick={() => downloadCsv('registro',
+          ['Quando', 'Quem', 'Ação', 'Empresa', 'Detalhe'],
+          events.map(row => [when.format(new Date(row.created_at)), row.actor, actions[row.action] ?? row.action, row.company, row.subject]))}>
+          <Download size={15} /> Exportar CSV</button>}
+      </div>
+      {!events ? <p className="loading" role="status">Carregando registro…</p>
+        : events.length === 0 ? <p className="usage-empty">Nenhuma ação encontrada.</p>
+          : <ul className="item-list platform-audit">{events.map(event => <li key={event.id} className="list-item">
+            <div><strong>{actions[event.action] ?? event.action}</strong><small>{event.subject}{event.company && !event.subject.includes(event.company) ? ` · ${event.company}` : ''}</small></div>
+            <small>{event.actor} · {when.format(new Date(event.created_at))}</small>
+          </li>)}</ul>}
+    </>}
+
+    {drawer && <CompanyDrawer companyId={drawer} me={user} version={version} run={run} fail={fail}
+      onClose={() => setDrawer(null)} onImpersonate={impersonate}
+      onShowErrors={id => { setDrawer(null); setErrorCompany(id); setTab('errors') }} />}
   </section>
 }

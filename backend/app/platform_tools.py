@@ -1,0 +1,544 @@
+"""Gestão da Plataforma: métricas, ficha da empresa, avisos e "entrar como".
+
+Complementa app.platform (empresas, usuários, créditos e registro). Tudo aqui é só para
+super admins; cada ação que muda algo fica no registro da Plataforma.
+"""
+
+import logging
+import traceback
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from . import browser, workstation
+from .db import Connection, connect
+from .enterprise import InviteInput, create_workspace, issue_invite
+from .enterprise import audit as workspace_audit
+from .platform import PlatformError, audit, company_name
+
+logger = logging.getLogger(__name__)
+IMPERSONATION_SECONDS = 60 * 60
+DAY = "((%(col)s) AT TIME ZONE %%(tz)s)::date"
+
+
+def day(column: str) -> str:
+    return DAY % {"col": column}
+
+
+# --------------------------------------------------------------------- métricas
+
+
+def metrics(conn: Connection, timezone: str) -> dict[str, Any]:
+    params = {"tz": timezone}
+    kpis = conn.execute(
+        """SELECT
+               (SELECT count(*) FROM companies WHERE NOT is_demo) AS companies,
+               (SELECT count(*) FROM companies
+                WHERE NOT is_demo AND created_at >= now() - interval '30 days') AS companies_new,
+               (SELECT count(*) FROM users WHERE disabled_at IS NULL) AS users,
+               (SELECT count(*) FROM users
+                WHERE created_at >= now() - interval '30 days') AS users_new,
+               (SELECT count(*) FROM users
+                WHERE last_seen_at >= now() - interval '1 day') AS dau,
+               (SELECT count(*) FROM users
+                WHERE last_seen_at >= now() - interval '7 days') AS wau,
+               (SELECT count(*) FROM users
+                WHERE last_seen_at >= now() - interval '30 days') AS mau,
+               (SELECT count(*) FROM messages
+                WHERE role = 'user' AND created_at >= now() - interval '30 days') AS messages,
+               (SELECT count(*) FROM bots) AS bots,
+               (SELECT count(*) FROM bots
+                WHERE created_at >= now() - interval '30 days') AS bots_new,
+               (SELECT count(*) FROM signup_requests WHERE status = 'pending') AS signups_pending,
+               (SELECT count(*) FROM signup_requests
+                WHERE created_at >= now() - interval '30 days') AS signups_new,
+               (SELECT coalesce(sum(price_cents), 0) FROM credit_packs
+                WHERE paid_at >= now() - interval '30 days' AND sku <> 'grant') AS revenue_cents""",
+    ).fetchone()
+    ai = conn.execute(
+        """SELECT count(*) AS calls,
+                  count(*) FILTER (WHERE status >= 400) AS errors,
+                  coalesce(sum(tokens_in + tokens_out), 0) AS tokens,
+                  coalesce(avg(latency_ms) FILTER (WHERE status < 400), 0)::int AS latency_ms
+           FROM llm_usage WHERE created_at >= now() - interval '30 days'"""
+    ).fetchone()
+    credits = conn.execute(
+        """SELECT coalesce(sum(credits), 0)::float AS credits
+           FROM credit_ledger WHERE created_at >= now() - interval '30 days'"""
+    ).fetchone()
+    series = conn.execute(
+        f"""WITH days AS (
+               SELECT generate_series(
+                   (now() AT TIME ZONE %(tz)s)::date - 29, (now() AT TIME ZONE %(tz)s)::date,
+                   interval '1 day')::date AS day)
+           SELECT d.day,
+                  (SELECT count(*) FROM companies c
+                   WHERE NOT c.is_demo AND {day('c.created_at')} = d.day) AS companies,
+                  (SELECT count(*) FROM users u WHERE {day('u.created_at')} = d.day) AS users,
+                  (SELECT count(*) FROM messages m
+                   WHERE m.role = 'user' AND m.created_at >= d.day::timestamp AT TIME ZONE %(tz)s
+                     AND m.created_at < (d.day + 1)::timestamp AT TIME ZONE %(tz)s) AS messages,
+                  (SELECT count(DISTINCT l.user_id) FROM llm_usage l
+                   WHERE l.created_at >= d.day::timestamp AT TIME ZONE %(tz)s
+                     AND l.created_at < (d.day + 1)::timestamp AT TIME ZONE %(tz)s) AS people,
+                  (SELECT coalesce(sum(k.credits), 0)::float FROM credit_ledger k
+                   WHERE k.created_at >= d.day::timestamp AT TIME ZONE %(tz)s
+                     AND k.created_at < (d.day + 1)::timestamp AT TIME ZONE %(tz)s) AS credits
+           FROM days d ORDER BY d.day""",
+        params,
+    ).fetchall()
+    top = conn.execute(
+        """SELECT c.id, c.name, c.suspended_at,
+                  coalesce(k.credits, 0)::float AS credits,
+                  coalesce(l.calls, 0) AS calls,
+                  coalesce(l.people, 0) AS people,
+                  coalesce(m.messages, 0) AS messages
+           FROM companies c
+           LEFT JOIN (SELECT company_id, sum(credits) AS credits FROM credit_ledger
+                      WHERE created_at >= now() - interval '30 days' GROUP BY 1) k
+               ON k.company_id = c.id
+           LEFT JOIN (SELECT company_id, count(*) AS calls, count(DISTINCT user_id) AS people
+                      FROM llm_usage WHERE created_at >= now() - interval '30 days' GROUP BY 1) l
+               ON l.company_id = c.id
+           LEFT JOIN (SELECT v.company_id, count(*) AS messages FROM messages x
+                      JOIN conversations v ON v.id = x.conversation_id
+                      WHERE x.role = 'user' AND x.created_at >= now() - interval '30 days'
+                      GROUP BY 1) m
+               ON m.company_id = c.id
+           WHERE coalesce(k.credits, 0) > 0 OR coalesce(l.calls, 0) > 0
+               OR coalesce(m.messages, 0) > 0
+           ORDER BY credits DESC, calls DESC, messages DESC
+           LIMIT 10"""
+    ).fetchall()
+    models = conn.execute(
+        """SELECT provider, model, count(*) AS calls,
+                  count(*) FILTER (WHERE status >= 400) AS errors,
+                  coalesce(sum(tokens_in), 0) AS tokens_in,
+                  coalesce(sum(tokens_out), 0) AS tokens_out,
+                  coalesce(avg(latency_ms) FILTER (WHERE status < 400), 0)::int AS latency_ms
+           FROM llm_usage WHERE created_at >= now() - interval '30 days'
+           GROUP BY provider, model ORDER BY calls DESC LIMIT 12"""
+    ).fetchall()
+    sources = conn.execute(
+        """SELECT source, count(*) AS total,
+                  count(*) FILTER (WHERE status = 'approved') AS approved
+           FROM signup_requests GROUP BY source ORDER BY total DESC"""
+    ).fetchall()
+    jobs = conn.execute(
+        """SELECT count(*) FILTER (WHERE state = 'queued') AS queued,
+                  count(*) FILTER (WHERE state = 'running') AS running,
+                  extract(epoch FROM now() - min(created_at) FILTER (WHERE state = 'queued'))::int
+                      AS oldest_queued_seconds
+           FROM agent_jobs"""
+    ).fetchone()
+    routines = conn.execute(
+        """SELECT count(*) FILTER (WHERE active) AS active,
+                  count(*) FILTER (WHERE active AND last_error IS NOT NULL) AS failing,
+                  count(*) FILTER (WHERE active AND next_run_at < now() - interval '15 minutes')
+                      AS late
+           FROM routines"""
+    ).fetchone()
+    return {
+        "kpis": {**(kpis or {}), "ai": ai, "credits_30d": credits["credits"] if credits else 0},
+        "series": series,
+        "top_companies": top,
+        "models": models,
+        "sources": sources,
+        "health": {"jobs": jobs, "routines": routines},
+    }
+
+
+def services() -> dict[str, Any]:
+    """Serviços externos à API. Fica fora da transação: cada um pode demorar alguns segundos."""
+    return {
+        "browser": browser.capacity(),
+        "workstation": {"configured": workstation.configured()},
+    }
+
+
+# ------------------------------------------------------------- ficha da empresa
+
+
+def company(conn: Connection, company_id: UUID, timezone: str) -> dict[str, Any]:
+    info = conn.execute(
+        """SELECT id, name, notes, is_demo, created_at, suspended_at, monthly_credits,
+                  allow_external_ai
+           FROM companies WHERE id = %s""",
+        (company_id,),
+    ).fetchone()
+    if info is None:
+        raise PlatformError(404, "Empresa não encontrada.")
+    members = conn.execute(
+        """SELECT u.id, u.name, u.email, u.role, u.platform_admin, u.disabled_at, u.created_at,
+                  u.last_seen_at,
+                  EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id
+                          AND s.expires_at > now() AND s.impersonator_id IS NULL) AS online
+           FROM users u WHERE u.company_id = %s
+           ORDER BY u.disabled_at IS NOT NULL, u.role, lower(u.name)""",
+        (company_id,),
+    ).fetchall()
+    bots = conn.execute(
+        """SELECT b.id, b.name, b.focus, b.model_tier, b.created_at, u.name AS owner,
+                  (SELECT max(l.created_at) FROM llm_usage l WHERE l.bot_id = b.id) AS last_used
+           FROM bots b JOIN users u ON u.id = b.user_id
+           WHERE b.company_id = %s ORDER BY last_used DESC NULLS LAST, b.created_at DESC
+           LIMIT 100""",
+        (company_id,),
+    ).fetchall()
+    invites = conn.execute(
+        """SELECT id, email, role, created_at, expires_at FROM workspace_invites
+           WHERE company_id = %s AND accepted_at IS NULL AND revoked_at IS NULL
+             AND expires_at > now()
+           ORDER BY created_at DESC""",
+        (company_id,),
+    ).fetchall()
+    usage = conn.execute(
+        """WITH months AS (
+               SELECT generate_series(
+                   date_trunc('month', now() AT TIME ZONE %(tz)s) - interval '5 months',
+                   date_trunc('month', now() AT TIME ZONE %(tz)s), interval '1 month')::date
+                   AS month)
+           SELECT m.month,
+                  (SELECT coalesce(sum(k.credits), 0)::float FROM credit_ledger k
+                   WHERE k.company_id = %(company)s
+                     AND k.created_at >= m.month::timestamp AT TIME ZONE %(tz)s
+                     AND k.created_at < (m.month + interval '1 month') AT TIME ZONE %(tz)s)
+                      AS credits,
+                  (SELECT count(*) FROM llm_usage l
+                   WHERE l.company_id = %(company)s
+                     AND l.created_at >= m.month::timestamp AT TIME ZONE %(tz)s
+                     AND l.created_at < (m.month + interval '1 month') AT TIME ZONE %(tz)s)
+                      AS calls
+           FROM months m ORDER BY m.month""",
+        {"tz": timezone, "company": company_id},
+    ).fetchall()
+    window = "created_at >= now() - interval '30 days'"
+    consumption = {
+        "bots": conn.execute(
+            f"""SELECT coalesce(b.name, 'Sem bot') AS label, sum(k.credits)::float AS credits,
+                       count(*) AS uses
+                FROM credit_ledger k LEFT JOIN bots b ON b.id = k.bot_id
+                WHERE k.company_id = %s AND k.{window}
+                GROUP BY 1 ORDER BY credits DESC LIMIT 10""",
+            (company_id,),
+        ).fetchall(),
+        "people": conn.execute(
+            f"""SELECT u.name AS label, sum(k.credits)::float AS credits, count(*) AS uses
+                FROM credit_ledger k JOIN users u ON u.id = k.user_id
+                WHERE k.company_id = %s AND k.{window}
+                GROUP BY 1 ORDER BY credits DESC LIMIT 10""",
+            (company_id,),
+        ).fetchall(),
+        "tiers": conn.execute(
+            f"""SELECT tier || ' · ' || source AS label, sum(credits)::float AS credits,
+                       count(*) AS uses
+                FROM credit_ledger WHERE company_id = %s AND {window}
+                GROUP BY tier, source ORDER BY credits DESC""",
+            (company_id,),
+        ).fetchall(),
+        "ai": conn.execute(
+            f"""SELECT count(*) AS calls, count(*) FILTER (WHERE status >= 400) AS errors,
+                       coalesce(sum(tokens_in + tokens_out), 0) AS tokens,
+                       coalesce(avg(latency_ms) FILTER (WHERE status < 400), 0)::int
+                           AS latency_ms
+                FROM llm_usage WHERE company_id = %s AND {window}""",
+            (company_id,),
+        ).fetchone(),
+    }
+    packs = conn.execute(
+        """SELECT id, sku, credits, used::float AS used, price_cents, created_at, paid_at,
+                  expires_at, note
+           FROM credit_packs WHERE company_id = %s ORDER BY created_at DESC LIMIT 20""",
+        (company_id,),
+    ).fetchall()
+    history = conn.execute(
+        """(SELECT 'platform' AS origin, a.action, a.subject, a.created_at, u.name AS actor
+            FROM platform_audit a JOIN users u ON u.id = a.actor_id
+            WHERE a.company_id = %(company)s ORDER BY a.id DESC LIMIT 40)
+           UNION ALL
+           (SELECT 'workspace', w.action, w.subject, w.created_at, u.name
+            FROM workspace_audit w LEFT JOIN users u ON u.id = w.actor_id
+            WHERE w.company_id = %(company)s ORDER BY w.id DESC LIMIT 40)
+           ORDER BY created_at DESC LIMIT 60""",
+        {"company": company_id},
+    ).fetchall()
+    return {
+        **info,
+        "members": members,
+        "bots": bots,
+        "invites": invites,
+        "usage": usage,
+        "packs": packs,
+        "consumption": consumption,
+        "history": history,
+    }
+
+
+def update_details(
+    conn: Connection, actor_id: UUID, company_id: UUID, name: str | None, notes: str | None
+) -> None:
+    current = company_name(conn, company_id)
+    if name is not None and name != current:
+        conn.execute("UPDATE companies SET name = %s WHERE id = %s", (name, company_id))
+        audit(conn, actor_id, company_id, "company.renamed", f"{current} → {name}")
+    if notes is not None:
+        conn.execute("UPDATE companies SET notes = %s WHERE id = %s", (notes, company_id))
+        audit(conn, actor_id, company_id, "company.notes", name or current)
+
+
+def create_company(
+    conn: Connection, actor_id: UUID, name: str, email: str, base_url: str
+) -> dict[str, Any]:
+    if conn.execute("SELECT 1 FROM users WHERE email = %s", (email,)).fetchone():
+        raise PlatformError(409, "Esse e-mail já tem conta no ZaiZai.")
+    company_id = create_workspace(conn, name)
+    workspace_audit(conn, company_id, None, "workspace_created", name)
+    invite = issue_invite(conn, company_id, None, InviteInput(email=email, role="admin"))
+    audit(conn, actor_id, company_id, "company.created", f"{name} · {email}")
+    return {
+        "email": email,
+        "name": email.split("@")[0],
+        "company": name,
+        "company_id": company_id,
+        "link": f"{base_url.rstrip('/')}/#convite={invite.token}",
+        "expires_at": invite.expires_at,
+    }
+
+
+def invite_admin(
+    conn: Connection, actor_id: UUID, company_id: UUID, email: str, role: str, base_url: str
+) -> dict[str, Any]:
+    name = company_name(conn, company_id)
+    if conn.execute("SELECT 1 FROM users WHERE email = %s", (email,)).fetchone():
+        raise PlatformError(409, "Esse e-mail já tem conta no ZaiZai.")
+    conn.execute(
+        """UPDATE workspace_invites SET revoked_at = clock_timestamp()
+           WHERE company_id = %s AND email = %s AND accepted_at IS NULL AND revoked_at IS NULL""",
+        (company_id, email),
+    )
+    invite = issue_invite(
+        conn, company_id, None, InviteInput(email=email, role="admin" if role == "admin" else "member")
+    )
+    audit(conn, actor_id, company_id, "company.invite", f"{name}: {email} ({role})")
+    return {
+        "email": email,
+        "name": email.split("@")[0],
+        "company": name,
+        "company_id": company_id,
+        "link": f"{base_url.rstrip('/')}/#convite={invite.token}",
+        "expires_at": invite.expires_at,
+    }
+
+
+def end_company_sessions(conn: Connection, actor_id: UUID, company_id: UUID) -> int:
+    name = company_name(conn, company_id)
+    actor = conn.execute("SELECT company_id FROM users WHERE id = %s", (actor_id,)).fetchone()
+    keep = actor_id if actor and actor["company_id"] == company_id else None
+    rows = conn.execute(
+        """DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE company_id = %s)
+               AND user_id IS DISTINCT FROM %s
+           RETURNING 1""",
+        (company_id, keep),
+    ).fetchall()
+    audit(conn, actor_id, company_id, "company.sessions_ended", name)
+    return len(rows)
+
+
+def end_user_sessions(conn: Connection, actor_id: UUID, user_id: UUID) -> int:
+    if user_id == actor_id:
+        raise PlatformError(409, "Para sair das suas sessões, use Sair.")
+    target = conn.execute(
+        "SELECT email, company_id FROM users WHERE id = %s", (user_id,)
+    ).fetchone()
+    if target is None:
+        raise PlatformError(404, "Usuário não encontrado.")
+    rows = conn.execute(
+        "DELETE FROM sessions WHERE user_id = %s RETURNING 1", (user_id,)
+    ).fetchall()
+    audit(conn, actor_id, target["company_id"], "user.sessions_ended", target["email"])
+    return len(rows)
+
+
+# ------------------------------------------------------------------ entrar como
+
+
+def impersonate(conn: Connection, actor_id: UUID, user_id: UUID, token_hash: str) -> None:
+    """Abre uma sessão de 1 h como outra pessoa. Não vale para super admins nem contas fora do ar."""
+    if user_id == actor_id:
+        raise PlatformError(409, "Você já está na sua conta.")
+    target = conn.execute(
+        """SELECT u.email, u.company_id, u.platform_admin, u.disabled_at, c.suspended_at
+           FROM users u JOIN companies c ON c.id = u.company_id WHERE u.id = %s""",
+        (user_id,),
+    ).fetchone()
+    if target is None:
+        raise PlatformError(404, "Usuário não encontrado.")
+    if target["platform_admin"]:
+        raise PlatformError(403, "Não dá para entrar como outro super admin.")
+    if target["disabled_at"] or target["suspended_at"]:
+        raise PlatformError(409, "Reative a pessoa ou a empresa antes de entrar como ela.")
+    conn.execute(
+        """INSERT INTO sessions (token_hash, user_id, expires_at, impersonator_id)
+           VALUES (%s, %s, clock_timestamp() + %s * interval '1 second', %s)""",
+        (token_hash, user_id, IMPERSONATION_SECONDS, actor_id),
+    )
+    audit(conn, actor_id, target["company_id"], "user.impersonated", target["email"])
+
+
+# ----------------------------------------------------------------------- avisos
+
+
+ANNOUNCEMENT_COLUMNS = """a.id, a.message, a.level, a.company_id, c.name AS company,
+    a.starts_at, a.ends_at, a.created_at, u.name AS created_by,
+    (a.starts_at <= now() AND (a.ends_at IS NULL OR a.ends_at > now())) AS live"""
+
+
+def announcements(conn: Connection) -> list[dict[str, Any]]:
+    return conn.execute(
+        f"""SELECT {ANNOUNCEMENT_COLUMNS} FROM announcements a
+            LEFT JOIN companies c ON c.id = a.company_id
+            LEFT JOIN users u ON u.id = a.created_by
+            ORDER BY live DESC, a.created_at DESC LIMIT 100"""
+    ).fetchall()
+
+
+def create_announcement(
+    conn: Connection,
+    actor_id: UUID,
+    message: str,
+    level: str,
+    company_id: UUID | None,
+    ends_at: datetime | None,
+) -> None:
+    target = company_name(conn, company_id) if company_id else "todo mundo"
+    conn.execute(
+        """INSERT INTO announcements (message, level, company_id, ends_at, created_by)
+           VALUES (%s, %s, %s, %s, %s)""",
+        (message, level, company_id, ends_at, actor_id),
+    )
+    audit(conn, actor_id, company_id, "announcement.created", f"{target}: {message}")
+
+
+def end_announcement(conn: Connection, actor_id: UUID, announcement_id: UUID) -> None:
+    row = conn.execute(
+        """UPDATE announcements SET ends_at = clock_timestamp()
+           WHERE id = %s AND (ends_at IS NULL OR ends_at > clock_timestamp())
+               AND starts_at < clock_timestamp()
+           RETURNING company_id, message""",
+        (announcement_id,),
+    ).fetchone()
+    if row is None:
+        raise PlatformError(404, "Aviso não encontrado ou já encerrado.")
+    audit(conn, actor_id, row["company_id"], "announcement.ended", row["message"])
+
+
+def live_announcements(conn: Connection, company_id: UUID) -> list[dict[str, Any]]:
+    return conn.execute(
+        """SELECT id, message, level FROM announcements
+           WHERE starts_at <= now() AND (ends_at IS NULL OR ends_at > now())
+             AND (company_id IS NULL OR company_id = %s)
+           ORDER BY level = 'warning' DESC, created_at DESC LIMIT 3""",
+        (company_id,),
+    ).fetchall()
+
+
+# ------------------------------------------------------------------- registro
+
+
+def history(
+    conn: Connection, query: str, action: str, company_id: UUID | None
+) -> list[dict[str, Any]]:
+    pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    return conn.execute(
+        """SELECT a.id, a.action, a.subject, a.created_at, u.name AS actor,
+                  a.company_id, c.name AS company
+           FROM platform_audit a JOIN users u ON u.id = a.actor_id
+           LEFT JOIN companies c ON c.id = a.company_id
+           WHERE (%(q)s = '' OR a.subject ILIKE %(p)s OR u.name ILIKE %(p)s OR c.name ILIKE %(p)s)
+             AND (%(action)s = '' OR a.action LIKE %(action)s || '%%')
+             AND (%(company)s::uuid IS NULL OR a.company_id = %(company)s::uuid)
+           ORDER BY a.id DESC LIMIT 500""",
+        {"q": query, "p": pattern, "action": action, "company": company_id},
+    ).fetchall()
+
+
+# -------------------------------------------------------------------- erros
+
+
+def record_error(
+    source: str,
+    exc: BaseException,
+    *,
+    company_id: Any = None,
+    user_id: Any = None,
+    method: str | None = None,
+    path: str | None = None,
+) -> None:
+    """Guarda um erro inesperado para o relatório. Nunca levanta: é só registro."""
+    error = f"{type(exc).__name__}: {exc}"[:300]
+    detail = "".join(traceback.format_exception(exc))[-4000:]
+    try:
+        with connect() as conn, conn.transaction():
+            conn.execute(
+                """INSERT INTO error_events (source, company_id, user_id, method, path, error,
+                       detail)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                (source, company_id, user_id, method, path, error, detail),
+            )
+    except Exception as failure:  # noqa: BLE001 - o registro de erro não pode derrubar nada
+        logger.warning("Não deu para registrar o erro: %s", type(failure).__name__)
+
+
+def errors(conn: Connection, days: int, company_id: UUID | None) -> dict[str, Any]:
+    params = {"days": days, "company": company_id}
+    scope = "(%(company)s::uuid IS NULL OR {col} = %(company)s::uuid)"
+    since = "created_at >= now() - %(days)s * interval '1 day'"
+    summary = conn.execute(
+        f"""SELECT
+               (SELECT count(*) FROM llm_usage WHERE status >= 400 AND {since}
+                  AND {scope.format(col="company_id")}) AS ai_errors,
+               (SELECT count(*) FROM llm_usage WHERE {since}
+                  AND {scope.format(col="company_id")}) AS ai_calls,
+               (SELECT count(*) FROM error_events WHERE {since}
+                  AND {scope.format(col="company_id")}) AS app_errors,
+               (SELECT count(*) FROM routines r JOIN conversations v ON v.id = r.conversation_id
+                WHERE r.active AND r.last_error IS NOT NULL
+                  AND {scope.format(col="v.company_id")}) AS routines_failing""",
+        params,
+    ).fetchone()
+    groups = conn.execute(
+        f"""SELECT l.company_id, c.name AS company, l.provider, l.model, l.status,
+                   count(*) AS total, max(l.created_at) AS last_at
+            FROM llm_usage l JOIN companies c ON c.id = l.company_id
+            WHERE l.status >= 400 AND l.{since} AND {scope.format(col="l.company_id")}
+            GROUP BY 1, 2, 3, 4, 5 ORDER BY total DESC, last_at DESC LIMIT 50""",
+        params,
+    ).fetchall()
+    ai = conn.execute(
+        f"""SELECT l.id, l.company_id, c.name AS company, u.name AS person, b.name AS bot,
+                   l.provider, l.model, l.status, l.latency_ms, l.created_at
+            FROM llm_usage l JOIN companies c ON c.id = l.company_id
+            LEFT JOIN users u ON u.id = l.user_id LEFT JOIN bots b ON b.id = l.bot_id
+            WHERE l.status >= 400 AND l.{since} AND {scope.format(col="l.company_id")}
+            ORDER BY l.created_at DESC LIMIT 100""",
+        params,
+    ).fetchall()
+    app = conn.execute(
+        f"""SELECT e.id, e.source, e.company_id, c.name AS company, u.name AS person,
+                   e.method, e.path, e.error, e.detail, e.created_at
+            FROM error_events e LEFT JOIN companies c ON c.id = e.company_id
+            LEFT JOIN users u ON u.id = e.user_id
+            WHERE e.{since} AND {scope.format(col="e.company_id")}
+            ORDER BY e.created_at DESC LIMIT 100""",
+        params,
+    ).fetchall()
+    routines = conn.execute(
+        f"""SELECT r.id, v.company_id, c.name AS company, b.name AS bot, r.action, r.target,
+                   r.last_run_at, r.last_error
+            FROM routines r JOIN conversations v ON v.id = r.conversation_id
+            JOIN companies c ON c.id = v.company_id LEFT JOIN bots b ON b.id = v.bot_id
+            WHERE r.active AND r.last_error IS NOT NULL AND {scope.format(col="v.company_id")}
+            ORDER BY r.last_run_at DESC NULLS LAST LIMIT 100""",
+        params,
+    ).fetchall()
+    return {"summary": summary, "groups": groups, "ai": ai, "app": app, "routines": routines}

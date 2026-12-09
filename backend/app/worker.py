@@ -4,7 +4,7 @@ import time
 
 from psycopg import Error
 
-from . import computer
+from . import computer, platform_tools
 from .actions import run_routine_action
 from .auth import demo_mode
 from .computer import Checks
@@ -57,8 +57,9 @@ def process_one(conn: Connection) -> bool:
                            ON CONFLICT (task_id) DO NOTHING""",
                         (task_id, content),
                     )
-        except Exception:
+        except Exception as exc:
             logger.exception("Falha ao executar tarefa %s", task_id)
+            platform_tools.record_error("worker", exc, path=f"tarefa {task_id}")
             error = "A checagem de leads falhou. Consulte o log do worker."
             conn.execute(
                 "INSERT INTO executions (task_id, status, error) VALUES (%s, 'failed', %s)",
@@ -110,8 +111,12 @@ def process_routine(conn: Connection, checks: Checks | None = None) -> bool:
                         routine["conversation_id"],
                         routine["bot_name"],
                     )
-            except Exception:
+            except Exception as exc:
                 logger.exception("Falha ao executar rotina %s", routine["id"])
+                platform_tools.record_error(
+                    "worker", exc, company_id=routine["company_id"],
+                    path=f"rotina {routine['action']}",
+                )
                 error = "A rotina falhou. Consulte o log do worker."
         conn.execute(
             """UPDATE routines SET last_run_at = clock_timestamp(), last_error = %s,

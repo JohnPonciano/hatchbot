@@ -5,7 +5,7 @@ import os
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, unquote, urlsplit
@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    attachments, browser, computer, credits, jobs, mcp, platform, push, signups, templates, usage,
+    attachments, browser, computer, credits, jobs, mcp, platform, platform_tools, push, signups, templates, usage,
     watch, workstation,
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
@@ -42,6 +42,7 @@ from .chat import ToolHooks, append_message, mentioned, run_turn
 from .db import Connection, connect
 from .enterprise import (
     AccessInput,
+    Email,
     InviteAcceptance,
     InviteInput,
     InvitePreview,
@@ -113,6 +114,8 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="Dot", docs_url=None, redoc_url=None, openapi_url=None)
 router = APIRouter(prefix="/api")
 SESSION_COOKIE = "dot_session"
+# Sessão do super admin guardada enquanto ele usa "entrar como"; volta a valer ao sair.
+ADMIN_SESSION_COOKIE = "dot_admin_session"
 SESSION_SECONDS = 12 * 60 * 60
 
 
@@ -157,9 +160,41 @@ async def integration_provider_error(request: Request, exc: ProviderError) -> JS
     return JSONResponse(status_code=502, content={"detail": str(exc)})
 
 
+def report_error(request: Request, exc: BaseException) -> None:
+    """Guarda o erro (com a empresa e a pessoa, se der) para o relatório da Plataforma."""
+    company_id = user_id = None
+    token = request.cookies.get(SESSION_COOKIE)
+    if token:
+        try:
+            with connect() as conn:
+                row = conn.execute(
+                    """SELECT u.id, u.company_id FROM sessions s JOIN users u ON u.id = s.user_id
+                       WHERE s.token_hash = %s""",
+                    (token_hash(token),),
+                ).fetchone()
+            if row:
+                company_id, user_id = row["company_id"], row["id"]
+        except psycopg.Error:
+            pass
+    platform_tools.record_error(
+        "api", exc, company_id=company_id, user_id=user_id,
+        method=request.method, path=request.url.path,
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+    logger.error("Erro inesperado em %s", request.url.path, exc_info=exc)
+    await asyncio.to_thread(report_error, request, exc)
+    return JSONResponse(
+        status_code=500, content={"detail": "Algo deu errado do nosso lado. Já registramos o erro."}
+    )
+
+
 @app.exception_handler(psycopg.Error)
 async def database_error(request: Request, exc: psycopg.Error) -> JSONResponse:
     logger.error("Falha no Postgres em %s", request.url.path, exc_info=exc)
+    await asyncio.to_thread(report_error, request, exc)
     return JSONResponse(
         status_code=503, content={"detail": "O banco está indisponível. Tente de novo."}
     )
@@ -294,6 +329,7 @@ class User:
     role: Role
     allow_external_ai: bool
     platform_admin: bool = False
+    impersonated_by: str | None = None
 
 
 def db_session() -> Iterator[Connection]:
@@ -310,14 +346,20 @@ def require_user(conn: DB, dot_session: SessionToken = None) -> User:
         raise HTTPException(401, "Entre para acessar o Dot.")
     row = conn.execute(
         """SELECT u.id, u.company_id, u.email, u.name, u.role, c.name AS company,
-                  c.allow_external_ai, u.platform_admin
+                  c.allow_external_ai, u.platform_admin, i.name AS impersonated_by,
+                  u.last_seen_at IS NULL OR u.last_seen_at < now() - interval '5 minutes'
+                      AS stale
            FROM sessions s JOIN users u ON u.id = s.user_id
            JOIN companies c ON c.id = u.company_id
+           LEFT JOIN users i ON i.id = s.impersonator_id
            WHERE s.token_hash = %s AND s.expires_at > clock_timestamp()
              AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
-             AND (c.suspended_at IS NULL OR u.platform_admin)""",
+             AND (c.suspended_at IS NULL OR u.platform_admin)
+             AND (s.impersonator_id IS NULL OR i.platform_admin)""",
         (token_hash(dot_session), demo_mode()),
     ).fetchone()
+    if row and row.pop("stale") and not row["impersonated_by"]:
+        conn.execute("UPDATE users SET last_seen_at = now() WHERE id = %s", (row["id"],))
     conn.commit()
     if not row:
         raise HTTPException(401, "Entre para acessar o Dot.")
@@ -715,6 +757,7 @@ def login(payload: Login, response: Response, conn: DB, dot_session: SessionToke
     if dot_session:
         conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(dot_session),))
     conn.execute("DELETE FROM sessions WHERE expires_at <= clock_timestamp()")
+    conn.execute("UPDATE users SET last_seen_at = now() WHERE id = %s", (row["id"],))
     token = secrets.token_urlsafe(32)
     conn.execute(
         """INSERT INTO sessions (token_hash, user_id, expires_at)
@@ -751,6 +794,7 @@ def logout(conn: DB, dot_session: SessionToken = None, device: push.Device | Non
         conn.commit()
     response = Response(status_code=204)
     response.delete_cookie(SESSION_COOKIE)
+    response.delete_cookie(ADMIN_SESSION_COOKIE)
     return response
 
 
@@ -1364,9 +1408,206 @@ def platform_users(
 
 
 @router.get("/platform/audit")
-def platform_audit(conn: DB, user: PlatformAdmin) -> list[dict]:
+def platform_audit(
+    conn: DB,
+    user: PlatformAdmin,
+    q: Annotated[str, Query(max_length=120)] = "",
+    action: Annotated[str, Query(max_length=40, pattern=r"^[a-z_.]*$")] = "",
+    company: UUID | None = None,
+) -> list[dict]:
     with conn.transaction():
-        return platform.history(conn)
+        return platform_tools.history(conn, q.strip(), action, company)
+
+
+def public_base(request: Request) -> str:
+    """Endereço do app para links de convite: DOT_PUBLIC_URL, senão a origem do navegador."""
+    origin = urlsplit(request.headers.get("origin", ""))
+    return (
+        os.getenv("DOT_PUBLIC_URL", "").strip()
+        or (f"{origin.scheme}://{origin.netloc}" if origin.scheme in {"http", "https"} else "")
+        or str(request.base_url)
+    )
+
+
+def send_invite_mail(created: dict) -> bool:
+    mail = signups.welcome_mail()
+    return mail is not None and signups.send_welcome(mail, created)
+
+
+@router.get("/platform/metrics")
+def platform_metrics(conn: DB, user: PlatformAdmin) -> dict:
+    with conn.transaction():
+        data = platform_tools.metrics(conn, usage.TIMEZONE)
+    return {**data, "services": platform_tools.services()}
+
+
+@router.get("/platform/errors")
+def platform_errors(
+    conn: DB,
+    user: PlatformAdmin,
+    days: Annotated[int, Query(ge=1, le=90)] = 7,
+    company: UUID | None = None,
+) -> dict:
+    with conn.transaction():
+        return platform_tools.errors(conn, days, company)
+
+
+@router.get("/platform/companies/{company_id}")
+def platform_company_detail(company_id: UUID, conn: DB, user: PlatformAdmin) -> dict:
+    try:
+        with conn.transaction():
+            return platform_tools.company(conn, company_id, usage.TIMEZONE)
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+class NewCompany(Payload):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    email: Email
+
+
+@router.post("/platform/companies", status_code=201)
+def platform_create_company(
+    payload: NewCompany, request: Request, conn: DB, user: PlatformAdmin
+) -> dict:
+    try:
+        with conn.transaction():
+            created = platform_tools.create_company(
+                conn, user.id, payload.name, payload.email, public_base(request)
+            )
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    return {**created, "emailed": send_invite_mail(created)}
+
+
+class CompanyInvite(Payload):
+    email: Email
+    role: Role = "admin"
+
+
+@router.post("/platform/companies/{company_id}/invite", status_code=201)
+def platform_company_invite(
+    company_id: UUID, payload: CompanyInvite, request: Request, conn: DB, user: PlatformAdmin
+) -> dict:
+    try:
+        with conn.transaction():
+            created = platform_tools.invite_admin(
+                conn, user.id, company_id, payload.email, payload.role, public_base(request)
+            )
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    return {**created, "emailed": send_invite_mail(created)}
+
+
+@router.post("/platform/companies/{company_id}/sessions/end")
+def platform_company_logout(company_id: UUID, conn: DB, user: PlatformAdmin) -> dict:
+    try:
+        with conn.transaction():
+            return {"ended": platform_tools.end_company_sessions(conn, user.id, company_id)}
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.post("/platform/users/{user_id}/sessions/end")
+def platform_user_logout(user_id: UUID, conn: DB, user: PlatformAdmin) -> dict:
+    try:
+        with conn.transaction():
+            return {"ended": platform_tools.end_user_sessions(conn, user.id, user_id)}
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.post("/platform/users/{user_id}/impersonate")
+def platform_impersonate(
+    user_id: UUID, response: Response, conn: DB, user: PlatformAdmin,
+    dot_session: SessionToken = None,
+) -> dict:
+    token = secrets.token_urlsafe(32)
+    try:
+        with conn.transaction():
+            platform_tools.impersonate(conn, user.id, user_id, token_hash(token))
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    secure = os.getenv("COOKIE_SECURE") == "1"
+    response.set_cookie(
+        ADMIN_SESSION_COOKIE, dot_session or "", max_age=SESSION_SECONDS,
+        httponly=True, samesite="strict", secure=secure,
+    )
+    response.set_cookie(
+        SESSION_COOKIE, token, max_age=platform_tools.IMPERSONATION_SECONDS,
+        httponly=True, samesite="strict", secure=secure,
+    )
+    return {"ok": True}
+
+
+@router.post("/impersonation/end", status_code=204)
+def end_impersonation(
+    conn: DB,
+    dot_session: SessionToken = None,
+    dot_admin_session: Annotated[str | None, Cookie(alias=ADMIN_SESSION_COOKIE)] = None,
+) -> Response:
+    if dot_session:
+        conn.execute(
+            "DELETE FROM sessions WHERE token_hash = %s AND impersonator_id IS NOT NULL",
+            (token_hash(dot_session),),
+        )
+        conn.commit()
+    response = Response(status_code=204)
+    response.delete_cookie(ADMIN_SESSION_COOKIE)
+    if dot_admin_session:
+        response.set_cookie(
+            SESSION_COOKIE, dot_admin_session, max_age=SESSION_SECONDS,
+            httponly=True, samesite="strict", secure=os.getenv("COOKIE_SECURE") == "1",
+        )
+    else:
+        response.delete_cookie(SESSION_COOKIE)
+    return response
+
+
+@router.get("/announcements")
+def announcements(conn: DB, user: CurrentUser) -> list[dict]:
+    with conn.transaction():
+        return platform_tools.live_announcements(conn, user.company_id)
+
+
+@router.get("/platform/announcements")
+def platform_announcements(conn: DB, user: PlatformAdmin) -> list[dict]:
+    with conn.transaction():
+        return platform_tools.announcements(conn)
+
+
+class AnnouncementInput(Payload):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=280)]
+    level: Literal["info", "warning"] = "info"
+    company_id: Annotated[UUID, Field(strict=False)] | None = None
+    days: Annotated[int, Field(ge=0, le=365)] = 0
+
+
+@router.post("/platform/announcements", status_code=201)
+def platform_create_announcement(
+    payload: AnnouncementInput, conn: DB, user: PlatformAdmin
+) -> Response:
+    ends_at = (
+        datetime.now(timezone.utc) + timedelta(days=payload.days) if payload.days else None
+    )
+    try:
+        with conn.transaction():
+            platform_tools.create_announcement(
+                conn, user.id, payload.message, payload.level, payload.company_id, ends_at
+            )
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    return Response(status_code=201)
+
+
+@router.post("/platform/announcements/{announcement_id}/end", status_code=204)
+def platform_end_announcement(announcement_id: UUID, conn: DB, user: PlatformAdmin) -> Response:
+    try:
+        with conn.transaction():
+            platform_tools.end_announcement(conn, user.id, announcement_id)
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    return Response(status_code=204)
 
 
 @router.get("/platform/signups")
@@ -1387,12 +1628,7 @@ class SignupApproval(Payload):
 def platform_approve_signup(
     request_id: UUID, payload: SignupApproval, request: Request, conn: DB, user: PlatformAdmin
 ) -> dict:
-    origin = urlsplit(request.headers.get("origin", ""))
-    base_url = (
-        os.getenv("DOT_PUBLIC_URL", "").strip()
-        or (f"{origin.scheme}://{origin.netloc}" if origin.scheme in {"http", "https"} else "")
-        or str(request.base_url)
-    )
+    base_url = public_base(request)
     try:
         with conn.transaction():
             approved = signups.approve(conn, user.id, request_id, payload.company, base_url)
@@ -1416,6 +1652,10 @@ def platform_reject_signup(request_id: UUID, conn: DB, user: PlatformAdmin) -> R
 class CompanyChange(Payload):
     monthly_credits: Annotated[int, Field(ge=0, le=10_000_000)] | None = None
     suspended: bool | None = None
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+    ] | None = None
+    notes: Annotated[str, StringConstraints(max_length=4000)] | None = None
 
 
 @router.post("/platform/companies/{company_id}", status_code=204)
@@ -1426,6 +1666,11 @@ def platform_company(
         platform.update_company(
             conn, user.id, company_id, payload.monthly_credits, payload.suspended
         )
+        if payload.name is not None or payload.notes is not None:
+            with conn.transaction():
+                platform_tools.update_details(
+                    conn, user.id, company_id, payload.name, payload.notes
+                )
     except platform.PlatformError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
     return Response(status_code=204)

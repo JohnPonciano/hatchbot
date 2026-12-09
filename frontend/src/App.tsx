@@ -12,6 +12,7 @@ import { McpCallCard } from './Mcp'
 import { DevCard } from './Dev'
 import { modeText } from './Credits'
 import { PlatformView } from './Platform'
+import { SystemBanners } from './SystemBanners'
 import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
 import { BotActionsMenu, DeleteBotDialog } from './BotActions'
@@ -1004,6 +1005,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       }}
       hatch={() => setHatching(true)} logout={() => void act('logout', logoutDevice)} />
     <main className="stage">
+      <SystemBanners user={user} />
       <header className="stage-header">
         <div className="stage-start">
           <button ref={stageMenu} className="icon-button mobile-rail-toggle" aria-label="Abrir bots e atalhos" onClick={() => {

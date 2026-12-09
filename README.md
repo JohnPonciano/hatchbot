@@ -271,13 +271,19 @@ curl -X POST "$DOT_PUBLIC_URL/api/hooks/watches/<id-do-vigia>/events" \
 
 ### Plataforma (super admin)
 
-Quem administra o ZaiZai vê a página **Plataforma** no menu. Lá dá para:
+Quem administra o ZaiZai vê a página **Plataforma** no menu, com estas abas:
 
-- ver todas as empresas e pessoas, com uso de créditos e última atividade;
-- mudar a franquia mensal de uma empresa e liberar créditos de cortesia (valem 90 dias e não contam como receita);
-- suspender e reativar uma empresa: as sessões dela caem na hora e ninguém de lá entra até reativar;
-- desativar e reativar pessoas, trocar o papel na empresa e promover outros super admins;
-- consultar o registro de tudo que foi feito na Plataforma.
+- **Visão geral:** empresas, pessoas ativas (dia, semana e mês), mensagens, chamadas de IA com taxa de erro e latência, créditos, receita e cadastros pendentes; gráficos dos últimos 30 dias (com tabela), empresas que mais usam, modelos de IA, por onde as pessoas conhecem o ZaiZai e a saúde do sistema (navegador dos bots, fila de tarefas, rotinas e provedores de IA).
+- **Cadastros:** pedidos de acesso do site para aprovar ou recusar.
+- **Empresas:** filtro, nova empresa com convite de admin, franquia mensal, créditos de cortesia (valem 90 dias e não contam como receita), suspensão e a **ficha** de cada empresa: consumo do mês e dos últimos 6 meses, por bot, por pessoa e por nível; pessoas com última atividade, convites, bots, pacotes, anotações internas e histórico. Na ficha também dá para convidar alguém, desconectar todo mundo e abrir os erros da empresa.
+- **Usuários:** busca, última atividade, papel, super admin, desativar, desconectar e **Entrar como**.
+- **Erros:** erros de IA agrupados por empresa, modelo e motivo, falhas inesperadas da API e do worker (com o detalhe técnico) e rotinas que falharam, por período e por empresa.
+- **Avisos:** faixa no topo do app para todo mundo ou uma empresa, informativa ou de alerta, com prazo.
+- **Registro:** tudo que foi feito na Plataforma, com busca e filtro por tipo.
+
+Empresas, usuários, cadastros, registro e erros de IA podem ser exportados em CSV.
+
+**Entrar como** abre o ZaiZai como a pessoa, por até 1 hora, para dar suporte. Uma faixa roxa avisa o tempo todo e o botão **Voltar para minha conta** devolve a sua sessão. Não funciona com outros super admins nem com contas desativadas ou suspensas, e cada entrada fica no registro.
 
 Na demonstração, `ana@demo.local` já é super admin. Em produção, ponha os e-mails em `DOT_PLATFORM_ADMINS` (separados por vírgula) e reinicie a API, ou rode:
 

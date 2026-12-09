@@ -76,6 +76,7 @@ def users(conn: Connection, query: str) -> list[dict[str, Any]]:
     pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     return conn.execute(
         """SELECT u.id, u.name, u.email, u.role, u.platform_admin, u.disabled_at,
+                  u.created_at, u.last_seen_at,
                   c.id AS company_id, c.name AS company, c.suspended_at, c.is_demo,
                   (SELECT max(s.expires_at) FROM sessions s WHERE s.user_id = u.id) AS session_until
            FROM users u JOIN companies c ON c.id = u.company_id

@@ -1,11 +1,13 @@
 export interface User {
   id: string
+  company_id?: string
   company: string
   email: string
   name: string
   role: WorkspaceRole
   allow_external_ai: boolean
   platform_admin?: boolean
+  impersonated_by?: string | null
 }
 
 export type WorkspaceRole = 'admin' | 'member'
@@ -501,6 +503,8 @@ export interface PlatformUser {
   suspended_at: string | null
   is_demo: boolean
   session_until: string | null
+  created_at: string
+  last_seen_at: string | null
 }
 
 export const signupSources = {
@@ -554,7 +558,110 @@ export interface PlatformEvent {
   subject: string
   created_at: string
   actor: string
+  company_id?: string | null
   company: string | null
+}
+
+export interface DayPoint {
+  day: string
+  companies: number
+  users: number
+  messages: number
+  people: number
+  credits: number
+}
+
+export interface PlatformMetrics {
+  kpis: {
+    companies: number
+    companies_new: number
+    users: number
+    users_new: number
+    dau: number
+    wau: number
+    mau: number
+    messages: number
+    bots: number
+    bots_new: number
+    signups_pending: number
+    signups_new: number
+    revenue_cents: number
+    credits_30d: number
+    ai: { calls: number; errors: number; tokens: number; latency_ms: number }
+  }
+  series: DayPoint[]
+  top_companies: { id: string; name: string; suspended_at: string | null; credits: number; calls: number; people: number; messages: number }[]
+  models: { provider: string; model: string; calls: number; errors: number; tokens_in: number; tokens_out: number; latency_ms: number }[]
+  sources: { source: SignupSource; total: number; approved: number }[]
+  health: {
+    jobs: { queued: number; running: number; oldest_queued_seconds: number | null }
+    routines: { active: number; failing: number; late: number }
+  }
+  services: {
+    browser: { available: boolean; sessions: number; max: number }
+    workstation: { configured: boolean }
+  }
+}
+
+export interface PlatformMember {
+  id: string
+  name: string
+  email: string
+  role: WorkspaceRole
+  platform_admin: boolean
+  disabled_at: string | null
+  created_at: string
+  last_seen_at: string | null
+  online: boolean
+}
+
+export interface PlatformCompanyDetail {
+  id: string
+  name: string
+  notes: string
+  is_demo: boolean
+  created_at: string
+  suspended_at: string | null
+  monthly_credits: number
+  allow_external_ai: boolean
+  members: PlatformMember[]
+  bots: { id: string; name: string; focus: string; model_tier: string; created_at: string; owner: string; last_used: string | null }[]
+  invites: { id: string; email: string; role: WorkspaceRole; created_at: string; expires_at: string }[]
+  usage: { month: string; credits: number; calls: number }[]
+  packs: { id: string; sku: string; credits: number; used: number; price_cents: number; created_at: string; paid_at: string | null; expires_at: string | null; note: string | null }[]
+  consumption: {
+    bots: ConsumptionRow[]
+    people: ConsumptionRow[]
+    tiers: ConsumptionRow[]
+    ai: { calls: number; errors: number; tokens: number; latency_ms: number }
+  }
+  history: { origin: 'platform' | 'workspace'; action: string; subject: string; created_at: string; actor: string | null }[]
+}
+
+export interface ConsumptionRow { label: string; credits: number; uses: number }
+
+export interface PlatformErrors {
+  summary: { ai_errors: number; ai_calls: number; app_errors: number; routines_failing: number }
+  groups: { company_id: string; company: string; provider: string; model: string; status: number; total: number; last_at: string }[]
+  ai: { id: number; company_id: string; company: string; person: string | null; bot: string | null; provider: string; model: string; status: number; latency_ms: number; created_at: string }[]
+  app: { id: number; source: 'api' | 'worker'; company_id: string | null; company: string | null; person: string | null; method: string | null; path: string | null; error: string; detail: string | null; created_at: string }[]
+  routines: { id: string; company_id: string; company: string; bot: string | null; action: string; target: string; last_run_at: string | null; last_error: string }[]
+}
+
+export interface Announcement {
+  id: string
+  message: string
+  level: 'info' | 'warning'
+}
+
+export interface PlatformAnnouncement extends Announcement {
+  company_id: string | null
+  company: string | null
+  starts_at: string
+  ends_at: string | null
+  created_at: string
+  created_by: string | null
+  live: boolean
 }
 
 export interface Bot extends BotInput {
@@ -632,7 +739,9 @@ async function request<T>(
       typeof error.detail === 'string' ? error.detail : 'A solicitação falhou. Tente de novo.',
     )
   }
-  return response.status === 204 || response.status === 202 ? undefined as T : response.json()
+  if (response.status === 204 || response.status === 202) return undefined as T
+  const text = await response.text()
+  return (text ? JSON.parse(text) : undefined) as T
 }
 
 export const api = {
@@ -748,8 +857,26 @@ export const api = {
   platformOverview: (signal?: AbortSignal) => request<PlatformOverview>('/platform/overview', { signal }),
   platformUsers: (query: string, signal?: AbortSignal) =>
     request<PlatformUser[]>(`/platform/users?q=${encodeURIComponent(query)}`, { signal }),
-  platformAudit: (signal?: AbortSignal) => request<PlatformEvent[]>('/platform/audit', { signal }),
-  platformCompany: (id: string, change: { monthly_credits?: number; suspended?: boolean }) =>
+  platformAudit: (filter: { q?: string; action?: string; company?: string }, signal?: AbortSignal) =>
+    request<PlatformEvent[]>(`/platform/audit?${new URLSearchParams(Object.entries(filter).filter(([, value]) => value) as [string, string][])}`, { signal }),
+  platformErrors: (days: number, company: string, signal?: AbortSignal) =>
+    request<PlatformErrors>(`/platform/errors?days=${days}${company ? `&company=${company}` : ''}`, { signal }),
+  platformMetrics: (signal?: AbortSignal) => request<PlatformMetrics>('/platform/metrics', { signal }),
+  platformCompanyDetail: (id: string, signal?: AbortSignal) => request<PlatformCompanyDetail>(`/platform/companies/${id}`, { signal }),
+  platformCreateCompany: (name: string, email: string) =>
+    request<ApprovedSignup>('/platform/companies', { method: 'POST', body: { name, email } }),
+  platformInvite: (id: string, email: string, role: WorkspaceRole) =>
+    request<ApprovedSignup>(`/platform/companies/${id}/invite`, { method: 'POST', body: { email, role } }),
+  platformEndCompanySessions: (id: string) => request<{ ended: number }>(`/platform/companies/${id}/sessions/end`, { method: 'POST' }),
+  platformEndUserSessions: (id: string) => request<{ ended: number }>(`/platform/users/${id}/sessions/end`, { method: 'POST' }),
+  platformImpersonate: (id: string) => request<{ ok: boolean }>(`/platform/users/${id}/impersonate`, { method: 'POST' }),
+  endImpersonation: () => request<void>('/impersonation/end', { method: 'POST' }),
+  announcements: (signal?: AbortSignal) => request<Announcement[]>('/announcements', { signal }),
+  platformAnnouncements: (signal?: AbortSignal) => request<PlatformAnnouncement[]>('/platform/announcements', { signal }),
+  platformCreateAnnouncement: (body: { message: string; level: 'info' | 'warning'; company_id: string | null; days: number }) =>
+    request<void>('/platform/announcements', { method: 'POST', body }),
+  platformEndAnnouncement: (id: string) => request<void>(`/platform/announcements/${id}/end`, { method: 'POST' }),
+  platformCompany: (id: string, change: { monthly_credits?: number; suspended?: boolean; name?: string; notes?: string }) =>
     request<void>(`/platform/companies/${id}`, { method: 'POST', body: change }),
   platformGrant: (id: string, credits: number, note: string) =>
     request<{ id: string }>(`/platform/companies/${id}/grant`, { method: 'POST', body: { credits, note } }),
