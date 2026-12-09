@@ -6,8 +6,6 @@ import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
-from functools import partial
 from ipaddress import ip_address
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, unquote, urlsplit
@@ -33,7 +31,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
-from . import agent, attachments, browser, credits, platform, push, usage, watch
+from . import attachments, browser, credits, jobs, platform, push, templates, usage, watch
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
 from .chat import append_message, mentioned, run_turn
@@ -63,39 +61,40 @@ from .integrations import (
     IntegrationInputError,
     IntegrationOwner,
     IntegrationStatus,
-    SavedIntegration,
     load_integration,
+    local_catalog,
     provider_for_test,
     requested_key,
     save_integration,
+    workspace_provider,
 )
 from .leads import saved_check
-from .local_providers import is_local, list_local_models
+from .local_providers import is_local
 from .native_providers import list_models
 from .providers import (
     HANNI_NAME,
     BotColor,
-    BotFocus,
     BotProfile,
     BotShape,
-    BotTone,
     ChatContext,
     ChatMessage,
     Browse,
+    Delegate,
     DraftContext,
-    LLMProvider,
-    MockProvider,
     ModelTier,
     Plugin,
     ProviderError,
     Teammate,
-    configured_provider,
     server_ai_is_local,
 )
+from .templates import BotInput
 from .registration import (
+    LocalRegistration,
     RegistrationAcceptance,
     RegistrationRequest,
+    complete_local_registration,
     complete_registration,
+    local_registration_available,
     registration_enabled,
     registration_settings,
     request_registration,
@@ -111,6 +110,15 @@ SESSION_SECONDS = 12 * 60 * 60
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    if request.url.path.startswith("/api/templates"):
+        errors = exc.errors()
+        message = next(
+            ("Revise o texto e remova e-mails ou credenciais."
+             for error in errors if "remova e-mails" in error["msg"]),
+            "Template inválido. Confira o formato e as ferramentas selecionadas.",
+        )
+        return JSONResponse(status_code=422, content={"detail": message})
+
     if request.url.path.startswith("/api/integrations"):
         return JSONResponse(
             status_code=422,
@@ -195,18 +203,6 @@ class AgentCommand(Payload):
     command: Literal["pause", "resume", "stop"]
 
 
-class BotInput(Payload):
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=48)]
-    instructions: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)
-    ]
-    focus: BotFocus
-    tone: BotTone = "friendly"
-    color: BotColor = "pearl"
-    shape: BotShape = "round"
-    model_tier: ModelTier = "equilibrado"
-
-
 class Bot(BotProfile):
     id: UUID
     # No perfil o nível fica fora do prompt; na API ele aparece.
@@ -214,6 +210,7 @@ class Bot(BotProfile):
     color: BotColor = "pearl"
     shape: BotShape = "round"
     pinned: bool = False
+    default_plugins: list[str] = Field(default_factory=list)
 
 
 class BotSummary(Bot):
@@ -265,7 +262,7 @@ class HookEvent(BaseModel):
 
 
 BOT_COLUMNS = (
-    "id, name, instructions, focus, tone, color, shape, model_tier, "
+    "id, name, instructions, focus, tone, color, shape, model_tier, default_plugins, "
     "pinned_at IS NOT NULL AS pinned"
 )
 MAX_PINNED = 3
@@ -333,8 +330,21 @@ PlatformAdmin = Annotated[User, Depends(require_platform_admin)]
 
 
 @router.get("/auth/config")
-def public_config() -> dict[str, bool]:
-    return {"demo": demo_mode(), "registration": registration_enabled()}
+def public_config(request: Request, conn: DB) -> dict[str, bool]:
+    return {
+        "demo": demo_mode(),
+        "registration": registration_enabled(),
+        "local_registration": local_registration_available(conn, request.url.hostname),
+    }
+
+
+@router.post("/auth/registration/local", status_code=201)
+def register_locally(
+    payload: LocalRegistration, request: Request, response: Response, conn: DB,
+    dot_session: SessionToken = None,
+) -> User:
+    complete_local_registration(conn, payload, request.url.hostname)
+    return login(Login(email=payload.email, password=payload.password), response, conn, dot_session)
 
 
 @router.post("/auth/registration/request", status_code=202)
@@ -449,11 +459,11 @@ def integration_models(payload: IntegrationInput, conn: DB, user: CurrentUser) -
     allow_integration(user, provider)
     if provider == "server" or provider == "mock":
         raise IntegrationInputError("Escolha um provedor com catálogo de modelos.")
-    if provider == "ollama" or provider == "lmstudio":
-        return list_local_models(provider)
     owner = IntegrationOwner(user.company_id, user.id)
     with conn.transaction():
         saved = load_integration(conn, owner)
+    if provider == "ollama" or provider == "lmstudio":
+        return local_catalog(provider, payload, saved, owner)
     key = requested_key(provider, payload.api_key, saved, owner)
     return list_models(provider, key)
 
@@ -585,7 +595,7 @@ def conversation_for(conn: Connection, user: User, bot_id: UUID | None = None) -
 def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
     rows = conn.execute(
         """SELECT b.id, b.name, b.instructions, b.focus, b.tone, b.color, b.shape, b.model_tier,
-                  b.pinned_at IS NOT NULL AS pinned,
+                  b.default_plugins, b.pinned_at IS NOT NULL AS pinned,
                   last.content AS last_message, last.created_at AS last_at,
                   COALESCE(c.busy_since > clock_timestamp() - interval '2 minutes', false)
                       AS working,
@@ -619,8 +629,8 @@ def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
         raise HTTPException(409, "Este nome é reservado para o bot principal.")
     row = conn.execute(
         f"""INSERT INTO bots
-                   (company_id, user_id, name, instructions, focus, tone, color, shape, model_tier)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
+                   (company_id, user_id, name, instructions, focus, tone, color, shape, model_tier, default_plugins)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
                RETURNING {BOT_COLUMNS}""",
         (
             user.company_id,
@@ -632,6 +642,7 @@ def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
             payload.color,
             payload.shape,
             payload.model_tier,
+            payload.default_plugins,
         ),
     ).fetchone()
     if row is None:
@@ -691,7 +702,8 @@ def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> 
         with conn.transaction():
             row = conn.execute(
                 f"""UPDATE bots SET name = %s, instructions = %s, focus = %s, tone = %s,
-                       color = %s, shape = %s, model_tier = %s
+                       color = %s, shape = %s, model_tier = %s,
+                       default_plugins = COALESCE(%s, default_plugins)
                    WHERE id = %s AND company_id = %s AND user_id = %s
                    RETURNING {BOT_COLUMNS}""",
                 (
@@ -702,6 +714,7 @@ def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> 
                     payload.color,
                     payload.shape,
                     payload.model_tier,
+                    payload.default_plugins if "default_plugins" in payload.model_fields_set else None,
                     bot_id,
                     user.company_id,
                     user.id,
@@ -749,6 +762,87 @@ def owned_bot(conn: Connection, user: User, bot_id: UUID) -> None:
         raise HTTPException(404, "Bot não encontrado.")
 
 
+@router.post("/bots/{bot_id}/delete", status_code=204)
+def delete_bot(bot_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        deleted = conn.execute(
+            """DELETE FROM bots WHERE id = %s AND company_id = %s AND user_id = %s
+               RETURNING id""",
+            (bot_id, user.company_id, user.id),
+        ).fetchone()
+        if deleted is None:
+            raise HTTPException(404, "Bot não encontrado.")
+        conn.execute(
+            "DELETE FROM push_deliveries WHERE bot_id = %s AND user_id = %s",
+            (bot_id, user.id),
+        )
+        try:
+            browser.reset(bot_id, retire=True)
+        except browser.BrowserUnavailable as exc:
+            raise HTTPException(
+                503, "O bot foi mantido porque não foi possível limpar o navegador. Tente novamente."
+            ) from exc
+        conn.execute(
+            "SELECT pg_notify('dot_events', %s)",
+            (json.dumps({"type": "bot_deleted", "user_id": str(user.id), "bot_id": str(bot_id)}),),
+        )
+    return Response(status_code=204)
+
+
+@router.get("/templates")
+def template_catalog(
+    conn: DB, user: CurrentUser,
+    q: Annotated[str, Query(max_length=80)] = "",
+    mine: bool = False,
+    page: Annotated[int, Query(ge=1, le=1000)] = 1,
+) -> templates.Catalog:
+    return templates.list_templates(conn, user.id, q.strip(), mine, page)
+
+
+@router.post("/templates/preview")
+def preview_template(payload: templates.TemplatePackage, user: CurrentUser) -> templates.TemplatePackage:
+    return payload
+
+
+@router.post("/templates", status_code=201)
+def publish_template(payload: templates.Publication, conn: DB, user: CurrentUser) -> templates.Listing:
+    with conn.transaction():
+        owned_bot(conn, user, payload.bot_id)
+        return templates.publish(conn, user.id, payload.template)
+
+
+@router.post("/templates/import", status_code=201)
+def import_template(payload: templates.TemplateImport, conn: DB, user: CurrentUser) -> Bot:
+    with conn.transaction():
+        return insert_bot(payload.template.bot.model_copy(update={"name": payload.name}), conn, user)
+
+
+@router.post("/templates/{template_id}/install", status_code=201)
+def install_template(
+    template_id: UUID, payload: templates.TemplateInstall, conn: DB, user: CurrentUser
+) -> Bot:
+    with conn.transaction():
+        row = conn.execute(
+            "SELECT template FROM bot_templates WHERE id = %s FOR SHARE", (template_id,)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Template não encontrado.")
+        package = templates.TemplatePackage.model_validate(row["template"])
+        return insert_bot(package.bot.model_copy(update={"name": payload.name}), conn, user)
+
+
+@router.post("/templates/{template_id}/unpublish", status_code=204)
+def unpublish_template(template_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        cursor = conn.execute(
+            "DELETE FROM bot_templates WHERE id = %s AND publisher_id = %s",
+            (template_id, user.id),
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(404, "Template não encontrado.")
+    return Response(status_code=204)
+
+
 @router.get("/bots/{bot_id}/browser")
 def bot_browser(bot_id: UUID, conn: DB, user: CurrentUser) -> browser.BrowserStatus:
     owned_bot(conn, user, bot_id)
@@ -793,9 +887,11 @@ async def bot_browser_stream(websocket: WebSocket, bot_id: UUID, app_id: str | N
         await websocket.close(code=1008, reason="Sessão inválida.")
         return
     token = websocket.cookies.get(SESSION_COOKIE)
+    origin = websocket.headers.get("origin")
+    host = websocket.headers.get("host")
 
     async def still_authorized() -> bool:
-        return await asyncio.to_thread(user_from_token, token) is not None
+        return await asyncio.to_thread(websocket_owner, token, origin, host, bot_id)
 
     await websocket.accept()
     await browser.proxy(websocket, bot_id, APP_URLS.get(app_id or ""), still_authorized)
@@ -978,13 +1074,8 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
         raise HTTPException(503, str(exc)) from exc
     if page.get("gone") or not str(page.get("text", "")).strip():
         raise HTTPException(409, "Abra a conversa no navegador do bot primeiro.")
-    byok = bool(integration and (user.allow_external_ai or integration.local))
+    build, byok = workspace_provider(owner, integration, user.allow_external_ai)
     meter = credits.Meter(conn, user.company_id, user.id, byok)
-    try:
-        with conn.transaction():
-            plan = meter.plan(profile.model_tier)
-    except credits.LimitReached as exc:
-        raise HTTPException(402, str(exc)) from exc
     context = DraftContext(
         bot=profile,
         url=str(page.get("url", ""))[:2000],
@@ -995,9 +1086,14 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
     )
     with usage.recording() as calls:
         try:
-            draft = tier_builder(user, owner, integration if byok else None)(
-                plan.tier
-            ).draft_reply(context)
+            with meter.reserve(profile.model_tier) as plan:
+                draft = build(plan.tier).draft_reply(context)
+                meter.charge(
+                    plan, credits.credits_for(plan.tier, calls, credits.TYPICAL_SUGGEST),
+                    bot_id, "suggest",
+                )
+        except credits.LimitReached as exc:
+            raise HTTPException(402, str(exc)) from exc
         except ProviderError as exc:
             raise HTTPException(502, str(exc)) from exc
         finally:
@@ -1005,9 +1101,6 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
                 conn.rollback()
             with conn.transaction():
                 usage.save(conn, user.company_id, user.id, bot_id, calls)
-        meter.charge(
-            plan, credits.credits_for(plan.tier, calls, credits.TYPICAL_SUGGEST), bot_id, "suggest"
-        )
     return {
         "summary": draft.summary,
         "draft": draft.draft,
@@ -1193,38 +1286,35 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         plugins=plugins,
         agent_mode=payload.agent,
     )
-    jobs: list[agent.AgentJob] = []
     bot_ids = {id(bot): bot_id for bot_id, bot in team.items()}
     with usage.recording() as calls:
         try:
-            byok = bool(integration and (user.allow_external_ai or integration.local))
-            build = tier_builder(user, owner, integration if byok else None)
+            build, byok = workspace_provider(owner, integration, user.allow_external_ai)
             meter = credits.Meter(conn, user.company_id, user.id, byok)
             billing = credits.TurnBilling(meter, build, calls, bot_ids)
 
             def on_browse(bot: BotProfile, decision: Browse, card_id: int) -> None:
                 try:
-                    plan = meter.agent_plan(bot.model_tier)
+                    meter.admit_agent(bot.model_tier, bot_ids[id(bot)])
                 except credits.LimitReached as exc:
                     refuse_agent(conn, card_id, bot.name, conversation_id, str(exc))
                     return
-                meter.charge(plan, Decimal(0), bot_ids[id(bot)], "agent_task")
-                jobs.append(
-                    agent.AgentJob(
-                        company_id=user.company_id,
-                        user_id=user.id,
-                        conversation_id=conversation_id,
-                        conversation_bot_id=payload.bot_id,
-                        bot_id=bot_ids[id(bot)],
-                        profile=bot,
-                        goal=decision.goal,
-                        start_url=decision.url,
-                        card_id=card_id,
-                        provider_factory=partial(build, plan.tier),
-                        tier=plan.tier,
-                        byok=byok,
-                    )
+                target = bot_ids[id(bot)]
+                jobs.update_card(conn, card_id, "queued", bot_id=str(target))
+                jobs.enqueue(conn, conversation_id, card_id, target, bot.name, "browse",
+                             decision.goal, decision.url)
+
+            def on_delegate(sender: BotProfile | None, decision: Delegate) -> bool:
+                target = next(
+                    ((bot_id, bot) for bot_id, bot in team.items()
+                     if bot.name.casefold() == decision.teammate.casefold() and bot is not sender),
+                    None,
                 )
+                if target is None:
+                    return False
+                jobs.propose(conn, conversation_id, target[0], target[1].name,
+                             decision.task, sender.name if sender else HANNI_NAME)
+                return True
 
             run_turn(
                 conn,
@@ -1236,6 +1326,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                 roster,
                 on_browse,
                 billing,
+                on_delegate,
             )
         except ProviderError as exc:
             return JSONResponse(status_code=502, content={"detail": str(exc)})
@@ -1245,21 +1336,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             with conn.transaction():
                 usage.save(conn, user.company_id, user.id, payload.bot_id, calls)
                 set_busy(conn, user, conversation_id, payload.bot_id, False)
-    # Só depois do card salvo: o agente atualiza a mensagem a cada passo.
-    for job in jobs:
-        agent.start(job)
     return Response(status_code=204)
-
-
-def tier_builder(
-    user: User, owner: IntegrationOwner, integration: SavedIntegration | None
-) -> Callable[[credits.Tier], LLMProvider]:
-    """Monta o provedor de cada nível: chave própria, IA do servidor ou o modo simulado."""
-    if integration is not None:
-        return partial(integration.build_provider, owner)
-    if not user.allow_external_ai and not server_ai_is_local():
-        return lambda _tier: MockProvider()
-    return configured_provider
 
 
 def refuse_agent(
@@ -1307,11 +1384,36 @@ def mark_read(payload: ReadInput, conn: DB, user: CurrentUser) -> Response:
     return Response(status_code=204)
 
 
+class DelegationInput(Payload):
+    bot_id: BotId | None = None
+    target_id: BotId
+    task: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
+
+
+@router.post("/chat/delegate", status_code=201)
+def propose_delegation(payload: DelegationInput, conn: DB, user: CurrentUser) -> dict:
+    if payload.bot_id == payload.target_id:
+        raise HTTPException(422, "Escolha outro bot para delegar a tarefa.")
+    with conn.transaction():
+        target = conn.execute(
+            "SELECT name FROM bots WHERE id = %s AND company_id = %s AND user_id = %s",
+            (payload.target_id, user.company_id, user.id),
+        ).fetchone()
+        if target is None:
+            raise HTTPException(404, "Bot não encontrado.")
+        if payload.bot_id is not None:
+            owned_bot(conn, user, payload.bot_id)
+        conversation_id = conversation_for(conn, user, payload.bot_id)
+        return {"id": jobs.propose(
+            conn, conversation_id, payload.target_id, target["name"], payload.task, "Você",
+        )}
+
+
 @router.post("/approvals/{approval_id}/decide")
 def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: CurrentUser) -> dict:
     with conn.transaction():
         approval = conn.execute(
-            """SELECT a.id, a.status, a.payload, a.conversation_id, b.name AS bot_name
+            """SELECT a.id, a.status, a.payload, a.conversation_id, a.action, a.message_id, b.name AS bot_name
                FROM approvals a JOIN conversations c ON c.id = a.conversation_id
                LEFT JOIN bots b ON b.id = c.bot_id
                WHERE a.id = %s AND c.company_id = %s AND c.user_id = %s
@@ -1328,6 +1430,16 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
             "UPDATE approvals SET status = %s, decided_at = clock_timestamp() WHERE id = %s",
             (status, approval_id),
         )
+        if approval["action"] == "delegate":
+            card_id = approval["message_id"]
+            data = approval["payload"]
+            if approved:
+                target = UUID(data["bot_id"])
+                owned_bot(conn, user, target)
+                jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
+                             "delegate", data["task"])
+            jobs.update_card(conn, card_id, "queued" if approved else "rejected")
+            return {"id": approval_id, "status": status}
         if approved:
             items = approval["payload"]["items"]
             for item in items:

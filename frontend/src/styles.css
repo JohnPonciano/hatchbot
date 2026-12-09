@@ -1148,3 +1148,101 @@ h1, h2, p { margin: 0; }
 .watch-alert .card-actions { flex-shrink: 0; max-width: 260px; }
 .watch-alert .card-actions button, .alert-card .card-actions button { white-space: nowrap; }
 .alert-card .card-tag, .watch-card .card-tag { max-width: 60%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; }
+
+.auth-modes {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 20px; padding: 4px;
+  background: #ffffff08; border: 1px solid var(--line-strong); border-radius: 14px;
+}
+.auth-modes button {
+  min-height: 40px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: inherit;
+}
+.auth-modes button[aria-current="page"] { color: var(--text); background: var(--raised); font-weight: 600; }
+.auth-modes button:hover:not(:disabled) { color: var(--text); }
+
+.messenger .marketplace { width: min(100%, 1120px); padding-block: 20px 36px; }
+.marketplace-heading { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+.marketplace-filters {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 24px 0 18px; padding-bottom: 14px; border-bottom: 1px solid var(--line-strong);
+}
+.marketplace-tabs, .template-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.marketplace-tabs [aria-pressed="true"] { background: var(--raised); color: var(--text); }
+.marketplace-search {
+  display: flex; align-items: center; min-width: min(220px, 100%); border: 1px solid var(--line-strong);
+  background: var(--raised); border-radius: 12px;
+}
+.marketplace-search input { width: 100%; min-width: 0; padding: 9px 12px; background: transparent; border: 0; color: inherit; font: inherit; }
+.marketplace-search button { flex: 0 0 auto; min-height: 40px; }
+.template-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 12px; padding: 0; margin: 0; list-style: none; }
+.template-card {
+  display: grid; grid-template-rows: auto auto 1fr auto; align-content: start; justify-items: start; gap: 12px;
+  min-width: 0; padding: 16px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--raised);
+}
+.template-card-heading, .template-review-summary { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.template-card h2, .template-dialog h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.template-card-heading p { margin: 3px 0 0; }
+.template-card-description, .template-help, .template-empty { line-height: 1.5; overflow-wrap: anywhere; }
+.template-help, .template-empty { color: var(--muted); font-size: .88rem; }
+.template-card > button { grid-row: 4; }
+.template-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0; list-style: none; }
+.template-tools li { padding: 3px 9px; border-radius: 20px; border: 1px solid var(--line-strong); font-size: .8rem; color: var(--muted); }
+.marketplace-pagination { justify-content: flex-end; margin-top: 16px; }
+.template-dialog {
+  width: min(560px, calc(100% - 24px)); max-height: min(85dvh, 780px); overflow: auto;
+  color: var(--text); background: var(--raised); border: 1px solid var(--line-strong); border-radius: 20px; padding: 20px;
+}
+.template-dialog::backdrop { background: #000a; }
+.template-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 18px; }
+.template-dialog h3 { font-size: .95rem; margin: 16px 0 6px; }
+.template-dialog .template-tools, .template-dialog .template-form { margin-top: 14px; }
+.template-dialog .template-review-summary p + p { margin-top: 4px; }
+.template-instructions {
+  max-height: 200px; overflow: auto; padding: 12px; border: 1px solid var(--line-strong);
+  border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; font-size: .92rem;
+}
+.template-source { display: grid; gap: 6px; }
+.template-source select { width: 100%; padding: 9px 12px; background: #111; color: inherit; border: 1px solid var(--line-strong); border-radius: 12px; font: inherit; }
+.template-form .template-tool-picker {
+  display: flex; flex-wrap: wrap; gap: 6px 10px; border: 0; padding: 0; margin: 0;
+}
+.template-tool-picker legend { padding: 0; margin-bottom: 7px; }
+.template-form .template-tool-picker label, .template-form .template-review-check { display: flex; align-items: center; gap: 8px; }
+.template-form input[type="checkbox"] { width: 18px; height: 18px; margin: 0; flex: 0 0 auto; accent-color: var(--text); }
+.template-form .template-actions { justify-content: flex-end; }
+.template-withdraw { color: #fca5a5; margin-right: auto; }
+@media (max-width: 520px) {
+  .marketplace-heading .template-actions, .marketplace-search { width: 100%; }
+  .marketplace-heading .template-actions > button { flex: 1; min-height: 44px; padding-inline: 9px; }
+  .template-dialog { padding: 15px; }
+  .template-dialog .template-actions > button { min-height: 44px; }
+}
+
+.bot-context-menu {
+  position: fixed; z-index: 30; width: 204px; display: grid; gap: 3px; padding: 6px;
+  border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised);
+  box-shadow: 0 12px 32px #0008;
+}
+.bot-context-menu button {
+  display: flex; gap: 10px; align-items: center; min-height: 44px; padding: 0 10px;
+  color: inherit; background: transparent; border: 0; border-radius: 8px; text-align: left;
+}
+.bot-context-menu button:hover, .bot-context-menu button:focus-visible { background: #ffffff14; }
+.bot-context-menu .danger-action, .browser-delete-warning { color: #fca5a5; }
+.bot-delete-dialog {
+  width: min(440px, calc(100% - 32px)); padding: 22px; color: var(--text); background: var(--raised);
+  border: 1px solid var(--line-strong); border-radius: 18px;
+}
+.bot-delete-dialog h2 { margin: 0 0 14px; font-size: 1.25rem; overflow-wrap: anywhere; }
+.bot-delete-dialog p { line-height: 1.5; }
+.bot-delete-dialog p + p { margin-top: 10px; }
+.bot-delete-dialog::backdrop { background: #000a; }
+.bot-delete-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.bot-delete-actions .danger-confirm { background: #fca5a5; border-color: #fca5a5; color: #431010; }
+
+.delegation-dialog label { display: grid; gap: 6px; margin: 0 0 12px; }
+.delegation-dialog select, .delegation-dialog textarea {
+  width: 100%; padding: 10px; color: var(--text); background: var(--raised);
+  border: 1px solid var(--line-strong); border-radius: 8px;
+}
+.delegation-dialog textarea { resize: vertical; }
+.delegation-card p { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -19,6 +19,13 @@ O instalador pergunta:
 
 Os serviços opcionais são ativados por `COMPOSE_PROFILES` no `.env`: `ollama` para a IA local e `public` para o Caddy com HTTPS.
 
+### Atualizar uma instalação existente
+
+Rode `./update.sh` no Linux ou macOS, ou `powershell -File .\update.ps1` no Windows,
+na pasta da instalação. O script mantém os volumes e salva o banco, o `.env`, a
+chave das integrações e, quando houver um contêiner de navegador, os perfis em
+`browser-profiles.tar`. O navegador é pausado durante a cópia dos perfis.
+
 ### Servidor em casa com Cloudflare Tunnel e Supabase
 
 Para publicar a partir de um computador comum, sem abrir portas no roteador:
@@ -92,9 +99,13 @@ O chat usa as 12 últimas mensagens e até três checagens salvas da conversa. A
 
 ## Workspace B2B
 
+### Entrar ou cadastrar
+
+Na rota `/`, escolha **Entrar** ou **Cadastrar**. Os instaladores ativam o cadastro inicial em modo local. Em uma instalação existente, defina `DOT_LOCAL_SIGNUP=1` no `.env`, atualize os contêineres e abra `http://127.0.0.1:8077` para criar o primeiro workspace sem SMTP. Depois, membros da equipe entram por convite.
+
 ### Cadastro pelo site
 
-O primeiro administrador seleciona **Cadastrar empresa** no login, confirma seu e-mail de trabalho e escolhe o nome da empresa, seu nome e a senha. O link vale por uma hora e só pode ser usado uma vez. O Dot abre o painel **Workspace**, onde o administrador pode convidar a equipe. As pessoas entram na empresa pelo convite individual enviado pelo administrador.
+O primeiro administrador seleciona **Cadastrar** no login, confirma seu e-mail de trabalho e escolhe o nome da empresa, seu nome e a senha. O link vale por uma hora e só pode ser usado uma vez. O Dot abre o painel **Workspace**, onde o administrador pode convidar a equipe. As pessoas entram na empresa pelo convite individual enviado pelo administrador.
 
 Para habilitar o cadastro pelo site, configure estas variáveis no `.env` da implantação:
 
@@ -143,6 +154,19 @@ No HanniBOT, envie **Preciso de um bot para acompanhar os leads do CRM.**. Ele a
 
 Os bots e suas instruções ficam privados na conta que os criou. A conversa preserva o nome de cada bot na data da resposta. O modo mock executa comportamentos predefinidos para os focos Consulta, Análise e Acompanhamento. O provedor OpenAI-compatible recebe as instruções de cada perfil e as contribuições anteriores da rodada.
 
+Para delegar uma entrega de texto a outro bot, abra **+ → Delegar tarefa**, escolha o
+responsável e descreva a entrega. Um bot também pode sugerir a delegação na conversa.
+O cartão mostra o responsável e a tarefa antes de **Aprovar**. O serviço
+`agent-worker` processa a fila do PostgreSQL e devolve a resposta na conversa
+de origem, mesmo se a API reiniciar. Ele envia ao provedor a descrição aprovada
+e as instruções do bot responsável.
+
+## Marketplace de ZaiBots
+
+No **Marketplace**, escolha **Criar template**, selecione um bot e revise o nome, a descrição, as instruções e as ferramentas. **Publicar template** torna essa configuração visível às contas da mesma instalação. **Baixar JSON** permite compartilhar o arquivo para uso em outra instalação. A pessoa que recebe pode usar **Importar JSON** ou abrir um template do catálogo e escolher **Criar minha cópia**.
+
+Um template leva as configurações do bot e os identificadores dos plugins selecionados. Chats, arquivos, perfis de navegador, logins e chaves ficam na conta de origem. Revise o texto antes de compartilhar, pois as instruções escritas manualmente podem conter dados pessoais. Em **Meus templates**, você pode retirar uma publicação. Cópias já criadas continuam disponíveis aos respectivos donos.
+
 ## Usar um provedor real
 
 Abra **Integrações** no menu do Dot e selecione **OpenAI**, **Google Gemini**, **Claude** ou **Grok**. Cole a chave da API, use **Buscar modelos** ou informe o ID manualmente, clique em **Testar conexão** e depois em **Salvar e ativar**. O teste envia uma mensagem fixa e valida a resposta sem adicionar mensagens ao chat. A conexão ativa vale para as próximas mensagens e para todos os bots daquela conta.
@@ -150,6 +174,18 @@ Abra **Integrações** no menu do Dot e selecione **OpenAI**, **Google Gemini**,
 A interface mostra o provedor, o modelo e se existe uma chave salva. A chave fica criptografada no PostgreSQL e a chave de criptografia fica em um volume separado, `integration-secrets`. Preserve os dois volumes ao mover a instalação. Trocar de provedor substitui a conexão anterior. Para retirar a chave armazenada, ative **Modo mock** ou **Padrão do servidor**. Use apenas dados de demonstração no chat local, pois o provedor ativo recebe as mensagens e o contexto recente.
 
 O Google Gemini usa a chave da API do Google AI Studio. Para detalhes dos formatos, consulte a [API Gemini](https://ai.google.dev/api/generate-content), a [API de mensagens do Claude](https://platform.claude.com/docs/en/api/messages/create) e a [documentação da API xAI](https://docs.x.ai/developers).
+
+### Ollama no Docker ou IA em outro computador
+
+Para o Ollama do próprio Docker Compose, abra **Integrações → Ollama → Ollama no Docker do ZaiZai** e clique em **Buscar modelos instalados**. O backend acessa `http://ollama:11434/v1` pela rede do Compose. O serviço pode estar ativo sem aparecer em `localhost:11434`, pois o Compose mantém a porta interna. Para verificar os modelos, use `docker compose --profile ollama exec ollama ollama list`.
+
+Se o Ollama ou o LM Studio roda em outro computador da mesma rede:
+
+1. No computador do modelo, habilite o acesso pela rede local. No Ollama, configure `OLLAMA_HOST=0.0.0.0:11434` e reinicie o serviço. No LM Studio, ative **Serve on Local Network** no servidor de API. Permita no firewall as conexões da máquina do ZaiZai.
+2. No `.env` do ZaiZai, adicione o IP desse computador em `LOCAL_LLM_ALLOWED_HOSTS`, por exemplo `LOCAL_LLM_ALLOWED_HOSTS=192.168.1.50`. Para mais de um IP, separe por vírgulas. Aplique a configuração com `docker compose up -d api`.
+3. Dentro de **Integrações**, escolha o provedor e **Outro computador na rede**. Informe `http://192.168.1.50:11434/v1` para Ollama ou `http://192.168.1.50:1234/v1` para LM Studio. Preencha a chave se o servidor exigir autenticação. Busque os modelos, selecione um e clique em **Testar conexão**. Depois, clique em **Salvar e ativar**.
+
+A opção **Configuração do servidor** continua usando `OLLAMA_URL` ou `LMSTUDIO_URL` do `.env`. Em todos os casos, a conexão parte do servidor do ZaiZai, que precisa alcançar o computador do modelo.
 
 ### Provedor padrão do servidor
 
@@ -246,7 +282,13 @@ A pessoa precisa ter conta antes. Ninguém consegue suspender a própria empresa
 
 ### Navegador: copiloto e envio
 
-No navegador do bot, **Como respondo?** lê a conversa aberta e sugere a resposta. A pessoa copia o texto ou o escreve no campo selecionado, e envia ela mesma. Em WhatsApp, Instagram, Messenger e Telegram, o modo agente nunca envia: ele escreve a resposta, não aperta Enter nem clica em Enviar, e pede para a pessoa conferir e enviar. O navegador de um bot fecha depois de 2 minutos sem uso (`BROWSER_IDLE_SECONDS`), a menos que alguém esteja olhando ou o agente esteja trabalhando.
+No navegador do bot, **Como respondo?** lê a conversa aberta e sugere uma resposta
+para você conferir e enviar. Ative **Modo agente** para o bot consultar páginas HTTPS
+públicas. Para digitar, enviar ou usar um botão de formulário, abra o navegador e assuma
+o controle. A fila de navegação fica no PostgreSQL. Se o worker reiniciar durante uma
+navegação, o cartão marca a interrupção e você pode criar outra tarefa. O navegador de um
+bot fecha depois de 2 minutos sem uso (`BROWSER_IDLE_SECONDS`), a menos que alguém
+esteja olhando ou o agente esteja trabalhando.
 
 Com as mesmas variáveis disponíveis no terminal, verifique o formato do endpoint em uma requisição independente:
 

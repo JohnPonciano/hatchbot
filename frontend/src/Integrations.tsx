@@ -4,6 +4,13 @@ import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import type { IntegrationInput, IntegrationProvider, IntegrationStatus } from './api'
 
+type LocalSource = 'server' | 'docker' | 'lan'
+
+function localSource(endpoint: string): LocalSource {
+  if (endpoint === 'docker') return 'docker'
+  return endpoint ? 'lan' : 'server'
+}
+
 const providers: { id: IntegrationProvider; label: string; keyPage?: string; local?: boolean; site?: string }[] = [
   { id: 'openai', label: 'OpenAI', keyPage: 'https://platform.openai.com/api-keys' },
   { id: 'gemini', label: 'Google Gemini', keyPage: 'https://aistudio.google.com/apikey' },
@@ -45,6 +52,9 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
   const [fast, setFast] = useState(initial.model_fast)
   const [advanced, setAdvanced] = useState(initial.model_advanced)
   const [key, setKey] = useState('')
+  const [source, setSource] = useState(() => localSource(initial.local_endpoint))
+  const [endpoint, setEndpoint] = useState(() => localSource(initial.local_endpoint) === 'lan' ? initial.local_endpoint : '')
+  const [clearKey, setClearKey] = useState(false)
   const [models, setModels] = useState<string[]>([])
   const [busy, setBusy] = useState<Operation>()
   const [success, setSuccess] = useState('')
@@ -54,9 +64,12 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
   const currentName = providers.find(option => option.id === active.provider)?.label
   const native = Boolean(current?.keyPage)
   const local = Boolean(current?.local)
+  const remoteLocal = local && source === 'lan'
   const hasStoredKey = active.has_key && active.provider === provider
-  const canList = local || (allowExternal && native && Boolean(key.trim() || hasStoredKey))
-  const complete = local ? Boolean(model.trim()) : !native || (canList && Boolean(model.trim()))
+    && (!local || (remoteLocal && active.local_endpoint === endpoint.trim()))
+  const canList = local ? (!remoteLocal || Boolean(endpoint.trim()))
+    : (allowExternal && native && Boolean(key.trim() || hasStoredKey))
+  const complete = local ? canList && Boolean(model.trim()) : !native || (canList && Boolean(model.trim()))
 
   function changeProvider(value: string) {
     const option = providers.find(item => item.id === value)
@@ -65,7 +78,15 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
     setModel(option.id === active.provider ? active.model : '')
     setFast(option.id === active.provider ? active.model_fast : '')
     setAdvanced(option.id === active.provider ? active.model_advanced : '')
+    const savedEndpoint = option.id === active.provider ? active.local_endpoint : ''
+    setSource(localSource(savedEndpoint))
+    setEndpoint(localSource(savedEndpoint) === 'lan' ? savedEndpoint : '')
+    resetLocalFields()
+  }
+
+  function resetLocalFields() {
     setKey('')
+    setClearKey(false)
     setModels([])
     setSuccess('')
     setError('')
@@ -83,12 +104,16 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
         input.model_advanced = advanced.trim()
       }
     }
-    if (native && key.trim()) input.api_key = key.trim()
+    if (local && source !== 'server') input.local_endpoint = source === 'docker' ? 'docker' : endpoint.trim()
+    if ((native || remoteLocal) && key.trim()) input.api_key = key.trim()
+    if (remoteLocal && clearKey) input.clear_api_key = true
     try {
       if (operation === 'models') {
         const catalog = await api.integrationModels(input)
         setModels(catalog)
-        setSuccess(catalog.length ? 'Catálogo carregado. Escolha um modelo no campo abaixo.' : 'O provedor retornou um catálogo vazio. Você pode informar o ID do modelo.')
+        setSuccess(catalog.length ? 'Catálogo carregado. Escolha um modelo no campo abaixo.' : local
+          ? 'Conexão ok. Instale ou carregue um modelo no provedor e busque de novo.'
+          : 'O provedor retornou um catálogo vazio. Você pode informar o ID do modelo.')
       } else if (operation === 'test') {
         await api.testIntegration(input)
         setSuccess('Conexão aprovada. O modelo respondeu a uma mensagem de teste.')
@@ -98,7 +123,10 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
         setModel(saved.model)
         setFast(saved.model_fast)
         setAdvanced(saved.model_advanced)
+        setSource(localSource(saved.local_endpoint))
+        setEndpoint(localSource(saved.local_endpoint) === 'lan' ? saved.local_endpoint : '')
         setKey('')
+        setClearKey(false)
         setSuccess('Provedor ativado para as próximas mensagens do chat.')
       }
     } catch (failure) {
@@ -122,9 +150,37 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
       </select></label>
       {!allowExternal && <p className="integration-help">O administrador desligou as APIs externas. Você pode usar o modo mock ou uma IA local.</p>}
       {local && <>
+        <label>Onde está rodando?
+          <select value={source} disabled={!!busy} onChange={event => {
+            setSource(event.target.value as LocalSource)
+            resetLocalFields()
+          }}>
+            <option value="server">Configuração do servidor</option>
+            {provider === 'ollama' && <option value="docker">Ollama no Docker do ZaiZai</option>}
+            <option value="lan">Outro computador na rede</option>
+          </select>
+        </label>
+        {source === 'docker' && <p className="integration-help">O serviço Ollama precisa estar ligado no mesmo projeto Docker Compose do ZaiZai.</p>}
+        {remoteLocal && <>
+          <label>Endereço da API
+            <input type="url" value={endpoint} maxLength={255} disabled={!!busy}
+              placeholder={provider === 'ollama' ? 'http://192.168.1.50:11434/v1' : 'http://192.168.1.50:1234/v1'}
+              onChange={event => { setEndpoint(event.target.value); resetLocalFields() }} />
+          </label>
+          <p className="integration-help">Use o IP do computador que roda o modelo. O IP precisa estar em LOCAL_LLM_ALLOWED_HOSTS no servidor do ZaiZai.</p>
+          <label>Chave da API (opcional)
+            <input type="password" value={key} maxLength={4096} disabled={!!busy} autoComplete="off"
+              placeholder={hasStoredKey && !clearKey ? 'Chave salva · digite para substituir' : 'Preencha se o servidor exigir autenticação'}
+              onChange={event => { setKey(event.target.value); setClearKey(false); setModels([]); setSuccess(''); setError('') }} />
+          </label>
+          {hasStoredKey && <button className="text-button" type="button" disabled={!!busy}
+            onClick={() => { setClearKey(value => !value); setKey(''); setModels([]); setSuccess(''); setError('') }}>
+            {clearKey ? 'Manter chave salva' : 'Remover chave salva'}
+          </button>}
+        </>}
         <div className="integration-key-actions">
           <a href={current?.site} target="_blank" rel="noreferrer"><Cpu size={15} /> Baixar {current?.label.replace(' (local)', '')}</a>
-          <button className="secondary" type="button" disabled={!!busy} onClick={() => void run('models')}>
+          <button className="secondary" type="button" disabled={!!busy || !canList} onClick={() => void run('models')}>
             <List size={15} />{busy === 'models' ? 'Buscando modelos…' : 'Buscar modelos instalados'}
           </button>
         </div>
@@ -135,7 +191,7 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
         </label>
         <datalist id="integration-models">{models.map(id => <option key={id} value={id} />)}</datalist>
         <TierModels models={models} fast={fast} advanced={advanced} busy={!!busy} setFast={setFast} setAdvanced={setAdvanced} />
-        <p className="integration-help">Roda na máquina da empresa: as mensagens não saem para nenhuma API externa e não precisa de chave. Modelos pequenos podem demorar e errar mais nas ações; para o fluxo completo, prefira modelos de 7B ou maiores.</p>
+        <p className="integration-help">As mensagens vão para o servidor local escolhido.</p>
       </>}
       {native && allowExternal ? <>
         <div>
@@ -177,6 +233,9 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
       <span className="empty-icon"><ShieldCheck size={21} /></span>
       <h2>Configuração ativa</h2>
       <p>{currentName}</p>
+      {active.local_endpoint && <p className="integration-help">
+        {active.local_endpoint === 'docker' ? 'Docker do ZaiZai' : active.local_endpoint}
+      </p>}
       {active.model && <p className="integration-model">{active.model}</p>}
       {(active.model_fast || active.model_advanced) && <p className="integration-help">
         {active.model_fast && <>Rápido: {active.model_fast}<br /></>}

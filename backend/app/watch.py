@@ -21,7 +21,6 @@ import logging
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -29,18 +28,15 @@ from uuid import UUID
 from . import credits, usage
 from .actions import campaign_failures, post
 from .db import Connection
-from .integrations import IntegrationOwner, load_integration
+from .integrations import IntegrationOwner, load_integration, workspace_provider
 from .providers import (
     HANNI_NAME,
     BotProfile,
     LLMProvider,
-    MockProvider,
     ProviderError,
     TriageContext,
     WatchEvent,
     WatchRequest,
-    configured_provider,
-    server_ai_is_local,
 )
 
 logger = logging.getLogger(__name__)
@@ -532,15 +528,10 @@ PENDING = """SELECT e.id, e.watch_id, e.sender, e.subject, e.body, e.received_at
 
 def builder(
     conn: Connection, company_id: UUID, user_id: UUID, allow_external_ai: bool
-) -> tuple[Callable[[credits.Tier], LLMProvider], bool]:
+) -> tuple[Callable[[str], LLMProvider], bool]:
     """O mesmo provedor que o chat usaria para essa pessoa, e se a chave é dela."""
     owner = IntegrationOwner(company_id, user_id)
-    integration = load_integration(conn, owner)
-    if integration and (allow_external_ai or integration.local):
-        return partial(integration.build_provider, owner), True
-    if not allow_external_ai and not server_ai_is_local():
-        return lambda _tier: MockProvider(), False
-    return configured_provider, False
+    return workspace_provider(owner, load_integration(conn, owner), allow_external_ai)
 
 
 def hold(conn: Connection, watch_id: UUID, minutes: int, error: str) -> None:

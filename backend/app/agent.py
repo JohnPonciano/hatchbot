@@ -6,7 +6,6 @@ Cada passo é escolhido pela IA a partir do texto da página e dos elementos num
 
 import json
 import logging
-import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,7 +21,7 @@ from decimal import Decimal
 
 from . import browser, credits, usage
 from .actions import post
-from .db import Connection, connect
+from .db import Connection
 from .providers import (
     AskUser,
     BotProfile,
@@ -85,10 +84,6 @@ def host_of(url: str) -> str:
 
 SEND_WORDS = re.compile(
     r"\b(enviar|envie|send|publicar|postar|post|compartilhar|share|responder)\b", re.IGNORECASE
-)
-LOCKED_SEND = (
-    "Deixei a resposta escrita no navegador. Confira e envie você mesmo: em apps de mensagem eu "
-    "não envio nada sozinho."
 )
 
 
@@ -202,46 +197,49 @@ class Run:
             if raw.get("gone"):
                 return "stopped", ""
             page = PageSnapshot.model_validate(raw)
+            cap = self.meter.snapshot().agent_task_cap
+            remaining = None if job.byok else Decimal(cap) - self.spent
+            self.update(step="Pensando no próximo passo…")
             try:
-                plan = self.meter.plan(job.tier)
+                with self.meter.reserve(job.tier, maximum=remaining) as plan:
+                    if plan.econ:
+                        return "limit", (
+                            f"Parei de usar o navegador: {plan.reason}. O modo agente volta quando o "
+                            "limite renovar ou quando um admin comprar créditos extras em Uso."
+                        )
+                    mark = len(self.calls)
+                    step = provider.browse_step(
+                        BrowseContext(
+                            goal=job.goal,
+                            bot=job.profile,
+                            page=page,
+                            done_steps=self.card["steps"][-12:],
+                            step=thought,
+                            max_steps=MAX_STEPS,
+                        )
+                    )
+                    thought += 1
+                    spent = credits.credits_for(job.tier, self.calls[mark:], credits.TYPICAL_STEP)
+                    self.spent += self.meter.charge(plan, spent, job.bot_id, "agent")
             except credits.LimitReached as exc:
                 return "limit", str(exc)
-            if plan.econ:
-                return "limit", (
-                    f"Parei de usar o navegador: {plan.reason}. O modo agente volta quando o "
-                    "limite renovar ou quando um admin comprar créditos extras em Uso."
-                )
-            self.update(step="Pensando no próximo passo…")
-            mark = len(self.calls)
-            step = provider.browse_step(
-                BrowseContext(
-                    goal=job.goal,
-                    bot=job.profile,
-                    page=page,
-                    done_steps=self.card["steps"][-12:],
-                    step=thought,
-                    max_steps=MAX_STEPS,
-                )
-            )
-            thought += 1
-            spent = credits.credits_for(job.tier, self.calls[mark:], credits.TYPICAL_STEP)
-            self.meter.charge(plan, spent, job.bot_id, "agent")
-            self.spent += spent
             if isinstance(step, Finish):
                 return "done", step.summary
             if isinstance(step, AskUser):
                 return "ask", step.question
-            if browser.send_locked(page.url) and sends(step, page):
-                if isinstance(step, TypeText):
-                    # Escreve, mas não aperta Enter.
-                    step = step.model_copy(update={"submit": False})
-                    if self.act(step.model_dump(), describe(step, page)) == "stopped":
-                        return "stopped", ""
-                return "ask", LOCKED_SEND
+            if isinstance(step, TypeText):
+                return "ask", (
+                    f"Preparei este rascunho. Confira antes de usar no navegador:\n\n{step.text}"
+                )
+            if sends(step, page) or isinstance(step, Press) or (
+                isinstance(step, Click)
+                and not any(element.index == step.index and element.tag == "a"
+                            for element in page.elements)
+            ):
+                return "ask", "Esta etapa precisa da sua ação. Abra o navegador para continuar."
             outcome = self.act(step.model_dump(), describe(step, page))
             if outcome == "stopped":
                 return "stopped", ""
-            cap = self.meter.snapshot().agent_task_cap
             if not job.byok and self.spent >= cap:
                 return "limit", (
                     f"Cheguei no teto de {cap} créditos desta tarefa e parei para não gastar "
@@ -252,7 +250,7 @@ class Run:
             "ou me peça para continuar."
         )
 
-    def run(self) -> None:
+    def run(self, job_id: int) -> None:
         job = self.job
         status, text = "error", ""
         with usage.recording() as calls:
@@ -273,18 +271,8 @@ class Run:
                     browser.agent_finish(job.bot_id)
             if status == "stopped":
                 text = "Parei de usar o navegador, como você pediu."
-            try:
+            with self.conn.transaction():
                 self.update(status=status, step=None)
-                with self.conn.transaction():
-                    post(self.conn, job.conversation_id, text, job.profile.name)
-                    usage.save(self.conn, job.company_id, job.user_id, job.conversation_bot_id, calls)
-            except Exception:
-                logger.exception("Não consegui salvar o fim do modo agente")
-
-
-def start(job: AgentJob) -> None:
-    def work() -> None:
-        with connect() as conn:
-            Run(job, conn).run()
-
-    threading.Thread(target=work, name=f"agent-{job.bot_id}", daemon=True).start()
+                post(self.conn, job.conversation_id, text, job.profile.name)
+                usage.save(self.conn, job.company_id, job.user_id, job.conversation_bot_id, calls)
+                self.conn.execute("UPDATE agent_jobs SET state = 'finished' WHERE id = %s", (job_id,))

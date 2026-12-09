@@ -20,7 +20,8 @@ def process_one(conn: Connection) -> bool:
                JOIN users u ON u.company_id = t.company_id AND u.id = t.user_id
                JOIN companies c ON c.id = t.company_id
                WHERE t.status = 'pending' AND t.run_at <= clock_timestamp()
-                 AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
+                 AND u.disabled_at IS NULL AND c.suspended_at IS NULL
+                 AND (NOT c.is_demo OR %s)
                ORDER BY t.run_at, t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED""",
             (demo_mode(),),
         ).fetchone()
@@ -78,7 +79,8 @@ def process_routine(conn: Connection) -> bool:
                JOIN companies company ON company.id = c.company_id
                LEFT JOIN bots b ON b.id = c.bot_id
                WHERE r.active AND r.next_run_at <= clock_timestamp()
-                 AND u.disabled_at IS NULL AND (NOT company.is_demo OR %s)
+                 AND u.disabled_at IS NULL AND company.suspended_at IS NULL
+                 AND (NOT company.is_demo OR %s)
                ORDER BY r.next_run_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED""",
             (demo_mode(),),
         ).fetchone()
