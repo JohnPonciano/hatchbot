@@ -17,12 +17,33 @@ const providers: { id: IntegrationProvider; label: string; keyPage?: string; loc
 
 type Operation = 'models' | 'test' | 'save'
 
+/** Modelos opcionais dos níveis Rápido e Avançado; o campo Modelo vale para o Equilibrado. */
+function TierModels({ models, fast, advanced, busy, setFast, setAdvanced }: {
+  models: string[]; fast: string; advanced: string; busy: boolean;
+  setFast: (value: string) => void; setAdvanced: (value: string) => void;
+}) {
+  return <details className="tier-models" open={Boolean(fast || advanced)}>
+    <summary>Modelos por nível (opcional)</summary>
+    <p className="integration-help">O campo Modelo vale para o nível Equilibrado. Escolha um modelo mais barato para os bots no Rápido e um mais forte para os bots no Avançado. Em branco, todos usam o Modelo.</p>
+    <label>Modelo do nível Rápido
+      <input list={models.length ? 'integration-models' : undefined} value={fast} maxLength={160} disabled={busy}
+        placeholder="Ex.: o modelo mini ou flash do provedor" onChange={event => setFast(event.target.value)} />
+    </label>
+    <label>Modelo do nível Avançado
+      <input list={models.length ? 'integration-models' : undefined} value={advanced} maxLength={160} disabled={busy}
+        placeholder="Ex.: o modelo mais forte do provedor" onChange={event => setAdvanced(event.target.value)} />
+    </label>
+  </details>
+}
+
 function IntegrationForm({ initial, onExpired, allowExternal }: {
   initial: IntegrationStatus; onExpired: () => void; allowExternal: boolean;
 }) {
   const [active, setActive] = useState(initial)
   const [provider, setProvider] = useState(initial.provider)
   const [model, setModel] = useState(initial.model)
+  const [fast, setFast] = useState(initial.model_fast)
+  const [advanced, setAdvanced] = useState(initial.model_advanced)
   const [key, setKey] = useState('')
   const [models, setModels] = useState<string[]>([])
   const [busy, setBusy] = useState<Operation>()
@@ -42,6 +63,8 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
     if (!option) return
     setProvider(option.id)
     setModel(option.id === active.provider ? active.model : '')
+    setFast(option.id === active.provider ? active.model_fast : '')
+    setAdvanced(option.id === active.provider ? active.model_advanced : '')
     setKey('')
     setModels([])
     setSuccess('')
@@ -53,11 +76,14 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
     setSuccess('')
     setError('')
     const input: IntegrationInput = { provider }
-    if (local && operation !== 'models') input.model = model.trim()
-    if (native) {
-      if (operation !== 'models') input.model = model.trim()
-      if (key.trim()) input.api_key = key.trim()
+    if ((local || native) && operation !== 'models') {
+      input.model = model.trim()
+      if (operation === 'save') {
+        input.model_fast = fast.trim()
+        input.model_advanced = advanced.trim()
+      }
     }
+    if (native && key.trim()) input.api_key = key.trim()
     try {
       if (operation === 'models') {
         const catalog = await api.integrationModels(input)
@@ -70,6 +96,8 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
         const saved = await api.saveIntegration(input)
         setActive(saved)
         setModel(saved.model)
+        setFast(saved.model_fast)
+        setAdvanced(saved.model_advanced)
         setKey('')
         setSuccess('Provedor ativado para as próximas mensagens do chat.')
       }
@@ -106,6 +134,7 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
             onChange={event => { setModel(event.target.value); setSuccess(''); setError('') }} />
         </label>
         <datalist id="integration-models">{models.map(id => <option key={id} value={id} />)}</datalist>
+        <TierModels models={models} fast={fast} advanced={advanced} busy={!!busy} setFast={setFast} setAdvanced={setAdvanced} />
         <p className="integration-help">Roda na máquina da empresa: as mensagens não saem para nenhuma API externa e não precisa de chave. Modelos pequenos podem demorar e errar mais nas ações; para o fluxo completo, prefira modelos de 7B ou maiores.</p>
       </>}
       {native && allowExternal ? <>
@@ -127,6 +156,7 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
             placeholder="Escolha um modelo ou informe o ID" onChange={event => { setModel(event.target.value); setSuccess(''); setError('') }} />
         </label>
         <datalist id="integration-models">{models.map(id => <option key={id} value={id} />)}</datalist>
+        <TierModels models={models} fast={fast} advanced={advanced} busy={!!busy} setFast={setFast} setAdvanced={setAdvanced} />
         <p className="integration-help">As próximas mensagens e o contexto recente do chat serão enviados ao provedor ativo.</p>
       </> : allowExternal && !local && <p className="integration-help">{provider === 'mock'
         ? 'Use o ZaiZai com respostas de demonstração e dados locais.'
@@ -148,6 +178,10 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
       <h2>Configuração ativa</h2>
       <p>{currentName}</p>
       {active.model && <p className="integration-model">{active.model}</p>}
+      {(active.model_fast || active.model_advanced) && <p className="integration-help">
+        {active.model_fast && <>Rápido: {active.model_fast}<br /></>}
+        {active.model_advanced && <>Avançado: {active.model_advanced}</>}
+      </p>}
       {active.has_key && <p className="integration-help"><KeyRound size={14} /> Chave salva no servidor</p>}
     </aside>
   </div>

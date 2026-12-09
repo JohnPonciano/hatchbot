@@ -39,7 +39,7 @@ logger = logging.getLogger("browser")
 PROFILE_DIR = Path(os.getenv("PROFILE_DIR", "/profiles"))
 MAX_SESSIONS = int(os.getenv("BROWSER_MAX_SESSIONS", "3"))
 MAX_TABS = int(os.getenv("BROWSER_MAX_TABS", "6"))
-IDLE_SECONDS = int(os.getenv("BROWSER_IDLE_SECONDS", "600"))
+IDLE_SECONDS = int(os.getenv("BROWSER_IDLE_SECONDS", "120"))
 VIEWPORT = {"width": 1280, "height": 800}
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -572,6 +572,17 @@ async def agent_control(
     session = running_agent(bot_id, x_browser_token)
     await session.control(body.get("command"))
     return dict(session.agent or {})
+
+
+@app.get("/sessions/{bot_id}/snapshot")
+async def page_snapshot(bot_id: UUID, x_browser_token: str | None = Header(None)) -> dict[str, Any]:
+    """Texto da aba aberta para o copiloto "Como respondo?". Não abre navegador novo."""
+    require_token(x_browser_token)
+    session = sessions.get(str(bot_id))
+    if session is None:
+        raise HTTPException(404, "O navegador do bot está fechado.")
+    session.last_used = time.monotonic()
+    return await snapshot(session)
 
 
 @app.get("/sessions/{bot_id}/agent/snapshot")

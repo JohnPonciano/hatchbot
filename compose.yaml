@@ -63,7 +63,17 @@ services:
       DOT_SMTP_PASSWORD: ${DOT_SMTP_PASSWORD:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
+      # Modelos dos níveis Rápido e Avançado; vazios usam LLM_MODEL (nível Equilibrado).
+      LLM_MODEL_RAPIDO: ${LLM_MODEL_RAPIDO:-}
+      LLM_MODEL_AVANCADO: ${LLM_MODEL_AVANCADO:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
+      # Créditos: custo de 1 crédito em US$ e preço por milhão de tokens de cada nível ("entrada/saída").
+      CREDIT_UNIT_USD: ${CREDIT_UNIT_USD:-0.003}
+      CREDIT_PRICE_RAPIDO: ${CREDIT_PRICE_RAPIDO:-}
+      CREDIT_PRICE_EQUILIBRADO: ${CREDIT_PRICE_EQUILIBRADO:-}
+      CREDIT_PRICE_AVANCADO: ${CREDIT_PRICE_AVANCADO:-}
+      # Token que o gateway de pagamento usa para confirmar a compra de um pacote de créditos.
+      BILLING_WEBHOOK_TOKEN: ${BILLING_WEBHOOK_TOKEN:-}
       DOT_INTEGRATIONS_KEY_FILE: /var/lib/dot-secrets/integrations.key
       BROWSER_URL: http://browser:9000
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
@@ -114,6 +124,7 @@ services:
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
       BROWSER_MAX_SESSIONS: ${BROWSER_MAX_SESSIONS:-3}
       BROWSER_MAX_TABS: ${BROWSER_MAX_TABS:-6}
+      BROWSER_IDLE_SECONDS: ${BROWSER_IDLE_SECONDS:-120}
     volumes:
       - browser-profiles:/profiles
     shm_size: 1gb

@@ -1,4 +1,4 @@
-import type { BotColor, BotFocus, BotInput, BotShape, BotTone } from './api'
+import type { BotColor, BotFocus, BotInput, BotShape, BotTone, ModelTier } from './api'
 
 export const focuses: Record<BotFocus, { label: string; description: string; template: string }> = {
   messages: {
@@ -69,3 +69,11 @@ export const nameIdeas = ['Lia', 'Tito', 'Bia', 'Radar', 'Faísca', 'Eco']
 export const emptyProfile: BotInput = {
   name: '', focus: 'messages', tone: 'friendly', color: 'teal', shape: 'round', instructions: focuses.messages.template,
 }
+
+/** Nível do modelo: a pessoa escolhe o nível; o servidor decide qual modelo está por trás. */
+export const modelTiers: Record<ModelTier, { label: string; hint: string }> = {
+  rapido: { label: 'Rápido', hint: 'Respostas do dia a dia, curtas e baratas. O modo agente usa o Equilibrado.' },
+  equilibrado: { label: 'Equilibrado', hint: 'O padrão: bom para quase tudo, inclusive navegar sozinho.' },
+  avancado: { label: 'Avançado', hint: 'Respostas mais caprichadas para análises e textos difíceis. Gasta mais créditos.' },
+}
+export const tierOptions = Object.keys(modelTiers) as ModelTier[]

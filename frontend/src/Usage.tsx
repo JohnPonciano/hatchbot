@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import type { Usage, UsageLimit } from './api'
+import { CreditsPanel } from './Credits'
 
 const number = new Intl.NumberFormat('pt-BR')
 const compact = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 })
@@ -21,20 +22,6 @@ function Stat({ icon, label, value, note, warn }: {
     <span className="usage-stat-label">{icon}{label}</span>
     <strong>{value}</strong>
     {note && <small>{note}</small>}
-  </div>
-}
-
-function Credits({ used, monthly }: Usage['credits']) {
-  const share = monthly > 0 ? Math.min(1, used / monthly) : 1
-  const left = Math.max(0, monthly - used)
-  const level = share >= 0.9 ? 'danger' : share >= 0.7 ? 'warn' : ''
-  return <div className="usage-credits">
-    <div className="usage-credits-head">
-      <div><span>Créditos deste mês</span><strong>{number.format(used)}<small> de {number.format(monthly)}</small></strong></div>
-      <p>{share >= 1 ? 'A franquia acabou. Compre mais créditos para continuar.' : `Restam ${number.format(left)} respostas de bot até o fim do mês.`}</p>
-    </div>
-    <div className={`meter ${level}`} role="meter" aria-valuemin={0} aria-valuemax={monthly} aria-valuenow={used}
-      aria-label="Créditos usados no mês"><i style={{ width: `${(share * 100).toFixed(1)}%` }} /></div>
   </div>
 }
 
@@ -89,7 +76,7 @@ export function UsageView({ onExpired }: { onExpired: () => void }) {
       setRetry(value => value + 1)
     }}>Tentar novamente</button></div>}
     {!usage ? !error && <p className="loading" role="status">Carregando uso…</p> : <>
-      <Credits {...usage.credits} />
+      <CreditsPanel onExpired={onExpired} />
       <div className="usage-stats">
         <Stat icon={<Activity size={15} />} label="Hoje" value={number.format(usage.today.calls)} note={`${compact.format(usage.today.tokens)} tokens`} />
         <Stat icon={<Gauge size={15} />} label="Últimos 7 dias" value={number.format(usage.week.calls)} note={`${compact.format(usage.week.tokens)} tokens`} />

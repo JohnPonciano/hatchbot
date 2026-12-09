@@ -136,7 +136,13 @@ def test_local_ai_works_even_when_external_ai_is_disabled(database, monkeypatch)
         models = admin.post("/api/integrations/models", json={"provider": "ollama"})
         assert models.json() == ["llama3.2"]
         saved = admin.post("/api/integrations", json={"provider": "ollama", "model": "llama3.2"})
-        assert saved.json() == {"provider": "ollama", "model": "llama3.2", "has_key": False}
+        assert saved.json() == {
+            "provider": "ollama",
+            "model": "llama3.2",
+            "model_fast": "",
+            "model_advanced": "",
+            "has_key": False,
+        }
         assert (
             admin.post(
                 "/api/integrations/test", json={"provider": "ollama", "model": "llama3.2"}

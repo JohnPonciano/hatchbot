@@ -2,11 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3,
-  Database, Gauge, Globe, History, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
-  Settings2, ShieldCheck, Sparkles, Timer, UserRound,
+  Database, Gauge, Globe, History, Leaf, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
+  Settings2, ShieldCheck, Sparkles, Timer, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
-import type { Bot, BotInput, BrowsePayload, Followup, Message, Notice, Routine, Task, User } from './api'
+import type { Bot, BotInput, BrowsePayload, CreditStatus, Followup, Message, Notice, Routine, Task, User } from './api'
+import { modeText } from './Credits'
 import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
@@ -177,6 +178,8 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [plugins, setPlugins] = useState<string[]>([])
   const [agentMode, setAgentMode] = useState(false)
   const [dragging, setDragging] = useState(false)
+  const [credit, setCredit] = useState<CreditStatus | null>(null)
+  const [creditHidden, setCreditHidden] = useState('')
   const uploads = useUploads(report)
   const imagePicker = useRef<HTMLInputElement>(null)
   const filePicker = useRef<HTMLInputElement>(null)
@@ -262,6 +265,16 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     return () => window.clearInterval(timer)
   }, [])
 
+  const loadCredit = useCallback(() => {
+    api.credits().then(setCredit).catch(() => undefined)
+  }, [])
+  useEffect(loadCredit, [loadCredit])
+  const creditNotice = credit && credit.mode !== 'byok' && (credit.mode !== 'normal' || credit.warning)
+    ? credit.mode === 'normal'
+      ? 'Os créditos de IA estão perto do limite. Veja os detalhes em Uso e limites.'
+      : modeText(credit)
+    : ''
+
   async function send(content: string, withExtras = false) {
     const attachments = withExtras ? readyFiles.flatMap(item => item.attachment ? [item.attachment] : []) : []
     if ((!content.trim() && !attachments.length) || working || (withExtras && uploading)) return
@@ -290,6 +303,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       setMessages(current => current.filter(message => message.id !== Number.MAX_SAFE_INTEGER))
       setWorking('')
       onSent()
+      loadCredit()
     }
   }
 
@@ -429,7 +443,14 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                               report(error)
                             }
                           }} />
-                        : <div className="bubble">{withMentions(message.content, names)}</div>}
+                        : message.payload && 'econ' in message.payload
+                          ? <div className="bubble-stack econ-stack">
+                            <div className="bubble">{withMentions(message.content, names)}</div>
+                            <span className="econ-badge" title={message.payload.reason ? `Modo econômico: ${message.payload.reason}` : 'Modo econômico'}>
+                              <Leaf size={12} /> Modo econômico
+                            </span>
+                          </div>
+                          : <div className="bubble">{withMentions(message.content, names)}</div>}
                   {message.proposal_id && message.run_at && <div className="proposal">
                     <div className="proposal-heading"><CalendarClock size={18} /><strong>Rechecar leads do CRM</strong></div>
                     <dl>
@@ -451,6 +472,10 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       </div>
     </div>
     <div className="composer-area">
+      {creditNotice && creditHidden !== creditNotice && <div className={`credit-banner mode-${credit?.mode}`} role="status">
+        <Leaf size={15} /><span>{creditNotice}</span>
+        <button className="icon-button" aria-label="Fechar aviso" onClick={() => setCreditHidden(creditNotice)}><X size={14} /></button>
+      </div>}
       {suggestions.length > 0 && <ul className="mention-menu" role="listbox" aria-label="Chamar um bot">
         {suggestions.map((member, position) => <li key={member.id} role="option" aria-selected={position === Math.min(picked, suggestions.length - 1)}>
           <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => pick(member)}>

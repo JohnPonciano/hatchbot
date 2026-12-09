@@ -7,19 +7,23 @@ from pydantic import ValidationError
 
 from .providers import (
     BROWSE_PROMPT,
+    DRAFT_PROMPT,
     SYSTEM_PROMPT,
     BrowseContext,
     BrowseStep,
     ChatCompletionsProvider,
     ChatContext,
     Decision,
+    Draft,
+    DraftContext,
     ImageInput,
     LLMProvider,
     ProviderError,
     parse_decision,
+    parse_draft,
     parse_step,
 )
-from .usage import Timer, UsageEvent, rate_limits, record, token_counts
+from .usage import Timer, UsageEvent, rate_limits, read_tokens, record
 
 NativeProviderName = Literal["openai", "gemini", "anthropic", "xai"]
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
@@ -60,16 +64,15 @@ def native_request(
             response.raise_for_status()
             payload = response.json()
             if model is not None:
-                tokens_in, tokens_out = token_counts(provider, payload)
+                tokens = read_tokens(provider, payload)
                 record(
                     UsageEvent(
                         provider,
                         model,
                         response.status_code,
                         timer.ms(),
-                        tokens_in,
-                        tokens_out,
-                        rate_limits(provider, response.headers),
+                        limits=rate_limits(provider, response.headers),
+                        **tokens.event_fields(),
                     )
                 )
             if not isinstance(payload, dict):
@@ -175,6 +178,9 @@ class NativeMessagesProvider:
             return parse_step(text)
         except (ValueError, ValidationError) as exc:
             raise ProviderError("A IA respondeu um passo de navegação inválido.") from exc
+
+    def draft_reply(self, context: DraftContext) -> Draft:
+        return parse_draft(self.complete(DRAFT_PROMPT, context.model_dump_json()))
 
 
 def native_provider(provider: NativeProviderName, model: str, key: str) -> LLMProvider:

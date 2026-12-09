@@ -380,7 +380,8 @@ def test_bot_round_sends_profiles_and_teammate_context_to_provider(database, mon
                 return Check()
             return Reply(text="Recebi a contribuição do primeiro bot.")
 
-    monkeypatch.setattr("app.chat.configured_provider", Provider)
+    # Cada nível monta o próprio provedor; aqui todos usam o falso.
+    monkeypatch.setattr("app.api.configured_provider", lambda tier="equilibrado": Provider())
     with client() as browser:
         login(browser)
         analyst = create_team_bot(browser, "Lupa", "analysis", "Faça um resumo por origem.")
@@ -469,7 +470,13 @@ def test_integrations_control_chat_without_exposing_keys(database, monkeypatch, 
         assert owner.get("/api/chat").json() == []
         response = owner.post("/api/integrations", json=incoming)
         assert response.status_code == 200, response.text
-        assert response.json() == {"provider": "gemini", "model": "demo-model", "has_key": True}
+        assert response.json() == {
+            "provider": "gemini",
+            "model": "demo-model",
+            "model_fast": "",
+            "model_advanced": "",
+            "has_key": True,
+        }
         assert owner.get("/api/integrations").json() == response.json()
         assert "Resposta da integração." in send(owner, "Olá")["content"]
         assert requests[1]["message"] == "Olá"
@@ -495,6 +502,8 @@ def test_integrations_control_chat_without_exposing_keys(database, monkeypatch, 
         assert other.get("/api/integrations").json() == {
             "provider": "server",
             "model": "",
+            "model_fast": "",
+            "model_advanced": "",
             "has_key": False,
         }
         assert (

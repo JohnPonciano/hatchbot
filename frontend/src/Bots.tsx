@@ -1,9 +1,43 @@
 import { Check, Globe, X } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { Bot, BotInput } from './api'
+import { api } from './api'
+import type { Bot, BotInput, ModelTier } from './api'
 import { useBrowserStatus } from './BrowserPanel'
-import { focusOptions, focuses, toneOptions, tones } from './catalog'
+import { focusOptions, focuses, modelTiers, tierOptions, toneOptions, tones } from './catalog'
+
+/** Créditos por resposta típica de cada nível, vindos do servidor. */
+export function useTierCosts() {
+  const [costs, setCosts] = useState<Partial<Record<ModelTier, number>>>({})
+  const [byok, setByok] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    api.credits(controller.signal)
+      .then(status => {
+        setCosts(Object.fromEntries(status.tiers.map(tier => [tier.id, tier.per_reply])))
+        setByok(status.mode === 'byok')
+      })
+      .catch(() => undefined)
+    return () => controller.abort()
+  }, [])
+  return { costs, byok }
+}
+
+const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 })
+
+export function TierPicker({ value, onChange }: { value: ModelTier; onChange: (tier: ModelTier) => void }) {
+  const { costs, byok } = useTierCosts()
+  return <fieldset className="drawer-section tier-picker"><legend>Nível do modelo</legend>
+    <div className="tier-options" role="radiogroup" aria-label="Nível do modelo">
+      {tierOptions.map(tier => <label key={tier} className={`tier-option ${value === tier ? 'selected' : ''}`}>
+        <input type="radio" name="model_tier" value={tier} checked={value === tier} onChange={() => onChange(tier)} />
+        <strong>{modelTiers[tier].label}</strong>
+        <small>{byok ? 'Sua chave de IA' : costs[tier] !== undefined ? `≈ ${decimal.format(costs[tier])} crédito${costs[tier] === 1 ? '' : 's'} por resposta` : '\u00a0'}</small>
+      </label>)}
+    </div>
+    <p className="tier-hint">{modelTiers[value].hint}</p>
+  </fieldset>
+}
 import { Creature } from './Egg'
 import { LookPicker } from './Hatch'
 
@@ -13,6 +47,7 @@ export function BotSettings({ bot, saving, save, close, browse }: {
 }) {
   const [profile, setProfile] = useState<BotInput>({
     name: bot.name, focus: bot.focus, tone: bot.tone, color: bot.color, shape: bot.shape, instructions: bot.instructions,
+    model_tier: bot.model_tier ?? 'equilibrado',
   })
   const { status } = useBrowserStatus(bot.id)
   const connected = status?.apps.filter(app => app.connected) ?? []
@@ -52,6 +87,7 @@ export function BotSettings({ bot, saving, save, close, browse }: {
         </select></label>
         <label>Instruções<textarea value={profile.instructions} maxLength={1500} rows={4} required
           onChange={event => setProfile({ ...profile, instructions: event.target.value })} /></label>
+        <TierPicker value={profile.model_tier ?? 'equilibrado'} onChange={model_tier => setProfile({ ...profile, model_tier })} />
         <div className="drawer-section">
           <span className="drawer-label">Computador do bot</span>
           <p className="drawer-apps"><Globe size={14} /> {connected.length ? connected.map(app => app.name).join(', ') : 'Nenhum app conectado ainda'}</p>

@@ -50,7 +50,7 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | BotSuggestion | BrowsePayload | UserExtras | null
+  payload?: ResultPayload | ApprovalPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
@@ -83,6 +83,13 @@ export interface BrowsePayload {
   status: BrowseStatus
   step: string | null
   steps: string[]
+}
+
+/** Resposta dada no modo econômico (nível Rápido) porque um limite foi atingido. */
+export interface EconPayload {
+  action?: never
+  econ: true
+  reason: string | null
 }
 
 export interface SendOptions {
@@ -150,6 +157,8 @@ export type BotTone = 'direct' | 'friendly' | 'formal' | 'playful'
 export type BotColor = 'pearl' | 'ember' | 'moss' | 'sky' | 'violet' | 'gold' | 'teal' | 'pink'
 export type BotShape = 'round' | 'square' | 'flower' | 'star' | 'clover' | 'bean'
 
+export type ModelTier = 'rapido' | 'equilibrado' | 'avancado'
+
 export interface BotInput {
   name: string
   instructions: string
@@ -157,6 +166,7 @@ export interface BotInput {
   tone: BotTone
   color: BotColor
   shape: BotShape
+  model_tier?: ModelTier
 }
 
 export interface BotSuggestion {
@@ -204,11 +214,64 @@ export interface Usage {
   scope: 'company' | 'user'
   today: { calls: number; tokens: number }
   week: { calls: number; tokens: number; errors: number; rate_limited: number }
-  credits: { used: number; monthly: number }
   models: UsageModel[]
   daily: { day: string; calls: number; tokens: number }[]
   limits: UsageLimit[]
   browser: { available: boolean; sessions: number; max: number }
+}
+
+export interface CreditWindow { used: number; limit: number }
+
+export interface CreditPack {
+  id: string
+  sku: string
+  label: string
+  credits: number
+  used: number
+  price_cents: number
+  created_at: string
+  paid_at: string | null
+  expires_at: string | null
+}
+
+export interface CreditSettings {
+  daily_pct: number
+  weekly_pct: number
+  person_factor: number
+  agent_task_cap: number
+  econ_daily_credits: number
+  agent_tasks_daily: number
+}
+
+/** normal: franquia; pack: excedente pré-pago; econ: modo econômico; byok: chave própria. */
+export type CreditMode = 'normal' | 'pack' | 'econ' | 'blocked' | 'byok'
+
+export interface CreditStatus {
+  mode: CreditMode
+  reason: string | null
+  warning: 80 | 100 | null
+  month: CreditWindow
+  week: CreditWindow
+  day: CreditWindow
+  person_day: CreditWindow
+  econ_day: CreditWindow
+  agent_tasks: CreditWindow
+  agent_task_cap: number
+  packs_left: number
+  packs: CreditPack[]
+  catalog: { sku: string; credits: number; price_cents: number; label: string }[]
+  tiers: { id: ModelTier; label: string; per_reply: number }[]
+  settings: CreditSettings & { monthly_credits: number }
+  users: number
+  admin: boolean
+  demo: boolean
+}
+
+export interface ReplyDraft {
+  summary: string
+  draft: string
+  econ: boolean
+  locked_send: boolean
 }
 
 export interface Bot extends BotInput {
@@ -242,12 +305,16 @@ export type IntegrationProvider = 'server' | 'mock' | 'openai' | 'gemini' | 'ant
 export interface IntegrationStatus {
   provider: IntegrationProvider
   model: string
+  model_fast: string
+  model_advanced: string
   has_key: boolean
 }
 
 export interface IntegrationInput {
   provider: IntegrationProvider
   model?: string
+  model_fast?: string
+  model_advanced?: string
   api_key?: string
 }
 
@@ -365,6 +432,13 @@ export const api = {
   followups: (signal?: AbortSignal) => request<Followup[]>('/followups', { signal }),
   routines: (signal?: AbortSignal) => request<Routine[]>('/routines', { signal }),
   usage: (signal?: AbortSignal) => request<Usage>('/usage', { signal }),
+  credits: (signal?: AbortSignal) => request<CreditStatus>('/credits', { signal }),
+  buyPack: (sku: string) =>
+    request<CreditPack & { pending: boolean }>('/credits/packs', { method: 'POST', body: { sku } }),
+  saveCreditSettings: (settings: CreditSettings) =>
+    request<void>('/credits/settings', { method: 'POST', body: settings }),
+  suggestReply: (botId: string, note: string) =>
+    request<ReplyDraft>(`/bots/${botId}/browser/suggest`, { method: 'POST', body: { note } }),
   createRoutine: (botId: string | undefined, action: RoutineAction, intervalMinutes: number) =>
     request<Routine>('/routines', { method: 'POST', body: { bot_id: botId, action, interval_minutes: intervalMinutes } }),
   toggleRoutine: (id: string, active: boolean) =>

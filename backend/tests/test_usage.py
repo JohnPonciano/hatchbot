@@ -138,7 +138,8 @@ def test_usage_endpoint_counts_chat_turns(database):
             )
         after = browser.get("/api/usage").json()
         assert after["today"]["calls"] == before["today"]["calls"] + 2
-        assert after["credits"]["used"] == before["credits"]["used"] + 2
+        # Duas respostas da ZaiZai no nível Equilibrado, 3,34 créditos cada.
+        assert after["credits"]["used"] == pytest.approx(before["credits"]["used"] + 6.68)
         assert after["daily"][-1]["calls"] == after["today"]["calls"]
         [mock] = [m for m in after["models"] if m["provider"] == "mock"]
         assert mock["model"] == "simulado" and mock["calls"] >= 2 and mock["errors"] == 0

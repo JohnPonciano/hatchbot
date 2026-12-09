@@ -6,6 +6,7 @@ import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from functools import partial
 from ipaddress import ip_address
 from typing import Annotated, Literal
@@ -19,6 +20,7 @@ from fastapi import (
     Cookie,
     Depends,
     FastAPI,
+    Header,
     HTTPException,
     Path,
     Query,
@@ -31,7 +33,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
-from . import agent, attachments, browser, push, usage
+from . import agent, attachments, browser, credits, push, usage
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
 from .chat import append_message, mentioned, run_turn
@@ -47,6 +49,7 @@ from .enterprise import (
     Role,
     WorkspaceError,
     accept_invite,
+    audit,
     change_access,
     change_ai_policy,
     find_invite,
@@ -60,6 +63,7 @@ from .integrations import (
     IntegrationInputError,
     IntegrationOwner,
     IntegrationStatus,
+    SavedIntegration,
     load_integration,
     provider_for_test,
     requested_key,
@@ -78,8 +82,10 @@ from .providers import (
     ChatContext,
     ChatMessage,
     Browse,
+    DraftContext,
     LLMProvider,
     MockProvider,
+    ModelTier,
     Plugin,
     ProviderError,
     Teammate,
@@ -147,9 +153,11 @@ async def database_error(request: Request, exc: psycopg.Error) -> JSONResponse:
 async def private_api(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
+    # A confirmação de pagamento vem do gateway, autenticada pelo próprio token.
     if (
         request.method not in {"GET", "HEAD", "OPTIONS"}
         and request.headers.get("x-dot-request") != "1"
+        and not request.url.path.startswith("/api/billing/")
     ):
         return JSONResponse(status_code=403, content={"detail": "Cabeçalho da aplicação ausente."})
     response = await call_next(request)
@@ -194,10 +202,13 @@ class BotInput(Payload):
     tone: BotTone = "friendly"
     color: BotColor = "pearl"
     shape: BotShape = "round"
+    model_tier: ModelTier = "equilibrado"
 
 
 class Bot(BotProfile):
     id: UUID
+    # No perfil o nível fica fora do prompt; na API ele aparece.
+    model_tier: ModelTier = "equilibrado"
     color: BotColor = "pearl"
     shape: BotShape = "round"
     pinned: bool = False
@@ -229,7 +240,10 @@ class RoutineToggle(Payload):
     active: bool
 
 
-BOT_COLUMNS = "id, name, instructions, focus, tone, color, shape, pinned_at IS NOT NULL AS pinned"
+BOT_COLUMNS = (
+    "id, name, instructions, focus, tone, color, shape, model_tier, "
+    "pinned_at IS NOT NULL AS pinned"
+)
 MAX_PINNED = 3
 
 
@@ -533,7 +547,7 @@ def conversation_for(conn: Connection, user: User, bot_id: UUID | None = None) -
 @router.get("/bots")
 def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
     rows = conn.execute(
-        """SELECT b.id, b.name, b.instructions, b.focus, b.tone, b.color, b.shape,
+        """SELECT b.id, b.name, b.instructions, b.focus, b.tone, b.color, b.shape, b.model_tier,
                   b.pinned_at IS NOT NULL AS pinned,
                   last.content AS last_message, last.created_at AS last_at,
                   COALESCE(c.busy_since > clock_timestamp() - interval '2 minutes', false)
@@ -568,8 +582,8 @@ def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
         raise HTTPException(409, "Este nome é reservado para o bot principal.")
     row = conn.execute(
         f"""INSERT INTO bots
-                   (company_id, user_id, name, instructions, focus, tone, color, shape)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
+                   (company_id, user_id, name, instructions, focus, tone, color, shape, model_tier)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
                RETURNING {BOT_COLUMNS}""",
         (
             user.company_id,
@@ -580,6 +594,7 @@ def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
             payload.tone,
             payload.color,
             payload.shape,
+            payload.model_tier,
         ),
     ).fetchone()
     if row is None:
@@ -639,7 +654,7 @@ def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> 
         with conn.transaction():
             row = conn.execute(
                 f"""UPDATE bots SET name = %s, instructions = %s, focus = %s, tone = %s,
-                       color = %s, shape = %s
+                       color = %s, shape = %s, model_tier = %s
                    WHERE id = %s AND company_id = %s AND user_id = %s
                    RETURNING {BOT_COLUMNS}""",
                 (
@@ -649,6 +664,7 @@ def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> 
                     payload.tone,
                     payload.color,
                     payload.shape,
+                    payload.model_tier,
                     bot_id,
                     user.company_id,
                     user.id,
@@ -817,6 +833,152 @@ def usage_summary(conn: DB, user: CurrentUser) -> dict:
     return result
 
 
+def uses_own_ai(conn: Connection, user: User) -> bool:
+    integration = load_integration(conn, IntegrationOwner(user.company_id, user.id))
+    return bool(integration and (user.allow_external_ai or integration.local))
+
+
+@router.get("/credits")
+def credit_status(conn: DB, user: CurrentUser) -> dict:
+    """Saldo da franquia, limites, pacotes e quanto cada nível gasta por resposta."""
+    with conn.transaction():
+        status = credits.public_status(
+            conn, user.company_id, user.id, uses_own_ai(conn, user)
+        )
+    status["admin"] = user.role == "admin"
+    status["demo"] = demo_mode()
+    return status
+
+
+class PackInput(Payload):
+    sku: Annotated[str, StringConstraints(max_length=20)]
+
+
+@router.post("/credits/packs", status_code=201)
+def buy_credit_pack(payload: PackInput, conn: DB, user: WorkspaceAdmin) -> dict:
+    """Pacote pré-pago de excedente. Na demonstração já entra pago; em produção fica pendente
+    até o gateway de pagamento confirmar em /api/billing/packs/{id}/paid."""
+    if payload.sku not in credits.PACKS:
+        raise HTTPException(422, "Pacote desconhecido.")
+    with conn.transaction():
+        pack = credits.buy_pack(
+            conn, user.company_id, user.id, payload.sku, paid=demo_mode()
+        )
+        audit(conn, user.company_id, user.id, "credits.pack", credits.PACKS[payload.sku].label)
+    return {**pack, "pending": pack["paid_at"] is None}
+
+
+class CreditSettings(Payload):
+    daily_pct: Annotated[int, Field(ge=1, le=100)]
+    weekly_pct: Annotated[int, Field(ge=1, le=100)]
+    person_factor: Annotated[float, Field(ge=1, le=20)]
+    agent_task_cap: Annotated[int, Field(ge=10, le=5000)]
+    econ_daily_credits: Annotated[int, Field(ge=0, le=10000)]
+    agent_tasks_daily: Annotated[int, Field(ge=0, le=10000)]
+
+
+@router.post("/credits/settings", status_code=204)
+def save_credit_settings(payload: CreditSettings, conn: DB, user: WorkspaceAdmin) -> Response:
+    if payload.weekly_pct < payload.daily_pct:
+        raise HTTPException(422, "O limite da semana não pode ser menor que o do dia.")
+    with conn.transaction():
+        conn.execute(
+            """UPDATE companies SET daily_pct = %s, weekly_pct = %s, person_factor = %s,
+                   agent_task_cap = %s, econ_daily_credits = %s, agent_tasks_daily = %s
+               WHERE id = %s""",
+            (
+                payload.daily_pct,
+                payload.weekly_pct,
+                payload.person_factor,
+                payload.agent_task_cap,
+                payload.econ_daily_credits,
+                payload.agent_tasks_daily,
+                user.company_id,
+            ),
+        )
+        audit(conn, user.company_id, user.id, "credits.settings", "limites de créditos")
+    return Response(status_code=204)
+
+
+@router.post("/billing/packs/{pack_id}/paid", status_code=204)
+def confirm_credit_pack(
+    pack_id: UUID, conn: DB, x_billing_token: Annotated[str | None, Header()] = None
+) -> Response:
+    """Webhook do gateway de pagamento (Pix, cartão): libera o pacote por 90 dias."""
+    expected = os.getenv("BILLING_WEBHOOK_TOKEN", "")
+    if not expected or not x_billing_token or not secrets.compare_digest(
+        x_billing_token.encode(), expected.encode()
+    ):
+        raise HTTPException(401, "Token de cobrança inválido.")
+    with conn.transaction():
+        if not credits.confirm_pack(conn, pack_id):
+            raise HTTPException(404, "Pacote não encontrado.")
+    return Response(status_code=204)
+
+
+class SuggestInput(Payload):
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+
+
+# Apps de mensagem: o bot escreve, mas quem envia é sempre a pessoa.
+@router.post("/bots/{bot_id}/browser/suggest")
+def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUser) -> dict:
+    """Copiloto "Como respondo?": lê a conversa aberta no navegador e rascunha a resposta."""
+    with conn.transaction():
+        row = conn.execute(
+            """SELECT id, name, instructions, focus, tone, model_tier FROM bots
+               WHERE id = %s AND company_id = %s AND user_id = %s""",
+            (bot_id, user.company_id, user.id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Bot não encontrado.")
+        owner = IntegrationOwner(user.company_id, user.id)
+        integration = load_integration(conn, owner)
+    profile = BotProfile(**{k: v for k, v in row.items() if k != "id"})
+    try:
+        page = browser.page_snapshot(bot_id)
+    except browser.BrowserUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if page.get("gone") or not str(page.get("text", "")).strip():
+        raise HTTPException(409, "Abra a conversa no navegador do bot primeiro.")
+    byok = bool(integration and (user.allow_external_ai or integration.local))
+    meter = credits.Meter(conn, user.company_id, user.id, byok)
+    try:
+        with conn.transaction():
+            plan = meter.plan(profile.model_tier)
+    except credits.LimitReached as exc:
+        raise HTTPException(402, str(exc)) from exc
+    context = DraftContext(
+        bot=profile,
+        url=str(page.get("url", ""))[:2000],
+        title=str(page.get("title", ""))[:300],
+        # O fim da página costuma ser a conversa mais recente.
+        text=str(page.get("text", ""))[-8000:],
+        note=payload.note,
+    )
+    with usage.recording() as calls:
+        try:
+            draft = tier_builder(user, owner, integration if byok else None)(
+                plan.tier
+            ).draft_reply(context)
+        except ProviderError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        finally:
+            if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+                conn.rollback()
+            with conn.transaction():
+                usage.save(conn, user.company_id, user.id, bot_id, calls)
+        meter.charge(
+            plan, credits.credits_for(plan.tier, calls, credits.TYPICAL_SUGGEST), bot_id, "suggest"
+        )
+    return {
+        "summary": draft.summary,
+        "draft": draft.draft,
+        "econ": plan.econ,
+        "locked_send": browser.send_locked(str(page.get("url", ""))),
+    }
+
+
 @router.get("/chat")
 def chat(
     conn: DB,
@@ -867,7 +1029,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     with conn.transaction():
         integration = load_integration(conn, owner)
         rows = conn.execute(
-            """SELECT id, name, instructions, focus, tone FROM bots
+            """SELECT id, name, instructions, focus, tone, model_tier FROM bots
                WHERE company_id = %s AND user_id = %s ORDER BY created_at, id""",
             (user.company_id, user.id),
         ).fetchall()
@@ -926,13 +1088,18 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     bot_ids = {id(bot): bot_id for bot_id, bot in team.items()}
     with usage.recording() as calls:
         try:
-            provider_factory: Callable[[], LLMProvider] | None = None
-            if integration and (user.allow_external_ai or integration.local):
-                provider_factory = partial(integration.build_provider, owner)
-            elif not user.allow_external_ai and not server_ai_is_local():
-                provider_factory = MockProvider
+            byok = bool(integration and (user.allow_external_ai or integration.local))
+            build = tier_builder(user, owner, integration if byok else None)
+            meter = credits.Meter(conn, user.company_id, user.id, byok)
+            billing = credits.TurnBilling(meter, build, calls, bot_ids)
 
             def on_browse(bot: BotProfile, decision: Browse, card_id: int) -> None:
+                try:
+                    plan = meter.agent_plan(bot.model_tier)
+                except credits.LimitReached as exc:
+                    refuse_agent(conn, card_id, bot.name, conversation_id, str(exc))
+                    return
+                meter.charge(plan, Decimal(0), bot_ids[id(bot)], "agent_task")
                 jobs.append(
                     agent.AgentJob(
                         company_id=user.company_id,
@@ -944,7 +1111,9 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                         goal=decision.goal,
                         start_url=decision.url,
                         card_id=card_id,
-                        provider_factory=provider_factory or configured_provider,
+                        provider_factory=partial(build, plan.tier),
+                        tier=plan.tier,
+                        byok=byok,
                     )
                 )
 
@@ -954,9 +1123,10 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                 conversation_id,
                 context,
                 bots,
-                provider_factory,
+                None,
                 roster,
                 on_browse,
+                billing,
             )
         except ProviderError as exc:
             return JSONResponse(status_code=502, content={"detail": str(exc)})
@@ -970,6 +1140,28 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     for job in jobs:
         agent.start(job)
     return Response(status_code=204)
+
+
+def tier_builder(
+    user: User, owner: IntegrationOwner, integration: SavedIntegration | None
+) -> Callable[[credits.Tier], LLMProvider]:
+    """Monta o provedor de cada nível: chave própria, IA do servidor ou o modo simulado."""
+    if integration is not None:
+        return partial(integration.build_provider, owner)
+    if not user.allow_external_ai and not server_ai_is_local():
+        return lambda _tier: MockProvider()
+    return configured_provider
+
+
+def refuse_agent(
+    conn: Connection, card_id: int, bot_name: str, conversation_id: UUID, text: str
+) -> None:
+    conn.execute(
+        """UPDATE messages SET payload = payload || '{"status": "error", "step": null}'::jsonb
+           WHERE id = %s""",
+        (card_id,),
+    )
+    post(conn, conversation_id, text, bot_name)
 
 
 def set_busy(

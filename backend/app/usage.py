@@ -5,6 +5,7 @@ e grava o que foi coletado com `save()`; fora de um `recording()` o registro é 
 """
 
 import json
+import os
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -15,6 +16,7 @@ from uuid import UUID
 
 from .db import Connection
 
+TIMEZONE = os.getenv("CREDIT_TIMEZONE", "America/Sao_Paulo")
 LIMIT_KEYS = ("requests_limit", "requests_remaining", "tokens_limit", "tokens_remaining", "reset")
 
 # Cabeçalhos de rate limit de cada provedor, já normalizados para LIMIT_KEYS.
@@ -47,6 +49,9 @@ class UsageEvent:
     tokens_in: int = 0
     tokens_out: int = 0
     limits: dict[str, int | str] = field(default_factory=dict)
+    # Parte de tokens_in lida do cache (cobrada a ~10%) e gravada no cache (~125%).
+    tokens_cached: int = 0
+    tokens_cache_write: int = 0
 
 
 _events: ContextVar[list[UsageEvent] | None] = ContextVar("llm_usage_events", default=None)
@@ -80,24 +85,62 @@ def _count(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
-def token_counts(provider: str, body: Mapping[str, Any] | None) -> tuple[int, int]:
-    """Lê os tokens de entrada e saída do corpo da resposta de cada provedor."""
+@dataclass(frozen=True)
+class Tokens:
+    """Entrada total (já com o cache), saída, lidos do cache e gravados no cache."""
+
+    tokens_in: int = 0
+    tokens_out: int = 0
+    tokens_cached: int = 0
+    tokens_cache_write: int = 0
+
+    def event_fields(self) -> dict[str, int]:
+        return {
+            "tokens_in": self.tokens_in,
+            "tokens_out": self.tokens_out,
+            "tokens_cached": self.tokens_cached,
+            "tokens_cache_write": self.tokens_cache_write,
+        }
+
+
+def read_tokens(provider: str, body: Mapping[str, Any] | None) -> Tokens:
+    """Lê os tokens do corpo da resposta de cada provedor, separando o que veio do cache."""
     if not isinstance(body, Mapping):
-        return 0, 0
+        return Tokens()
     if provider == "gemini":
         meta = body.get("usageMetadata")
         if not isinstance(meta, Mapping):
-            return 0, 0
-        # Tokens de raciocínio são cobrados como saída.
-        return _count(meta.get("promptTokenCount")), _count(
-            meta.get("candidatesTokenCount")
-        ) + _count(meta.get("thoughtsTokenCount"))
+            return Tokens()
+        # promptTokenCount já inclui o cache; raciocínio é cobrado como saída.
+        return Tokens(
+            _count(meta.get("promptTokenCount")),
+            _count(meta.get("candidatesTokenCount")) + _count(meta.get("thoughtsTokenCount")),
+            _count(meta.get("cachedContentTokenCount")),
+        )
     usage = body.get("usage")
     if not isinstance(usage, Mapping):
-        return 0, 0
+        return Tokens()
     if provider == "anthropic":
-        return _count(usage.get("input_tokens")), _count(usage.get("output_tokens"))
-    return _count(usage.get("prompt_tokens")), _count(usage.get("completion_tokens"))
+        # input_tokens não inclui o cache: soma leitura e gravação para ter a entrada total.
+        cached = _count(usage.get("cache_read_input_tokens"))
+        written = _count(usage.get("cache_creation_input_tokens"))
+        return Tokens(
+            _count(usage.get("input_tokens")) + cached + written,
+            _count(usage.get("output_tokens")),
+            cached,
+            written,
+        )
+    details = usage.get("prompt_tokens_details")
+    cached = _count(details.get("cached_tokens")) if isinstance(details, Mapping) else 0
+    return Tokens(
+        _count(usage.get("prompt_tokens")), _count(usage.get("completion_tokens")), cached
+    )
+
+
+def token_counts(provider: str, body: Mapping[str, Any] | None) -> tuple[int, int]:
+    """Tokens de entrada (com o cache) e de saída."""
+    tokens = read_tokens(provider, body)
+    return tokens.tokens_in, tokens.tokens_out
 
 
 def rate_limits(provider: str, headers: Mapping[str, str]) -> dict[str, int | str]:
@@ -122,8 +165,8 @@ def save(
     for event in events:
         conn.execute(
             """INSERT INTO llm_usage (company_id, user_id, bot_id, provider, model, status,
-                   latency_ms, tokens_in, tokens_out, limits)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                   latency_ms, tokens_in, tokens_out, limits, tokens_cached, tokens_cache_write)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (
                 company_id,
                 user_id,
@@ -135,6 +178,8 @@ def save(
                 event.tokens_in,
                 event.tokens_out,
                 json.dumps(event.limits) if event.limits else None,
+                event.tokens_cached,
+                event.tokens_cache_write,
             ),
         )
 
@@ -184,13 +229,15 @@ def summary(conn: Connection, company_id: UUID, user_id: UUID | None) -> dict[st
            ORDER BY provider, model, created_at DESC""",
         (company_id,),
     ).fetchall()
-    # A franquia é da empresa, então os créditos usados contam a empresa inteira.
+    # A franquia é da empresa: os créditos usados (extrato) contam a empresa inteira.
     credits = conn.execute(
         """SELECT c.monthly_credits,
-                  (SELECT count(*) FROM llm_usage u WHERE u.company_id = c.id AND u.status < 400
-                       AND u.created_at >= date_trunc('month', now())) AS used
+                  (SELECT coalesce(sum(l.credits), 0)::float FROM credit_ledger l
+                   WHERE l.company_id = c.id AND l.source = 'pool'
+                       AND l.created_at >= date_trunc('month', now() AT TIME ZONE %s)
+                           AT TIME ZONE %s) AS used
            FROM companies c WHERE c.id = %s""",
-        (company_id,),
+        (TIMEZONE, TIMEZONE, company_id),
     ).fetchone()
     assert totals is not None and credits is not None
     return {

@@ -17,6 +17,9 @@ class IntegrationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     provider: IntegrationProvider
     model: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
+    # Modelos opcionais dos níveis Rápido e Avançado; vazios usam o modelo principal.
+    model_fast: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
+    model_advanced: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
     api_key: Annotated[SecretStr, Field(max_length=4096)] | None = None
 
     @field_validator("api_key")
@@ -35,6 +38,8 @@ class IntegrationInput(BaseModel):
 class IntegrationStatus(BaseModel):
     provider: IntegrationProvider = "server"
     model: str = ""
+    model_fast: str = ""
+    model_advanced: str = ""
     has_key: bool = False
 
 
@@ -56,6 +61,8 @@ class SavedIntegration:
     provider: NativeProviderName | LocalProviderName | Literal["mock"]
     model: str | None
     encrypted_key: str | None = field(repr=False)
+    model_fast: str | None = None
+    model_advanced: str | None = None
 
     @property
     def local(self) -> bool:
@@ -63,24 +70,37 @@ class SavedIntegration:
 
     def public_status(self) -> IntegrationStatus:
         return IntegrationStatus(
-            provider=self.provider, model=self.model or "", has_key=self.encrypted_key is not None
+            provider=self.provider,
+            model=self.model or "",
+            model_fast=self.model_fast or "",
+            model_advanced=self.model_advanced or "",
+            has_key=self.encrypted_key is not None,
         )
 
-    def build_provider(self, owner: IntegrationOwner) -> LLMProvider:
+    def model_for(self, tier: str) -> str | None:
+        if tier == "rapido" and self.model_fast:
+            return self.model_fast
+        if tier == "avancado" and self.model_advanced:
+            return self.model_advanced
+        return self.model
+
+    def build_provider(self, owner: IntegrationOwner, tier: str = "equilibrado") -> LLMProvider:
         if self.provider == "mock":
             return MockProvider()
+        model = self.model_for(tier)
         if self.provider == "ollama" or self.provider == "lmstudio":
-            assert self.model is not None
-            return local_provider(self.provider, self.model)
-        assert self.model is not None and self.encrypted_key is not None
+            assert model is not None
+            return local_provider(self.provider, model)
+        assert model is not None and self.encrypted_key is not None
         key = decrypt_key(owner.scope(self.provider), self.encrypted_key)
-        return native_provider(self.provider, self.model, key)
+        return native_provider(self.provider, model, key)
 
 
 def load_integration(
     conn: Connection, owner: IntegrationOwner, *, lock: bool = False
 ) -> SavedIntegration | None:
-    query = """SELECT provider, model, encrypted_key FROM llm_integrations
+    query = """SELECT provider, model, encrypted_key, model_fast, model_advanced
+               FROM llm_integrations
                WHERE company_id = %s AND user_id = %s"""
     row = conn.execute(
         query + (" FOR UPDATE" if lock else ""), (owner.company_id, owner.user_id)
@@ -88,16 +108,26 @@ def load_integration(
     return SavedIntegration(**row) if row else None
 
 
+def valid_model(provider: IntegrationProvider, model: str) -> bool:
+    if is_local(provider):
+        return LOCAL_MODEL_ID.fullmatch(model) is not None
+    return MODEL_ID.fullmatch(model) is not None and not (provider == "gemini" and ":" in model)
+
+
 def requested_model(payload: IntegrationInput) -> str:
-    if is_local(payload.provider):
-        if not LOCAL_MODEL_ID.fullmatch(payload.model):
-            raise IntegrationInputError("Informe um ID de modelo válido.")
-        return payload.model
-    if not MODEL_ID.fullmatch(payload.model) or (
-        payload.provider == "gemini" and ":" in payload.model
-    ):
+    if not valid_model(payload.provider, payload.model):
         raise IntegrationInputError("Informe um ID de modelo válido.")
     return payload.model
+
+
+def tier_models(payload: IntegrationInput) -> tuple[str | None, str | None]:
+    """Modelos opcionais dos níveis Rápido e Avançado."""
+    chosen: list[str | None] = []
+    for model in (payload.model_fast, payload.model_advanced):
+        if model and not valid_model(payload.provider, model):
+            raise IntegrationInputError("Informe um ID de modelo válido para cada nível.")
+        chosen.append(model or None)
+    return chosen[0], chosen[1]
 
 
 def requested_key(
@@ -125,24 +155,33 @@ def save_integration(
             return IntegrationStatus()
 
         model, encrypted = None, None
+        fast, advanced = None, None
         if payload.provider == "ollama" or payload.provider == "lmstudio":
             # IA local não usa chave: o servidor fala direto com a máquina do cliente.
             model = requested_model(payload)
+            fast, advanced = tier_models(payload)
         elif payload.provider != "mock":
             model = requested_model(payload)
+            fast, advanced = tier_models(payload)
             saved = load_integration(conn, owner, lock=True)
             key = requested_key(payload.provider, payload.api_key, saved, owner)
             encrypted = encrypt_key(owner.scope(payload.provider), key)
 
         conn.execute(
-            """INSERT INTO llm_integrations (company_id, user_id, provider, model, encrypted_key)
-               VALUES (%s, %s, %s, %s, %s)
+            """INSERT INTO llm_integrations
+                   (company_id, user_id, provider, model, encrypted_key, model_fast, model_advanced)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (company_id, user_id) DO UPDATE SET provider = excluded.provider,
-                   model = excluded.model, encrypted_key = excluded.encrypted_key""",
-            (owner.company_id, owner.user_id, payload.provider, model, encrypted),
+                   model = excluded.model, encrypted_key = excluded.encrypted_key,
+                   model_fast = excluded.model_fast, model_advanced = excluded.model_advanced""",
+            (owner.company_id, owner.user_id, payload.provider, model, encrypted, fast, advanced),
         )
         return IntegrationStatus(
-            provider=payload.provider, model=model or "", has_key=encrypted is not None
+            provider=payload.provider,
+            model=model or "",
+            model_fast=fast or "",
+            model_advanced=advanced or "",
+            has_key=encrypted is not None,
         )
 
 

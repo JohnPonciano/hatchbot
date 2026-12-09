@@ -164,6 +164,47 @@ LLM_API_KEY=chave-do-provedor
 
 Use a URL base, incluindo o prefixo de API exigido pelo provedor. A API acrescenta `/chat/completions` e usa autenticação Bearer quando há chave. Deixe `LLM_API_KEY` vazia para um endpoint local que dispense autenticação. O endpoint precisa responder com JSON em `choices[0].message.content`. O conteúdo deve ser uma string com uma ação JSON aceita pelo adapter. Formatos diferentes, inclusive a API Responses, precisam de um adapter próprio que implemente `LLMProvider`.
 
+### Níveis de modelo e créditos
+
+Cada bot tem um nível: **Rápido**, **Equilibrado** (padrão) ou **Avançado**. A pessoa escolhe o nível nas configurações do bot e o servidor decide o modelo:
+
+```dotenv
+LLM_MODEL=modelo-equilibrado          # nível Equilibrado (e a ZaiZai)
+LLM_MODEL_RAPIDO=modelo-barato        # vazio = usa LLM_MODEL
+LLM_MODEL_AVANCADO=modelo-mais-forte  # vazio = usa LLM_MODEL
+```
+
+Quem usa a própria chave escolhe os modelos de cada nível em **Integrações**. O modo agente usa no mínimo o Equilibrado.
+
+Cada resposta desconta créditos da franquia mensal da empresa (`companies.monthly_credits`). 1 crédito vale `CREDIT_UNIT_USD` (padrão US$ 0,003) de custo de IA, calculado pelos tokens no preço do nível. Tokens lidos do cache custam 10% e tokens gravados no cache custam 125%. Ajuste o preço de cada nível quando trocar o modelo, em US$ por milhão de tokens (`entrada/saída`):
+
+```dotenv
+CREDIT_PRICE_RAPIDO=0.5/3
+CREDIT_PRICE_EQUILIBRADO=2/10
+CREDIT_PRICE_AVANCADO=5/30
+```
+
+Limites, ajustáveis por um admin em **Uso e limites**:
+- **Dia da empresa:** 10% do mês.
+- **Semana:** 35% do mês, renova na segunda-feira.
+- **Por pessoa no dia:** 2,5 vezes a parte justa.
+- **Por tarefa do modo agente:** 150 créditos.
+- **Tarefas do agente por dia:** 40.
+
+Ao atingir um limite, o gasto sai dos **créditos extras** (pacotes pré-pagos que valem 90 dias). Sem pacote, os bots caem para o **modo econômico**: nível Rápido, fora da franquia, com um teto diário por pessoa. Só depois disso a IA para até o limite renovar. Quem usa a própria chave não gasta créditos; o extrato registra o gasto só para consulta.
+
+Na demonstração, o pacote comprado entra pago na hora. Em produção ele fica pendente até o gateway de pagamento (Pix, cartão) confirmar o pagamento:
+
+```sh
+curl -X POST "$DOT_PUBLIC_URL/api/billing/packs/<id-do-pacote>/paid" -H "X-Billing-Token: $BILLING_WEBHOOK_TOKEN"
+```
+
+Os preços dos pacotes ficam em `PACKS`, em `backend/app/credits.py`.
+
+### Navegador: copiloto e envio
+
+No navegador do bot, **Como respondo?** lê a conversa aberta e sugere a resposta. A pessoa copia o texto ou o escreve no campo selecionado, e envia ela mesma. Em WhatsApp, Instagram, Messenger e Telegram, o modo agente nunca envia: ele escreve a resposta, não aperta Enter nem clica em Enviar, e pede para a pessoa conferir e enviar. O navegador de um bot fecha depois de 2 minutos sem uso (`BROWSER_IDLE_SECONDS`), a menos que alguém esteja olhando ou o agente esteja trabalhando.
+
 Com as mesmas variáveis disponíveis no terminal, verifique o formato do endpoint em uma requisição independente:
 
 ```sh

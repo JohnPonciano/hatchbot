@@ -6,6 +6,7 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -283,6 +284,41 @@ def agent_snapshot(bot_id: UUID) -> dict:
 
 def agent_act(bot_id: UUID, step: dict, label: str) -> dict:
     return _agent("POST", bot_id, "/act", {**step, "label": label})
+
+
+# Apps de mensagem em que o bot nunca envia: escreve e deixa a pessoa conferir e enviar.
+SEND_LOCKED_HOSTS = (
+    "whatsapp.com",
+    "instagram.com",
+    "messenger.com",
+    "facebook.com",
+    "telegram.org",
+)
+
+
+def send_locked(url: str) -> bool:
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    return any(host == domain or host.endswith("." + domain) for domain in SEND_LOCKED_HOSTS)
+
+
+def page_snapshot(bot_id: UUID) -> dict:
+    """Texto da aba aberta, sem precisar do modo agente. {"gone": True} se o navegador fechou."""
+    try:
+        with httpx.Client(timeout=30, trust_env=False) as client:
+            response = client.get(f"{_base_url()}/sessions/{bot_id}/snapshot", headers=_headers())
+    except httpx.HTTPError as exc:
+        raise BrowserUnavailable("O navegador dos bots está indisponível.") from exc
+    if response.status_code == 404:
+        return {"gone": True}
+    try:
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise BrowserUnavailable("Não consegui ler a página aberta.") from exc
+    return payload if isinstance(payload, dict) else {}
 
 
 def agent_finish(bot_id: UUID) -> None:

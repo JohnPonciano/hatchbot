@@ -17,7 +17,10 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from . import browser, usage
+import re
+from decimal import Decimal
+
+from . import browser, credits, usage
 from .actions import post
 from .db import Connection, connect
 from .providers import (
@@ -57,6 +60,9 @@ class AgentJob:
     start_url: str | None
     card_id: int
     provider_factory: Callable[[], LLMProvider]
+    tier: credits.Tier = "equilibrado"
+    # Chave própria ou IA local: não desconta créditos, só registra no extrato.
+    byok: bool = False
 
 
 def card_payload(job: AgentJob) -> dict[str, Any]:
@@ -75,6 +81,27 @@ def host_of(url: str) -> str:
         return urlsplit(url).hostname or url
     except ValueError:
         return url
+
+
+SEND_WORDS = re.compile(
+    r"\b(enviar|envie|send|publicar|postar|post|compartilhar|share|responder)\b", re.IGNORECASE
+)
+LOCKED_SEND = (
+    "Deixei a resposta escrita no navegador. Confira e envie você mesmo: em apps de mensagem eu "
+    "não envio nada sozinho."
+)
+
+
+def sends(step: BrowseStep, page: PageSnapshot) -> bool:
+    """Passo que enviaria uma mensagem: Enter, submit ou clique num botão de enviar."""
+    if isinstance(step, TypeText):
+        return step.submit
+    if isinstance(step, Press):
+        return step.key.split("+")[-1] in {"Enter", "NumpadEnter"}
+    if isinstance(step, Click):
+        label = next((e.label for e in page.elements if e.index == step.index), "")
+        return bool(SEND_WORDS.search(label))
+    return False
 
 
 def describe(step: BrowseStep, page: PageSnapshot) -> str:
@@ -100,6 +127,9 @@ class Run:
         self.conn = conn
         self.card = card_payload(job)
         self.started = False
+        self.meter = credits.Meter(conn, job.company_id, job.user_id, job.byok)
+        self.calls: list[usage.UsageEvent] = []
+        self.spent = Decimal(0)
 
     def update(self, **changes: Any) -> None:
         self.card.update(changes)
@@ -172,7 +202,17 @@ class Run:
             if raw.get("gone"):
                 return "stopped", ""
             page = PageSnapshot.model_validate(raw)
+            try:
+                plan = self.meter.plan(job.tier)
+            except credits.LimitReached as exc:
+                return "limit", str(exc)
+            if plan.econ:
+                return "limit", (
+                    f"Parei de usar o navegador: {plan.reason}. O modo agente volta quando o "
+                    "limite renovar ou quando um admin comprar créditos extras em Uso."
+                )
             self.update(step="Pensando no próximo passo…")
+            mark = len(self.calls)
             step = provider.browse_step(
                 BrowseContext(
                     goal=job.goal,
@@ -184,13 +224,29 @@ class Run:
                 )
             )
             thought += 1
+            spent = credits.credits_for(job.tier, self.calls[mark:], credits.TYPICAL_STEP)
+            self.meter.charge(plan, spent, job.bot_id, "agent")
+            self.spent += spent
             if isinstance(step, Finish):
                 return "done", step.summary
             if isinstance(step, AskUser):
                 return "ask", step.question
+            if browser.send_locked(page.url) and sends(step, page):
+                if isinstance(step, TypeText):
+                    # Escreve, mas não aperta Enter.
+                    step = step.model_copy(update={"submit": False})
+                    if self.act(step.model_dump(), describe(step, page)) == "stopped":
+                        return "stopped", ""
+                return "ask", LOCKED_SEND
             outcome = self.act(step.model_dump(), describe(step, page))
             if outcome == "stopped":
                 return "stopped", ""
+            cap = self.meter.snapshot().agent_task_cap
+            if not job.byok and self.spent >= cap:
+                return "limit", (
+                    f"Cheguei no teto de {cap} créditos desta tarefa e parei para não gastar "
+                    "demais. Abra o navegador para ver onde parei ou me peça para continuar."
+                )
         return "limit", (
             f"Usei {MAX_STEPS} passos e ainda não terminei. Abra o navegador para ver onde parei "
             "ou me peça para continuar."
@@ -200,6 +256,7 @@ class Run:
         job = self.job
         status, text = "error", ""
         with usage.recording() as calls:
+            self.calls = calls
             try:
                 status, text = self.drive()
             except (ProviderError, browser.BrowserUnavailable) as exc:

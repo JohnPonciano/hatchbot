@@ -7,6 +7,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from .actions import post, post_campaign_check
+from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
 from .leads import check_leads, check_summary
 from .providers import (
@@ -101,10 +102,15 @@ def run_turn(
     provider_factory: Callable[[], LLMProvider] | None = None,
     roster: Roster = (),
     on_browse: OnBrowse | None = None,
+    billing: TurnBilling | None = None,
 ) -> None:
-    """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida."""
+    """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida.
+
+    Com billing, cada bot responde com o modelo do próprio nível e o gasto vai para o extrato.
+    """
     has_proposal = False
     provider = None
+    plan: Plan | None = None
     queue = list(bots)
     answered: list[BotProfile | None] = []
     while queue and len(answered) < MAX_BOT_REPLIES:
@@ -114,9 +120,17 @@ def run_turn(
         context.is_primary = bot is None
         bot_name = HANNI_NAME if bot is None else bot.name
         try:
-            if provider is None:
+            if billing is not None:
+                provider, plan = billing.provider(bot)
+            elif provider is None:
                 provider = (provider_factory or configured_provider)()
             decision = provider.decide(context)
+            if billing is not None and plan is not None:
+                billing.charge(bot, plan)
+        except LimitReached as exc:
+            with conn.transaction():
+                append_message(conn, conversation_id, "assistant", str(exc), bot_name)
+            return
         except ProviderError as exc:
             with conn.transaction():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
@@ -193,6 +207,9 @@ def run_turn(
                     }
             else:
                 content = decision.text
+            if plan is not None and plan.econ and kind == "text":
+                # O chat mostra um selo de modo econômico nessa resposta.
+                payload = {"econ": True, "reason": plan.reason}
             message_id = post(conn, conversation_id, content, bot_name, kind, payload)
             if browse and isinstance(decision, Browse) and bot is not None and on_browse:
                 on_browse(bot, decision, message_id)

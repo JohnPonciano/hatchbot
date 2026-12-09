@@ -960,3 +960,93 @@ h1, h2, p { margin: 0; }
 .composer-extras { flex: 0 0 100%; }
 .sent-images { width: min(260px, 70vw); }
 .sent-images.count-1 a { max-height: 260px; }
+
+/* Níveis de modelo por bot */
+.tier-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tier-option {
+  position: relative; display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line-strong);
+  border-radius: 14px; background: var(--raised); cursor: pointer; transition: border-color .15s, background .15s;
+}
+.tier-option input { position: absolute; opacity: 0; pointer-events: none; }
+.tier-option strong { font-size: .86rem; font-weight: 600; }
+.tier-option small { color: var(--muted); font-size: .72rem; }
+.tier-option:hover { background: var(--hover); }
+.tier-option.selected { border-color: #fff; background: #1d1d1d; }
+.tier-option:has(input:focus-visible) { outline: 2px solid #ffffff99; outline-offset: 2px; }
+.tier-hint { color: var(--muted); font-size: .78rem; }
+.tier-models { display: grid; gap: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; }
+.tier-models summary { cursor: pointer; color: #cfcfcf; font-size: .86rem; }
+.tier-models[open] summary { margin-bottom: 4px; }
+@media (max-width: 420px) { .tier-options { grid-template-columns: 1fr; } }
+
+/* Créditos e limites */
+.credits-panel { display: grid; gap: 18px; padding: 20px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); }
+.credits-panel h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 1rem; font-weight: 600; }
+.credits-panel.mode-econ, .credits-panel.mode-blocked { border-color: #6b3a16; }
+.credits-panel .usage-credits-head { margin-bottom: 0; }
+.credits-panel .usage-credits-head p { max-width: 560px; }
+.credit-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.credit-limit { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); min-width: 0; }
+.credit-limit strong { font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.credit-limit strong small { color: var(--muted); font-size: .76rem; font-weight: 400; }
+.credit-limit > small { color: var(--muted); font-size: .74rem; }
+.credit-limit .meter { height: 6px; }
+.credit-limit.danger { border-color: #6b3a16; }
+.credit-tiers ul, .credit-pack-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 0 0 10px; padding: 0; list-style: none; }
+.credit-tiers li, .credit-pack-list li { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; }
+.credit-tiers li span, .credit-pack-list li span { font-size: .88rem; }
+.credit-tiers li small, .credit-pack-list li small { color: var(--muted); font-size: .75rem; }
+.credit-packs > .usage-empty { margin-bottom: 10px; }
+.credit-catalog { display: flex; flex-wrap: wrap; gap: 8px; }
+.credit-pending, .credit-notice { margin-top: 10px; color: #facc15; font-size: .84rem; }
+.credit-admin { display: grid; gap: 12px; justify-items: start; }
+.credit-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; width: 100%; }
+.credit-settings label { display: grid; gap: 6px; font-size: .84rem; color: #cfcfcf; }
+.credit-settings input { padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); color: var(--text); }
+.credit-settings label small { color: var(--muted); font-size: .74rem; }
+.credit-settings-actions { display: flex; align-items: center; gap: 12px; grid-column: 1 / -1; color: var(--muted); font-size: .84rem; }
+
+/* Selo e aviso do modo econômico no chat */
+.econ-stack { justify-items: start; }
+.econ-badge {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid #2f5d3a;
+  border-radius: 999px; color: #86efac; font-size: .7rem; font-weight: 500;
+}
+.copilot .econ-badge { margin-left: 8px; }
+.credit-banner {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 8px; padding: 8px 8px 8px 14px;
+  border: 1px solid #2f5d3a; border-radius: 14px; background: #0c1a10; color: #bbf7d0; font-size: .8rem;
+}
+.credit-banner span { flex: 1; }
+.credit-banner.mode-normal, .credit-banner.mode-pack { border-color: #5c4a12; background: #1a1505; color: #fde68a; }
+.credit-banner.mode-blocked { border-color: #6b3a16; background: #1c0f06; color: #fed7aa; }
+.credit-banner .icon-button { padding: 4px; color: inherit; }
+
+/* Copiloto "Como respondo?" */
+.browser-window { position: relative; }
+.copilot-toggle {
+  display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; padding: 5px 12px; border: 1px solid #facc1566;
+  border-radius: 999px; background: #facc1514; color: #fde68a; font-size: .76rem; font-weight: 600;
+}
+.copilot-toggle:hover:enabled, .copilot-toggle.active { background: #facc1529; border-color: #facc15; }
+.copilot {
+  position: absolute; z-index: 3; top: 146px; right: 14px; bottom: 58px; width: min(360px, calc(100% - 28px));
+  display: flex; flex-direction: column; gap: 12px; padding: 14px; overflow-y: auto;
+  border: 1px solid var(--line-strong); border-radius: 18px; background: #0d0d0df2; box-shadow: 0 18px 50px #000a;
+}
+.copilot header { display: flex; align-items: center; justify-content: space-between; }
+.copilot header strong { display: flex; align-items: center; gap: 8px; font-size: .92rem; }
+.copilot-hint, .copilot-tip, .copilot-summary { color: var(--muted); font-size: .78rem; }
+.copilot-summary { padding: 10px 12px; border-radius: 12px; background: var(--raised); color: #d4d4d4; }
+.copilot form, .copilot-result { display: grid; gap: 10px; }
+.copilot label { display: grid; gap: 6px; font-size: .82rem; color: #cfcfcf; }
+.copilot label small { color: var(--muted); }
+.copilot textarea {
+  width: 100%; padding: 10px 12px; resize: vertical; border: 1px solid var(--line-strong); border-radius: 12px;
+  background: var(--raised); color: var(--text); font-size: .86rem; line-height: 1.45;
+}
+.copilot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.copilot-message { color: #86efac; font-size: .8rem; }
+@media (max-width: 700px) {
+  .copilot { top: auto; left: 10px; right: 10px; bottom: 10px; width: auto; max-height: 70%; }
+}
