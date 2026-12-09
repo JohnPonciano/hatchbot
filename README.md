@@ -84,6 +84,20 @@ docker compose down
 
 Abra o terminal na mesma pasta usada para instalar o Dot e mantenha o mesmo nome de projeto do Docker Compose. Se você usou `-p` ou `COMPOSE_PROJECT_NAME` ao instalar, continue usando o mesmo valor. Mantenha o `.env` da instalação. O banco, os perfis dos bots e a chave das integrações ficam nos volumes do Compose. Atualizar os arquivos e recriar os contêineres reaproveita esses volumes.
 
+### Atualizador para Windows
+
+Com o Docker Desktop aberto, execute **atualizar.cmd** na pasta do app. O script copia o banco local, a chave das integrações e o `.env` para `%LOCALAPPDATA%\Hatchbot\Backups`. Em instalações Git, ele segue a branch remota configurada e interrompe a atualização se houver alterações locais em arquivos rastreados. Depois, reconstrói os contêineres e verifica se o app responde.
+
+Se sua instalação ainda não tem o atualizador, baixe `atualizar.ps1` para fora do repositório e execute no PowerShell, indicando a pasta já instalada:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Downloads\atualizar.ps1" -Pasta "C:\Apps\hatchbot"
+```
+
+Se usou um ZIP, copie os arquivos da versão nova para a pasta existente, mantenha o `.env` e execute `atualizar.cmd -SemGit`. Se usava um projeto Compose nomeado, informe `-Projeto NOME`. Para banco externo, faça a exportação no provedor e passe o arquivo com `-BackupExterno CAMINHO`. O script preserva os volumes existentes, incluindo os perfis dos bots.
+
+### Atualização manual
+
 Com o PostgreSQL local em execução, faça uma cópia do banco antes de trocar a versão. Guarde o arquivo e uma cópia do `.env` em um local privado. Use um nome diferente para cada backup.
 
 ```sh
