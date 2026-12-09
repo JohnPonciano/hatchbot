@@ -111,7 +111,7 @@ export interface Followup {
   bot_name: string | null
 }
 
-export type BotFocus = 'research' | 'analysis' | 'followup'
+export type BotFocus = 'messages' | 'schedule' | 'sales' | 'research' | 'analysis' | 'followup' | 'custom'
 export type BotTone = 'direct' | 'friendly' | 'formal' | 'playful'
 export type BotColor = 'pearl' | 'ember' | 'moss' | 'sky' | 'violet' | 'gold' | 'teal' | 'pink'
 export type BotShape = 'round' | 'square' | 'flower' | 'star' | 'clover' | 'bean'

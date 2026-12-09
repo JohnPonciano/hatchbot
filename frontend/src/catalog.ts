@@ -1,29 +1,49 @@
 import type { BotColor, BotFocus, BotInput, BotShape, BotTone } from './api'
 
 export const focuses: Record<BotFocus, { label: string; description: string; template: string }> = {
+  messages: {
+    label: 'Mensagens',
+    description: 'Lê o WhatsApp e outras conversas, diz quem precisa de resposta e rascunha as mensagens.',
+    template: 'Abra o WhatsApp Web e leia as conversas não respondidas. Me diga quem está esperando resposta e o que cada pessoa quer. Rascunhe as respostas e só envie depois que eu aprovar.',
+  },
+  schedule: {
+    label: 'Agenda',
+    description: 'Confirma, remarca e lembra horários com seus clientes, sempre com o seu OK.',
+    template: 'Cuide da minha agenda. Confirme os horários do dia seguinte, ajude a remarcar quando alguém pedir e me mostre cada mensagem antes de enviar.',
+  },
+  sales: {
+    label: 'Vendas',
+    description: 'Acompanha orçamentos e clientes que sumiram e prepara o próximo contato.',
+    template: 'Acompanhe os orçamentos que enviei. Me avise de quem não respondeu há mais de 3 dias e prepare uma mensagem de retorno para eu revisar.',
+  },
   research: {
     label: 'Pesquisa',
-    description: 'Busca dados, confere formulários e traz o que encontrou.',
-    template: 'Confira os formulários no CRM e compartilhe o resultado com a equipe.',
+    description: 'Busca na internet e nos seus apps e traz o que encontrou, com as fontes.',
+    template: 'Pesquise o que eu pedir, compare as opções e me traga um resumo curto com os links das fontes.',
   },
   analysis: {
     label: 'Análise',
-    description: 'Lê o que a equipe trouxe e resume o que importa.',
-    template: 'Use a checagem da equipe para agrupar as pendências por origem.',
+    description: 'Lê planilhas, relatórios e o que a equipe trouxe e resume o que importa.',
+    template: 'Leia o material que eu ou a equipe trouxermos e resuma em tópicos: o que mudou, o que está pendente e o que eu preciso decidir.',
   },
   followup: {
     label: 'Acompanhamento',
-    description: 'Fica de olho e propõe novas checagens quando você pedir.',
-    template: 'Quando eu pedir, proponha uma nova checagem e aguarde minha confirmação.',
+    description: 'Fica de olho em algo e te avisa quando precisar, no horário que você pedir.',
+    template: 'Fique de olho no que eu pedir e me avise quando algo mudar. Proponha um horário para checar de novo e espere minha confirmação.',
+  },
+  custom: {
+    label: 'Do meu jeito',
+    description: 'Você descreve o trabalho com as suas palavras.',
+    template: '',
   },
 }
 export const focusOptions = Object.keys(focuses) as BotFocus[]
 
 export const tones: Record<BotTone, { label: string; sample: string }> = {
-  direct: { label: 'Direto', sample: 'Achei 2 pendências. Quer que eu agende?' },
-  friendly: { label: 'Amigável', sample: 'Oi! Dei uma olhada e achei 2 pendências pra gente.' },
-  formal: { label: 'Formal', sample: 'Identifiquei duas pendências. Posso agendar uma checagem?' },
-  playful: { label: 'Divertido', sample: 'Missão cumprida! Achei 2 leads fugitivos.' },
+  direct: { label: 'Direto', sample: '3 clientes esperando resposta. Quer ver os rascunhos?' },
+  friendly: { label: 'Amigável', sample: 'Oi! Dei uma olhada e 3 clientes estão esperando você.' },
+  formal: { label: 'Formal', sample: 'Há três mensagens aguardando resposta. Deseja revisar os rascunhos?' },
+  playful: { label: 'Divertido', sample: 'Missão cumprida! Achei 3 clientes querendo papo.' },
 }
 export const toneOptions = Object.keys(tones) as BotTone[]
 
@@ -44,8 +64,8 @@ export const shapes: Record<BotShape, string> = {
 }
 export const shapeOptions = Object.keys(shapes) as BotShape[]
 
-export const nameIdeas = ['Radar', 'Lupa', 'Vigia', 'Faísca', 'Bússola', 'Eco']
+export const nameIdeas = ['Lia', 'Tito', 'Bia', 'Radar', 'Faísca', 'Eco']
 
 export const emptyProfile: BotInput = {
-  name: '', focus: 'research', tone: 'friendly', color: 'teal', shape: 'round', instructions: focuses.research.template,
+  name: '', focus: 'messages', tone: 'friendly', color: 'teal', shape: 'round', instructions: focuses.messages.template,
 }

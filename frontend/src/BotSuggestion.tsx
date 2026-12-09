@@ -2,8 +2,8 @@ import { Bot as BotIcon, Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import type { BotInput, BotSuggestion as Suggestion } from './api'
+import { focuses } from './catalog'
 
-const focusLabels = { research: 'Consulta', analysis: 'Análise', followup: 'Acompanhamento' }
 
 export function BotSuggestion({ suggestion, onCreate, onOpen }: {
   suggestion: Suggestion; onCreate: (input: BotInput) => Promise<void>; onOpen: (id: string) => void;
@@ -25,7 +25,7 @@ export function BotSuggestion({ suggestion, onCreate, onOpen }: {
 
   return <div className="proposal bot-suggestion">
     <div className="proposal-heading"><BotIcon size={19} /><strong>{suggestion.name}</strong></div>
-    <p className="muted">{focusLabels[suggestion.focus]} · {suggestion.reason}</p>
+    <p className="muted">{focuses[suggestion.focus].label} · {suggestion.reason}</p>
     {suggestion.created_bot_id ? <button className="secondary" onClick={() => onOpen(suggestion.created_bot_id!)}>
       Abrir bot
     </button> : editing ? <form className="login-form" onSubmit={submit}>

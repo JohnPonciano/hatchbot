@@ -62,23 +62,25 @@ export function Hatch({ user, first, save, onFinish, onCancel }: {
 }) {
   const [step, setStep] = useState<Step>(first ? 'intro' : 'name')
   const [profile, setProfile] = useState<BotInput>(emptyProfile)
-  const [customInstructions, setCustomInstructions] = useState(false)
+  const [edited, setEdited] = useState(false)
   const [egg, setEgg] = useState<EggState>('idle')
   const [bot, setBot] = useState<Bot | null>(null)
   const [busy, setBusy] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   const nameInput = useRef<HTMLInputElement>(null)
+  const jobInput = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
   useEffect(() => { if (step === 'name') nameInput.current?.focus() }, [step])
 
   const name = profile.name.trim()
   const index = steps.findIndex(item => item === step)
-  const back = () => setStep(index > 0 ? steps[index - 1] : 'intro')
+  const back = () => index > 0 ? setStep(steps[index - 1]) : first ? setStep('intro') : onCancel()
   const next = () => setStep(steps[index + 1] ?? 'connect')
 
   function setFocus(focus: BotInput['focus']) {
-    setProfile(current => ({ ...current, focus, instructions: customInstructions ? current.instructions : focuses[focus].template }))
+    setProfile(current => ({ ...current, focus, instructions: edited && current.instructions.trim() ? current.instructions : focuses[focus].template }))
+    if (focus === 'custom') window.setTimeout(() => jobInput.current?.focus())
   }
 
   async function hatch() {
@@ -152,26 +154,28 @@ export function Hatch({ user, first, save, onFinish, onCancel }: {
 
         {step === 'focus' && <>
           <h1>Qual o trabalho de {name}?</h1>
-          <p>Dê um trabalho a cada bot. Quando o trabalho aumentar, choque outro.</p>
-          <div className="hatch-options">{focusOptions.map(focus => <button key={focus} type="button" aria-pressed={profile.focus === focus}
+          <p>Escolha um ponto de partida e ajuste do seu jeito. Quando o trabalho aumentar, choque outro.</p>
+          <div className="hatch-options grid">{focusOptions.map(focus => <button key={focus} type="button" aria-pressed={profile.focus === focus}
             className="hatch-option" onClick={() => setFocus(focus)}>
             <strong>{focuses[focus].label}</strong><span>{focuses[focus].description}</span>
           </button>)}</div>
-          <div className="hatch-actions"><button className="primary" onClick={next}>Continuar <ArrowRight size={16} /></button></div>
+          <label className="hatch-label">O que {name} vai fazer
+            <textarea ref={jobInput} value={profile.instructions} rows={4} maxLength={1500}
+              placeholder="Ex.: Todo dia às 9h, leia o WhatsApp, separe quem pediu orçamento e rascunhe as respostas para eu aprovar."
+              onChange={event => { setEdited(true); setProfile({ ...profile, instructions: event.target.value }) }} />
+            <small>Escreva como se estivesse explicando para alguém novo na equipe. Dá para mudar depois.</small>
+          </label>
+          <div className="hatch-actions"><button className="primary" disabled={!profile.instructions.trim()} onClick={next}>Continuar <ArrowRight size={16} /></button></div>
         </>}
 
         {step === 'tone' && <>
           <h1>E o jeito de {name}?</h1>
-          <p>Escolha um tom e ajuste as instruções se quiser.</p>
+          <p>É assim que {name} vai falar com você.</p>
           <div className="hatch-options two">{toneOptions.map(tone => <button key={tone} type="button" aria-pressed={profile.tone === tone}
             className="hatch-option" onClick={() => setProfile({ ...profile, tone })}>
             <strong>{tones[tone].label}</strong><span>“{tones[tone].sample}”</span>
           </button>)}</div>
-          <label className="hatch-label">Instruções
-            <textarea value={profile.instructions} rows={3} maxLength={1500}
-              onChange={event => { setCustomInstructions(true); setProfile({ ...profile, instructions: event.target.value }) }} />
-          </label>
-          <div className="hatch-actions"><button className="primary" disabled={!profile.instructions.trim()} onClick={next}>Tudo pronto <ArrowRight size={16} /></button></div>
+          <div className="hatch-actions"><button className="primary" onClick={next}>Tudo pronto <ArrowRight size={16} /></button></div>
         </>}
 
         {step === 'hatch' && <>

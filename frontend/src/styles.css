@@ -326,6 +326,10 @@ h1, h2, p { margin: 0; }
 .hatch-chips .secondary { padding: 6px 13px; font-size: .8rem; font-weight: 500; }
 .hatch-options { display: grid; gap: 8px; margin-top: 6px; }
 .hatch-options.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hatch-options.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hatch-options.grid .hatch-option { padding: 10px 13px; }
+.hatch-options.grid .hatch-option span { font-size: .78rem; }
+.hatch-label small { color: var(--faint); font-size: .76rem; }
 .hatch-option {
   display: grid; gap: 4px; text-align: left; padding: 14px 16px; border-radius: 16px; color: inherit;
   border: 1px solid var(--line-strong); background: transparent; transition: background .15s, border-color .15s;
@@ -394,7 +398,7 @@ h1, h2, p { margin: 0; }
 @media (max-width: 800px) {
   .hatch-body { grid-template-columns: 1fr; gap: 20px; padding: 0 18px 32px; align-content: start; }
   .egg-stage { transform: scale(.72); margin: -30px 0; }
-  .hatch-options.two { grid-template-columns: 1fr; }
+  .hatch-options.two, .hatch-options.grid { grid-template-columns: 1fr; }
   .page-heading { flex-direction: column; }
 }
 

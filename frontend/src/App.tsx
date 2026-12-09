@@ -28,7 +28,7 @@ const demoEmails = ['ana@demo.local', 'bruno@demo.local']
 const pages = { tasks: 'Tarefas', notifications: 'Notificações', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace' }
 type Page = keyof typeof pages
 const HANNI: Bot = {
-  id: 'principal', name: 'HanniBOT', focus: 'research', tone: 'friendly', color: 'sky', shape: 'star',
+  id: 'principal', name: 'HanniBOT', focus: 'research', tone: 'friendly', color: 'sky', shape: 'star', pinned: true,
   instructions: 'Seu assistente principal. Conte o que você quer resolver e eu posso sugerir um bot especialista.',
 }
 const specialistPrompt = { icon: Plus, title: 'Delegar para um especialista', content: 'Preciso de um bot para acompanhar os leads do CRM.' }
@@ -413,7 +413,7 @@ function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const filtered = bots.filter(bot => bot.name.toLowerCase().includes(query.trim().toLowerCase()))
-  // Fixados ficam no topo com avatar grande; o resto vem na lista, com o principal primeiro.
+  // O HanniBOT e os fixados ficam no topo com avatar grande; o resto vem na lista.
   const pinned = searching ? [] : filtered.filter(bot => bot.pinned)
   const rest = searching ? filtered : filtered.filter(bot => !bot.pinned)
   return <aside className="rail">
