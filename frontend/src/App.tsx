@@ -17,6 +17,7 @@ import type { BotMenuAnchor } from './BotActions'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
 import { BrowseCard, ComposerExtras, FILE_ACCEPT, IMAGE_ACCEPT, isUserExtras, MessageExtras, PlusMenu, useUploads } from './ChatExtras'
 import { Creature } from './Egg'
+import type { Mood } from './Egg'
 import { DelegationCard, DelegationDialog } from './Delegation'
 import { Hatch } from './Hatch'
 import { IntegrationsView } from './Integrations'
@@ -379,7 +380,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       <div className="chat-inner">
         {!ready ? <p className="loading">Carregando conversa…</p> : messages.length === 0
           ? <div className="welcome">
-            <Creature shape={bot.shape} color={bot.color} size={88} className="bounce" />
+            <Creature shape={bot.shape} color={bot.color} size={88} className="bounce" mood={working ? 'working' : 'awake'} />
             <h1>Fale com {bot.name}</h1>
             <p>{bot.instructions}</p>
             <div className="prompts">
@@ -625,7 +626,31 @@ function NoticesView({ notices, ready, busy, read }: {
   </div>
 }
 
+const DOZE_AFTER = 15 * 60_000
+
+// O humor do bichinho: espanto quando algo deu errado ou um vigia achou urgência,
+// rosto focado trabalhando, feliz com novidade, de olho quando vigia algo e dormindo parado.
+function moodOf(bot: Bot, now: number): Mood {
+  if (bot.alarmed) return 'alarmed'
+  if (bot.working) return 'working'
+  if (bot.unread) return 'happy'
+  if (bot.watching) return 'watching'
+  const last = bot.last_at ? Date.parse(bot.last_at) : NaN
+  if (Number.isNaN(last)) return bot.id === HANNI.id ? 'awake' : 'sleeping'
+  return now - last > DOZE_AFTER ? 'sleeping' : 'awake'
+}
+
+function useNow(every = 60_000) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), every)
+    return () => window.clearInterval(timer)
+  }, [every])
+  return now
+}
+
 function statusLabel(bot: Bot) {
+  if (bot.alarmed) return 'Algo precisa da sua atenção'
   if (bot.working) return 'Trabalhando…'
   if (bot.needs_you) return 'Precisa de você'
   return null
@@ -645,6 +670,7 @@ function BotRail({ bots, active, page, unread, alerts, user, busy, open, openPag
 }) {
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
+  const now = useNow()
   const filtered = bots.filter(bot => bot.name.toLowerCase().includes(query.trim().toLowerCase()))
   // O HanniBOT e os fixados ficam no topo com avatar grande; o resto vem na lista.
   const pinned = searching ? [] : filtered.filter(bot => bot.pinned)
@@ -660,13 +686,13 @@ function BotRail({ bots, active, page, unread, alerts, user, busy, open, openPag
     {pinned.length > 0 && <div className="rail-pinned">
       {pinned.map(bot => <button key={bot.id} className={`pinned ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)}
         title={statusLabel(bot) ?? bot.name} onContextMenu={event => openActions(event, bot)}>
-        <span className="pinned-avatar"><Creature shape={bot.shape} color={bot.color} size={54} />
+        <span className="pinned-avatar"><Creature shape={bot.shape} color={bot.color} size={54} mood={moodOf(bot, now)} />
           {bot.id === HANNI.id ? <span className="badge main" aria-label="Assistente principal"><Sparkles size={10} strokeWidth={2.6} /></span> : <StatusBadge bot={bot} />}</span><span>{bot.name}</span>
       </button>)}
     </div>}
     <ul className="rail-list">
       {rest.map(bot => <li key={bot.id}><button className={`rail-row ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)} onContextMenu={event => openActions(event, bot)}>
-        <span className="pinned-avatar"><Creature shape={bot.shape} color={bot.color} size={36} /><StatusBadge bot={bot} /></span>
+        <span className="pinned-avatar"><Creature shape={bot.shape} color={bot.color} size={36} mood={moodOf(bot, now)} /><StatusBadge bot={bot} /></span>
         <span><strong>{bot.name}</strong><small className={bot.needs_you ? 'needs' : ''}>{statusLabel(bot) ?? bot.last_message ?? 'Diga oi'}</small></span>
       </button></li>)}
       {searching && filtered.length === 0 && <li className="rail-empty">Nenhum bot com esse nome.</li>}
@@ -695,6 +721,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
   const [active, setActive] = useState(() => pushDestination(location.search).bot ?? HANNI.id)
   const [page, setPage] = useState<Page | null>(() => pushDestination(location.search).notices ? 'notifications' : initialPage)
   const [railOpen, setRailOpen] = useState(false)
+  const now = useNow()
   const stageMenu = useRef<HTMLButtonElement>(null)
   const rail = useRef<HTMLDivElement>(null)
   const [tasks, setTasks] = useState<Task[] | null>(null)
@@ -972,9 +999,9 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
           {page && <button className="icon-button stage-back" onClick={() => setPage(null)} aria-label="Voltar para a conversa"><ArrowLeft size={18} /></button>}
         </div>
         {page ? <span className="stage-title">{pages[page]}</span>
-          : isPrimary ? <span className="bot-pill"><Creature shape={bot.shape} color={bot.color} size={22} /><span>{HANNI.name}</span></span>
+          : isPrimary ? <span className="bot-pill"><Creature shape={bot.shape} color={bot.color} size={22} mood={moodOf(bot, now)} /><span>{HANNI.name}</span></span>
           : <button className="bot-pill" onClick={() => setSettings(true)} title="Configurações do bot">
-            <Creature shape={bot.shape} color={bot.color} size={22} /><span>{bot.name}</span>
+            <Creature shape={bot.shape} color={bot.color} size={22} mood={moodOf(bot, now)} /><span>{bot.name}</span>
           </button>}
         {!page && !isPrimary ? <div className="stage-actions">
           <button className="icon-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}

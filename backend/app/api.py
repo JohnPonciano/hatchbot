@@ -218,6 +218,10 @@ class BotSummary(Bot):
     last_at: datetime | None = None
     working: bool = False
     needs_you: bool = False
+    # Alerta urgente aberto, ou o agente parou pedindo ajuda ou com erro: carinha de espanto.
+    alarmed: bool = False
+    # Tem vigia ligado: o bichinho fica de olho em vez de dormir.
+    watching: bool = False
     unread: int = 0
 
 
@@ -607,6 +611,14 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
                       WHERE p.conversation_id = c.id AND t.id IS NULL
                           AND p.run_at > clock_timestamp()
                   ), false) AS needs_you,
+                  COALESCE(EXISTS (
+                      SELECT 1 FROM watch_events e JOIN watches w ON w.id = e.watch_id
+                      WHERE w.conversation_id = c.id AND e.status = 'urgent'
+                  ) OR last.kind = 'browse' AND last.payload->>'status' IN ('ask', 'error'),
+                  false) AS alarmed,
+                  COALESCE(EXISTS (
+                      SELECT 1 FROM watches w WHERE w.conversation_id = c.id AND w.active
+                  ), false) AS watching,
                   (SELECT count(*) FROM messages m
                    WHERE m.conversation_id = c.id AND m.role = 'assistant'
                        AND m.kind <> 'status' AND m.id > c.read_message_id) AS unread
@@ -614,7 +626,7 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
            LEFT JOIN conversations c ON c.bot_id = b.id
                AND c.company_id = b.company_id AND c.user_id = b.user_id
            LEFT JOIN LATERAL (
-               SELECT m.content, m.created_at FROM messages m
+               SELECT m.content, m.created_at, m.kind, m.payload FROM messages m
                WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1
            ) last ON true
            WHERE b.company_id = %s AND b.user_id = %s

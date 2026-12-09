@@ -432,6 +432,8 @@ export interface Bot extends BotInput {
   working?: boolean
   needs_you?: boolean
   unread?: number
+  alarmed?: boolean
+  watching?: boolean
 }
 
 export interface Task {

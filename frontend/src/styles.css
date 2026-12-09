@@ -1246,3 +1246,33 @@ h1, h2, p { margin: 0; }
 }
 .delegation-dialog textarea { resize: vertical; }
 .delegation-card p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Humor dos bichinhos: focado trabalhando, espantado com problema, dormindo parado. */
+.creature-mood { transform-box: view-box; transform-origin: 50px 90px; }
+.mood-working .creature-mood { animation: mood-work 1.1s ease-in-out infinite; }
+@keyframes mood-work { 0%, 100% { transform: translateY(0) rotate(0); } 25% { transform: translateY(-2px) rotate(-2deg); } 75% { transform: translateY(-1px) rotate(2deg); } }
+.focus-eyes { animation: mood-read 2.2s ease-in-out infinite; }
+@keyframes mood-read { 0%, 100% { transform: translateX(-2px); } 50% { transform: translateX(2.5px); } }
+.mood-alarmed .creature-mood { animation: mood-startle 2.6s ease-in-out infinite; }
+@keyframes mood-startle {
+  0%, 62%, 100% { transform: translateY(0) rotate(0); }
+  66% { transform: translateY(-9px) scale(1.05, .96); }
+  72% { transform: translateY(0) rotate(-6deg); }
+  78% { transform: rotate(6deg); }
+  84% { transform: rotate(-4deg); }
+  90% { transform: rotate(0); }
+}
+.mood-sleeping .creature-mood { animation: mood-breathe 3.8s ease-in-out infinite; }
+@keyframes mood-breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.035, .965); } }
+.mood-sleeping { filter: saturate(.75) brightness(.92); }
+.sleep-z text { animation: mood-z 3.8s ease-in-out infinite; opacity: 0; }
+.sleep-z text + text { animation-delay: 1.2s; }
+@keyframes mood-z { 0% { opacity: 0; transform: translate(0, 6px); } 30% { opacity: .85; } 100% { opacity: 0; transform: translate(6px, -8px); } }
+.mood-happy .creature-mood { animation: mood-hop 2.4s ease-in-out infinite; }
+@keyframes mood-hop { 0%, 70%, 100% { transform: translateY(0); } 80% { transform: translateY(-6px); } 90% { transform: translateY(0); } }
+.scan-eyes { animation: blink-eyes 5s infinite, mood-scan 4s ease-in-out infinite; }
+@keyframes mood-scan { 0%, 100% { translate: -3px 0; } 45%, 55% { translate: 3px 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .creature-mood, .focus-eyes, .sleep-z text, .scan-eyes { animation: none !important; }
+  .sleep-z text { opacity: .8; }
+}
