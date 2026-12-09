@@ -1,9 +1,8 @@
 """Créditos da franquia, níveis de modelo por bot, excedente, copiloto e trava de envio."""
 
-from dataclasses import replace
 from decimal import Decimal
 
-from app import agent, credits
+from app import agent, credits, jobs
 from app.providers import (
     BotProfile,
     Click,
@@ -185,7 +184,7 @@ def test_each_bot_answers_with_its_own_tier(database, monkeypatch):  # noqa: F81
         tiers.append(tier)
         return MockProvider()
 
-    monkeypatch.setattr("app.api.configured_provider", provider)
+    monkeypatch.setattr("app.integrations.configured_provider", provider)
     ana = login(client())
     created = ana.post(
         "/api/bots",
@@ -228,8 +227,6 @@ def test_own_key_records_usage_without_spending_credits(database):  # noqa: F811
 
 @needs_database
 def test_agent_mode_needs_credits_and_stops_at_the_task_cap(database, monkeypatch):  # noqa: F811
-    jobs = []
-    monkeypatch.setattr(agent, "start", jobs.append)
     ana = login(client())
     bot_id = new_bot(ana)
     ana.post(
@@ -241,35 +238,40 @@ def test_agent_mode_needs_credits_and_stops_at_the_task_cap(database, monkeypatc
     ana.post("/api/chat", json={"content": "pesquisa café", "bot_id": bot_id, "agent": True})
     messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
     card = next(message for message in messages if message["kind"] == "browse")
-    assert card["payload"]["status"] == "error" and jobs == []
+    assert card["payload"]["status"] == "error"
+    with database() as conn:
+        assert not jobs.process_one(conn)
     assert messages[-1]["content"].startswith("O modo agente ficou pausado")
 
     set_company(database, monthly_credits=6000, agent_task_cap=10)
     ana.post("/api/chat", json={"content": "pesquisa café", "bot_id": bot_id, "agent": True})
-    [job] = jobs
-    # Bot no Rápido: o modo agente sobe para o Equilibrado.
-    assert job.tier == "equilibrado" and not job.byok
     fake = FakeBrowser()
     fake.install(monkeypatch)
     with database() as conn:
-        agent.Run(replace(job, tier="avancado"), conn).run()
-    # Cada passo do Avançado custa 6,64 créditos: o segundo passa do teto de 10.
+        # Verify the upgrade to at least Equilibrado, then price the steps at Avançado.
+        assert conn.execute(
+            "SELECT tier FROM credit_ledger WHERE kind = 'agent_task'"
+        ).fetchone()["tier"] == "equilibrado"
+        conn.execute("UPDATE bots SET model_tier = 'avancado' WHERE id = %s", (bot_id,))
+        conn.commit()
+        assert jobs.process_one(conn)
+    # O segundo passo consome só o saldo restante do teto.
     assert fake.acts == ["Abrindo www.google.com", "Rolando a página"]
     messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
     assert messages[-1]["content"].startswith("Cheguei no teto de 10 créditos")
-    kinds = [row["kind"] for row in ledger(database)]
+    rows = ledger(database)
+    assert sum(row["credits"] for row in rows if row["kind"] == "agent") == 10
+    kinds = [row["kind"] for row in rows]
     assert kinds.count("agent_task") == 1 and kinds.count("agent") == 2
 
 
 @needs_database
 def test_agent_never_sends_in_messaging_apps(database, monkeypatch):  # noqa: F811
-    jobs = []
-    monkeypatch.setattr(agent, "start", jobs.append)
     ana = login(client())
     bot_id = new_bot(ana)
     ana.post(
         "/api/chat",
-        json={"content": "Responda a Maria", "bot_id": bot_id, "plugins": ["whatsapp"]},
+        json={"content": "Responda a Maria", "bot_id": bot_id, "plugins": ["whatsapp"], "agent": True},
     )
 
     class Writer:
@@ -285,11 +287,12 @@ def test_agent_never_sends_in_messaging_apps(database, monkeypatch):  # noqa: F8
     monkeypatch.setattr(
         "app.browser.agent_act", lambda bot, step, label: sent.append(step) or act(bot, step, label)
     )
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Writer())
     with database() as conn:
-        agent.Run(replace(jobs[0], provider_factory=Writer), conn).run()
-    assert sent[-1]["do"] == "type" and sent[-1]["submit"] is False
+        assert jobs.process_one(conn)
+    assert all(step["do"] != "type" for step in sent)
     messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
-    assert messages[-1]["content"] == agent.LOCKED_SEND
+    assert "Oi Maria!" in messages[-1]["content"]
 
 
 @needs_database
@@ -336,3 +339,16 @@ def test_admin_tunes_the_limits(database):  # noqa: F811
 def test_profile_tier_stays_out_of_the_prompt():
     bot = BotProfile(name="Lia", instructions="x", focus="messages", model_tier="avancado")
     assert "model_tier" not in bot.model_dump_json()
+
+
+@needs_database
+def test_small_pack_never_records_more_than_it_debits(database):
+    ana = login(client())
+    set_company(database, monthly_credits=0)
+    assert ana.post("/api/credits/packs", json={"sku": "p2k"}).status_code == 201
+    with database() as conn:
+        conn.execute("UPDATE credit_packs SET used = credits - 1")
+        conn.commit()
+    reply(ana)
+    assert ledger(database)[-1]["credits"] == Decimal("1.00")
+    assert ana.get("/api/credits").json()["packs_left"] == 0

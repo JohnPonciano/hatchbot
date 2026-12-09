@@ -24,6 +24,7 @@ from .providers import (
     Review,
     Schedule,
     SuggestBot,
+    Delegate,
     configured_provider,
 )
 
@@ -103,6 +104,7 @@ def run_turn(
     roster: Roster = (),
     on_browse: OnBrowse | None = None,
     billing: TurnBilling | None = None,
+    on_delegate: Callable[[BotProfile | None, Delegate], bool] | None = None,
 ) -> None:
     """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida.
 
@@ -121,12 +123,12 @@ def run_turn(
         bot_name = HANNI_NAME if bot is None else bot.name
         try:
             if billing is not None:
-                provider, plan = billing.provider(bot)
-            elif provider is None:
-                provider = (provider_factory or configured_provider)()
-            decision = provider.decide(context)
-            if billing is not None and plan is not None:
-                billing.charge(bot, plan)
+                with billing.provider(bot) as (active_provider, plan):
+                    decision = active_provider.decide(context)
+            else:
+                if provider is None:
+                    provider = (provider_factory or configured_provider)()
+                decision = provider.decide(context)
         except LimitReached as exc:
             with conn.transaction():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
@@ -135,6 +137,13 @@ def run_turn(
             with conn.transaction():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
             raise
+
+        if isinstance(decision, Delegate):
+            with conn.transaction():
+                if on_delegate and on_delegate(bot, decision):
+                    continue
+                post(conn, conversation_id, "Escolha outro bot da equipe para delegar a tarefa.", bot_name)
+            continue
 
         if isinstance(decision, CampaignFailures):
             with conn.transaction():
@@ -150,7 +159,10 @@ def run_turn(
 
         with conn.transaction():
             kind: Literal["text", "result", "bot_suggestion", "browse"] = "text"
-            browse = isinstance(decision, Browse) and bot is not None and on_browse is not None
+            browse = (
+                isinstance(decision, Browse) and context.agent_mode
+                and bot is not None and on_browse is not None
+            )
             payload: dict[str, Any] | None = None
             schedule = isinstance(decision, Schedule) and not has_proposal
             if isinstance(decision, Check) and context.turn_check is None:
@@ -195,14 +207,16 @@ def run_turn(
                 )
             elif isinstance(decision, Browse):
                 content = NO_BROWSER
+                if bot is not None and not context.agent_mode:
+                    content = "Para eu usar o navegador, ative o modo agente nesta conversa."
                 if browse:
                     content = f"Vou usar meu navegador para: {decision.goal}"
                     kind = "browse"
                     payload = {
                         "bot_name": bot_name,
                         "goal": decision.goal,
-                        "status": "running",
-                        "step": "Abrindo o navegador…",
+                        "status": "queued",
+                        "step": "Na fila do navegador…",
                         "steps": [],
                     }
             else:

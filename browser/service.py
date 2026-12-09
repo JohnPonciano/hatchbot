@@ -35,6 +35,8 @@ from playwright.async_api import (
 )
 from playwright.async_api import Error as PlaywrightError
 
+from egress import public_ip, start as start_egress
+
 logger = logging.getLogger("browser")
 PROFILE_DIR = Path(os.getenv("PROFILE_DIR", "/profiles"))
 MAX_SESSIONS = int(os.getenv("BROWSER_MAX_SESSIONS", "3"))
@@ -55,6 +57,10 @@ class Busy(Exception):
     pass
 
 
+class Retired(Exception):
+    pass
+
+
 def token_ok(value: str | None) -> bool:
     expected = os.getenv("BROWSER_TOKEN", "")
     return bool(expected) and secrets.compare_digest(value or "", expected)
@@ -71,7 +77,7 @@ def is_internal(url: str) -> bool:
         address = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return address.is_private or address.is_loopback or address.is_link_local
+    return not public_ip(str(address))
 
 
 def normalize_url(raw: str) -> str | None:
@@ -81,9 +87,15 @@ def normalize_url(raw: str) -> str | None:
     if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", value):
         value = ("https://" + value) if "." in value and " " not in value \
             else "https://www.google.com/search?q=" + value.replace(" ", "+")
-    parts = urlsplit(value)
-    if parts.scheme not in {"http", "https"} or is_internal(value):
+    try:
+        parts = urlsplit(value)
+        if (parts.scheme not in {"http", "https"} or is_internal(value)
+                or parts.username is not None or parts.port not in {None, 80, 443}):
+            return None
+    except ValueError:
         return None
+    if parts.scheme == "http":
+        return parts._replace(scheme="https", netloc=parts.netloc.removesuffix(":80")).geturl()
     return value
 
 
@@ -322,14 +334,6 @@ SNAPSHOT_JS = """() => {
   return { url: location.href, title: document.title, text: text.slice(0, 4000), elements }
 }"""
 
-HIGHLIGHT_JS = """el => {
-  const before = el.style.outline
-  el.style.outline = '3px solid #facc15'
-  el.style.outlineOffset = '2px'
-  setTimeout(() => { el.style.outline = before }, 900)
-}"""
-
-
 async def settle(page: Page) -> None:
     with contextlib.suppress(PlaywrightError, TimeoutError):
         await page.wait_for_load_state("domcontentloaded", timeout=8_000)
@@ -362,33 +366,18 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
             if url is None:
                 return "Endereço não permitido."
             await page.goto(url, wait_until="commit", timeout=25_000)
-        elif kind in {"click", "type"}:
-            target = page.locator(f'[data-zz="{int(number(step.get("index"), 1, 500))}"]').first
+        elif kind == "click":
+            target = page.locator(f'a[href][data-zz="{int(number(step.get("index"), 1, 500))}"]').first
             if await target.count() == 0:
-                return "Esse elemento não está mais na página."
-            with contextlib.suppress(PlaywrightError):
-                await target.scroll_into_view_if_needed(timeout=3_000)
-                await target.evaluate(HIGHLIGHT_JS)
-            await asyncio.sleep(0.35)
-            if kind == "click":
-                await target.click(timeout=6_000)
-            else:
-                text = str(step.get("text", ""))[:2000]
-                try:
-                    await target.fill(text, timeout=6_000)
-                except PlaywrightError:
-                    await target.click(timeout=6_000)
-                    await page.keyboard.insert_text(text)
-                if step.get("submit"):
-                    await page.keyboard.press("Enter")
+                return "Ação manual necessária. O agente só abre links."
+            href = await target.evaluate("element => element.href")
+            url = normalize_url(href) if href.startswith(("http://", "https://")) else None
+            if url is None:
+                return "Endereço não permitido."
+            await page.goto(url, wait_until="commit", timeout=25_000)
         elif kind == "scroll":
             await page.mouse.move(VIEWPORT["width"] / 2, VIEWPORT["height"] / 2)
             await page.mouse.wheel(0, -650 if step.get("direction") == "up" else 650)
-        elif kind == "key":
-            key = str(step.get("key", ""))
-            if not KEY_PATTERN.match(key):
-                return "Tecla inválida."
-            await page.keyboard.press(key)
         elif kind == "wait":
             await asyncio.sleep(2)
         else:
@@ -403,21 +392,33 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
 playwright: Playwright | None = None
 sessions: dict[str, Session] = {}
 opening = asyncio.Lock()
+egress_proxy = os.getenv("BROWSER_EGRESS_PROXY", "")
 
 
 async def block_internal(route: Route) -> None:
     await route.abort("blockedbyclient")
 
 
-async def close_session(key: str) -> None:
-    session = sessions.pop(key, None)
-    if session is not None:
-        with contextlib.suppress(PlaywrightError):
-            await session.context.close()
+async def close_session(key: str, *, strict: bool = False) -> None:
+    session = sessions.get(key)
+    if session is None:
+        return
+    try:
+        await session.context.close()
+    except PlaywrightError:
+        if strict:
+            raise
+    sessions.pop(key, None)
+
+
+def retired_marker(key: str) -> Path:
+    return PROFILE_DIR / ".retired" / key
 
 
 async def get_session(key: str) -> Session:
     async with opening:
+        if retired_marker(key).exists():
+            raise Retired
         if key in sessions:
             return sessions[key]
         if len(sessions) >= MAX_SESSIONS:
@@ -436,7 +437,11 @@ async def get_session(key: str) -> Session:
             user_agent=USER_AGENT,
             locale="pt-BR",
             timezone_id="America/Sao_Paulo",
-            args=["--disable-blink-features=AutomationControlled", "--disable-dev-shm-usage"],
+            proxy={"server": egress_proxy, "bypass": "<-loopback>"},
+            args=[
+                "--disable-blink-features=AutomationControlled", "--disable-dev-shm-usage",
+                "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            ],
         )
         await context.route(is_internal, block_internal)
         session = Session(key, context)
@@ -473,8 +478,12 @@ async def reaper() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    global playwright
+    global playwright, egress_proxy
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    local_proxy = None
+    if not egress_proxy:
+        local_proxy = await start_egress("127.0.0.1", 0)
+        egress_proxy = f"http://127.0.0.1:{local_proxy.sockets[0].getsockname()[1]}"
     playwright = await async_playwright().start()
     task = asyncio.create_task(reaper())
     try:
@@ -484,6 +493,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         for key in list(sessions):
             await close_session(key)
         await playwright.stop()
+        if local_proxy:
+            local_proxy.close()
+            await local_proxy.wait_closed()
+            egress_proxy = ""
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -510,22 +523,40 @@ async def profile(bot_id: UUID, x_browser_token: str | None = Header(None)) -> d
         ]
     else:
         cookies = await asyncio.to_thread(stored_cookies, PROFILE_DIR / str(bot_id))
-    return {"running": session is not None, "cookies": cookies}
+    return {
+        "running": session is not None,
+        "has_profile": (PROFILE_DIR / str(bot_id)).is_dir(),
+        "cookies": cookies,
+    }
 
 
 @app.delete("/profiles/{bot_id}", status_code=204)
-async def delete_profile(bot_id: UUID, x_browser_token: str | None = Header(None)) -> None:
+async def delete_profile(
+    bot_id: UUID, x_browser_token: str | None = Header(None), retire: bool = False
+) -> None:
     require_token(x_browser_token)
     key = str(bot_id)
     async with opening:
-        await close_session(key)
-        await asyncio.to_thread(shutil.rmtree, PROFILE_DIR / key, True)
+        try:
+            if retire:
+                marker = retired_marker(key)
+                marker.parent.mkdir(exist_ok=True)
+                marker.touch()
+            await close_session(key, strict=True)
+            folder = PROFILE_DIR / key
+            if folder.exists():
+                await asyncio.to_thread(shutil.rmtree, folder)
+        except (PlaywrightError, OSError) as exc:
+            logger.warning("Falha ao apagar o perfil %s", key, exc_info=True)
+            raise HTTPException(503, "Não foi possível encerrar e apagar o navegador do bot.") from exc
 
 
 async def agent_session(bot_id: UUID, token: str | None) -> Session:
     require_token(token)
     try:
         return await get_session(str(bot_id))
+    except Retired as exc:
+        raise HTTPException(410, "O bot foi excluído.") from exc
     except Busy as exc:
         raise HTTPException(429, "Limite de navegadores abertos.") from exc
     except PlaywrightError as exc:
@@ -626,6 +657,9 @@ async def stream(websocket: WebSocket, bot_id: UUID) -> None:
     await websocket.accept()
     try:
         session = await get_session(str(bot_id))
+    except Retired:
+        await websocket.close(code=1008, reason="O bot foi excluído.")
+        return
     except Busy:
         await websocket.send_text(json.dumps({
             "type": "error",

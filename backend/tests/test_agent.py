@@ -5,7 +5,7 @@ import json
 import httpx
 import pytest
 
-from app import agent
+from app import agent, jobs
 from app.providers import (
     BotProfile,
     ChatCompletionsProvider,
@@ -121,14 +121,13 @@ def test_attachments_reach_the_ai_and_stay_private(database):  # noqa: F811
 
 
 @needs_database
-def test_zaizai_points_to_a_bot_for_browsing(database, monkeypatch):  # noqa: F811
-    started = []
-    monkeypatch.setattr(agent, "start", started.append)
+def test_zaizai_points_to_a_bot_for_browsing(database):  # noqa: F811
     ana = login(client())
     assert ana.post("/api/chat", json={"content": "pesquisa isso", "agent": True}).status_code == 204
     reply = ana.get("/api/chat").json()[-1]
     assert reply["bot_name"] == "ZaiZai" and "navegador próprio" in reply["content"]
-    assert started == []
+    with database() as conn:
+        assert not jobs.process_one(conn)
 
 
 class FakeBrowser:
@@ -166,26 +165,23 @@ class FakeBrowser:
 
 @needs_database
 def test_agent_mode_browses_live_and_reports(database, monkeypatch):  # noqa: F811
-    jobs = []
-    monkeypatch.setattr(agent, "start", jobs.append)
     ana = login(client())
     bot_id = new_bot(ana)
     sent = ana.post(
         "/api/chat",
-        json={"content": "Veja as conversas novas", "bot_id": bot_id, "plugins": ["whatsapp"]},
+        json={"content": "Veja as conversas novas", "bot_id": bot_id, "plugins": ["whatsapp"], "agent": True},
     )
     assert sent.status_code == 204, sent.text
     messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
-    assert messages[-2]["payload"] == {"plugins": ["WhatsApp"]}
+    assert messages[-2]["payload"] == {"plugins": ["WhatsApp"], "agent": True}
     card = messages[-1]
-    assert card["kind"] == "browse" and card["payload"]["status"] == "running"
-    [job] = jobs
-    assert job.start_url == "https://web.whatsapp.com/" and str(job.bot_id) == bot_id
+    assert card["kind"] == "browse" and card["payload"]["status"] == "queued"
+    assert card["payload"]["bot_id"] == bot_id
 
     fake = FakeBrowser()
     fake.install(monkeypatch)
     with database() as conn:
-        agent.Run(job, conn).run()
+        assert jobs.process_one(conn)
     assert fake.acts == ["Abrindo web.whatsapp.com", "Rolando a página", "Rolando a página"]
     assert fake.finished
     messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
@@ -197,15 +193,13 @@ def test_agent_mode_browses_live_and_reports(database, monkeypatch):  # noqa: F8
 
 @needs_database
 def test_taking_control_pauses_and_stop_ends_the_agent(database, monkeypatch):  # noqa: F811
-    jobs = []
-    monkeypatch.setattr(agent, "start", jobs.append)
     ana = login(client())
     bot_id = new_bot(ana)
     ana.post("/api/chat", json={"content": "pesquisa café", "bot_id": bot_id, "agent": True})
     fake = FakeBrowser(states=[{"paused": True}, {"paused": True}, {"stopped": True}])
     fake.install(monkeypatch)
     with database() as conn:
-        agent.Run(jobs[0], conn).run()
+        assert jobs.process_one(conn)
     assert fake.acts == [] and fake.finished
     messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
     card = next(message for message in messages if message["kind"] == "browse")
@@ -215,8 +209,6 @@ def test_taking_control_pauses_and_stop_ends_the_agent(database, monkeypatch):  
 
 @needs_database
 def test_provider_failure_ends_the_card_with_the_error(database, monkeypatch):  # noqa: F811
-    jobs = []
-    monkeypatch.setattr(agent, "start", jobs.append)
     ana = login(client())
     bot_id = new_bot(ana)
     ana.post("/api/chat", json={"content": "pesquisa café", "bot_id": bot_id, "agent": True})
@@ -226,10 +218,57 @@ def test_provider_failure_ends_the_card_with_the_error(database, monkeypatch):  
         def browse_step(self, context):
             raise ProviderError("A IA respondeu um passo de navegação inválido.")
 
-    job = jobs[0].__class__(**{**jobs[0].__dict__, "provider_factory": Broken})
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Broken())
     with database() as conn:
-        agent.Run(job, conn).run()
+        assert jobs.process_one(conn)
     messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
     assert messages[-1]["content"] == "A IA respondeu um passo de navegação inválido."
     card = next(message for message in messages if message["kind"] == "browse")
     assert card["payload"]["status"] == "error"
+
+
+@needs_database
+def test_browser_proposal_requires_the_mode_to_be_enabled(database, monkeypatch):
+    from app.providers import Browse
+
+    class AlwaysBrowse:
+        def decide(self, context):
+            return Browse(goal="Leia a previsão do tempo.")
+
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: AlwaysBrowse())
+    ana = login(client())
+    bot_id = new_bot(ana)
+    response = ana.post("/api/chat", json={"content": "Oi", "bot_id": bot_id, "agent": False})
+    assert response.status_code == 204
+    assert ana.get("/api/chat", params={"bot_id": bot_id}).json()[-1]["kind"] == "text"
+    with database() as conn:
+        assert not jobs.process_one(conn)
+
+
+@needs_database
+def test_approved_delegation_is_private_and_recovers_after_restart(database):
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    target = new_bot(ana)
+    task = {"target_id": target, "task": "Escreva um resumo para a equipe."}
+    assert bruno.post("/api/chat/delegate", json=task).status_code == 404
+    assert ana.post("/api/chat/delegate", json=task).status_code == 201
+    card = ana.get("/api/chat").json()[-1]
+    url = f"/api/approvals/{card['approval_id']}/decide"
+    with database() as conn:
+        assert not jobs.process_one(conn)
+    assert bruno.post(url, json={"decision": "approve"}).status_code == 404
+    assert ana.post(url, json={"decision": "approve"}).status_code == 200
+    assert ana.post(url, json={"decision": "approve"}).status_code == 200
+
+    with database() as conn:
+        conn.execute("UPDATE agent_jobs SET state = 'running'")
+        conn.commit()
+    with database() as conn:
+        assert jobs.process_one(conn)
+        assert not jobs.process_one(conn)
+    messages = ana.get("/api/chat").json()
+    assert len(messages) == 2
+    assert messages[0]["payload"]["status"] == "done"
+    assert messages[1]["bot_name"] == "Lia"
+    assert task["task"] in messages[1]["content"]

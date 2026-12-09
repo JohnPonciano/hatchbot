@@ -106,10 +106,18 @@ lock="$backup_root/update.lock"
 mkdir -- "$lock" || fail "Já existe uma atualização em andamento ou interrompida. Confira $lock."
 backup_dir=
 temporary_dump=
+restart_browser=false
+backup_container=
 cleanup() {
     local status=$?
     if [[ -n "$temporary_dump" ]]; then
         "${compose[@]}" exec -T db rm -f "$temporary_dump" >/dev/null 2>&1 || true
+    fi
+    if [[ -n "$backup_container" ]]; then
+        docker rm -f "$backup_container" >/dev/null 2>&1 || true
+    fi
+    if "$restart_browser"; then
+        "${compose[@]}" start browser || printf 'Não foi possível reiniciar o navegador.\n' >&2
     fi
     rmdir -- "$lock" 2>/dev/null || true
     if ((status != 0)) && [[ -n "$backup_dir" ]]; then
@@ -161,6 +169,31 @@ if [[ "$database" == local ]]; then
 else
     cp -- "$external_backup" "$backup_dir/banco-externo-${external_backup##*/}" ||
         fail 'Não foi possível copiar o backup externo.'
+fi
+
+browser_container="$("${compose[@]}" ps --all --quiet browser)" ||
+    fail 'Não foi possível verificar o navegador.'
+if [[ -n "$browser_container" ]]; then
+    running_browser="$("${compose[@]}" ps --status running --quiet browser)" ||
+        fail 'Não foi possível verificar o estado do navegador.'
+    if [[ -n "$running_browser" ]]; then
+        restart_browser=true
+        "${compose[@]}" stop browser || fail 'Não foi possível pausar o navegador para o backup.'
+    fi
+    backup_container="$project-browser-backup-${backup_dir##*/}"
+    "${compose[@]}" run -T --no-deps --name "$backup_container" --user 0 \
+        --entrypoint tar browser -C /profiles -cf /tmp/browser-profiles.tar . ||
+        fail 'O backup dos perfis de navegador falhou.'
+    docker cp "$backup_container:/tmp/browser-profiles.tar" "$backup_dir/browser-profiles.tar" ||
+        fail 'Não foi possível copiar o backup do navegador.'
+    docker rm "$backup_container" >/dev/null || fail 'Não foi possível remover o contêiner temporário.'
+    backup_container=
+    [[ -s "$backup_dir/browser-profiles.tar" ]] || fail 'O backup do navegador ficou vazio.'
+    chmod 600 "$backup_dir/browser-profiles.tar"
+    if "$restart_browser"; then
+        "${compose[@]}" start browser || fail 'Não foi possível reiniciar o navegador.'
+        restart_browser=false
+    fi
 fi
 
 if [[ -n "$revision" ]]; then

@@ -381,7 +381,7 @@ def test_bot_round_sends_profiles_and_teammate_context_to_provider(database, mon
             return Reply(text="Recebi a contribuição do primeiro bot.")
 
     # Cada nível monta o próprio provedor; aqui todos usam o falso.
-    monkeypatch.setattr("app.api.configured_provider", lambda tier="equilibrado": Provider())
+    monkeypatch.setattr("app.integrations.configured_provider", lambda tier="equilibrado": Provider())
     with client() as browser:
         login(browser)
         analyst = create_team_bot(browser, "Lupa", "analysis", "Faça um resumo por origem.")
