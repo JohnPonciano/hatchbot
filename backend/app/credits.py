@@ -16,9 +16,10 @@ Na chave própria (ou IA local) nada é descontado: o extrato registra o gasto s
 
 import math
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from decimal import ROUND_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from typing import Any, Literal, get_args
 from uuid import UUID
 
@@ -134,6 +135,7 @@ class Plan:
     tier: Tier
     # Por que caiu para o excedente ou o modo econômico.
     reason: str | None = None
+    available: Decimal | None = None
 
     @property
     def econ(self) -> bool:
@@ -151,7 +153,7 @@ class Window:
 
     @property
     def full(self) -> bool:
-        return self.used >= self.limit
+        return Decimal(str(self.limit)) - Decimal(str(self.used)) < Decimal("0.01")
 
     def public(self) -> dict[str, float]:
         return {"used": round(self.used, 2), "limit": round(self.limit, 2)}
@@ -289,11 +291,17 @@ class Meter:
         state = self.snapshot()
         reason = state.pool_reason()
         if reason is None:
-            return Plan("pool", tier)
+            return Plan("pool", tier, available=min(
+                Decimal(str(window.limit)) - Decimal(str(window.used))
+                for window in (state.month, state.week, state.day, state.person_day)
+            ))
         if state.packs_left > 0:
-            return Plan("pack", tier, reason)
+            return Plan("pack", tier, reason, Decimal(str(state.packs_left)))
         if not state.econ_day.full:
-            return Plan("econ", "rapido", reason)
+            return Plan(
+                "econ", "rapido", reason,
+                Decimal(str(state.econ_day.limit)) - Decimal(str(state.econ_day.used)),
+            )
         raise LimitReached(blocked_text(reason))
 
     def agent_plan(self, tier: Tier) -> Plan:
@@ -319,25 +327,49 @@ class Meter:
             )
         return plan
 
-    def charge(self, plan: Plan, credits: Decimal, bot_id: UUID | None, kind: Kind) -> None:
+    def lock_company(self) -> None:
+        self.conn.execute("SELECT id FROM companies WHERE id = %s FOR NO KEY UPDATE", (self.company_id,))
+
+    @contextmanager
+    def reserve(self, tier: Tier, *, maximum: Decimal | None = None) -> Iterator[Plan]:
+        # Segura o saldo disponível por empresa até concluir ou desfazer a transação.
         with self.conn.transaction():
+            if not self.byok:
+                self.lock_company()
+            plan = self.plan(tier)
+            if maximum is not None and plan.available is not None:
+                plan = Plan(plan.source, plan.tier, plan.reason, min(plan.available, maximum))
+            yield plan
+
+    def admit_agent(self, tier: Tier, bot_id: UUID) -> None:
+        with self.conn.transaction():
+            self.lock_company()
+            plan = self.agent_plan(tier)
+            self.charge(plan, Decimal(0), bot_id, "agent_task")
+
+    def charge(self, plan: Plan, credits: Decimal, bot_id: UUID | None, kind: Kind) -> Decimal:
+        with self.conn.transaction():
+            if plan.available is not None:
+                available = plan.available.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+                credits = min(credits, max(Decimal(0), available))
+            if plan.source == "pack" and credits > 0:
+                credits = self._spend_packs(credits)
             self.conn.execute(
                 """INSERT INTO credit_ledger
                        (company_id, user_id, bot_id, kind, tier, source, credits)
                    VALUES (%s, %s, %s, %s, %s, %s, %s)""",
                 (self.company_id, self.user_id, bot_id, kind, plan.tier, plan.source, credits),
             )
-            if plan.source == "pack" and credits > 0:
-                self._spend_packs(credits)
+            return credits
 
-    def _spend_packs(self, credits: Decimal) -> None:
+    def _spend_packs(self, credits: Decimal) -> Decimal:
         """Desconta dos pacotes que vencem primeiro."""
         left = credits
         packs = self.conn.execute(
             """SELECT id, credits - used AS left FROM credit_packs
                WHERE company_id = %s AND paid_at IS NOT NULL AND expires_at > now()
                    AND used < credits
-               ORDER BY expires_at, created_at FOR UPDATE""",
+               ORDER BY expires_at, created_at, id FOR UPDATE""",
             (self.company_id,),
         ).fetchall()
         for pack in packs:
@@ -348,6 +380,7 @@ class Meter:
                 "UPDATE credit_packs SET used = used + %s WHERE id = %s", (take, pack["id"])
             )
             left -= take
+        return credits - left
 
 
 ProviderFor = Callable[[Tier], Any]
@@ -362,23 +395,18 @@ class TurnBilling:
     calls: list[UsageEvent]
     bot_ids: dict[int, UUID]
     providers: dict[Tier, Any] = field(default_factory=dict)
-    mark: int = 0
 
-    def tier_of(self, bot: Any) -> Tier:
-        return GUIDE_TIER if bot is None else bot.model_tier
-
-    def provider(self, bot: Any) -> tuple[Any, Plan]:
-        plan = self.meter.plan(self.tier_of(bot))
-        if plan.tier not in self.providers:
-            self.providers[plan.tier] = self.build(plan.tier)
-        self.mark = len(self.calls)
-        return self.providers[plan.tier], plan
-
-    def charge(self, bot: Any, plan: Plan) -> None:
-        spent = credits_for(plan.tier, self.calls[self.mark :])
-        self.mark = len(self.calls)
-        bot_id = None if bot is None else self.bot_ids.get(id(bot))
-        self.meter.charge(plan, spent, bot_id, "reply")
+    @contextmanager
+    def provider(self, bot: Any) -> Iterator[tuple[Any, Plan]]:
+        tier = GUIDE_TIER if bot is None else bot.model_tier
+        with self.meter.reserve(tier) as plan:
+            if plan.tier not in self.providers:
+                self.providers[plan.tier] = self.build(plan.tier)
+            mark = len(self.calls)
+            yield self.providers[plan.tier], plan
+            spent = credits_for(plan.tier, self.calls[mark:])
+            bot_id = None if bot is None else self.bot_ids.get(id(bot))
+            self.meter.charge(plan, spent, bot_id, "reply")
 
 
 def public_status(conn: Connection, company_id: UUID, user_id: UUID, byok: bool) -> dict:

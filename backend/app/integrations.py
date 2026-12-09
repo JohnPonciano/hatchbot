@@ -1,3 +1,5 @@
+from collections.abc import Callable
+from functools import partial
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 from uuid import UUID
@@ -14,7 +16,7 @@ from .local_providers import (
     local_provider,
 )
 from .native_providers import MODEL_ID, NativeProviderName, native_provider
-from .providers import LLMProvider, MockProvider, ProviderError, configured_provider
+from .providers import LLMProvider, MockProvider, ProviderError, configured_provider, server_ai_is_local
 from .secret_store import decrypt_key, encrypt_key
 
 IntegrationProvider = NativeProviderName | LocalProviderName | Literal["server", "mock"]
@@ -121,6 +123,16 @@ def load_integration(
         query + (" FOR UPDATE" if lock else ""), (owner.company_id, owner.user_id)
     ).fetchone()
     return SavedIntegration(**row) if row else None
+
+
+def workspace_provider(
+    owner: IntegrationOwner, integration: SavedIntegration | None, allow_external_ai: bool
+) -> tuple[Callable[[str], LLMProvider], bool]:
+    if integration and (allow_external_ai or integration.local):
+        return partial(integration.build_provider, owner), True
+    if not allow_external_ai and not server_ai_is_local():
+        return lambda _tier: MockProvider(), False
+    return configured_provider, False
 
 
 def valid_model(provider: IntegrationProvider, model: str) -> bool:

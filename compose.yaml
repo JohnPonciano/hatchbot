@@ -93,6 +93,44 @@ services:
     networks: [app, data, browser]
     restart: unless-stopped
 
+  agent-worker:
+    build: ./backend
+    environment:
+      PGHOST: db
+      PGUSER: dot
+      PGDATABASE: dot
+      PGPASSWORD: ${POSTGRES_PASSWORD:-dot-local-only}
+      DATABASE_URL: ${DATABASE_URL:-}
+      DB_SCHEMA: ${DB_SCHEMA:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      DOT_DEMO_MODE: ${DOT_DEMO_MODE:-1}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_MODEL_RAPIDO: ${LLM_MODEL_RAPIDO:-}
+      LLM_MODEL_AVANCADO: ${LLM_MODEL_AVANCADO:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      CREDIT_UNIT_USD: ${CREDIT_UNIT_USD:-0.003}
+      CREDIT_PRICE_RAPIDO: ${CREDIT_PRICE_RAPIDO:-}
+      CREDIT_PRICE_EQUILIBRADO: ${CREDIT_PRICE_EQUILIBRADO:-}
+      CREDIT_PRICE_AVANCADO: ${CREDIT_PRICE_AVANCADO:-}
+      DOT_INTEGRATIONS_KEY_FILE: /var/lib/dot-secrets/integrations.key
+      BROWSER_URL: http://browser:9000
+      BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/v1}
+      LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
+      LOCAL_LLM_ALLOWED_HOSTS: ${LOCAL_LLM_ALLOWED_HOSTS:-}
+      LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - integration-secrets:/var/lib/dot-secrets:ro
+    command: ["python", "-m", "app.jobs"]
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    networks: [app, data, browser]
+    restart: unless-stopped
+
   worker:
     build: ./backend
     environment:
@@ -124,13 +162,22 @@ services:
     build: ./browser
     environment:
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
+      BROWSER_EGRESS_PROXY: http://browser-egress:9001
       BROWSER_MAX_SESSIONS: ${BROWSER_MAX_SESSIONS:-3}
       BROWSER_MAX_TABS: ${BROWSER_MAX_TABS:-6}
       BROWSER_IDLE_SECONDS: ${BROWSER_IDLE_SECONDS:-120}
     volumes:
       - browser-profiles:/profiles
     shm_size: 1gb
+    depends_on: [browser-egress]
     networks: [browser]
+    restart: unless-stopped
+
+  browser-egress:
+    build:
+      context: ./browser
+      target: egress
+    networks: [browser, egress]
     restart: unless-stopped
 
   # IA local: ative o perfil ollama e selecione Docker em Integrações.
@@ -196,6 +243,8 @@ networks:
     # Com banco externo, DATA_INTERNAL=false libera a saída do bootstrap e do worker.
     internal: ${DATA_INTERNAL:-true}
   browser:
+    internal: true
+  egress:
 
 volumes:
   postgres:

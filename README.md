@@ -19,6 +19,13 @@ O instalador pergunta:
 
 Os serviços opcionais são ativados por `COMPOSE_PROFILES` no `.env`: `ollama` para a IA local e `public` para o Caddy com HTTPS.
 
+### Atualizar uma instalação existente
+
+Rode `./update.sh` no Linux ou macOS, ou `powershell -File .\update.ps1` no Windows,
+na pasta da instalação. O script mantém os volumes e salva o banco, o `.env`, a
+chave das integrações e, quando houver um contêiner de navegador, os perfis em
+`browser-profiles.tar`. O navegador é pausado durante a cópia dos perfis.
+
 ### Servidor em casa com Cloudflare Tunnel e Supabase
 
 Para publicar a partir de um computador comum, sem abrir portas no roteador:
@@ -147,6 +154,13 @@ No HanniBOT, envie **Preciso de um bot para acompanhar os leads do CRM.**. Ele a
 
 Os bots e suas instruções ficam privados na conta que os criou. A conversa preserva o nome de cada bot na data da resposta. O modo mock executa comportamentos predefinidos para os focos Consulta, Análise e Acompanhamento. O provedor OpenAI-compatible recebe as instruções de cada perfil e as contribuições anteriores da rodada.
 
+Para delegar uma entrega de texto a outro bot, abra **+ → Delegar tarefa**, escolha o
+responsável e descreva a entrega. Um bot também pode sugerir a delegação na conversa.
+O cartão mostra o responsável e a tarefa antes de **Aprovar**. O serviço
+`agent-worker` processa a fila do PostgreSQL e devolve a resposta na conversa
+de origem, mesmo se a API reiniciar. Ele envia ao provedor a descrição aprovada
+e as instruções do bot responsável.
+
 ## Marketplace de ZaiBots
 
 No **Marketplace**, escolha **Criar template**, selecione um bot e revise o nome, a descrição, as instruções e as ferramentas. **Publicar template** torna essa configuração visível às contas da mesma instalação. **Baixar JSON** permite compartilhar o arquivo para uso em outra instalação. A pessoa que recebe pode usar **Importar JSON** ou abrir um template do catálogo e escolher **Criar minha cópia**.
@@ -225,7 +239,13 @@ Os preços dos pacotes ficam em `PACKS`, em `backend/app/credits.py`.
 
 ### Navegador: copiloto e envio
 
-No navegador do bot, **Como respondo?** lê a conversa aberta e sugere a resposta. A pessoa copia o texto ou o escreve no campo selecionado, e envia ela mesma. Em WhatsApp, Instagram, Messenger e Telegram, o modo agente nunca envia: ele escreve a resposta, não aperta Enter nem clica em Enviar, e pede para a pessoa conferir e enviar. O navegador de um bot fecha depois de 2 minutos sem uso (`BROWSER_IDLE_SECONDS`), a menos que alguém esteja olhando ou o agente esteja trabalhando.
+No navegador do bot, **Como respondo?** lê a conversa aberta e sugere uma resposta
+para você conferir e enviar. Ative **Modo agente** para o bot consultar páginas HTTPS
+públicas. Para digitar, enviar ou usar um botão de formulário, abra o navegador e assuma
+o controle. A fila de navegação fica no PostgreSQL. Se o worker reiniciar durante uma
+navegação, o cartão marca a interrupção e você pode criar outra tarefa. O navegador de um
+bot fecha depois de 2 minutos sem uso (`BROWSER_IDLE_SECONDS`), a menos que alguém
+esteja olhando ou o agente esteja trabalhando.
 
 Com as mesmas variáveis disponíveis no terminal, verifique o formato do endpoint em uma requisição independente:
 

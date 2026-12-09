@@ -50,7 +50,7 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
@@ -72,7 +72,7 @@ export interface UserExtras {
   agent?: boolean
 }
 
-export type BrowseStatus = 'running' | 'paused' | 'done' | 'ask' | 'stopped' | 'limit' | 'error'
+export type BrowseStatus = 'queued' | 'running' | 'paused' | 'done' | 'ask' | 'stopped' | 'limit' | 'error'
 
 /** Card do modo agente: o bot usando o próprio navegador, com os passos ao vivo. */
 export interface BrowsePayload {
@@ -97,6 +97,14 @@ export interface SendOptions {
   plugins?: string[]
   agent?: boolean
 }
+export interface DelegationPayload {
+  action: 'delegate'
+  bot_id: string
+  bot_name: string
+  task: string
+  status: 'review' | 'queued' | 'running' | 'done' | 'rejected' | 'error'
+}
+
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
 export type RoutineAction = 'check_campaign_failures' | 'check_missing_leads'
 
@@ -206,6 +214,7 @@ export interface BrowserApp {
 }
 
 export interface BrowserStatus {
+  has_profile?: boolean
   available: boolean
   running: boolean
   apps: BrowserApp[]
@@ -417,6 +426,10 @@ export const api = {
         agent: options.agent ?? false,
       },
     }),
+  proposeDelegation: (botId: string | undefined, targetId: string, task: string) =>
+    request<{ id: number }>('/chat/delegate', {
+      method: 'POST', body: { bot_id: botId, target_id: targetId, task },
+    }),
   upload: async (file: File) => {
     const response = await fetch('/api/attachments', {
       method: 'POST',
@@ -436,6 +449,7 @@ export const api = {
   agent: (botId: string, command: 'pause' | 'resume' | 'stop') =>
     request<{ active: boolean; paused: boolean }>(`/bots/${botId}/browser/agent`, { method: 'POST', body: { command } }),
   bots: (signal?: AbortSignal) => request<Bot[]>('/bots', { signal }),
+  deleteBot: (id: string) => request<void>(`/bots/${id}/delete`, { method: 'POST' }),
   pinBot: (id: string, pinned: boolean) =>
     request<{ id: string; pinned: boolean }>(`/bots/${id}/pin`, { method: 'POST', body: { pinned } }),
   integration: (signal?: AbortSignal) => request<IntegrationStatus>('/integrations', { signal }),

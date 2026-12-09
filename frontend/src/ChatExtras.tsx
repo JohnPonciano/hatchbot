@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  CheckCircle2, FileText, Globe, Hand, ImagePlus, Loader2, MousePointerClick, Paperclip, Plug, Square, X,
+  CheckCircle2, FileText, Globe, Hand, ImagePlus, Loader2, MousePointerClick, Paperclip, Plug, Send, Square, X,
 } from 'lucide-react'
 import { api, attachmentUrl, browserStreamUrl } from './api'
 import type { Attachment, Bot, BrowsePayload, BrowserStatus, UserExtras } from './api'
@@ -68,10 +68,10 @@ export function useUploads(report: (error: unknown) => void) {
   return { files, add, remove, clear: () => setFiles([]) }
 }
 
-export function PlusMenu({ bot, isPrimary, status, agent, plugins, onImages, onFiles, onAgent, onPlugin, onBrowser, onClose }: {
+export function PlusMenu({ bot, isPrimary, status, agent, plugins, onImages, onFiles, onAgent, onPlugin, onBrowser, onDelegate, onClose }: {
   bot: Bot; isPrimary: boolean; status: BrowserStatus | null; agent: boolean; plugins: string[];
   onImages: () => void; onFiles: () => void; onAgent: () => void; onPlugin: (id: string) => void;
-  onBrowser: () => void; onClose: () => void;
+  onBrowser: () => void; onDelegate?: () => void; onClose: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -88,10 +88,13 @@ export function PlusMenu({ bot, isPrimary, status, agent, plugins, onImages, onF
   return <div className="plus-menu" role="menu" aria-label="Adicionar à mensagem" ref={menu}>
     <button role="menuitem" onClick={onImages}><ImagePlus size={17} /><span>Fotos e imagens</span></button>
     <button role="menuitem" onClick={onFiles}><Paperclip size={17} /><span>Arquivos<small>PDF, planilhas CSV, textos</small></span></button>
+    {onDelegate && <button role="menuitem" onClick={onDelegate}>
+      <Send size={17} /><span>Delegar tarefa</span>
+    </button>}
     <div className="plus-divider" />
     <button role="menuitemcheckbox" aria-checked={agent} disabled={isPrimary} onClick={onAgent} className={agent ? 'checked' : ''}>
       <MousePointerClick size={17} />
-      <span>Modo agente<small>{isPrimary ? 'Chame um bot com @ para ele navegar' : `${bot.name} usa o navegador sozinho`}</small></span>
+      <span>Modo agente<small>{isPrimary ? 'Chame um bot com @ para ele navegar' : `${bot.name} consulta páginas no navegador`}</small></span>
       {agent && <CheckCircle2 size={16} className="plus-check" />}
     </button>
     <div className="plus-label"><Plug size={13} /> Plugins</div>
@@ -183,6 +186,7 @@ export function BrowserThumb({ botId, label }: { botId: string; label: string })
 }
 
 const titles: Record<BrowsePayload['status'], (name: string) => string> = {
+  queued: name => `${name} está na fila para navegar`,
   running: name => `${name} está usando o navegador`,
   paused: () => 'Você assumiu o controle',
   done: name => `${name} terminou de navegar`,

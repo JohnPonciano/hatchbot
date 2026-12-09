@@ -131,6 +131,29 @@ try {
         Copy-Item -LiteralPath $externalFile.FullName -Destination (Join-Path $backupDir ('banco-externo-' + $externalFile.Name)) -ErrorAction Stop
     }
 
+    $browserContainer = Compose @('ps', '--all', '--quiet', 'browser') 'Não foi possível verificar o navegador.'
+    if ($browserContainer) {
+        $runningBrowser = Compose @('ps', '--status', 'running', '--quiet', 'browser') 'Não foi possível verificar o estado do navegador.'
+        $backupContainer = "$projectName-browser-backup-$id"
+        try {
+            if ($runningBrowser) {
+                Compose @('stop', 'browser') 'Não foi possível pausar o navegador para o backup.'
+            }
+            Compose @('run', '-T', '--no-deps', '--name', $backupContainer, '--user', '0',
+                '--entrypoint', 'tar', 'browser', '-C', '/profiles', '-cf', '/tmp/browser-profiles.tar', '.') 'O backup dos perfis de navegador falhou.'
+            $archive = Join-Path $backupDir 'browser-profiles.tar'
+            Invoke-Checked $docker @('cp', "${backupContainer}:/tmp/browser-profiles.tar", $archive) 'Não foi possível copiar o backup do navegador.'
+            if ((Get-Item -LiteralPath $archive -ErrorAction Stop).Length -eq 0) {
+                throw 'O backup do navegador ficou vazio.'
+            }
+        } finally {
+            & $docker rm -f $backupContainer 2>$null | Out-Null
+            if ($runningBrowser) {
+                Compose @('start', 'browser') 'Não foi possível reiniciar o navegador.'
+            }
+        }
+    }
+
     if ($upstream) {
         Invoke-Checked $git @('merge', '--ff-only', '--no-overwrite-ignore', $upstream) 'O Git não conseguiu aplicar a atualização.'
         $newConfig = Read-ComposeConfig

@@ -76,6 +76,7 @@ class AppStatus(BaseModel):
 class BrowserStatus(BaseModel):
     available: bool
     running: bool
+    has_profile: bool = False
     apps: list[AppStatus]
 
 
@@ -148,14 +149,19 @@ def status(bot_id: UUID) -> BrowserStatus:
     return BrowserStatus(
         available=True,
         running=bool(body.get("running")),
+        has_profile=bool(body.get("has_profile") or body.get("running") or body.get("cookies")),
         apps=app_statuses(body.get("cookies", [])),
     )
 
 
-def reset(bot_id: UUID) -> None:
+def reset(bot_id: UUID, *, retire: bool = False) -> None:
     try:
         with httpx.Client(timeout=15, trust_env=False) as client:
-            client.delete(f"{_base_url()}/profiles/{bot_id}", headers=_headers()).raise_for_status()
+            client.delete(
+                f"{_base_url()}/profiles/{bot_id}",
+                headers=_headers(),
+                params={"retire": "true"} if retire else None,
+            ).raise_for_status()
     except httpx.HTTPError as exc:
         raise BrowserUnavailable("O navegador dos bots está indisponível. Tente de novo.") from exc
 
