@@ -229,3 +229,64 @@ async def _close(websocket: WebSocket, code: int, reason: str) -> None:
         await websocket.close(code=code, reason=reason)
     except RuntimeError:
         pass
+
+
+class AgentBusy(BrowserUnavailable):
+    pass
+
+
+def _agent(method: str, bot_id: UUID, path: str = "", body: dict | None = None) -> dict:
+    """Chamada ao modo agente do serviço. 404 = o agente já foi encerrado."""
+    try:
+        with httpx.Client(timeout=60, trust_env=False) as client:
+            response = client.request(
+                method,
+                f"{_base_url()}/sessions/{bot_id}/agent{path}",
+                headers=_headers(),
+                json=body,
+            )
+    except httpx.HTTPError as exc:
+        raise BrowserUnavailable("O navegador dos bots está indisponível.") from exc
+    if response.status_code == 409:
+        raise AgentBusy("Já estou usando o navegador agora. Espere eu terminar ou clique em Parar.")
+    if response.status_code == 429:
+        raise BrowserUnavailable(
+            "Limite de navegadores abertos. Feche o navegador de outro bot e tente de novo."
+        )
+    if response.status_code == 404:
+        return {"gone": True}
+    if response.status_code == 204:
+        return {}
+    try:
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise BrowserUnavailable("O navegador não conseguiu concluir essa ação.") from exc
+    return payload if isinstance(payload, dict) else {}
+
+
+def agent_start(bot_id: UUID, name: str, goal: str) -> None:
+    _agent("POST", bot_id, body={"name": name, "goal": goal})
+
+
+def agent_state(bot_id: UUID) -> dict:
+    return _agent("GET", bot_id)
+
+
+def agent_control(bot_id: UUID, command: str) -> dict:
+    return _agent("POST", bot_id, "/control", {"command": command})
+
+
+def agent_snapshot(bot_id: UUID) -> dict:
+    return _agent("GET", bot_id, "/snapshot")
+
+
+def agent_act(bot_id: UUID, step: dict, label: str) -> dict:
+    return _agent("POST", bot_id, "/act", {**step, "label": label})
+
+
+def agent_finish(bot_id: UUID) -> None:
+    try:
+        _agent("DELETE", bot_id)
+    except BrowserUnavailable:
+        logger.warning("Não consegui encerrar o modo agente do bot %s", bot_id)

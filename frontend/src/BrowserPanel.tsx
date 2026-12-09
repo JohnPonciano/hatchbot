@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent } from 'react'
-import { ArrowLeft, ArrowRight, Globe, LockKeyhole, Plus, RotateCw, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Globe, Hand, LockKeyhole, MousePointerClick, Play, Plus, RotateCw, Square, Trash2, X } from 'lucide-react'
 import { api, browserStreamUrl, errorMessage } from './api'
 import type { Bot, BrowserStatus } from './api'
 import { BotAvatar } from './Egg'
@@ -12,9 +12,11 @@ const BUTTONS = ['left', 'middle', 'right'] as const
 
 type Link = 'connecting' | 'live' | 'closed'
 type Tab = { id: number; title: string; url: string; active: boolean }
+/** O bot usando este navegador sozinho (modo agente). paused = a pessoa assumiu o controle. */
+type Agent = { name: string; goal: string; step: string; paused: boolean }
 type Incoming =
   | { type: 'frame'; data: string }
-  | { type: 'state'; url: string; tabs: Tab[] }
+  | { type: 'state'; url: string; tabs: Tab[]; agent: Agent | null }
   | { type: 'error'; message: string }
 
 function isTab(value: unknown): value is Tab {
@@ -31,6 +33,12 @@ function tabLabel(tab: Tab) {
   try { return new URL(tab.url).hostname } catch { return tab.url }
 }
 
+function readAgent(value: unknown): Agent | null {
+  if (typeof value !== 'object' || value === null) return null
+  const text = (key: string) => key in value && typeof (value as Record<string, unknown>)[key] === 'string' ? String((value as Record<string, unknown>)[key]) : ''
+  return { name: text('name') || 'Bot', goal: text('goal'), step: text('step'), paused: 'paused' in value && value.paused === true }
+}
+
 function parse(raw: unknown): Incoming | null {
   if (typeof raw !== 'string') return null
   try {
@@ -38,7 +46,11 @@ function parse(raw: unknown): Incoming | null {
     if (typeof value !== 'object' || value === null || !('type' in value)) return null
     if (value.type === 'frame' && 'data' in value && typeof value.data === 'string') return { type: 'frame', data: value.data }
     if (value.type === 'state' && 'url' in value && typeof value.url === 'string') {
-      return { type: 'state', url: value.url, tabs: 'tabs' in value && Array.isArray(value.tabs) ? value.tabs.filter(isTab) : [] }
+      return {
+        type: 'state', url: value.url,
+        tabs: 'tabs' in value && Array.isArray(value.tabs) ? value.tabs.filter(isTab) : [],
+        agent: 'agent' in value ? readAgent(value.agent) : null,
+      }
     }
     if (value.type === 'error' && 'message' in value && typeof value.message === 'string') return { type: 'error', message: value.message }
   } catch {
@@ -71,7 +83,9 @@ export function useBrowserStatus(botId: string, active = true) {
   return { status, error, refresh }
 }
 
-export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialApp?: string; onClose: () => void }) {
+export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot; initialApp?: string; takeOver?: boolean; onClose: () => void }) {
+  const [agent, setAgent] = useState<Agent | null>(null)
+  const tookOver = useRef(false)
   const [frame, setFrame] = useState<string | null>(null)
   const [url, setUrl] = useState('')
   const [tabs, setTabs] = useState<Tab[]>([])
@@ -96,7 +110,14 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
       const message = parse(event.data)
       if (!message) return
       if (message.type === 'frame') setFrame(`data:image/jpeg;base64,${message.data}`)
-      else if (message.type === 'state') { setUrl(message.url); setTabs(message.tabs) }
+      else if (message.type === 'state') {
+        setUrl(message.url); setTabs(message.tabs); setAgent(message.agent)
+        // Veio do botão "Assumir controle" do chat: pausa o bot assim que a tela abre.
+        if (takeOver && !tookOver.current && message.agent && !message.agent.paused) {
+          tookOver.current = true
+          ws.send(JSON.stringify({ type: 'agent_pause' }))
+        }
+      }
       else setNotice(message.message)
     }
     ws.onclose = event => {
@@ -104,9 +125,10 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
       if (event.reason) setNotice(event.reason)
     }
     return () => { ws.onclose = null; ws.close() }
-  }, [bot.id, startApp, attempt])
+  }, [bot.id, startApp, attempt, takeOver])
 
   const currentUrl = url === 'about:blank' ? '' : url
+  const driving = !!agent && !agent.paused
 
   const send = useCallback((event: object) => {
     const ws = socket.current
@@ -127,6 +149,7 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
     if (!element) return
     function onWheel(event: WheelEvent) {
       event.preventDefault()
+      if (element?.dataset.driving === 'true') return
       send({ type: 'wheel', ...point(event.clientX, event.clientY), dx: event.deltaX, dy: event.deltaY })
     }
     element.addEventListener('wheel', onWheel, { passive: false })
@@ -134,6 +157,7 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
   }, [send, point])
 
   function mouse(action: 'down' | 'up' | 'move', event: MouseEvent<HTMLDivElement>) {
+    if (driving) return
     if (action === 'move') {
       const now = performance.now()
       if (event.buttons === 0 && now - lastMove.current < 60) return
@@ -144,6 +168,7 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
   }
 
   function key(event: KeyboardEvent<HTMLDivElement>) {
+    if (driving) return
     if (MODIFIER_KEYS.has(event.key)) return
     const command = event.ctrlKey || event.metaKey
     if (command && event.key.toLowerCase() === 'v') return
@@ -181,7 +206,7 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
 
   const connected = status?.apps.filter(app => app.connected).length ?? 0
   return <div className="browser-overlay" role="dialog" aria-modal="true" aria-label={`Navegador de ${bot.name}`}>
-    <div className="browser-window">
+    <div className={`browser-window ${driving ? 'agent-driving' : agent ? 'agent-paused' : ''}`}>
       <header className="browser-header">
         <div className="browser-title"><BotAvatar name={bot.name} color={bot.color} /><div><strong>Navegador de {bot.name}</strong><small><LockKeyhole size={12} /> Perfil exclusivo · {connected} {connected === 1 ? 'app conectado' : 'apps conectados'}</small></div></div>
         <div className="browser-nav">
@@ -214,7 +239,20 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
         {status && !status.available && <span className="browser-warning">Serviço de navegador fora do ar</span>}
         {statusError && <span className="browser-warning">{statusError}</span>}
       </div>
-      <div className="browser-screen" ref={screen} tabIndex={0}
+      {agent && <div className={`agent-banner ${driving ? 'driving' : 'paused'}`} role="status">
+        {driving ? <MousePointerClick size={17} /> : <Hand size={17} />}
+        <div>
+          <strong>{driving ? `${agent.name} está usando o navegador` : 'Você está no controle'}</strong>
+          <small>{driving ? agent.step || agent.goal : `${agent.name} espera você terminar para continuar: ${agent.goal}`}</small>
+        </div>
+        <div className="agent-banner-actions">
+          {driving
+            ? <button className="take-control" onClick={() => send({ type: 'agent_pause' })}><Hand size={15} /> Assumir controle</button>
+            : <button className="take-control" onClick={() => send({ type: 'agent_resume' })}><Play size={15} /> Devolver para {agent.name}</button>}
+          <button className="secondary" onClick={() => send({ type: 'agent_stop' })}><Square size={13} /> Parar</button>
+        </div>
+      </div>}
+      <div className="browser-screen" ref={screen} tabIndex={0} data-driving={driving}
         onMouseDown={event => mouse('down', event)} onMouseUp={event => mouse('up', event)} onMouseMove={event => mouse('move', event)}
         onContextMenu={event => event.preventDefault()} onKeyDown={key}
         onPaste={event => { const text = event.clipboardData.getData('text'); if (text) send({ type: 'text', text }) }}>
@@ -222,10 +260,11 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
           : <div className="browser-placeholder">
             {link === 'closed' ? 'Navegador desconectado.' : `Abrindo o navegador de ${bot.name}…`}
           </div>}
+        {driving && <div className="agent-veil" onClick={() => setNotice(`Clique em Assumir controle para usar o navegador enquanto ${agent?.name ?? 'o bot'} trabalha.`)} />}
         {link !== 'live' && frame && <div className="browser-veil">{link === 'closed' ? 'Desconectado' : 'Reconectando…'}</div>}
       </div>
       <footer className="browser-footer">
-        <span>{notice || 'Clique na tela para digitar. Os logins ficam salvos só no navegador deste bot.'}</span>
+        <span>{notice || (driving ? `Você está só assistindo. Clique em Assumir controle para mexer enquanto ${agent?.name ?? 'o bot'} trabalha.` : 'Clique na tela para digitar. Os logins ficam salvos só no navegador deste bot.')}</span>
         <div>
           {link === 'closed' && <button className="secondary" onClick={() => { setLink('connecting'); setAttempt(value => value + 1) }}><RotateCw size={15} /> Reconectar</button>}
           <button className="text-button" disabled={resetting} onClick={() => void reset()}><Trash2 size={15} /> {resetting ? 'Limpando…' : 'Limpar logins'}</button>

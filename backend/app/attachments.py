@@ -1,0 +1,144 @@
+"""Fotos e arquivos enviados no chat. O texto dos arquivos e as imagens entram no contexto da IA."""
+
+import base64
+import io
+import logging
+from collections.abc import Sequence
+from uuid import UUID
+
+from pydantic import BaseModel
+
+from .db import Connection
+from .providers import AttachmentText, ImageInput
+
+logger = logging.getLogger(__name__)
+
+MAX_BYTES = 10 * 1024 * 1024
+MAX_PER_MESSAGE = 6
+# Quanto texto de cada arquivo vai para a IA: o bastante para ler uma planilha ou um contrato
+# sem estourar a janela de contexto de modelos locais.
+TEXT_LIMIT = 12_000
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+TEXT_TYPES = {
+    "text/plain",
+    "text/csv",
+    "text/markdown",
+    "text/html",
+    "text/xml",
+    "application/json",
+    "application/xml",
+    "text/tab-separated-values",
+}
+PDF = "application/pdf"
+TEXT_SUFFIXES = {".txt", ".csv", ".md", ".json", ".xml", ".tsv", ".log", ".html", ".htm"}
+
+
+class AttachmentError(Exception):
+    pass
+
+
+class AttachmentInfo(BaseModel):
+    id: UUID
+    name: str
+    mime: str
+    size: int
+
+
+def clean_name(raw: str) -> str:
+    name = "".join(char for char in raw.replace("\\", "/").split("/")[-1] if char.isprintable())
+    return name.strip()[:200] or "arquivo"
+
+
+def kind_of(name: str, mime: str) -> str:
+    mime = mime.split(";")[0].strip().lower()
+    if mime in IMAGE_TYPES:
+        return mime
+    if mime == PDF or name.lower().endswith(".pdf"):
+        return PDF
+    if mime in TEXT_TYPES or mime.startswith("text/"):
+        return mime
+    suffix = "." + name.lower().rsplit(".", 1)[-1] if "." in name else ""
+    if suffix in TEXT_SUFFIXES:
+        return "text/csv" if suffix == ".csv" else "text/plain"
+    raise AttachmentError("Envie imagens (PNG, JPG, WEBP, GIF), PDF ou arquivos de texto.")
+
+
+def extract_text(mime: str, data: bytes) -> str | None:
+    if mime in IMAGE_TYPES:
+        return None
+    if mime == PDF:
+        try:
+            from pypdf import PdfReader
+
+            reader = PdfReader(io.BytesIO(data))
+            pages = []
+            total = 0
+            for page in reader.pages:
+                text = page.extract_text() or ""
+                pages.append(text)
+                total += len(text)
+                if total > TEXT_LIMIT:
+                    break
+            return "\n".join(pages)[:TEXT_LIMIT]
+        except Exception:  # noqa: BLE001 - PDF quebrado ou protegido: segue sem o texto.
+            logger.warning("Não consegui ler o PDF enviado", exc_info=True)
+            return ""
+    return data.decode("utf-8", errors="replace")[:TEXT_LIMIT]
+
+
+def save(
+    conn: Connection, company_id: UUID, user_id: UUID, name: str, mime: str, data: bytes
+) -> AttachmentInfo:
+    if not data:
+        raise AttachmentError("O arquivo está vazio.")
+    if len(data) > MAX_BYTES:
+        raise AttachmentError("O arquivo passa de 10 MB.")
+    name = clean_name(name)
+    mime = kind_of(name, mime)
+    row = conn.execute(
+        """INSERT INTO attachments (company_id, user_id, name, mime, size, data, text_content)
+           VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id, name, mime, size""",
+        (company_id, user_id, name, mime, len(data), data, extract_text(mime, data)),
+    ).fetchone()
+    assert row is not None
+    return AttachmentInfo(**row)
+
+
+def owned(
+    conn: Connection, company_id: UUID, user_id: UUID, ids: Sequence[UUID]
+) -> list[dict]:
+    """Anexos da própria pessoa, na ordem pedida. Qualquer id de outra pessoa é recusado."""
+    if not ids:
+        return []
+    rows = conn.execute(
+        """SELECT id, name, mime, size, data, text_content FROM attachments
+           WHERE company_id = %s AND user_id = %s AND id = ANY(%s)""",
+        (company_id, user_id, list(ids)),
+    ).fetchall()
+    found = {row["id"]: row for row in rows}
+    if len(found) != len(set(ids)):
+        raise AttachmentError("Um dos anexos não foi encontrado.")
+    return [found[attachment_id] for attachment_id in ids]
+
+
+def for_context(rows: Sequence[dict]) -> tuple[list[AttachmentText], list[ImageInput]]:
+    texts: list[AttachmentText] = []
+    images: list[ImageInput] = []
+    for row in rows:
+        texts.append(AttachmentText(name=row["name"], mime=row["mime"], text=row["text_content"]))
+        if row["mime"] in IMAGE_TYPES:
+            images.append(
+                ImageInput(
+                    name=row["name"],
+                    mime=row["mime"],
+                    data=base64.b64encode(bytes(row["data"])).decode(),
+                )
+            )
+    return texts, images
+
+
+def public(rows: Sequence[dict]) -> list[dict]:
+    return [
+        {"id": str(row["id"]), "name": row["name"], "mime": row["mime"], "size": row["size"]}
+        for row in rows
+    ]

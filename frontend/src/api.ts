@@ -50,12 +50,46 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | BotSuggestion | null
+  payload?: ResultPayload | ApprovalPayload | BotSuggestion | BrowsePayload | UserExtras | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
 
-export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion'
+export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion' | 'browse'
+
+export interface Attachment {
+  id: string
+  name: string
+  mime: string
+  size: number
+}
+
+/** O que acompanhou a mensagem da pessoa: anexos, plugins e o modo agente. */
+export interface UserExtras {
+  action?: never
+  attachments?: Attachment[]
+  plugins?: string[]
+  agent?: boolean
+}
+
+export type BrowseStatus = 'running' | 'paused' | 'done' | 'ask' | 'stopped' | 'limit' | 'error'
+
+/** Card do modo agente: o bot usando o próprio navegador, com os passos ao vivo. */
+export interface BrowsePayload {
+  action?: never
+  bot_id?: string
+  bot_name: string
+  goal: string
+  status: BrowseStatus
+  step: string | null
+  steps: string[]
+}
+
+export interface SendOptions {
+  attachmentIds?: string[]
+  plugins?: string[]
+  agent?: boolean
+}
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
 export type RoutineAction = 'check_campaign_failures' | 'check_missing_leads'
 
@@ -280,8 +314,35 @@ export const api = {
     if (before !== undefined) query.set('before', String(before))
     return request<Message[]>(`/chat?${query}`, { signal })
   },
-  send: (content: string, botId?: string) =>
-    request<void>('/chat', { method: 'POST', body: { content, bot_id: botId } }),
+  send: (content: string, botId?: string, options: SendOptions = {}) =>
+    request<void>('/chat', {
+      method: 'POST',
+      body: {
+        content,
+        bot_id: botId,
+        attachment_ids: options.attachmentIds ?? [],
+        plugins: options.plugins ?? [],
+        agent: options.agent ?? false,
+      },
+    }),
+  upload: async (file: File) => {
+    const response = await fetch('/api/attachments', {
+      method: 'POST',
+      body: file,
+      headers: {
+        'X-Dot-Request': '1',
+        'Content-Type': file.type || 'application/octet-stream',
+        'X-File-Name': encodeURIComponent(file.name),
+      },
+    })
+    if (!response.ok) {
+      const error: { detail?: unknown } = await response.json().catch(() => ({}))
+      throw new ApiError(response.status, typeof error.detail === 'string' ? error.detail : 'Não consegui enviar o arquivo.')
+    }
+    return response.json() as Promise<Attachment>
+  },
+  agent: (botId: string, command: 'pause' | 'resume' | 'stop') =>
+    request<{ active: boolean; paused: boolean }>(`/bots/${botId}/browser/agent`, { method: 'POST', body: { command } }),
   bots: (signal?: AbortSignal) => request<Bot[]>('/bots', { signal }),
   pinBot: (id: string, pinned: boolean) =>
     request<{ id: string; pinned: boolean }>(`/bots/${id}/pin`, { method: 'POST', body: { pinned } }),
@@ -317,6 +378,10 @@ export const api = {
 
 export function errorMessage(error: unknown) {
   return error instanceof ApiError ? error.message : 'Falha na conexão com o ZaiZai. Tente de novo.'
+}
+
+export function attachmentUrl(id: string) {
+  return `/api/attachments/${id}`
 }
 
 export function browserStreamUrl(botId: string, appId?: string) {

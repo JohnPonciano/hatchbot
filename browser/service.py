@@ -106,6 +106,8 @@ class Session:
         self.switching = asyncio.Lock()
         self.tab_ids: dict[Page, int] = {}
         self.next_tab = 1
+        # Modo agente: o bot está usando o navegador sozinho. paused = a pessoa assumiu.
+        self.agent: dict[str, Any] | None = None
 
     def broadcast(self, message: str) -> None:
         for queue in list(self.viewers):
@@ -139,6 +141,7 @@ class Session:
             "type": "state",
             "url": self.page.url if self.page and not self.page.is_closed() else "",
             "tabs": tabs,
+            "agent": self.agent,
         })
 
     async def publish(self) -> None:
@@ -213,9 +216,32 @@ class Session:
         if url:
             await page.goto(url, wait_until="commit", timeout=25_000)
 
+    def agent_driving(self) -> bool:
+        return bool(self.agent and not self.agent["paused"])
+
+    async def control(self, command: Any) -> None:
+        """Assumir controle (pause), devolver ao bot (resume) ou parar o agente (stop)."""
+        if self.agent is None:
+            return
+        if command == "pause":
+            self.agent.update(paused=True, step="Você está no controle")
+        elif command == "resume":
+            self.agent.update(paused=False, step="Voltando ao trabalho…")
+        elif command == "stop":
+            self.agent.update(stopped=True, paused=False, step="Parando…")
+        else:
+            return
+        await self.publish()
+
     async def handle(self, event: dict[str, Any]) -> None:
         self.last_used = time.monotonic()
         kind = event.get("type")
+        if kind in {"agent_pause", "agent_resume", "agent_stop"}:
+            await self.control(str(kind).removeprefix("agent_"))
+            return
+        if self.agent_driving():
+            # Enquanto o bot dirige, a tela é só para assistir: o clique é "Assumir controle".
+            return
         if kind == "new_tab":
             await self.new_tab(event.get("url"))
             return
@@ -266,6 +292,114 @@ class Session:
             await page.reload(wait_until="commit", timeout=25_000)
 
 
+SNAPSHOT_JS = """() => {
+  for (const old of document.querySelectorAll('[data-zz]')) old.removeAttribute('data-zz')
+  const selector = 'a[href],button,input:not([type=hidden]),textarea,select,summary,' +
+    '[role=button],[role=link],[role=textbox],[role=tab],[role=menuitem],[role=option],' +
+    '[role=checkbox],[role=combobox],[role=searchbox],[contenteditable=""],[contenteditable=true]'
+  const elements = []
+  let index = 0
+  for (const el of document.querySelectorAll(selector)) {
+    if (elements.length >= 80) break
+    const box = el.getBoundingClientRect()
+    if (box.width < 2 || box.height < 2 || box.bottom < 0 || box.top > innerHeight * 2) continue
+    const style = getComputedStyle(el)
+    if (style.visibility === 'hidden' || style.display === 'none' || el.disabled) continue
+    const type = (el.getAttribute('type') || '').toLowerCase()
+    const secret = type === 'password'
+    const raw = el.getAttribute('aria-label') || (secret ? '' : el.innerText || el.value) ||
+      el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') ||
+      el.getAttribute('name') || (secret ? 'senha' : '')
+    index += 1
+    el.setAttribute('data-zz', String(index))
+    elements.push({
+      index, tag: el.tagName.toLowerCase(), kind: type || el.getAttribute('role') || null,
+      label: String(raw).replace(/\\s+/g, ' ').trim().slice(0, 80),
+      visible: box.top >= 0 && box.bottom <= innerHeight,
+    })
+  }
+  const text = (document.body ? document.body.innerText : '').replace(/\\n{3,}/g, '\\n\\n')
+  return { url: location.href, title: document.title, text: text.slice(0, 4000), elements }
+}"""
+
+HIGHLIGHT_JS = """el => {
+  const before = el.style.outline
+  el.style.outline = '3px solid #facc15'
+  el.style.outlineOffset = '2px'
+  setTimeout(() => { el.style.outline = before }, 900)
+}"""
+
+
+async def settle(page: Page) -> None:
+    with contextlib.suppress(PlaywrightError, TimeoutError):
+        await page.wait_for_load_state("domcontentloaded", timeout=8_000)
+    await asyncio.sleep(0.6)
+
+
+async def snapshot(session: Session) -> dict[str, Any]:
+    page = session.page
+    if page is None or page.is_closed():
+        return {"url": "", "title": "", "text": "", "elements": []}
+    await settle(page)
+    for _ in range(2):
+        with contextlib.suppress(PlaywrightError):
+            result = await page.evaluate(SNAPSHOT_JS)
+            if isinstance(result, dict):
+                return result
+        await asyncio.sleep(1)
+    return {"url": page.url, "title": "", "text": "", "elements": []}
+
+
+async def act(session: Session, step: dict[str, Any]) -> str | None:
+    """Executa um passo do agente. Devolve uma mensagem de erro curta ou None."""
+    page = session.page
+    if page is None or page.is_closed():
+        return "Nenhuma aba aberta."
+    kind = step.get("do")
+    try:
+        if kind == "navigate":
+            url = normalize_url(str(step.get("url", "")))
+            if url is None:
+                return "Endereço não permitido."
+            await page.goto(url, wait_until="commit", timeout=25_000)
+        elif kind in {"click", "type"}:
+            target = page.locator(f'[data-zz="{int(number(step.get("index"), 1, 500))}"]').first
+            if await target.count() == 0:
+                return "Esse elemento não está mais na página."
+            with contextlib.suppress(PlaywrightError):
+                await target.scroll_into_view_if_needed(timeout=3_000)
+                await target.evaluate(HIGHLIGHT_JS)
+            await asyncio.sleep(0.35)
+            if kind == "click":
+                await target.click(timeout=6_000)
+            else:
+                text = str(step.get("text", ""))[:2000]
+                try:
+                    await target.fill(text, timeout=6_000)
+                except PlaywrightError:
+                    await target.click(timeout=6_000)
+                    await page.keyboard.insert_text(text)
+                if step.get("submit"):
+                    await page.keyboard.press("Enter")
+        elif kind == "scroll":
+            await page.mouse.move(VIEWPORT["width"] / 2, VIEWPORT["height"] / 2)
+            await page.mouse.wheel(0, -650 if step.get("direction") == "up" else 650)
+        elif kind == "key":
+            key = str(step.get("key", ""))
+            if not KEY_PATTERN.match(key):
+                return "Tecla inválida."
+            await page.keyboard.press(key)
+        elif kind == "wait":
+            await asyncio.sleep(2)
+        else:
+            return "Passo desconhecido."
+    except PlaywrightError as exc:
+        return "A página demorou para responder." if "Timeout" in str(exc) \
+            else "O navegador não conseguiu concluir esse passo."
+    await settle(page)
+    return None
+
+
 playwright: Playwright | None = None
 sessions: dict[str, Session] = {}
 opening = asyncio.Lock()
@@ -287,7 +421,10 @@ async def get_session(key: str) -> Session:
         if key in sessions:
             return sessions[key]
         if len(sessions) >= MAX_SESSIONS:
-            idle = sorted((s for s in sessions.values() if not s.viewers), key=lambda s: s.last_used)
+            idle = sorted(
+                (s for s in sessions.values() if not s.viewers and s.agent is None),
+                key=lambda s: s.last_used,
+            )
             if not idle:
                 raise Busy
             await close_session(idle[0].key)
@@ -330,7 +467,7 @@ async def reaper() -> None:
         await asyncio.sleep(60)
         limit = time.monotonic() - IDLE_SECONDS
         for session in list(sessions.values()):
-            if not session.viewers and session.last_used < limit:
+            if not session.viewers and session.agent is None and session.last_used < limit:
                 await close_session(session.key)
 
 
@@ -383,6 +520,91 @@ async def delete_profile(bot_id: UUID, x_browser_token: str | None = Header(None
     async with opening:
         await close_session(key)
         await asyncio.to_thread(shutil.rmtree, PROFILE_DIR / key, True)
+
+
+async def agent_session(bot_id: UUID, token: str | None) -> Session:
+    require_token(token)
+    try:
+        return await get_session(str(bot_id))
+    except Busy as exc:
+        raise HTTPException(429, "Limite de navegadores abertos.") from exc
+    except PlaywrightError as exc:
+        raise HTTPException(502, "O navegador não abriu.") from exc
+
+
+def running_agent(bot_id: UUID, token: str | None) -> Session:
+    require_token(token)
+    session = sessions.get(str(bot_id))
+    if session is None or session.agent is None:
+        raise HTTPException(404, "O bot não está usando o navegador.")
+    session.last_used = time.monotonic()
+    return session
+
+
+@app.post("/sessions/{bot_id}/agent")
+async def agent_start(
+    bot_id: UUID, body: dict[str, Any], x_browser_token: str | None = Header(None)
+) -> dict[str, Any]:
+    session = await agent_session(bot_id, x_browser_token)
+    if session.agent is not None:
+        raise HTTPException(409, "O bot já está usando o navegador.")
+    session.agent = {
+        "name": str(body.get("name", "Bot"))[:48],
+        "goal": str(body.get("goal", ""))[:500],
+        "step": "Começando…",
+        "paused": False,
+        "stopped": False,
+    }
+    session.last_used = time.monotonic()
+    await session.publish()
+    return session.agent
+
+
+@app.get("/sessions/{bot_id}/agent")
+async def agent_status(bot_id: UUID, x_browser_token: str | None = Header(None)) -> dict[str, Any]:
+    return dict(running_agent(bot_id, x_browser_token).agent or {})
+
+
+@app.post("/sessions/{bot_id}/agent/control")
+async def agent_control(
+    bot_id: UUID, body: dict[str, Any], x_browser_token: str | None = Header(None)
+) -> dict[str, Any]:
+    session = running_agent(bot_id, x_browser_token)
+    await session.control(body.get("command"))
+    return dict(session.agent or {})
+
+
+@app.get("/sessions/{bot_id}/agent/snapshot")
+async def agent_snapshot(
+    bot_id: UUID, x_browser_token: str | None = Header(None)
+) -> dict[str, Any]:
+    return await snapshot(running_agent(bot_id, x_browser_token))
+
+
+@app.post("/sessions/{bot_id}/agent/act")
+async def agent_act(
+    bot_id: UUID, body: dict[str, Any], x_browser_token: str | None = Header(None)
+) -> dict[str, Any]:
+    session = running_agent(bot_id, x_browser_token)
+    agent = session.agent or {}
+    if agent.get("stopped"):
+        return {"ok": False, "stopped": True}
+    if agent.get("paused"):
+        return {"ok": False, "paused": True}
+    agent["step"] = str(body.get("label", ""))[:160] or "Trabalhando…"
+    await session.publish()
+    error = await act(session, body)
+    return {"ok": error is None, "error": error}
+
+
+@app.delete("/sessions/{bot_id}/agent", status_code=204)
+async def agent_finish(bot_id: UUID, x_browser_token: str | None = Header(None)) -> None:
+    require_token(x_browser_token)
+    session = sessions.get(str(bot_id))
+    if session is not None and session.agent is not None:
+        session.agent = None
+        session.last_used = time.monotonic()
+        await session.publish()
 
 
 @app.websocket("/sessions/{bot_id}/stream")

@@ -6,13 +6,18 @@ import httpx
 from pydantic import ValidationError
 
 from .providers import (
+    BROWSE_PROMPT,
     SYSTEM_PROMPT,
+    BrowseContext,
+    BrowseStep,
     ChatCompletionsProvider,
     ChatContext,
     Decision,
+    ImageInput,
     LLMProvider,
     ProviderError,
     parse_decision,
+    parse_step,
 )
 from .usage import Timer, UsageEvent, rate_limits, record, token_counts
 
@@ -107,53 +112,69 @@ class NativeMessagesProvider:
     model: str
     api_key: str = field(repr=False)
 
-    def decide(self, context: ChatContext) -> Decision:
-        message = context.model_dump_json()
+    def complete(self, system: str, text: str, images: list[ImageInput] | None = None) -> str:
+        images = images or []
         try:
             if self.provider == "gemini":
+                parts: list[dict] = [{"text": text}] + [
+                    {"inlineData": {"mimeType": image.mime, "data": image.data}}
+                    for image in images
+                ]
                 response = native_request(
                     "gemini",
                     self.api_key,
                     f"/models/{self.model}:generateContent",
                     {
-                        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-                        "contents": [{"role": "user", "parts": [{"text": message}]}],
+                        "systemInstruction": {"parts": [{"text": system}]},
+                        "contents": [{"role": "user", "parts": parts}],
                         "generationConfig": {"responseMimeType": "application/json"},
                     },
                     model=self.model,
                 )
-                parts = response["candidates"][0]["content"]["parts"]
-                text = "".join(
-                    part["text"] for part in parts if "text" in part and not part.get("thought")
+                answer = response["candidates"][0]["content"]["parts"]
+                return "".join(
+                    part["text"] for part in answer if "text" in part and not part.get("thought")
                 )
-            else:
-                response = native_request(
-                    "anthropic",
-                    self.api_key,
-                    "/messages",
-                    {
-                        "model": self.model,
-                        "system": SYSTEM_PROMPT,
-                        "max_tokens": 1024,
-                        "messages": [{"role": "user", "content": message}],
-                    },
-                    model=self.model,
-                )
-                text = "".join(
-                    part["text"] for part in response["content"] if part["type"] == "text"
-                )
-            return parse_decision(text)
-        except (
-            ValueError,
-            KeyError,
-            IndexError,
-            TypeError,
-            AttributeError,
-            ValidationError,
-        ) as exc:
+            blocks: list[dict] = [
+                {
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": image.mime, "data": image.data},
+                }
+                for image in images
+            ] + [{"type": "text", "text": text}]
+            response = native_request(
+                "anthropic",
+                self.api_key,
+                "/messages",
+                {
+                    "model": self.model,
+                    "system": system,
+                    "max_tokens": 1024,
+                    "messages": [{"role": "user", "content": blocks if images else text}],
+                },
+                model=self.model,
+            )
+            return "".join(part["text"] for part in response["content"] if part["type"] == "text")
+        except (KeyError, IndexError, TypeError, AttributeError) as exc:
             raise ProviderError(
                 "O provedor de IA retornou uma resposta fora do formato esperado."
             ) from exc
+
+    def decide(self, context: ChatContext) -> Decision:
+        text = self.complete(SYSTEM_PROMPT, context.model_dump_json(), context.images)
+        try:
+            return parse_decision(text)
+        except (ValueError, ValidationError) as exc:
+            raise ProviderError(
+                "O provedor de IA retornou uma resposta fora do formato esperado."
+            ) from exc
+
+    def browse_step(self, context: BrowseContext) -> BrowseStep:
+        text = self.complete(BROWSE_PROMPT, context.model_dump_json())
+        try:
+            return parse_step(text)
+        except (ValueError, ValidationError) as exc:
+            raise ProviderError("A IA respondeu um passo de navegação inválido.") from exc
 
 
 def native_provider(provider: NativeProviderName, model: str, key: str) -> LLMProvider:

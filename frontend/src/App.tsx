@@ -6,10 +6,11 @@ import {
   Settings2, ShieldCheck, Sparkles, Timer, UserRound,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
-import type { Bot, BotInput, Followup, Message, Notice, Routine, Task, User } from './api'
+import type { Bot, BotInput, BrowsePayload, Followup, Message, Notice, Routine, Task, User } from './api'
 import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
-import { BrowserPanel } from './BrowserPanel'
+import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
+import { BrowseCard, ComposerExtras, FILE_ACCEPT, IMAGE_ACCEPT, isUserExtras, MessageExtras, PlusMenu, useUploads } from './ChatExtras'
 import { Creature } from './Egg'
 import { Hatch } from './Hatch'
 import { IntegrationsView } from './Integrations'
@@ -156,8 +157,10 @@ function gapSeparator(previous: Message | undefined, current: Message) {
   return Date.parse(current.created_at) - Date.parse(previous.created_at) > 30 * 60 * 1000
 }
 
+export type BrowseTarget = { id: string; takeOver?: boolean }
+
 function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot, railOpen }: {
-  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: () => void; pulse: number;
+  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; pulse: number;
   onBotCreated: (bot: Bot) => void; openBot: (id: string) => void; railOpen: boolean;
 }) {
   const [picked, setPicked] = useState(0)
@@ -170,6 +173,13 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [draft, setDraft] = useState('')
   const [working, setWorking] = useState('')
   const [clock, setClock] = useState(() => Date.now())
+  const [plusOpen, setPlusOpen] = useState(false)
+  const [plugins, setPlugins] = useState<string[]>([])
+  const [agentMode, setAgentMode] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const uploads = useUploads(report)
+  const imagePicker = useRef<HTMLInputElement>(null)
+  const filePicker = useRef<HTMLInputElement>(null)
   const names = team.map(member => member.name)
   const byName = new Map(team.map(member => [member.name.toLowerCase(), member]))
   // "@Li" antes do cursor abre a lista de bots para citar.
@@ -202,6 +212,11 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const latest = messages.at(-1)?.id
   const isPrimary = bot.id === HANNI.id
   const botId = isPrimary ? undefined : bot.id
+  const { status: browserStatus } = useBrowserStatus(bot.id, !isPrimary && (plusOpen || plugins.length > 0))
+  const appName = (id: string) => browserStatus?.apps.find(app => app.id === id)?.name ?? id
+  const uploading = uploads.files.some(item => item.status === 'uploading')
+  const readyFiles = uploads.files.filter(item => item.status === 'ready' && item.attachment)
+  const canSend = (!!draft.trim() || readyFiles.length > 0) && !uploading
 
   const apply = useCallback((recent: Message[]) => {
     setMessages(current => {
@@ -247,17 +262,23 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     return () => window.clearInterval(timer)
   }, [])
 
-  async function send(content: string) {
-    if (!content.trim() || working) return
+  async function send(content: string, withExtras = false) {
+    const attachments = withExtras ? readyFiles.flatMap(item => item.attachment ? [item.attachment] : []) : []
+    if ((!content.trim() && !attachments.length) || working || (withExtras && uploading)) return
+    const chosen = withExtras ? plugins : []
+    const agent = withExtras && agentMode
     setDraft('')
+    if (withExtras) { uploads.clear(); setPlugins([]); setAgentMode(false) }
     setWorking('send')
+    const extras = attachments.length || chosen.length || agent
+      ? { attachments, plugins: chosen.map(appName), agent } : null
     const optimistic: Message = {
       id: Number.MAX_SAFE_INTEGER, role: 'user', bot_name: null, content: content.trim(),
-      created_at: new Date().toISOString(), proposal_id: null, run_at: null, task_id: null,
+      created_at: new Date().toISOString(), proposal_id: null, run_at: null, task_id: null, payload: extras,
     }
     setMessages(current => [...current, optimistic])
     try {
-      await api.send(content.trim(), botId)
+      await api.send(content.trim(), botId, { attachmentIds: attachments.map(item => item.id), plugins: chosen, agent })
     } catch (error) {
       report(error)
     } finally {
@@ -300,7 +321,11 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    void send(draft)
+    void send(draft, true)
+  }
+
+  function togglePlugin(id: string) {
+    setPlugins(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id].slice(-3))
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -324,7 +349,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
-      void send(draft)
+      void send(draft, true)
     }
   }
 
@@ -355,7 +380,21 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                   <span>{message.bot_name}</span>
                 </div>}
                 <article className={`message ${message.role} kind-${message.kind ?? 'text'}`} title={timeFormat.format(new Date(message.created_at))}>
-                  {message.kind === 'status'
+                  {message.kind === 'browse' && message.payload && 'goal' in message.payload
+                    ? <BrowseCard payload={message.payload as BrowsePayload}
+                      bot={team.find(member => member.id === (message.payload as BrowsePayload).bot_id) ?? byName.get((message.payload as BrowsePayload).bot_name.toLowerCase())}
+                      report={report}
+                      onOpen={takeOver => {
+                        const payload = message.payload as BrowsePayload
+                        const id = payload.bot_id ?? byName.get(payload.bot_name.toLowerCase())?.id
+                        if (id) browse({ id, takeOver })
+                      }} />
+                    : message.role === 'user' && isUserExtras(message.payload)
+                      ? <div className="bubble-stack">
+                        <MessageExtras extras={message.payload} />
+                        {message.content && <div className="bubble">{withMentions(message.content, names)}</div>}
+                      </div>
+                    : message.kind === 'status'
                     ? <StatusLine text={message.content} live={index === messages.length - 1 && (working === 'send' || !!bot.working)} />
                     : message.payload?.action === 'suggest_bot'
                       ? <BotSuggestion suggestion={message.payload} onOpen={openBot} onCreate={async profile => {
@@ -366,7 +405,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                           report(error)
                         }
                       }} />
-                    : message.kind === 'result' && message.payload && message.payload.action !== 'create_followup_tasks'
+                    : message.kind === 'result' && message.payload && 'rows' in message.payload
                       ? <ResultCard result={message.payload} summary={message.content}
                         onRoutine={async minutes => {
                           const action = message.payload?.action === 'check_campaign_failures' ? 'check_campaign_failures' : 'check_missing_leads'
@@ -420,12 +459,28 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           </button>
         </li>)}
       </ul>}
-      <form className="composer" onSubmit={submit}>
-        {!isPrimary && <button type="button" className="composer-plus" title={`Abrir o navegador de ${bot.name}`} aria-label={`Abrir o navegador de ${bot.name}`} onClick={browse}><Plus size={18} /></button>}
-        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} enterKeyHint="send" maxLength={2000} value={draft}
+      {plusOpen && <PlusMenu bot={bot} isPrimary={isPrimary} status={browserStatus} agent={agentMode} plugins={plugins}
+        onImages={() => { setPlusOpen(false); imagePicker.current?.click() }}
+        onFiles={() => { setPlusOpen(false); filePicker.current?.click() }}
+        onAgent={() => setAgentMode(value => !value)}
+        onPlugin={togglePlugin}
+        onBrowser={() => { setPlusOpen(false); browse({ id: bot.id }) }}
+        onClose={() => setPlusOpen(false)} />}
+      <input ref={imagePicker} type="file" hidden multiple accept={IMAGE_ACCEPT} onChange={event => { if (event.target.files) uploads.add(event.target.files); event.target.value = '' }} />
+      <input ref={filePicker} type="file" hidden multiple accept={FILE_ACCEPT} onChange={event => { if (event.target.files) uploads.add(event.target.files); event.target.value = '' }} />
+      <form className={`composer ${uploads.files.length || plugins.length || agentMode ? 'has-extras' : ''} ${dragging ? 'dragging' : ''} ${agentMode ? 'agent-on' : ''}`} onSubmit={submit}
+        onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true) } }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={event => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) uploads.add(event.dataTransfer.files) }}>
+        <ComposerExtras files={uploads.files} plugins={plugins} appName={appName} agent={agentMode}
+          onRemoveFile={uploads.remove} onRemovePlugin={togglePlugin} onAgentOff={() => setAgentMode(false)} />
+        <button type="button" className={`composer-plus ${plusOpen ? 'open' : ''}`} title="Adicionar fotos, arquivos e plugins" aria-label="Adicionar fotos, arquivos e plugins"
+          aria-haspopup="menu" aria-expanded={plusOpen} onClick={() => setPlusOpen(value => !value)}><Plus size={18} /></button>
+        <textarea ref={input} aria-label="Mensagem" placeholder={agentMode ? `Diga o que ${bot.name} deve fazer no navegador` : `Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} enterKeyHint="send" maxLength={2000} value={draft}
           onChange={event => { setDraft(event.target.value); setCaret(event.target.selectionStart); setPicked(0); setMenuClosed(false) }}
+          onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); uploads.add(event.clipboardData.files) } }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} />
-        <button className="primary send-button" disabled={!draft.trim() || !!working || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>
+        <button className="primary send-button" disabled={!canSend || !!working || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>
       </form>
     </div>
   </section>
@@ -572,7 +627,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
   const [syncError, setSyncError] = useState('')
   const [hatching, setHatching] = useState(false)
   const [settings, setSettings] = useState(false)
-  const [browsing, setBrowsing] = useState(false)
+  const [browsing, setBrowsing] = useState<BrowseTarget | null>(null)
   const [pulse, setPulse] = useState(0)
   const [followups, setFollowups] = useState<Followup[] | null>(null)
   const [routines, setRoutines] = useState<Routine[] | null>(null)
@@ -610,7 +665,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       } else return
       setRailOpen(false)
       setSettings(false)
-      setBrowsing(false)
+      setBrowsing(null)
       setHatching(false)
       setError('')
       setPulse(value => value + 1)
@@ -766,7 +821,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
     setPage(null)
     setError('')
     setSettings(false)
-    setBrowsing(false)
+    setBrowsing(null)
   }
 
   function openCreatedBot(created: Bot) {
@@ -816,7 +871,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
           <button className="icon-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}
             aria-pressed={!!bot.pinned} aria-label={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}
             title={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}>{bot.pinned ? <PinOff size={17} /> : <Pin size={17} />}</button>
-          <button className="secondary small" aria-label="Computador" onClick={() => setBrowsing(true)}><Globe size={15} /> <span>Computador</span></button>
+          <button className="secondary small" aria-label="Computador" onClick={() => setBrowsing({ id: bot.id })}><Globe size={15} /> <span>Computador</span></button>
           <button className="icon-button" onClick={() => setSettings(true)} aria-label="Configurações do bot" title="Configurações"><Settings2 size={17} /></button>
         </div> : <span />}
       </header>
@@ -826,7 +881,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
         if (bots === null) void loadBots().catch(report)
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
       {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
-      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={() => setBrowsing(true)}
+      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={setBrowsing}
         onSent={refreshList} pulse={pulse} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
         cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
@@ -837,8 +892,9 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user} onExpired={onLogout} />}
     </main>
     {settings && !isPrimary && <BotSettings key={bot.id} bot={bot} saving={busy === 'bot'} save={async (input, id) => (await storeBot(input, id)) !== null}
-      close={() => setSettings(false)} browse={() => { setSettings(false); setBrowsing(true) }} />}
-    {browsing && !isPrimary && <BrowserPanel bot={bot} onClose={() => setBrowsing(false)} />}
+      close={() => setSettings(false)} browse={() => { setSettings(false); setBrowsing({ id: bot.id }) }} />}
+    {browsing && availableBots.some(item => item.id === browsing.id && item.id !== HANNI.id) && <BrowserPanel key={`${browsing.id}-${browsing.takeOver ? 'take' : 'view'}`}
+      bot={availableBots.find(item => item.id === browsing.id)!} takeOver={browsing.takeOver} onClose={() => setBrowsing(null)} />}
   </div>
 }
 

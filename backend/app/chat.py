@@ -4,12 +4,15 @@ from collections.abc import Callable, Sequence
 from typing import Any, Literal
 from uuid import UUID
 
+from psycopg.types.json import Jsonb
+
 from .actions import post, post_campaign_check
 from .db import Connection
 from .leads import check_leads, check_summary
 from .providers import (
     HANNI_NAME,
     BotProfile,
+    Browse,
     CampaignFailures,
     ChatContext,
     ChatMessage,
@@ -25,12 +28,17 @@ from .providers import (
 
 
 def append_message(
-    conn: Connection, conversation_id: UUID, role: str, content: str, bot_name: str | None = None
+    conn: Connection,
+    conversation_id: UUID,
+    role: str,
+    content: str,
+    bot_name: str | None = None,
+    payload: dict[str, Any] | None = None,
 ) -> int:
     row = conn.execute(
-        """INSERT INTO messages (conversation_id, role, content, bot_name)
-           VALUES (%s, %s, %s, %s) RETURNING id""",
-        (conversation_id, role, content, bot_name),
+        """INSERT INTO messages (conversation_id, role, content, bot_name, payload)
+           VALUES (%s, %s, %s, %s, %s) RETURNING id""",
+        (conversation_id, role, content, bot_name, Jsonb(payload) if payload else None),
     ).fetchone()
     assert row is not None
     return row["id"]
@@ -59,6 +67,12 @@ def review_check(context: ChatContext) -> str:
 MAX_BOT_REPLIES = 4
 
 Roster = Sequence[tuple[str, BotProfile | None]]
+# Chamado quando um bot decide usar o navegador: recebe o bot, a decisão e o id do card.
+OnBrowse = Callable[[BotProfile, Browse, int], None]
+NO_BROWSER = (
+    "Eu não tenho navegador próprio. Chame um bot com @Nome e ligue o Modo agente no botão + "
+    "para ele navegar por você."
+)
 
 
 def mentioned(text: str, roster: Roster) -> list[BotProfile | None]:
@@ -86,6 +100,7 @@ def run_turn(
     bots: Sequence[BotProfile | None],
     provider_factory: Callable[[], LLMProvider] | None = None,
     roster: Roster = (),
+    on_browse: OnBrowse | None = None,
 ) -> None:
     """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida."""
     has_proposal = False
@@ -120,7 +135,8 @@ def run_turn(
             continue
 
         with conn.transaction():
-            kind: Literal["text", "result", "bot_suggestion"] = "text"
+            kind: Literal["text", "result", "bot_suggestion", "browse"] = "text"
+            browse = isinstance(decision, Browse) and bot is not None and on_browse is not None
             payload: dict[str, Any] | None = None
             schedule = isinstance(decision, Schedule) and not has_proposal
             if isinstance(decision, Check) and context.turn_check is None:
@@ -163,9 +179,23 @@ def run_turn(
                     if schedule
                     else "A equipe já apresentou a proposta para essa checagem."
                 )
+            elif isinstance(decision, Browse):
+                content = NO_BROWSER
+                if browse:
+                    content = f"Vou usar meu navegador para: {decision.goal}"
+                    kind = "browse"
+                    payload = {
+                        "bot_name": bot_name,
+                        "goal": decision.goal,
+                        "status": "running",
+                        "step": "Abrindo o navegador…",
+                        "steps": [],
+                    }
             else:
                 content = decision.text
             message_id = post(conn, conversation_id, content, bot_name, kind, payload)
+            if browse and isinstance(decision, Browse) and bot is not None and on_browse:
+                on_browse(bot, decision, message_id)
             if isinstance(decision, Schedule) and schedule:
                 conn.execute(
                     """INSERT INTO proposals (conversation_id, message_id, action, run_at)

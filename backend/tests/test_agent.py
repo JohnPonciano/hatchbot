@@ -1,0 +1,235 @@
+"""Anexos no chat, plugins e o modo agente (o bot usando o próprio navegador)."""
+
+import json
+
+import httpx
+import pytest
+
+from app import agent
+from app.providers import (
+    BotProfile,
+    ChatCompletionsProvider,
+    ChatContext,
+    Click,
+    Finish,
+    ImageInput,
+    MockProvider,
+    ProviderError,
+    parse_step,
+)
+from tests.test_flow import client, database, login  # noqa: F401
+from tests.test_flow import pytestmark as needs_database
+
+CSV = "nome,telefone\nMaria,1199\nJoão,1188\n".encode()
+
+
+def upload(browser, data=CSV, name="clientes.csv", mime="text/csv"):
+    return browser.post(
+        "/api/attachments",
+        content=data,
+        headers={"Content-Type": mime, "X-File-Name": name},
+    )
+
+
+def new_bot(browser, name="Lia"):
+    response = browser.post(
+        "/api/bots",
+        json={"name": name, "focus": "messages", "instructions": "Cuide do WhatsApp."},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def test_steps_accept_extra_fields_and_reject_unknown_actions():
+    assert parse_step('```json\n{"do":"click","index":4,"reason":"abrir"}\n```') == Click(
+        do="click", index=4
+    )
+    with pytest.raises(ValueError):
+        parse_step('{"do":"pay","amount":10}')
+
+
+def test_mock_agent_searches_scrolls_and_reports():
+    from app.providers import BrowseContext, GoTo, PageSnapshot, Scroll
+
+    bot = BotProfile(name="Lia", instructions="x", focus="messages")
+    blank = PageSnapshot(url="about:blank", title="", text="", elements=[])
+    context = BrowseContext(
+        goal="preço do café", bot=bot, page=blank, done_steps=[], step=0, max_steps=5
+    )
+    assert isinstance(MockProvider().browse_step(context), GoTo)
+    page = PageSnapshot(url="https://example.com/", title="Café", text="Café a R$ 20", elements=[])
+    assert isinstance(
+        MockProvider().browse_step(context.model_copy(update={"page": page, "step": 1})), Scroll
+    )
+    done = MockProvider().browse_step(context.model_copy(update={"page": page, "step": 2}))
+    assert isinstance(done, Finish) and "example.com" in done.summary
+
+
+def test_images_go_to_the_model_as_image_parts(monkeypatch):
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": '{"action":"reply","text":"Oi"}'}}]}
+        )
+
+    real = httpx.Client
+    monkeypatch.setattr(
+        "app.providers.httpx.Client",
+        lambda **options: real(transport=httpx.MockTransport(handler), **options),
+    )
+    context = ChatContext(
+        history=[],
+        recent_checks=[],
+        message="O que tem na foto?",
+        images=[ImageInput(name="a.png", mime="image/png", data="aGk=")],
+    )
+    ChatCompletionsProvider("https://example.invalid/v1", "m", "k").decide(context)
+    content = seen[0]["messages"][1]["content"]
+    assert content[1] == {"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk="}}
+    # A imagem não é repetida dentro do JSON do contexto.
+    assert "aGk=" not in content[0]["text"]
+
+
+@needs_database
+def test_attachments_reach_the_ai_and_stay_private(database):  # noqa: F811
+    ana = login(client())
+    response = upload(ana)
+    assert response.status_code == 201, response.text
+    info = response.json()
+    assert info["name"] == "clientes.csv" and info["mime"] == "text/csv"
+
+    sent = ana.post("/api/chat", json={"content": "", "attachment_ids": [info["id"]]})
+    assert sent.status_code == 204, sent.text
+    messages = ana.get("/api/chat").json()
+    question, answer = messages[-2], messages[-1]
+    assert question["payload"]["attachments"][0]["id"] == info["id"]
+    assert "clientes.csv" in answer["content"] and "3 linhas" in answer["content"]
+
+    download = ana.get(f"/api/attachments/{info['id']}")
+    assert download.content == CSV
+    assert download.headers["content-disposition"].startswith("attachment")
+
+    bruno = login(client(), "bruno@demo.local")
+    assert bruno.get(f"/api/attachments/{info['id']}").status_code == 404
+    stolen = bruno.post("/api/chat", json={"content": "oi", "attachment_ids": [info["id"]]})
+    assert stolen.status_code == 404
+    assert upload(ana, b"MZ", "app.exe", "application/x-msdownload").status_code == 422
+    assert ana.post("/api/chat", json={"content": ""}).status_code == 422
+    assert ana.post("/api/chat", json={"content": "oi", "plugins": ["nada"]}).status_code == 422
+
+
+@needs_database
+def test_zaizai_points_to_a_bot_for_browsing(database, monkeypatch):  # noqa: F811
+    started = []
+    monkeypatch.setattr(agent, "start", started.append)
+    ana = login(client())
+    assert ana.post("/api/chat", json={"content": "pesquisa isso", "agent": True}).status_code == 204
+    reply = ana.get("/api/chat").json()[-1]
+    assert reply["bot_name"] == "ZaiZai" and "navegador próprio" in reply["content"]
+    assert started == []
+
+
+class FakeBrowser:
+    """Serviço de navegador em memória: guarda os passos e simula a pausa da pessoa."""
+
+    def __init__(self, states=None):
+        self.url = "about:blank"
+        self.acts = []
+        self.states = list(states or [])
+        self.finished = False
+
+    def install(self, monkeypatch):
+        monkeypatch.setattr("app.browser.agent_start", lambda *args: None)
+        monkeypatch.setattr("app.browser.agent_state", self.state)
+        monkeypatch.setattr("app.browser.agent_snapshot", self.snapshot)
+        monkeypatch.setattr("app.browser.agent_act", self.act)
+        monkeypatch.setattr("app.browser.agent_finish", self.finish)
+        monkeypatch.setattr(agent, "PAUSE_POLL", 0)
+
+    def state(self, bot_id):
+        return self.states.pop(0) if self.states else {"paused": False}
+
+    def snapshot(self, bot_id):
+        return {"url": self.url, "title": "Busca", "text": "Resultado: café", "elements": []}
+
+    def act(self, bot_id, step, label):
+        self.acts.append(label)
+        if step["do"] == "navigate":
+            self.url = step["url"]
+        return {"ok": True}
+
+    def finish(self, bot_id):
+        self.finished = True
+
+
+@needs_database
+def test_agent_mode_browses_live_and_reports(database, monkeypatch):  # noqa: F811
+    jobs = []
+    monkeypatch.setattr(agent, "start", jobs.append)
+    ana = login(client())
+    bot_id = new_bot(ana)
+    sent = ana.post(
+        "/api/chat",
+        json={"content": "Veja as conversas novas", "bot_id": bot_id, "plugins": ["whatsapp"]},
+    )
+    assert sent.status_code == 204, sent.text
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert messages[-2]["payload"] == {"plugins": ["WhatsApp"]}
+    card = messages[-1]
+    assert card["kind"] == "browse" and card["payload"]["status"] == "running"
+    [job] = jobs
+    assert job.start_url == "https://web.whatsapp.com/" and str(job.bot_id) == bot_id
+
+    fake = FakeBrowser()
+    fake.install(monkeypatch)
+    with database() as conn:
+        agent.Run(job, conn).run()
+    assert fake.acts == ["Abrindo web.whatsapp.com", "Rolando a página", "Rolando a página"]
+    assert fake.finished
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    card = next(message for message in messages if message["kind"] == "browse")
+    assert card["payload"]["status"] == "done"
+    assert card["payload"]["steps"] == fake.acts
+    assert messages[-1]["bot_name"] == "Lia" and "web.whatsapp.com" in messages[-1]["content"]
+
+
+@needs_database
+def test_taking_control_pauses_and_stop_ends_the_agent(database, monkeypatch):  # noqa: F811
+    jobs = []
+    monkeypatch.setattr(agent, "start", jobs.append)
+    ana = login(client())
+    bot_id = new_bot(ana)
+    ana.post("/api/chat", json={"content": "pesquisa café", "bot_id": bot_id, "agent": True})
+    fake = FakeBrowser(states=[{"paused": True}, {"paused": True}, {"stopped": True}])
+    fake.install(monkeypatch)
+    with database() as conn:
+        agent.Run(jobs[0], conn).run()
+    assert fake.acts == [] and fake.finished
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    card = next(message for message in messages if message["kind"] == "browse")
+    assert card["payload"]["status"] == "stopped"
+    assert messages[-1]["content"] == "Parei de usar o navegador, como você pediu."
+
+
+@needs_database
+def test_provider_failure_ends_the_card_with_the_error(database, monkeypatch):  # noqa: F811
+    jobs = []
+    monkeypatch.setattr(agent, "start", jobs.append)
+    ana = login(client())
+    bot_id = new_bot(ana)
+    ana.post("/api/chat", json={"content": "pesquisa café", "bot_id": bot_id, "agent": True})
+    FakeBrowser().install(monkeypatch)
+
+    class Broken:
+        def browse_step(self, context):
+            raise ProviderError("A IA respondeu um passo de navegação inválido.")
+
+    job = jobs[0].__class__(**{**jobs[0].__dict__, "provider_factory": Broken})
+    with database() as conn:
+        agent.Run(job, conn).run()
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert messages[-1]["content"] == "A IA respondeu um passo de navegação inválido."
+    card = next(message for message in messages if message["kind"] == "browse")
+    assert card["payload"]["status"] == "error"

@@ -9,7 +9,7 @@ from datetime import datetime
 from functools import partial
 from ipaddress import ip_address
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from uuid import UUID
 
 import psycopg
@@ -31,7 +31,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
-from . import browser, push, usage
+from . import agent, attachments, browser, push, usage
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
 from .chat import append_message, mentioned, run_turn
@@ -77,10 +77,13 @@ from .providers import (
     BotTone,
     ChatContext,
     ChatMessage,
+    Browse,
     LLMProvider,
     MockProvider,
+    Plugin,
     ProviderError,
     Teammate,
+    configured_provider,
     server_ai_is_local,
 )
 from .registration import (
@@ -167,9 +170,19 @@ BotId = Annotated[UUID, Field(strict=False)]
 
 
 class Message(Payload):
-    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    content: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
     bot_ids: Annotated[list[BotId], Field(max_length=4)] = Field(default_factory=list)
     bot_id: BotId | None = None
+    attachment_ids: Annotated[
+        list[BotId], Field(max_length=attachments.MAX_PER_MESSAGE)
+    ] = Field(default_factory=list)
+    plugins: Annotated[list[str], Field(max_length=3)] = Field(default_factory=list)
+    # Modo agente: o bot pode usar o próprio navegador sozinho para responder.
+    agent: bool = False
+
+
+class AgentCommand(Payload):
+    command: Literal["pause", "resume", "stop"]
 
 
 class BotInput(Payload):
@@ -735,6 +748,66 @@ async def bot_browser_stream(websocket: WebSocket, bot_id: UUID, app_id: str | N
     await browser.proxy(websocket, bot_id, APP_URLS.get(app_id or ""), still_authorized)
 
 
+@router.post("/bots/{bot_id}/browser/agent")
+def control_bot_agent(bot_id: UUID, payload: AgentCommand, conn: DB, user: CurrentUser) -> dict:
+    """Assumir controle, devolver ao bot ou parar o modo agente pelo chat."""
+    owned_bot(conn, user, bot_id)
+    try:
+        state = browser.agent_control(bot_id, payload.command)
+    except browser.BrowserUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {"active": not state.get("gone"), "paused": bool(state.get("paused"))}
+
+
+@router.post("/attachments", status_code=201)
+async def upload_attachment(
+    request: Request, dot_session: SessionToken = None
+) -> attachments.AttachmentInfo:
+    """Recebe o arquivo cru no corpo; o nome vem em X-File-Name (codificado como URL)."""
+    user = await asyncio.to_thread(user_from_token, dot_session)
+    if user is None:
+        raise HTTPException(401, "Entre para acessar o ZaiZai.")
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > attachments.MAX_BYTES:
+        raise HTTPException(413, "O arquivo passa de 10 MB.")
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > attachments.MAX_BYTES:
+            raise HTTPException(413, "O arquivo passa de 10 MB.")
+    name = unquote(request.headers.get("x-file-name", ""))
+    mime = request.headers.get("content-type", "application/octet-stream")
+
+    def store() -> attachments.AttachmentInfo:
+        with connect() as conn, conn.transaction():
+            return attachments.save(conn, user.company_id, user.id, name, mime, bytes(data))
+
+    try:
+        return await asyncio.to_thread(store)
+    except attachments.AttachmentError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/attachments/{attachment_id}")
+def download_attachment(attachment_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    try:
+        [row] = attachments.owned(conn, user.company_id, user.id, [attachment_id])
+    except attachments.AttachmentError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    image = row["mime"] in attachments.IMAGE_TYPES
+    # Só imagens abrem na página; o resto baixa como arquivo (um .html nunca roda aqui).
+    disposition = "inline" if image else "attachment"
+    return Response(
+        bytes(row["data"]),
+        media_type=row["mime"] if image else "application/octet-stream",
+        headers={
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(row['name'], safe='')}",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )
+
+
 @router.get("/usage")
 def usage_summary(conn: DB, user: CurrentUser) -> dict:
     """Admins veem a empresa inteira; membros veem o próprio uso."""
@@ -775,6 +848,15 @@ def chat(
 def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     if len(set(payload.bot_ids)) != len(payload.bot_ids):
         raise HTTPException(422, "Selecione cada bot apenas uma vez.")
+    if not payload.content and not payload.attachment_ids:
+        raise HTTPException(422, "Escreva uma mensagem ou anexe um arquivo.")
+    if any(plugin not in APP_URLS for plugin in payload.plugins):
+        raise HTTPException(422, "Plugin desconhecido.")
+    plugins = [
+        Plugin(id=app.id, name=app.name, url=app.url)
+        for app in browser.APPS
+        if app.id in payload.plugins
+    ]
     if payload.bot_id is not None:
         if payload.bot_ids:
             raise HTTPException(422, "Envie bot_id ou bot_ids, não os dois.")
@@ -813,17 +895,35 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                ORDER BY checked_at DESC, id DESC LIMIT 3""",
             (conversation_id,),
         ).fetchall()
-        append_message(conn, conversation_id, "user", payload.content)
+        try:
+            files = attachments.owned(conn, user.company_id, user.id, payload.attachment_ids)
+        except attachments.AttachmentError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        extras: dict = {}
+        if files:
+            extras["attachments"] = attachments.public(files)
+        if plugins:
+            extras["plugins"] = [plugin.name for plugin in plugins]
+        if payload.agent:
+            extras["agent"] = True
+        append_message(conn, conversation_id, "user", payload.content, payload=extras or None)
         set_busy(conn, user, conversation_id, payload.bot_id, True)
+    file_texts, images = attachments.for_context(files)
 
     context = ChatContext(
         history=[ChatMessage(**row) for row in reversed(history)],
         recent_checks=[saved_check(**row) for row in checks],
-        message=payload.content,
+        message=payload.content or "Veja os anexos.",
         team_focuses=[bot.focus for bot in bots if bot],
         is_primary=bots == [None],
         team=[Teammate(name=name, focus=bot.focus if bot else "guide") for name, bot in roster],
+        attachments=file_texts,
+        images=images,
+        plugins=plugins,
+        agent_mode=payload.agent,
     )
+    jobs: list[agent.AgentJob] = []
+    bot_ids = {id(bot): bot_id for bot_id, bot in team.items()}
     with usage.recording() as calls:
         try:
             provider_factory: Callable[[], LLMProvider] | None = None
@@ -831,6 +931,23 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                 provider_factory = partial(integration.build_provider, owner)
             elif not user.allow_external_ai and not server_ai_is_local():
                 provider_factory = MockProvider
+
+            def on_browse(bot: BotProfile, decision: Browse, card_id: int) -> None:
+                jobs.append(
+                    agent.AgentJob(
+                        company_id=user.company_id,
+                        user_id=user.id,
+                        conversation_id=conversation_id,
+                        conversation_bot_id=payload.bot_id,
+                        bot_id=bot_ids[id(bot)],
+                        profile=bot,
+                        goal=decision.goal,
+                        start_url=decision.url,
+                        card_id=card_id,
+                        provider_factory=provider_factory or configured_provider,
+                    )
+                )
+
             run_turn(
                 conn,
                 user.company_id,
@@ -839,6 +956,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                 bots,
                 provider_factory,
                 roster,
+                on_browse,
             )
         except ProviderError as exc:
             return JSONResponse(status_code=502, content={"detail": str(exc)})
@@ -848,6 +966,9 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             with conn.transaction():
                 usage.save(conn, user.company_id, user.id, payload.bot_id, calls)
                 set_busy(conn, user, conversation_id, payload.bot_id, False)
+    # Só depois do card salvo: o agente atualiza a mensagem a cada passo.
+    for job in jobs:
+        agent.start(job)
     return Response(status_code=204)
 
 
