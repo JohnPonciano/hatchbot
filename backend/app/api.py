@@ -65,12 +65,13 @@ from .integrations import (
     IntegrationStatus,
     SavedIntegration,
     load_integration,
+    local_catalog,
     provider_for_test,
     requested_key,
     save_integration,
 )
 from .leads import saved_check
-from .local_providers import is_local, list_local_models
+from .local_providers import is_local
 from .native_providers import list_models
 from .providers import (
     HANNI_NAME,
@@ -414,11 +415,11 @@ def integration_models(payload: IntegrationInput, conn: DB, user: CurrentUser) -
     allow_integration(user, provider)
     if provider == "server" or provider == "mock":
         raise IntegrationInputError("Escolha um provedor com catálogo de modelos.")
-    if provider == "ollama" or provider == "lmstudio":
-        return list_local_models(provider)
     owner = IntegrationOwner(user.company_id, user.id)
     with conn.transaction():
         saved = load_integration(conn, owner)
+    if provider == "ollama" or provider == "lmstudio":
+        return local_catalog(provider, payload, saved, owner)
     key = requested_key(provider, payload.api_key, saved, owner)
     return list_models(provider, key)
 

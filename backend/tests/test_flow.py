@@ -476,6 +476,7 @@ def test_integrations_control_chat_without_exposing_keys(database, monkeypatch, 
             "model_fast": "",
             "model_advanced": "",
             "has_key": True,
+            "local_endpoint": "",
         }
         assert owner.get("/api/integrations").json() == response.json()
         assert "Resposta da integração." in send(owner, "Olá")["content"]
@@ -505,6 +506,7 @@ def test_integrations_control_chat_without_exposing_keys(database, monkeypatch, 
             "model_fast": "",
             "model_advanced": "",
             "has_key": False,
+            "local_endpoint": "",
         }
         assert (
             other.post("/api/integrations/models", json={"provider": "gemini"}).status_code == 422

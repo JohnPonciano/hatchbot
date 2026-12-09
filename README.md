@@ -151,6 +151,18 @@ A interface mostra o provedor, o modelo e se existe uma chave salva. A chave fic
 
 O Google Gemini usa a chave da API do Google AI Studio. Para detalhes dos formatos, consulte a [API Gemini](https://ai.google.dev/api/generate-content), a [API de mensagens do Claude](https://platform.claude.com/docs/en/api/messages/create) e a [documentação da API xAI](https://docs.x.ai/developers).
 
+### Ollama no Docker ou IA em outro computador
+
+Para o Ollama do próprio Docker Compose, abra **Integrações → Ollama → Ollama no Docker do ZaiZai** e clique em **Buscar modelos instalados**. O backend acessa `http://ollama:11434/v1` pela rede do Compose. O serviço pode estar ativo sem aparecer em `localhost:11434`, pois o Compose mantém a porta interna. Para verificar os modelos, use `docker compose --profile ollama exec ollama ollama list`.
+
+Se o Ollama ou o LM Studio roda em outro computador da mesma rede:
+
+1. No computador do modelo, habilite o acesso pela rede local. No Ollama, configure `OLLAMA_HOST=0.0.0.0:11434` e reinicie o serviço. No LM Studio, ative **Serve on Local Network** no servidor de API. Permita no firewall as conexões da máquina do ZaiZai.
+2. No `.env` do ZaiZai, adicione o IP desse computador em `LOCAL_LLM_ALLOWED_HOSTS`, por exemplo `LOCAL_LLM_ALLOWED_HOSTS=192.168.1.50`. Para mais de um IP, separe por vírgulas. Aplique a configuração com `docker compose up -d api`.
+3. Dentro de **Integrações**, escolha o provedor e **Outro computador na rede**. Informe `http://192.168.1.50:11434/v1` para Ollama ou `http://192.168.1.50:1234/v1` para LM Studio. Preencha a chave se o servidor exigir autenticação. Busque os modelos, selecione um e clique em **Testar conexão**. Depois, clique em **Salvar e ativar**.
+
+A opção **Configuração do servidor** continua usando `OLLAMA_URL` ou `LMSTUDIO_URL` do `.env`. Em todos os casos, a conexão parte do servidor do ZaiZai, que precisa alcançar o computador do modelo.
+
 ### Provedor padrão do servidor
 
 O padrão é `LLM_PROVIDER=mock`, com respostas determinísticas e sem chamadas externas. Para configurar um endpoint OpenAI-compatible como **Padrão do servidor**, edite o arquivo `.env` local:
