@@ -1,0 +1,6 @@
+#!/bin/sh
+# Usado só pelo gerenciador ao falar com o GitHub. O token vem do ambiente daquele comando.
+case "$1" in
+  Username*) echo "x-access-token" ;;
+  *) echo "$ZZ_GIT_TOKEN" ;;
+esac

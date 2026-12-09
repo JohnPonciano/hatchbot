@@ -237,6 +237,138 @@ curl -X POST "$DOT_PUBLIC_URL/api/billing/packs/<id-do-pacote>/paid" -H "X-Billi
 
 Os preços dos pacotes ficam em `PACKS`, em `backend/app/credits.py`.
 
+### Vigias: o bot fica de olho e te chama quando é urgente
+
+Peça para um bot "ficar de olho" em algo, por exemplo: *"Fica de olho nos leads do CRM e me chama se aparecer pedido de demonstração."* O bot mostra um card com o que vai vigiar, o que conta como urgente e a frequência, e o vigia só começa depois de **Ligar vigia**. A partir daí:
+
+- o worker lê a fonte o tempo todo, mesmo com o app fechado;
+- cada coisa nova passa por uma triagem curta no nível Rápido (gasta poucos créditos; o extrato mostra como `watch`);
+- se for urgente, o bot posta um alerta no chat com o que aconteceu, por que importa e um rascunho de resposta, e manda um push de alerta para o celular;
+- o que não é urgente entra no resumo do dia, às 18h;
+- **Não era urgente** ensina o vigia a não chamar de novo para coisas parecidas.
+
+O bot nunca responde nem envia nada sozinho. Quando você pede algo que ele ainda não consegue ler (e-mail, WhatsApp, Instagram, agenda), ele diz isso em vez de prometer.
+
+A página **Vigias** lista os alertas abertos e os vigias, onde dá para pausar, mudar a frequência e o critério de urgência, testar o alerta e apagar.
+
+Fontes de hoje: `leads` (formulários x CRM), `campaign` (disparos que falharam) e `inbox`, um endereço de entrada para qualquer sistema mandar avisos. Gere a chave em Vigias e envie:
+
+```sh
+curl -X POST "$DOT_PUBLIC_URL/api/hooks/watches/<id-do-vigia>/events" \
+  -H "X-Watch-Key: <chave>" -H "Content-Type: application/json" \
+  -d '{"id":"pedido-123","from":"Loja","subject":"Pedido parado","text":"O pedido 123 está parado."}'
+```
+
+`id` é opcional e evita duplicados. O limite é de 120 avisos por hora por vigia. Uma integração nova (o e-mail nativo, por exemplo) entra como uma função em `SOURCES`, em `backend/app/watch.py`, ou entregando os eventos nesse mesmo endereço.
+
+### Plataforma (super admin)
+
+Quem administra o ZaiZai vê a página **Plataforma** no menu. Lá dá para:
+
+- ver todas as empresas e pessoas, com uso de créditos e última atividade;
+- mudar a franquia mensal de uma empresa e liberar créditos de cortesia (valem 90 dias e não contam como receita);
+- suspender e reativar uma empresa: as sessões dela caem na hora e ninguém de lá entra até reativar;
+- desativar e reativar pessoas, trocar o papel na empresa e promover outros super admins;
+- consultar o registro de tudo que foi feito na Plataforma.
+
+Na demonstração, `ana@demo.local` já é super admin. Em produção, ponha os e-mails em `DOT_PLATFORM_ADMINS` (separados por vírgula) e reinicie a API, ou rode:
+
+```sh
+docker compose exec api python -m app.platform promote voce@empresa.com
+docker compose exec api python -m app.platform demote voce@empresa.com
+```
+
+A pessoa precisa ter conta antes. Ninguém consegue suspender a própria empresa, se desativar ou tirar o próprio acesso de super admin, e toda empresa fica com pelo menos um admin.
+
+### Máquina de desenvolvimento (ZaiBot dev)
+
+Um bot pode ter um computador de desenvolvimento: um ambiente Linux com git, Node 22,
+Python 3, ripgrep e os agentes [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
+e [Codex](https://github.com/openai/codex). Ligue o serviço com o perfil `workstation`:
+
+```sh
+WORKSTATION_URL=http://workstation:9100 docker compose --profile workstation up --build -d
+```
+
+Defina também `WORKSTATION_TOKEN` com um valor aleatório. Nas configurações do bot,
+em **Máquina de desenvolvimento**, preencha:
+
+- o repositório (`dono/nome`);
+- a branch base (por exemplo `main` ou `dev`);
+- o agente;
+- um token *fine-grained* do GitHub, só desse repositório, com Contents de leitura e
+  escrita;
+- a chave da Anthropic (Claude Code) ou da OpenAI (Codex). Sem essa chave, a máquina
+  usa a de **Integrações** quando o provedor bate.
+
+No chat, peça algo como "implementa um rodapé com o telefone da loja". O bot:
+
+1. Busca o repositório e cria uma branch `zaizai/…` a partir da branch base.
+2. Roda o agente de código, que pode instalar dependências e rodar testes leves.
+   O cartão mostra o andamento ao vivo.
+3. Faz um commit na máquina e mostra os arquivos alterados e o resumo do agente.
+   Ele avisa quando a mudança mexe em `.github/workflows`.
+4. Pergunta antes de subir: **Subir para dev**, **Só enviar a branch** (para você
+   abrir um PR) ou **Manter na máquina**. Nada vai para o GitHub sem esse OK.
+   Se a branch base andou, o envio é recusado e o bot avisa.
+
+Persistência e isolamento:
+
+- Cada bot tem a pasta `/work/<id do bot>` no volume `workstations`, com um usuário
+  Linux só dele (`0700`). Os arquivos sobrevivem a reinícios e atualizações. Sobras de
+  uma tarefa anterior vão para um `git stash`, nunca são apagadas.
+- Um bot não lê a pasta de outro bot.
+- O agente roda sem privilégios (`setpriv --no-new-privs`), com limites de processos
+  e de tamanho de arquivo.
+- A internet do agente sai só pelo proxy HTTPS do navegador: endereços públicos na
+  porta 443, sem acesso à rede interna (banco, API).
+- O token do GitHub nunca chega ao agente. Clone, fetch e push com token rodam num
+  espelho bare do gerenciador, que o bot só lê. Para subir, o gerenciador lê a branch
+  do bot rodando o `git-upload-pack` com o usuário do bot. Hooks e config que o agente
+  plantar no repositório nunca rodam como root nem perto do token.
+- A chave da IA fica no ambiente do agente, porque o CLI precisa dela. Use uma chave
+  com limite de gasto.
+- Excluir o bot apaga a máquina e impede que ela volte. **Apagar máquina** apaga os
+  arquivos e as chaves; o que já está no GitHub fica.
+- Limites: `WORKSTATION_MAX_JOBS` (tarefas simultâneas, padrão 2),
+  `WORKSTATION_JOB_TIMEOUT` (padrão 30 min), `WORKSTATION_MAX_MB` (disco por bot,
+  padrão 4 GB) e `WORKSTATION_MEMORY` (padrão 4 GB).
+- Testes: `cd workstation && sudo python -m pytest tests`. Eles precisam de root para
+  trocar de usuário.
+
+### Ferramentas MCP
+
+Em **Integrações → Servidores MCP**, conecte servidores
+[MCP](https://modelcontextprotocol.io) com transporte Streamable HTTP. Informe o
+nome, a URL e, se o servidor pedir, um token. O token fica cifrado com a chave de
+`integration-secrets` e nunca volta para o navegador. Ao salvar, o ZaiZai lê as
+ferramentas do servidor (`tools/list`). Use o botão de atualizar quando o
+servidor mudar.
+
+Nas configurações de cada bot, em **Ferramentas MCP**, escolha os servidores que
+ele pode usar. No chat, peça pelo que precisa (no modo mock, cite o nome da
+ferramenta, por exemplo `buscar_pedido pedido: 42`):
+
+- Ferramentas marcadas como só leitura pelo servidor (`readOnlyHint`) rodam na
+  hora. O cartão mostra os argumentos e o resultado, e o bot responde com os
+  dados.
+- As demais aparecem num cartão **Aprovar e rodar**. Nada é chamado antes do seu
+  OK. Depois de aprovada, a chamada roda no `agent-worker` e o bot conta o
+  resultado. Se o worker reiniciar no meio, a chamada não é repetida.
+- Cada mensagem permite até 3 chamadas seguidas por bot. Resultados acima de
+  6 mil caracteres são cortados.
+
+Rede e isolamento:
+
+- Só servidores HTTPS em endereços públicos. A conexão fica presa ao IP conferido
+  (proteção contra DNS rebinding) e redirecionamentos são recusados.
+- Para usar um servidor da rede interna, o operador inclui o host em
+  `MCP_ALLOWED_HOSTS`. Para esses hosts, HTTP também é aceito.
+- Com as APIs externas desligadas no workspace, só os servidores internos
+  liberados funcionam.
+- Servidores e tokens pertencem a quem os cadastrou. Outra pessoa, mesmo da
+  mesma empresa, não vê nem liga esses servidores aos bots dela.
+
 ### Navegador: copiloto e envio
 
 No navegador do bot, **Como respondo?** lê a conversa aberta e sugere uma resposta
@@ -245,7 +377,69 @@ públicas. Para digitar, enviar ou usar um botão de formulário, abra o navegad
 o controle. A fila de navegação fica no PostgreSQL. Se o worker reiniciar durante uma
 navegação, o cartão marca a interrupção e você pode criar outra tarefa. O navegador de um
 bot fecha depois de 2 minutos sem uso (`BROWSER_IDLE_SECONDS`), a menos que alguém
-esteja olhando ou o agente esteja trabalhando.
+esteja olhando ou o agente esteja trabalhando. Fechar por inatividade só libera memória e
+CPU: o Chromium grava o perfil ao fechar, e cookies, logins e abas salvas voltam quando o
+bot abre o navegador de novo. A máquina de desenvolvimento também não fica ligada à toa:
+processos só rodam durante uma tarefa, e os arquivos ficam no volume.
+
+#### Conferência periódica do computador do bot
+
+O navegador do bot não fica ligado o tempo todo. Em **Configurações do bot → Conferir
+sozinho**, escolha o que o bot confere e de quanto em quanto tempo (até 5 itens por bot,
+mínimo de 5 minutos):
+
+- **um app do computador**: WhatsApp, Instagram, LinkedIn, X, Facebook, TikTok ou Gmail;
+- **qualquer site** público com HTTPS (a página de pedidos da loja, um painel, uma lista).
+
+A cada intervalo o worker:
+
+1. liga o navegador do bot (`POST /sessions/{bot_id}/check` no serviço de navegador, com
+   `{"app": "gmail"}` ou `{"url": "https://..."}`). Se o perfil nem tem o cookie de login
+   do app, ele nem liga o navegador;
+2. confere **sem IA**:
+   - num app, o número de não lidas vem do título da aba ("(3) WhatsApp", "Caixa de
+     entrada (12)"). No WhatsApp também vem a lista de conversas não lidas;
+   - num site, as linhas de texto da página são comparadas com as da conferência anterior.
+     A primeira conferência só registra como a página está.
+
+   Nenhuma conversa é aberta, então tudo continua não lido para você;
+3. se nada mudou, não faz mais nada. Se chegou coisa nova, faz uma triagem curta no nível
+   Rápido e, se for urgente, escreve o porquê e, nos apps, um rascunho de resposta no nível
+   do bot. Os tokens ficam em `llm_usage` e os créditos aparecem no extrato como vigia.
+   Depois avisa no chat, o que também manda push. O bot nunca responde nem envia nada;
+4. desliga o navegador se ele não estava aberto antes. O perfil fica no volume, então os
+   logins continuam lá.
+
+O navegador de um bot confere um item por vez. Se o app pedir login, o bot avisa uma vez no
+chat e a rotina mostra o erro até você entrar de novo pelo navegador do bot. Se alguém
+estiver usando o navegador, ou se o limite de navegadores abertos for atingido, a
+conferência é refeita em 2 minutos. A chamada ao navegador roda fora de transação, com até
+`WORKER_COMPUTER_CHECKS` conferências em paralelo (padrão 2), para não atrasar push e
+tarefas. O tempo para o app carregar é `BROWSER_CHECK_TIMEOUT` (padrão 45 s). O worker
+fica também na rede `browser`.
+
+#### Computador de cada bot: persistência e isolamento
+
+- Cada bot tem um perfil Chromium próprio no volume `browser-profiles`, numa pasta
+  com o ID do bot. Cookies e logins sobrevivem a reinícios e atualizações. Os
+  scripts de atualização conferem o volume antes de subir a nova versão e fazem
+  backup dele.
+- Ao parar, o serviço tem 30 segundos (`stop_grace_period`) para fechar cada
+  navegador e gravar o perfil.
+- Se o contêiner cair sem fechar o Chromium, as travas antigas (`Singleton*`) são
+  removidas antes de reabrir. Sem isso, o perfil não abria e parecia que os
+  logins tinham sumido.
+- Downloads ficam desligados. Antes, iam para uma pasta temporária que sumia
+  quando o navegador fechava. Para entregar arquivos, use os anexos do chat, que
+  ficam no banco, separados por empresa e usuário.
+- A API só fala com o navegador de um bot depois de conferir a empresa e o dono.
+  O serviço de navegador só aceita IDs no formato UUID, nunca caminhos, e só abre
+  endereços web públicos. `file://`, `chrome://` e a rede interna ficam
+  bloqueados.
+- Ao excluir um bot, o perfil é retirado do lugar de uma vez e então apagado. O
+  bot fica marcado como encerrado, então o perfil nunca é recriado. Se a exclusão
+  for interrompida no meio, o que sobrou é limpo quando o serviço reinicia.
+- Testes: `cd browser && python -m pytest tests`.
 
 Com as mesmas variáveis disponíveis no terminal, verifique o formato do endpoint em uma requisição independente:
 

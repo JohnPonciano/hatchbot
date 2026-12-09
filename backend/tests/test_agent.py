@@ -228,7 +228,7 @@ def test_provider_failure_ends_the_card_with_the_error(database, monkeypatch):  
 
 
 @needs_database
-def test_browser_proposal_requires_the_mode_to_be_enabled(database, monkeypatch):
+def test_browser_proposal_requires_the_mode_to_be_enabled(database, monkeypatch):  # noqa: F811
     from app.providers import Browse
 
     class AlwaysBrowse:
@@ -246,7 +246,7 @@ def test_browser_proposal_requires_the_mode_to_be_enabled(database, monkeypatch)
 
 
 @needs_database
-def test_approved_delegation_is_private_and_recovers_after_restart(database):
+def test_approved_delegation_is_private_and_recovers_after_restart(database):  # noqa: F811
     ana = login(client())
     bruno = login(client(), "bruno@demo.local")
     target = new_bot(ana)

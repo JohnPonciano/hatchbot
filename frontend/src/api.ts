@@ -5,6 +5,7 @@ export interface User {
   name: string
   role: WorkspaceRole
   allow_external_ai: boolean
+  platform_admin?: boolean
 }
 
 export type WorkspaceRole = 'admin' | 'member'
@@ -50,12 +51,12 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | DevPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
 
-export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion' | 'browse'
+export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion' | 'browse' | 'watch' | 'alert' | 'mcp' | 'dev'
 
 export interface Attachment {
   id: string
@@ -92,6 +93,75 @@ export interface EconPayload {
   reason: string | null
 }
 
+export type WatchSource = 'leads' | 'campaign' | 'inbox'
+
+/** Card em que o bot propõe ficar de olho em algo; só roda depois do OK. */
+export interface WatchProposal {
+  action?: never
+  status: 'proposed' | 'active' | 'cancelled'
+  source: WatchSource
+  label: string
+  what: string
+  urgent_when: string
+  interval_minutes: number
+  watch_id?: string
+}
+
+export type AlertStatus = 'urgent' | 'resolved' | 'dismissed' | 'removed'
+
+/** O vigia achou algo urgente: o que aconteceu, por que importa e o rascunho. */
+export interface AlertPayload {
+  action?: never
+  status: AlertStatus
+  event_id: number
+  watch_id: string
+  what: string
+  source: WatchSource
+  sender: string
+  subject: string
+  summary: string
+  why: string
+  draft: string
+  received_at: string
+  no_credits?: boolean
+}
+
+export interface Watch {
+  id: string
+  source: WatchSource
+  what: string
+  urgent_when: string
+  interval_minutes: number
+  active: boolean
+  next_run_at: string
+  last_run_at: string | null
+  last_error: string | null
+  hold_until: string | null
+  held: boolean
+  created_at: string
+  has_key: boolean
+  bot_id: string | null
+  bot_name: string
+  open_alerts: number
+  events_today: number
+  last_event_at: string | null
+}
+
+export interface WatchAlert {
+  id: number
+  watch_id: string
+  sender: string
+  subject: string
+  summary: string
+  why: string
+  draft: string
+  received_at: string
+  message_id: number | null
+  what: string
+  bot_id: string | null
+  bot_name: string
+}
+
 export interface SendOptions {
   attachmentIds?: string[]
   plugins?: string[]
@@ -105,8 +175,93 @@ export interface DelegationPayload {
   status: 'review' | 'queued' | 'running' | 'done' | 'rejected' | 'error'
 }
 
+export interface McpTool {
+  name: string
+  title: string
+  description: string
+  read_only: boolean
+}
+
+export interface McpServer {
+  id: string
+  name: string
+  url: string
+  token_header: string
+  has_token: boolean
+  tools: McpTool[]
+  synced_at: string | null
+  last_error: string | null
+  bot_ids: string[]
+}
+
+export interface McpServerInput {
+  name: string
+  url: string
+  token_header?: string
+  token?: string
+  clear_token?: boolean
+}
+
+export interface McpCallPayload {
+  action?: 'mcp_call'
+  server_id: string
+  server: string
+  tool: string
+  arguments: Record<string, unknown>
+  why: string
+  bot_name: string
+  bot_id?: string
+  read_only?: boolean
+  result?: string
+  status: 'review' | 'queued' | 'running' | 'done' | 'rejected' | 'error'
+}
+
+export type DevAgent = 'claude' | 'codex' | 'demo'
+
+export interface MachineConfig {
+  repo: string
+  base_branch: string
+  agent: DevAgent
+  agent_label: string
+  has_github_token: boolean
+  has_agent_key: boolean
+  uses_workspace_key: boolean
+}
+
+export interface MachineInfo {
+  config: MachineConfig | null
+  status: { available: boolean; exists: boolean; disk_mb: number; repos: string[]; busy: boolean }
+  configured: boolean
+  demo_agent: boolean
+}
+
+export interface MachineInput {
+  repo: string
+  base_branch: string
+  agent: DevAgent
+  github_token?: string
+  agent_key?: string
+  clear_agent_key?: boolean
+}
+
+export interface DevPayload {
+  action?: undefined
+  bot_id: string
+  bot_name: string
+  goal: string
+  repo: string
+  base: string
+  branch: string
+  agent: DevAgent
+  status: 'queued' | 'running' | 'review' | 'pushing' | 'pushed' | 'push_error' | 'kept' | 'done' | 'error'
+  step: string | null
+  log?: string[]
+  target?: string
+  result?: { changed: boolean; commit: string; files: string[]; stat: string; summary: string; workflows: boolean }
+}
+
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
-export type RoutineAction = 'check_campaign_failures' | 'check_missing_leads'
+export type RoutineAction = 'check_campaign_failures' | 'check_missing_leads' | 'check_computer'
 
 export interface ResultRow {
   lead_id: string
@@ -142,6 +297,8 @@ export interface ApprovalPayload {
 export interface Routine {
   id: string
   action: RoutineAction
+  /** Conferência do computador: app (whatsapp, gmail…) ou endereço https do site. */
+  target: string
   interval_minutes: number
   next_run_at: string
   last_run_at: string | null
@@ -303,6 +460,57 @@ export interface ReplyDraft {
   locked_send: boolean
 }
 
+export interface PlatformCompany {
+  id: string
+  name: string
+  is_demo: boolean
+  created_at: string
+  suspended_at: string | null
+  monthly_credits: number
+  allow_external_ai: boolean
+  users: number
+  bots: number
+  credits_used: number
+  packs_left: number
+  last_activity: string | null
+}
+
+export interface PlatformOverview {
+  totals: {
+    companies: number
+    suspended: number
+    users: number
+    bots: number
+    credits_month: number
+    packs_revenue_cents: number
+    packs_pending: number
+  }
+  companies: PlatformCompany[]
+}
+
+export interface PlatformUser {
+  id: string
+  name: string
+  email: string
+  role: WorkspaceRole
+  platform_admin: boolean
+  disabled_at: string | null
+  company_id: string
+  company: string
+  suspended_at: string | null
+  is_demo: boolean
+  session_until: string | null
+}
+
+export interface PlatformEvent {
+  id: number
+  action: string
+  subject: string
+  created_at: string
+  actor: string
+  company: string | null
+}
+
 export interface Bot extends BotInput {
   id: string
   pinned?: boolean
@@ -311,6 +519,8 @@ export interface Bot extends BotInput {
   working?: boolean
   needs_you?: boolean
   unread?: number
+  alarmed?: boolean
+  watching?: boolean
 }
 
 export interface Task {
@@ -358,10 +568,10 @@ export class ApiError extends Error {
 
 async function request<T>(
   route: string,
-  options: { method?: 'POST'; body?: object; signal?: AbortSignal } = {},
+  options: { method?: 'POST' | 'DELETE'; body?: object; signal?: AbortSignal } = {},
 ): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' })
-  if (options.method === 'POST') headers.set('X-Dot-Request', '1')
+  if (options.method) headers.set('X-Dot-Request', '1')
   if (options.body) headers.set('Content-Type', 'application/json')
   const response = await fetch('/api' + route, {
     method: options.method,
@@ -478,23 +688,55 @@ export const api = {
   browser: (id: string, signal?: AbortSignal) => request<BrowserStatus>(`/bots/${id}/browser`, { signal }),
   resetBrowser: (id: string) => request<void>(`/bots/${id}/browser/reset`, { method: 'POST' }),
   markRead: (botId?: string) => request<void>('/chat/read', { method: 'POST', body: { bot_id: botId } }),
-  decide: (id: string, decision: 'approve' | 'reject') =>
-    request<{ id: string; status: ApprovalStatus }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision } }),
+  decide: (id: string, decision: 'approve' | 'reject', option?: 'base' | 'branch') =>
+    request<{ id: string; status: ApprovalStatus }>(`/approvals/${id}/decide`, { method: 'POST', body: option ? { decision, option } : { decision } }),
+  machine: (botId: string, signal?: AbortSignal) => request<MachineInfo>(`/bots/${botId}/machine`, { signal }),
+  saveMachine: (botId: string, input: MachineInput) => request<MachineConfig>(`/bots/${botId}/machine`, { method: 'POST', body: input }),
+  deleteMachine: (botId: string) => request<void>(`/bots/${botId}/machine`, { method: 'DELETE' }),
   followups: (signal?: AbortSignal) => request<Followup[]>('/followups', { signal }),
-  routines: (signal?: AbortSignal) => request<Routine[]>('/routines', { signal }),
+  routines: (signal?: AbortSignal, botId?: string) =>
+    request<Routine[]>(botId ? `/routines?bot_id=${encodeURIComponent(botId)}` : '/routines', { signal }),
   usage: (signal?: AbortSignal) => request<Usage>('/usage', { signal }),
   credits: (signal?: AbortSignal) => request<CreditStatus>('/credits', { signal }),
+  platformOverview: (signal?: AbortSignal) => request<PlatformOverview>('/platform/overview', { signal }),
+  platformUsers: (query: string, signal?: AbortSignal) =>
+    request<PlatformUser[]>(`/platform/users?q=${encodeURIComponent(query)}`, { signal }),
+  platformAudit: (signal?: AbortSignal) => request<PlatformEvent[]>('/platform/audit', { signal }),
+  platformCompany: (id: string, change: { monthly_credits?: number; suspended?: boolean }) =>
+    request<void>(`/platform/companies/${id}`, { method: 'POST', body: change }),
+  platformGrant: (id: string, credits: number, note: string) =>
+    request<{ id: string }>(`/platform/companies/${id}/grant`, { method: 'POST', body: { credits, note } }),
+  platformUser: (id: string, change: { enabled?: boolean; role?: WorkspaceRole; platform_admin?: boolean }) =>
+    request<void>(`/platform/users/${id}`, { method: 'POST', body: change }),
   buyPack: (sku: string) =>
     request<CreditPack & { pending: boolean }>('/credits/packs', { method: 'POST', body: { sku } }),
   saveCreditSettings: (settings: CreditSettings) =>
     request<void>('/credits/settings', { method: 'POST', body: settings }),
   suggestReply: (botId: string, note: string) =>
     request<ReplyDraft>(`/bots/${botId}/browser/suggest`, { method: 'POST', body: { note } }),
-  createRoutine: (botId: string | undefined, action: RoutineAction, intervalMinutes: number) =>
-    request<Routine>('/routines', { method: 'POST', body: { bot_id: botId, action, interval_minutes: intervalMinutes } }),
+  createRoutine: (botId: string | undefined, action: RoutineAction, intervalMinutes: number, target?: string) =>
+    request<Routine>('/routines', { method: 'POST', body: { bot_id: botId, action, interval_minutes: intervalMinutes, ...(target ? { target } : {}) } }),
   toggleRoutine: (id: string, active: boolean) =>
     request<{ id: string; active: boolean }>(`/routines/${id}`, { method: 'POST', body: { active } }),
   confirm: (id: string) => request<{ id: string }>(`/proposals/${id}/confirm`, { method: 'POST' }),
+  watches: (signal?: AbortSignal) => request<{ watches: Watch[]; alerts: WatchAlert[] }>('/watches', { signal }),
+  confirmWatch: (messageId: number) =>
+    request<{ watch: Watch; key: string | null }>(`/watch-proposals/${messageId}/confirm`, { method: 'POST' }),
+  cancelWatch: (messageId: number) => request<void>(`/watch-proposals/${messageId}/cancel`, { method: 'POST' }),
+  updateWatch: (id: string, change: { active?: boolean; urgent_when?: string; interval_minutes?: number }) =>
+    request<Watch>(`/watches/${id}`, { method: 'POST', body: change }),
+  mcpServers: (signal?: AbortSignal) => request<McpServer[]>('/mcp/servers', { signal }),
+  addMcpServer: (input: McpServerInput) => request<McpServer>('/mcp/servers', { method: 'POST', body: input }),
+  updateMcpServer: (id: string, input: McpServerInput) => request<McpServer>(`/mcp/servers/${id}`, { method: 'POST', body: input }),
+  syncMcpServer: (id: string) => request<McpServer>(`/mcp/servers/${id}/sync`, { method: 'POST' }),
+  deleteMcpServer: (id: string) => request<void>(`/mcp/servers/${id}`, { method: 'DELETE' }),
+  setBotMcp: (botId: string, serverIds: string[]) =>
+    request<{ server_ids: string[] }>(`/bots/${botId}/mcp`, { method: 'POST', body: { server_ids: serverIds } }),
+  deleteWatch: (id: string) => request<void>(`/watches/${id}`, { method: 'DELETE' }),
+  watchKey: (id: string) => request<{ key: string; url: string }>(`/watches/${id}/key`, { method: 'POST' }),
+  testWatch: (id: string) => request<{ queued: boolean }>(`/watches/${id}/test`, { method: 'POST' }),
+  decideAlert: (eventId: number, status: 'resolved' | 'dismissed' | 'urgent') =>
+    request<{ id: number; status: AlertStatus }>(`/watch-events/${eventId}`, { method: 'POST', body: { status } }),
   tasks: (signal?: AbortSignal) => request<Task[]>('/tasks', { signal }),
   cancel: (id: string) => request<void>(`/tasks/${id}/cancel`, { method: 'POST' }),
   notifications: (signal?: AbortSignal) => request<Notice[]>('/notifications', { signal }),

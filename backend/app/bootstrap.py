@@ -1,6 +1,7 @@
 import os
 
 from .auth import demo_mode, hash_password
+from .platform import promote
 from .db import Connection, connect, migrate
 from .secret_store import initialize_key
 
@@ -28,6 +29,10 @@ def seed(conn: Connection, password: str) -> None:
                    ON CONFLICT (id) DO UPDATE SET password_hash = excluded.password_hash""",
                 (user_id, company, email, name, hash_password(password)),
             )
+        # Na demonstração a Ana também é super admin, para testar o painel da plataforma.
+        conn.execute(
+            "UPDATE users SET platform_admin = true WHERE id = '00000000-0000-4000-8000-000000000011'"
+        )
         for lead in (
             (COMPANY_A, "FORM-101", "Página de contato"),
             (COMPANY_A, "FORM-102", "Campanha de inverno"),
@@ -109,4 +114,8 @@ if __name__ == "__main__":
         migrate(conn)
         if demo_mode():
             seed(conn, os.environ["DEMO_PASSWORD"])
+        # Super admins da plataforma, separados por vírgula (a conta precisa já existir).
+        for email in filter(None, os.getenv("DOT_PLATFORM_ADMINS", "").split(",")):
+            if not promote(conn, email):
+                print(f"DOT_PLATFORM_ADMINS: nenhuma conta com o e-mail {email.strip()}")
     initialize_key()

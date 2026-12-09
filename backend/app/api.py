@@ -7,11 +7,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from ipaddress import ip_address
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote, unquote, urlsplit
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -31,10 +32,12 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
-from . import attachments, browser, credits, jobs, push, templates, usage
+from . import (
+    attachments, browser, computer, credits, jobs, mcp, platform, push, templates, usage, watch, workstation,
+)
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
-from .chat import append_message, mentioned, run_turn
+from .chat import ToolHooks, append_message, mentioned, run_turn
 from .db import Connection, connect
 from .enterprise import (
     AccessInput,
@@ -85,6 +88,10 @@ from .providers import (
     Plugin,
     ProviderError,
     Teammate,
+    ToolResult,
+    ToolSpec,
+    UseTool,
+    Develop,
     server_ai_is_local,
 )
 from .templates import BotInput
@@ -166,6 +173,8 @@ async def private_api(
         request.method not in {"GET", "HEAD", "OPTIONS"}
         and request.headers.get("x-dot-request") != "1"
         and not request.url.path.startswith("/api/billing/")
+        # Sistemas de fora entregam avisos aos vigias, autenticados pela chave do vigia.
+        and not request.url.path.startswith("/api/hooks/")
     ):
         return JSONResponse(status_code=403, content={"detail": "Cabeçalho da aplicação ausente."})
     response = await call_next(request)
@@ -216,6 +225,10 @@ class BotSummary(Bot):
     last_at: datetime | None = None
     working: bool = False
     needs_you: bool = False
+    # Alerta urgente aberto, ou o agente parou pedindo ajuda ou com erro: carinha de espanto.
+    alarmed: bool = False
+    # Tem vigia ligado: o bichinho fica de olho em vez de dormir.
+    watching: bool = False
     unread: int = 0
 
 
@@ -225,16 +238,42 @@ class ReadInput(Payload):
 
 class Decision(Payload):
     decision: Literal["approve", "reject"]
+    # Máquina dev: subir para a branch base ou só enviar a branch do bot.
+    option: Literal["base", "branch"] = "base"
 
 
 class RoutineInput(Payload):
     bot_id: BotId | None = None
     action: RoutineAction
     interval_minutes: Annotated[int, Field(ge=1, le=10080)]
+    # Conferência do computador: um app (whatsapp, gmail...) ou o endereço HTTPS de um site.
+    target: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
 
 
 class RoutineToggle(Payload):
     active: bool
+
+
+class WatchChange(Payload):
+    active: bool | None = None
+    urgent_when: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] | None = None
+    interval_minutes: Annotated[int, Field(ge=1, le=1440)] | None = None
+
+
+class AlertDecision(Payload):
+    status: Literal["resolved", "dismissed", "urgent"]
+
+
+class HookEvent(BaseModel):
+    """Aviso que um sistema de fora manda para o vigia (formato livre e tolerante)."""
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+    id: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
+    sender: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = Field(
+        "", alias="from"
+    )
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+    text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=8000)] = ""
 
 
 BOT_COLUMNS = (
@@ -253,6 +292,7 @@ class User:
     company: str
     role: Role
     allow_external_ai: bool
+    platform_admin: bool = False
 
 
 def db_session() -> Iterator[Connection]:
@@ -269,11 +309,12 @@ def require_user(conn: DB, dot_session: SessionToken = None) -> User:
         raise HTTPException(401, "Entre para acessar o Dot.")
     row = conn.execute(
         """SELECT u.id, u.company_id, u.email, u.name, u.role, c.name AS company,
-                  c.allow_external_ai
+                  c.allow_external_ai, u.platform_admin
            FROM sessions s JOIN users u ON u.id = s.user_id
            JOIN companies c ON c.id = u.company_id
            WHERE s.token_hash = %s AND s.expires_at > clock_timestamp()
-             AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)""",
+             AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
+             AND (c.suspended_at IS NULL OR u.platform_admin)""",
         (token_hash(dot_session), demo_mode()),
     ).fetchone()
     conn.commit()
@@ -292,6 +333,15 @@ def require_admin(user: CurrentUser) -> User:
 
 
 WorkspaceAdmin = Annotated[User, Depends(require_admin)]
+
+
+def require_platform_admin(user: CurrentUser) -> User:
+    if not user.platform_admin:
+        raise HTTPException(403, "Esta área é só para quem administra a plataforma.")
+    return user
+
+
+PlatformAdmin = Annotated[User, Depends(require_platform_admin)]
 
 
 @router.get("/auth/config")
@@ -433,6 +483,199 @@ def integration_models(payload: IntegrationInput, conn: DB, user: CurrentUser) -
     return list_models(provider, key)
 
 
+# ---------------------------------------------------------------- MCP
+
+
+class BotServers(Payload):
+    server_ids: Annotated[list[BotId], Field(max_length=mcp.MAX_SERVERS)]
+
+
+def mcp_failure(exc: Exception) -> HTTPException:
+    if isinstance(exc, LookupError):
+        return HTTPException(404, str(exc.args[0]) if exc.args else "Não encontrado.")
+    return HTTPException(422, str(exc))
+
+
+@router.get("/mcp/servers")
+def mcp_servers(conn: DB, user: CurrentUser) -> list[dict]:
+    with conn.transaction():
+        return mcp.listing(conn, IntegrationOwner(user.company_id, user.id))
+
+
+@router.post("/mcp/servers", status_code=201)
+def create_mcp_server(payload: mcp.ServerInput, conn: DB, user: CurrentUser) -> dict:
+    try:
+        return mcp.save(conn, IntegrationOwner(user.company_id, user.id), payload, user.allow_external_ai)
+    except (mcp.McpError, LookupError) as exc:
+        raise mcp_failure(exc) from exc
+
+
+@router.post("/mcp/servers/{server_id}")
+def update_mcp_server(server_id: UUID, payload: mcp.ServerInput, conn: DB, user: CurrentUser) -> dict:
+    try:
+        return mcp.save(
+            conn, IntegrationOwner(user.company_id, user.id), payload, user.allow_external_ai, server_id
+        )
+    except (mcp.McpError, LookupError) as exc:
+        raise mcp_failure(exc) from exc
+
+
+@router.post("/mcp/servers/{server_id}/sync")
+def sync_mcp_server(server_id: UUID, conn: DB, user: CurrentUser) -> dict:
+    try:
+        return mcp.sync(conn, IntegrationOwner(user.company_id, user.id), server_id, user.allow_external_ai)
+    except (mcp.McpError, LookupError) as exc:
+        raise mcp_failure(exc) from exc
+
+
+@router.delete("/mcp/servers/{server_id}", status_code=204)
+def delete_mcp_server(server_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    try:
+        mcp.delete(conn, IntegrationOwner(user.company_id, user.id), server_id)
+    except LookupError as exc:
+        raise mcp_failure(exc) from exc
+    return Response(status_code=204)
+
+
+@router.post("/bots/{bot_id}/mcp")
+def set_bot_mcp(bot_id: UUID, payload: BotServers, conn: DB, user: CurrentUser) -> dict:
+    try:
+        ids = mcp.set_bot_servers(
+            conn, IntegrationOwner(user.company_id, user.id), bot_id, payload.server_ids
+        )
+    except LookupError as exc:
+        raise mcp_failure(exc) from exc
+    return {"bot_id": str(bot_id), "server_ids": ids}
+
+
+def chat_tools(
+    conn: Connection, user: User, conversation_id: UUID, bot_ids: dict[int, UUID]
+) -> ToolHooks:
+    """Ferramentas MCP de cada bot no turno: leitura roda já; o resto vira pedido de aprovação."""
+    owner = IntegrationOwner(user.company_id, user.id)
+    loaded: dict[UUID, mcp.BotTools] = {}
+
+    def of(bot: BotProfile | None) -> mcp.BotTools | None:
+        bot_id = bot_ids.get(id(bot)) if bot is not None else None
+        if bot_id is None:
+            return None
+        if bot_id not in loaded:
+            with conn.transaction():
+                loaded[bot_id] = mcp.tools_for_bot(conn, owner, bot_id, user.allow_external_ai)
+        return loaded[bot_id]
+
+    def specs(bot: BotProfile | None) -> list[ToolSpec]:
+        tools = of(bot)
+        return tools.specs if tools else []
+
+    def run(bot: BotProfile | None, decision: UseTool, bot_name: str) -> ToolResult | None:
+        tools = of(bot)
+        found = tools.find(decision.server, decision.tool) if tools else None
+        if found is None:
+            return ToolResult(
+                server=decision.server, tool=decision.tool, arguments=decision.arguments, error=True,
+                result="Essa ferramenta não está ligada para este bot. Use só as de tools.",
+            )
+        row, spec = found
+        card = {
+            "server_id": str(row["id"]), "server": row["name"], "tool": spec.name,
+            "arguments": decision.arguments, "why": decision.why, "bot_name": bot_name,
+        }
+        if spec.read_only:
+            with conn.transaction():
+                card_id = post(conn, conversation_id, f"Usando {spec.name}", bot_name, "mcp",
+                               {**card, "status": "running", "read_only": True})
+            result = mcp.run(owner, row, spec.name, decision.arguments, user.allow_external_ai)
+            with conn.transaction():
+                jobs.update_card(conn, card_id, "error" if result.error else "done",
+                                 result=result.result[:1500])
+            return result
+        assert bot is not None
+        with conn.transaction():
+            payload = {**card, "action": "mcp_call", "bot_id": str(bot_ids[id(bot)]),
+                       "status": "review"}
+            card_id = post(conn, conversation_id, f"Usar {spec.name}", bot_name, "approval", payload)
+            conn.execute(
+                """INSERT INTO approvals (conversation_id, message_id, action, payload)
+                   VALUES (%s, %s, 'mcp_call', %s)""",
+                (conversation_id, card_id, Jsonb(payload)),
+            )
+        return None
+
+    machines: dict[UUID, str | None] = {}
+
+    def dev_repo(bot: BotProfile | None) -> str | None:
+        bot_id = bot_ids.get(id(bot)) if bot is not None else None
+        if bot_id is None:
+            return None
+        if bot_id not in machines:
+            with conn.transaction():
+                machine = workstation.load(conn, owner, bot_id)
+            machines[bot_id] = machine.repo if machine else None
+        return machines[bot_id]
+
+    def develop(bot: BotProfile | None, decision: Develop, bot_name: str) -> str:
+        assert bot is not None
+        bot_id = bot_ids[id(bot)]
+        with conn.transaction():
+            machine = workstation.load(conn, owner, bot_id)
+            if machine is None:
+                text = "Configure a máquina de desenvolvimento nas configurações do bot."
+                post(conn, conversation_id, text, bot_name)
+                return text
+            branch = workstation.branch_for(decision.goal)
+            payload = {
+                "bot_id": str(bot_id), "bot_name": bot_name, "goal": decision.goal, "repo": machine.repo,
+                "base": machine.base_branch, "branch": branch, "agent": machine.agent,
+                "status": "queued", "step": "Na fila da máquina…", "log": [],
+            }
+            card_id = post(conn, conversation_id, f"Programando em {machine.repo}: {decision.goal}",
+                           bot_name, "dev", payload)
+            jobs.enqueue(conn, conversation_id, card_id, bot_id, bot_name, "dev", decision.goal, payload=payload)
+        return f"Comecei a programar em {machine.repo}, na branch {branch}."
+
+    return ToolHooks(specs, run, dev_repo, develop)
+
+
+@router.get("/bots/{bot_id}/machine")
+def bot_machine(bot_id: UUID, conn: DB, user: CurrentUser) -> dict:
+    owner = IntegrationOwner(user.company_id, user.id)
+    with conn.transaction():
+        owned_bot(conn, user, bot_id)
+        config = workstation.describe(conn, owner, bot_id)
+    return {
+        "config": config,
+        "status": workstation.status(bot_id),
+        "configured": workstation.configured(),
+        "demo_agent": workstation.demo_agent_allowed(),
+    }
+
+
+@router.post("/bots/{bot_id}/machine")
+def save_bot_machine(bot_id: UUID, payload: workstation.MachineInput, conn: DB, user: CurrentUser) -> dict:
+    try:
+        return workstation.save(
+            conn, IntegrationOwner(user.company_id, user.id), bot_id, payload, user.allow_external_ai
+        )
+    except LookupError as exc:
+        raise HTTPException(404, "Bot não encontrado.") from exc
+    except workstation.SetupError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/bots/{bot_id}/machine", status_code=204)
+def delete_bot_machine(bot_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    """Apaga os arquivos da máquina e esquece repositório e chaves."""
+    with conn.transaction():
+        owned_bot(conn, user, bot_id)
+    try:
+        workstation.reset(bot_id)
+    except (workstation.Unavailable, workstation.SetupError) as exc:
+        raise HTTPException(503, str(exc)) from exc
+    workstation.forget(conn, IntegrationOwner(user.company_id, user.id), bot_id)
+    return Response(status_code=204)
+
+
 @router.get("/health")
 def health(conn: DB) -> dict[str, str]:
     conn.execute("SELECT 1")
@@ -443,7 +686,7 @@ def health(conn: DB) -> dict[str, str]:
 def login(payload: Login, response: Response, conn: DB, dot_session: SessionToken = None) -> User:
     row = conn.execute(
         """SELECT u.id, u.company_id, u.email, u.name, u.role, u.password_hash, c.name AS company,
-                  c.allow_external_ai
+                  c.allow_external_ai, u.platform_admin, c.suspended_at IS NOT NULL AS suspended
            FROM users u JOIN companies c ON c.id = u.company_id
            WHERE u.email = %s AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
            FOR UPDATE OF u""",
@@ -451,6 +694,8 @@ def login(payload: Login, response: Response, conn: DB, dot_session: SessionToke
     ).fetchone()
     if not row or not verify_password(payload.password, row.pop("password_hash")):
         raise HTTPException(401, "E-mail ou senha inválidos.")
+    if row.pop("suspended") and not row["platform_admin"]:
+        raise HTTPException(403, "O acesso desta empresa está suspenso. Fale com o suporte do ZaiZai.")
     if dot_session:
         conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(dot_session),))
     conn.execute("DELETE FROM sessions WHERE expires_at <= clock_timestamp()")
@@ -570,6 +815,14 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
                       WHERE p.conversation_id = c.id AND t.id IS NULL
                           AND p.run_at > clock_timestamp()
                   ), false) AS needs_you,
+                  COALESCE(EXISTS (
+                      SELECT 1 FROM watch_events e JOIN watches w ON w.id = e.watch_id
+                      WHERE w.conversation_id = c.id AND e.status = 'urgent'
+                  ) OR last.kind = 'browse' AND last.payload->>'status' IN ('ask', 'error'),
+                  false) AS alarmed,
+                  COALESCE(EXISTS (
+                      SELECT 1 FROM watches w WHERE w.conversation_id = c.id AND w.active
+                  ), false) AS watching,
                   (SELECT count(*) FROM messages m
                    WHERE m.conversation_id = c.id AND m.role = 'assistant'
                        AND m.kind <> 'status' AND m.id > c.read_message_id) AS unread
@@ -577,7 +830,7 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
            LEFT JOIN conversations c ON c.bot_id = b.id
                AND c.company_id = b.company_id AND c.user_id = b.user_id
            LEFT JOIN LATERAL (
-               SELECT m.content, m.created_at FROM messages m
+               SELECT m.content, m.created_at, m.kind, m.payload FROM messages m
                WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1
            ) last ON true
            WHERE b.company_id = %s AND b.user_id = %s
@@ -744,6 +997,12 @@ def delete_bot(bot_id: UUID, conn: DB, user: CurrentUser) -> Response:
         except browser.BrowserUnavailable as exc:
             raise HTTPException(
                 503, "O bot foi mantido porque não foi possível limpar o navegador. Tente novamente."
+            ) from exc
+        try:
+            workstation.reset(bot_id, retire=True)
+        except (workstation.Unavailable, workstation.SetupError) as exc:
+            raise HTTPException(
+                503, "O bot foi mantido porque não foi possível apagar a máquina de desenvolvimento."
             ) from exc
         conn.execute(
             "SELECT pg_notify('dot_events', %s)",
@@ -1072,6 +1331,78 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
     }
 
 
+@router.get("/platform/overview")
+def platform_overview(conn: DB, user: PlatformAdmin) -> dict:
+    with conn.transaction():
+        return platform.overview(conn, usage.TIMEZONE)
+
+
+@router.get("/platform/users")
+def platform_users(
+    conn: DB,
+    user: PlatformAdmin,
+    q: Annotated[str, Query(max_length=120)] = "",
+) -> list[dict]:
+    with conn.transaction():
+        return platform.users(conn, q.strip())
+
+
+@router.get("/platform/audit")
+def platform_audit(conn: DB, user: PlatformAdmin) -> list[dict]:
+    with conn.transaction():
+        return platform.history(conn)
+
+
+class CompanyChange(Payload):
+    monthly_credits: Annotated[int, Field(ge=0, le=10_000_000)] | None = None
+    suspended: bool | None = None
+
+
+@router.post("/platform/companies/{company_id}", status_code=204)
+def platform_company(
+    company_id: UUID, payload: CompanyChange, conn: DB, user: PlatformAdmin
+) -> Response:
+    try:
+        platform.update_company(
+            conn, user.id, company_id, payload.monthly_credits, payload.suspended
+        )
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    return Response(status_code=204)
+
+
+class GrantInput(Payload):
+    credits: Annotated[int, Field(ge=1, le=1_000_000)]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+
+
+@router.post("/platform/companies/{company_id}/grant", status_code=201)
+def platform_grant(
+    company_id: UUID, payload: GrantInput, conn: DB, user: PlatformAdmin
+) -> dict:
+    try:
+        return platform.grant_credits(conn, user.id, company_id, payload.credits, payload.note)
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+class UserChange(Payload):
+    enabled: bool | None = None
+    role: Role | None = None
+    platform_admin: bool | None = None
+
+
+@router.post("/platform/users/{user_id}", status_code=204)
+def platform_user(user_id: UUID, payload: UserChange, conn: DB, user: PlatformAdmin) -> Response:
+    try:
+        platform.update_user(
+            conn, user.id, user_id, payload.enabled, payload.role, payload.platform_admin
+        )
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    return Response(status_code=204)
+
+
 @router.get("/chat")
 def chat(
     conn: DB,
@@ -1218,6 +1549,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                 on_browse,
                 billing,
                 on_delegate,
+                chat_tools(conn, user, conversation_id, bot_ids),
             )
         except ProviderError as exc:
             return JSONResponse(status_code=502, content={"detail": str(exc)})
@@ -1331,6 +1663,36 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                              "delegate", data["task"])
             jobs.update_card(conn, card_id, "queued" if approved else "rejected")
             return {"id": approval_id, "status": status}
+        if approval["action"] == "dev_push":
+            card_id = approval["message_id"]
+            data = approval["payload"]
+            if approved:
+                target = UUID(data["bot_id"])
+                owned_bot(conn, user, target)
+                push_to = data["base"] if payload.option == "base" else data["branch"]
+                jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
+                             "dev_push", f"Subir {data['branch']} para {push_to}",
+                             payload={**data, "target": push_to})
+                jobs.update_card(conn, card_id, "pushing", target=push_to)
+            else:
+                jobs.update_card(conn, card_id, "kept")
+                post(conn, approval["conversation_id"],
+                     f"Combinado, não subi nada. O trabalho continua na branch {data['branch']} da minha máquina.",
+                     data["bot_name"])
+            return {"id": approval_id, "status": status}
+        if approval["action"] == "mcp_call":
+            card_id = approval["message_id"]
+            data = approval["payload"]
+            if approved:
+                target = UUID(data["bot_id"])
+                owned_bot(conn, user, target)
+                jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
+                             "mcp", f"{data['server']} · {data['tool']}", payload=data)
+            else:
+                post(conn, approval["conversation_id"],
+                     f"Combinado, não usei {data['tool']}.", data["bot_name"])
+            jobs.update_card(conn, card_id, "queued" if approved else "rejected")
+            return {"id": approval_id, "status": status}
         if approved:
             items = approval["payload"]["items"]
             for item in items:
@@ -1370,7 +1732,7 @@ def followups(conn: DB, user: CurrentUser) -> list[dict]:
     ).fetchall()
 
 
-ROUTINE_COLUMNS = """r.id, r.action, r.interval_minutes, r.next_run_at, r.last_run_at,
+ROUTINE_COLUMNS = """r.id, r.action, r.target, r.interval_minutes, r.next_run_at, r.last_run_at,
     r.last_error, r.active, c.bot_id, b.name AS bot_name"""
 
 
@@ -1408,29 +1770,67 @@ def create_routine(payload: RoutineInput, conn: DB, user: CurrentUser) -> dict:
             if bot is None:
                 raise HTTPException(404, "Bot não encontrado.")
             bot_name = bot["name"]
+        computer_check = payload.action == "check_computer"
+        target = ""
+        if computer_check:
+            if payload.bot_id is None:
+                raise HTTPException(422, "Só bots com computador próprio fazem conferências.")
+            if payload.interval_minutes < computer.MIN_INTERVAL:
+                raise HTTPException(
+                    422, f"Confiro o computador no máximo a cada {computer.MIN_INTERVAL} minutos."
+                )
+            checked = computer.valid_target(payload.target or "whatsapp")
+            if checked is None:
+                raise HTTPException(
+                    422, "Escolha um app do computador do bot ou um endereço que comece com https://."
+                )
+            target = checked
+        elif payload.target:
+            raise HTTPException(422, "Essa rotina não confere nada no computador.")
         conversation_id = conversation_for(conn, user, payload.bot_id)
+        if computer_check:
+            others = conn.execute(
+                """SELECT count(*) AS n FROM routines WHERE conversation_id = %s
+                       AND action = 'check_computer' AND active AND target <> %s""",
+                (conversation_id, target),
+            ).fetchone()
+            assert others is not None
+            if others["n"] >= computer.MAX_PER_BOT:
+                raise HTTPException(
+                    409,
+                    f"Cada bot confere até {computer.MAX_PER_BOT} itens. Pause um para adicionar outro.",
+                )
+        # A conferência do computador começa já, para a pessoa ver funcionando.
+        first_run = 0 if computer_check else payload.interval_minutes
         conn.execute(
-            """INSERT INTO routines (conversation_id, action, interval_minutes, next_run_at)
-               VALUES (%s, %s, %s, clock_timestamp() + %s * interval '1 minute')
-               ON CONFLICT (conversation_id, action) DO UPDATE SET
+            """INSERT INTO routines (conversation_id, action, target, interval_minutes, next_run_at)
+               VALUES (%s, %s, %s, %s, clock_timestamp() + %s * interval '1 minute')
+               ON CONFLICT (conversation_id, action, target) DO UPDATE SET
                    interval_minutes = excluded.interval_minutes,
                    next_run_at = excluded.next_run_at, active = true, last_error = NULL""",
-            (conversation_id, payload.action, payload.interval_minutes, payload.interval_minutes),
+            (conversation_id, payload.action, target, payload.interval_minutes, first_run),
         )
-        post(
-            conn,
-            conversation_id,
-            f'Rotina criada: vou repetir "{ROUTINE_TITLES[payload.action]}" '
-            f"{every(payload.interval_minutes)}. A rotina só consulta; "
-            "se eu preparar alguma ação, ela espera o seu OK.",
-            bot_name,
-        )
+        if computer_check:
+            name = computer.label(target)
+            text = (
+                f"Combinado: {every(payload.interval_minutes)} eu ligo meu computador, confiro "
+                f"se tem novidade em {name} e desligo de novo. Só trabalho quando tiver "
+                "novidade, não abro nenhuma conversa e nunca respondo sozinho: te aviso aqui "
+                "com um resumo e, se for urgente, um rascunho."
+            )
+        else:
+            text = (
+                f'Rotina criada: vou repetir "{ROUTINE_TITLES[payload.action]}" '
+                f"{every(payload.interval_minutes)}. A rotina só consulta; "
+                "se eu preparar alguma ação, ela espera o seu OK."
+            )
+        post(conn, conversation_id, text, bot_name)
         row = conn.execute(
             f"""SELECT {ROUTINE_COLUMNS} FROM routines r
                 JOIN conversations c ON c.id = r.conversation_id
                 LEFT JOIN bots b ON b.id = c.bot_id
-                WHERE r.conversation_id = %s AND r.action = %s""",
-            (conversation_id, payload.action),
+                WHERE r.conversation_id = %s AND r.action = %s AND r.target = %s""",
+            (conversation_id, payload.action, target),
         ).fetchone()
     assert row is not None
     return row
@@ -1453,6 +1853,108 @@ def toggle_routine(routine_id: UUID, payload: RoutineToggle, conn: DB, user: Cur
         if row is None:
             raise HTTPException(404, "Rotina não encontrada.")
     return row
+
+
+def watch_call(action: Callable[[], Any]) -> Any:
+    try:
+        return action()
+    except watch.WatchError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.get("/watches")
+def watches(conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        return watch.listing(conn, user.company_id, user.id)
+
+
+@router.post("/watch-proposals/{message_id}/confirm", status_code=201)
+def confirm_watch(
+    message_id: Annotated[int, Path(gt=0, lt=2**63)], conn: DB, user: CurrentUser
+) -> dict:
+    with conn.transaction():
+        result = watch_call(lambda: watch.confirm(conn, user.company_id, user.id, message_id))
+    assert isinstance(result, dict)
+    return result
+
+
+@router.post("/watch-proposals/{message_id}/cancel", status_code=204)
+def cancel_watch(
+    message_id: Annotated[int, Path(gt=0, lt=2**63)], conn: DB, user: CurrentUser
+) -> Response:
+    with conn.transaction():
+        watch_call(lambda: watch.cancel(conn, user.company_id, user.id, message_id))
+    return Response(status_code=204)
+
+
+@router.post("/watches/{watch_id}")
+def change_watch(watch_id: UUID, payload: WatchChange, conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        result = watch_call(
+            lambda: watch.update(
+                conn,
+                user.company_id,
+                user.id,
+                watch_id,
+                active=payload.active,
+                urgent_when=payload.urgent_when,
+                interval_minutes=payload.interval_minutes,
+            )
+        )
+    assert isinstance(result, dict)
+    return result
+
+
+@router.delete("/watches/{watch_id}", status_code=204)
+def delete_watch(watch_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        watch_call(lambda: watch.delete(conn, user.company_id, user.id, watch_id))
+    return Response(status_code=204)
+
+
+@router.post("/watches/{watch_id}/key")
+def rotate_watch_key(watch_id: UUID, conn: DB, user: CurrentUser) -> dict:
+    """Gera a chave do endereço de entrada. Ela aparece só agora; a anterior para de valer."""
+    with conn.transaction():
+        key = watch_call(lambda: watch.rotate_key(conn, user.company_id, user.id, watch_id))
+    return {"key": key, "url": f"/api/hooks/watches/{watch_id}/events"}
+
+
+@router.post("/watches/{watch_id}/test", status_code=202)
+def test_watch(watch_id: UUID, conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        watch_call(lambda: watch.test_event(conn, user.company_id, user.id, watch_id))
+    return {"queued": True}
+
+
+@router.post("/watch-events/{event_id}")
+def decide_alert(
+    event_id: Annotated[int, Path(gt=0, lt=2**63)],
+    payload: AlertDecision,
+    conn: DB,
+    user: CurrentUser,
+) -> dict:
+    with conn.transaction():
+        result = watch_call(
+            lambda: watch.resolve(conn, user.company_id, user.id, event_id, payload.status)
+        )
+    assert isinstance(result, dict)
+    return result
+
+
+@router.post("/hooks/watches/{watch_id}/events", status_code=202)
+def watch_hook(
+    watch_id: UUID,
+    event: HookEvent,
+    conn: DB,
+    x_watch_key: Annotated[str, Header(max_length=200)] = "",
+) -> dict:
+    if not (event.subject or event.text):
+        raise HTTPException(422, "Mande pelo menos subject ou text.")
+    item = watch.item_from_hook(event.id, event.sender, event.subject, event.text)
+    with conn.transaction():
+        added = watch_call(lambda: watch.ingest(conn, watch_id, x_watch_key, item))
+    return {"accepted": True, "duplicate": not added}
 
 
 def user_from_token(token: str | None) -> User | None:

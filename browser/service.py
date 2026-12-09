@@ -19,6 +19,7 @@ import tempfile
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -42,6 +43,7 @@ PROFILE_DIR = Path(os.getenv("PROFILE_DIR", "/profiles"))
 MAX_SESSIONS = int(os.getenv("BROWSER_MAX_SESSIONS", "3"))
 MAX_TABS = int(os.getenv("BROWSER_MAX_TABS", "6"))
 IDLE_SECONDS = int(os.getenv("BROWSER_IDLE_SECONDS", "120"))
+CHECK_TIMEOUT = float(os.getenv("BROWSER_CHECK_TIMEOUT", "45"))
 VIEWPORT = {"width": 1280, "height": 800}
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -51,6 +53,11 @@ INTERNAL_HOSTS = {"localhost", "api", "browser", "db", "web", "worker", "bootstr
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9+]{1,40}$")
 BUTTONS = {"left", "right", "middle"}
 CHROME_EPOCH_OFFSET = 11_644_473_600
+# Travas que o Chromium deixa no perfil. Se o contêiner cair sem fechar o navegador, elas
+# apontam para um processo que não existe mais e o perfil não abre: parece que o login sumiu.
+STALE_LOCKS = ("SingletonLock", "SingletonSocket", "SingletonCookie")
+# Pastas internas do volume; nunca são perfis de bot.
+RESERVED = {".retired", ".trash"}
 
 
 class Busy(Exception):
@@ -120,6 +127,11 @@ class Session:
         self.next_tab = 1
         # Modo agente: o bot está usando o navegador sozinho. paused = a pessoa assumiu.
         self.agent: dict[str, Any] | None = None
+        # Verificação periódica em andamento: o reaper e o limite de sessões não fecham.
+        self.checking = False
+
+    def in_use(self) -> bool:
+        return bool(self.viewers) or self.agent is not None or self.checking
 
     def broadcast(self, message: str) -> None:
         for queue in list(self.viewers):
@@ -389,6 +401,229 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------- verificação periódica
+#
+# O navegador do bot não fica ligado o tempo todo: o worker liga de tempos em tempos só para ver
+# se algo mudou (um app conectado ou qualquer site) e desliga de novo. A leitura não usa IA nem
+# abre conversa nenhuma: o que estava não lido continua não lido para a pessoa.
+
+
+@dataclass(frozen=True)
+class AppCheck:
+    url: str
+    # Uma aba já aberta neste host é reaproveitada sem recarregar.
+    host: str
+    # Domínio e cookies de login: sem nenhum deles no perfil, o app pede login e o navegador
+    # nem precisa ligar.
+    domain: str = ""
+    cookies: frozenset[str] = frozenset()
+    # JS que devolve "ready" (logado), "login" ou null, para apps que montam a tela devagar.
+    probe: str | None = None
+    # JS que devolve os itens não lidos: [{name, unread, preview}].
+    items: str | None = None
+    # Site qualquer: a novidade é texto novo na página, não um contador.
+    site: bool = False
+
+
+WHATSAPP_PROBE = """() => {
+  if (document.querySelector('#pane-side')) return 'ready'
+  if (document.querySelector('[data-ref] canvas, canvas[aria-label], [data-testid="qrcode"]'))
+    return 'login'
+  return null
+}"""
+
+WHATSAPP_CHATS = """() => {
+  const rows = document.querySelectorAll('#pane-side [role="listitem"], #pane-side [role="row"]')
+  const found = []
+  for (const row of rows) {
+    if (found.length >= 10) break
+    let unread = 0
+    for (const badge of row.querySelectorAll('span[aria-label]')) {
+      const label = badge.getAttribute('aria-label') || ''
+      const match = label.match(/(\\d+)\\s+(mensage|unread)/i) ||
+        (/(não lida|unread)/i.test(label) && (badge.innerText || '').match(/(\\d+)/))
+      if (match) { unread = Number(match[1]); break }
+    }
+    if (!unread) continue
+    const titles = [...row.querySelectorAll('span[title]')].map(span => span.getAttribute('title'))
+    const name = (titles[0] || (row.innerText || '').split('\\n')[0] || '').trim()
+    const preview = (titles.length > 1 ? titles[titles.length - 1] : '') || ''
+    found.push({ name: name.slice(0, 80), unread, preview: preview.replace(/\\s+/g, ' ').slice(0, 200) })
+  }
+  return found
+}"""
+
+APP_CHECKS: dict[str, AppCheck] = {
+    "whatsapp": AppCheck(
+        "https://web.whatsapp.com/", "web.whatsapp.com",
+        probe=WHATSAPP_PROBE, items=WHATSAPP_CHATS,
+    ),
+    "instagram": AppCheck(
+        "https://www.instagram.com/direct/inbox/", "www.instagram.com",
+        "instagram.com", frozenset({"sessionid"}),
+    ),
+    "linkedin": AppCheck(
+        "https://www.linkedin.com/messaging/", "www.linkedin.com",
+        "linkedin.com", frozenset({"li_at"}),
+    ),
+    "x": AppCheck("https://x.com/notifications", "x.com", "x.com", frozenset({"auth_token"})),
+    "facebook": AppCheck(
+        "https://www.facebook.com/notifications", "www.facebook.com",
+        "facebook.com", frozenset({"c_user"}),
+    ),
+    "tiktok": AppCheck(
+        "https://www.tiktok.com/messages", "www.tiktok.com", "tiktok.com", frozenset({"sessionid"}),
+    ),
+    "gmail": AppCheck(
+        "https://mail.google.com/mail/u/0/#inbox", "mail.google.com",
+        "google.com", frozenset({"SID", "__Secure-1PSID"}),
+    ),
+}
+# Quase todo app põe as não lidas no título: "(3) WhatsApp", "Caixa de entrada (12) - Gmail".
+COUNTER = re.compile(r"\((\d{1,5})\+?\)")
+LOGIN_URL = re.compile(
+    r"/(login|signin|sign_in|accounts/login|i/flow/login|checkpoint)\b|//accounts\.google\.com/",
+    re.IGNORECASE,
+)
+MAX_LINES = 400
+SITE_TEXT_JS = "() => document.body ? document.body.innerText : ''"
+
+
+def unread_from_title(title: str) -> int:
+    """Não lidas pelo título da aba. Sem número, 0."""
+    match = COUNTER.search(title or "")
+    return int(match.group(1)) if match else 0
+
+
+def page_lines(text: str) -> list[str]:
+    """Linhas de texto da página, sem repetição, para achar o que é novo entre conferências."""
+    lines: list[str] = []
+    seen: set[str] = set()
+    for raw in (text or "").splitlines():
+        line = " ".join(raw.split())[:300]
+        if len(line) < 3 or line in seen:
+            continue
+        seen.add(line)
+        lines.append(line)
+        if len(lines) >= MAX_LINES:
+            break
+    return lines
+
+
+def site_check(url: str) -> AppCheck | None:
+    """Qualquer site HTTPS público que a pessoa quiser que o bot confira."""
+    if not url.lower().startswith("https://"):
+        return None
+    normalized = normalize_url(url)
+    if normalized is None:
+        return None
+    return AppCheck(normalized, (urlsplit(normalized).hostname or "").lower(), site=True)
+
+
+def has_login(cookies: list[dict[str, Any]], check: AppCheck) -> bool:
+    return any(
+        cookie.get("name") in check.cookies
+        and (
+            (host := str(cookie.get("domain", "")).lstrip(".").lower()) == check.domain
+            or host.endswith("." + check.domain)
+        )
+        for cookie in cookies
+    )
+
+
+def on_host(page: Page, host: str) -> bool:
+    try:
+        return (urlsplit(page.url).hostname or "").lower() == host
+    except ValueError:
+        return False
+
+
+async def wait_probe(page: Page, check: AppCheck, timeout: float) -> str | None:
+    if check.probe is None:
+        with contextlib.suppress(PlaywrightError):
+            await page.wait_for_load_state("domcontentloaded", timeout=timeout * 1000)
+        # Apps de página única continuam carregando depois do DOM: espera a rede acalmar.
+        with contextlib.suppress(PlaywrightError):
+            await page.wait_for_load_state("networkidle", timeout=min(timeout, 8) * 1000)
+        await asyncio.sleep(1)
+        return "login" if LOGIN_URL.search(page.url) else "ready"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with contextlib.suppress(PlaywrightError):
+            state = await page.evaluate(check.probe)
+            if state in {"ready", "login"}:
+                return str(state)
+        await asyncio.sleep(0.5)
+    return None
+
+
+async def run_check(session: Session, check: AppCheck, timeout: float) -> dict[str, Any]:
+    # Um site sempre é lido de novo; um app aberto numa aba já está atualizado.
+    page = None if check.site else next(
+        (tab for tab in session.pages() if on_host(tab, check.host)), None
+    )
+    temporary: Page | None = None
+    if page is None:
+        if session.viewers or session.agent is not None:
+            # Alguém está usando o navegador: não muda a aba dessa pessoa. Fica para depois.
+            return {"status": "busy"}
+        current = session.page if session.page and not session.page.is_closed() else None
+        if current is not None and current.url in {"", "about:blank"}:
+            page = current
+        else:
+            # Não troca a página que a pessoa deixou aberta: usa uma aba só para conferir.
+            page = await session.context.new_page()
+            temporary = page
+        await page.goto(check.url, wait_until="commit", timeout=timeout * 1000)
+    try:
+        return await read_app(page, check, timeout)
+    finally:
+        if temporary is not None and not temporary.is_closed():
+            with contextlib.suppress(PlaywrightError):
+                await temporary.close()
+
+
+async def read_app(page: Page, check: AppCheck, timeout: float) -> dict[str, Any]:
+    state = await wait_probe(page, check, timeout)
+    if state is None:
+        return {"status": "timeout"}
+    if state == "login":
+        return {"status": "needs_login"}
+    title = ""
+    if check.site:
+        with contextlib.suppress(PlaywrightError):
+            title = await page.title()
+        text: Any = ""
+        with contextlib.suppress(PlaywrightError):
+            text = await page.evaluate(SITE_TEXT_JS)
+        return {
+            "status": "ok", "unread": 0, "title": title[:200],
+            "lines": page_lines(text if isinstance(text, str) else ""),
+        }
+    # O título só ganha o contador um instante depois de a tela aparecer.
+    for _ in range(4):
+        with contextlib.suppress(PlaywrightError):
+            title = await page.title()
+        if unread_from_title(title):
+            break
+        await asyncio.sleep(0.5)
+    unread = unread_from_title(title)
+    result: dict[str, Any] = {"status": "ok", "unread": unread}
+    if unread > 0:
+        if check.items:
+            items: Any = []
+            with contextlib.suppress(PlaywrightError):
+                items = await page.evaluate(check.items)
+            result["items"] = items if isinstance(items, list) else []
+        else:
+            # Sem leitor próprio: o texto da tela vai para a triagem entender o que chegou.
+            text = ""
+            with contextlib.suppress(PlaywrightError):
+                text = await page.evaluate(SITE_TEXT_JS)
+            result["text"] = "\n".join(page_lines(text if isinstance(text, str) else ""))[:4000]
+    return result
+
+
 playwright: Playwright | None = None
 sessions: dict[str, Session] = {}
 opening = asyncio.Lock()
@@ -415,6 +650,42 @@ def retired_marker(key: str) -> Path:
     return PROFILE_DIR / ".retired" / key
 
 
+def profile_path(key: str) -> Path:
+    """Pasta do perfil de um bot. A chave é sempre um UUID: nada de caminho vindo de fora."""
+    return PROFILE_DIR / str(UUID(key))
+
+
+def clear_stale_locks(profile: Path) -> None:
+    # Só chamado sob `opening`, quando este serviço não tem o perfil aberto.
+    for name in STALE_LOCKS:
+        lock = profile / name
+        if lock.is_symlink() or lock.exists():
+            lock.unlink(missing_ok=True)
+
+
+def discard_profile(key: str) -> None:
+    """Tira o perfil do lugar de uma vez e só então apaga.
+
+    Se a remoção falhar no meio, o que sobra fica em .trash e nunca é reaberto como perfil
+    meio apagado do bot.
+    """
+    folder = profile_path(key)
+    if not folder.exists():
+        return
+    trash = PROFILE_DIR / ".trash"
+    trash.mkdir(exist_ok=True)
+    target = trash / f"{key}-{time.time_ns()}"
+    folder.rename(target)
+    shutil.rmtree(target, ignore_errors=True)
+
+
+def empty_trash() -> None:
+    trash = PROFILE_DIR / ".trash"
+    if trash.is_dir():
+        for leftover in trash.iterdir():
+            shutil.rmtree(leftover, ignore_errors=True)
+
+
 async def get_session(key: str) -> Session:
     async with opening:
         if retired_marker(key).exists():
@@ -423,16 +694,20 @@ async def get_session(key: str) -> Session:
             return sessions[key]
         if len(sessions) >= MAX_SESSIONS:
             idle = sorted(
-                (s for s in sessions.values() if not s.viewers and s.agent is None),
+                (s for s in sessions.values() if not s.in_use()),
                 key=lambda s: s.last_used,
             )
             if not idle:
                 raise Busy
             await close_session(idle[0].key)
         assert playwright is not None
+        profile = profile_path(key)
+        await asyncio.to_thread(clear_stale_locks, profile)
         context = await playwright.chromium.launch_persistent_context(
-            str(PROFILE_DIR / key),
+            str(profile),
             headless=True,
+            # Sem downloads: iriam para uma pasta temporária que some quando o navegador fecha.
+            accept_downloads=False,
             viewport=VIEWPORT,
             user_agent=USER_AGENT,
             locale="pt-BR",
@@ -472,7 +747,7 @@ async def reaper() -> None:
         await asyncio.sleep(60)
         limit = time.monotonic() - IDLE_SECONDS
         for session in list(sessions.values()):
-            if not session.viewers and session.agent is None and session.last_used < limit:
+            if not session.in_use() and session.last_used < limit:
                 await close_session(session.key)
 
 
@@ -480,6 +755,9 @@ async def reaper() -> None:
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     global playwright, egress_proxy
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(PROFILE_DIR, 0o700)
+    await asyncio.to_thread(empty_trash)
     local_proxy = None
     if not egress_proxy:
         local_proxy = await start_egress("127.0.0.1", 0)
@@ -522,10 +800,10 @@ async def profile(bot_id: UUID, x_browser_token: str | None = Header(None)) -> d
             for cookie in await session.context.cookies()
         ]
     else:
-        cookies = await asyncio.to_thread(stored_cookies, PROFILE_DIR / str(bot_id))
+        cookies = await asyncio.to_thread(stored_cookies, profile_path(str(bot_id)))
     return {
         "running": session is not None,
-        "has_profile": (PROFILE_DIR / str(bot_id)).is_dir(),
+        "has_profile": profile_path(str(bot_id)).is_dir(),
         "cookies": cookies,
     }
 
@@ -543,9 +821,7 @@ async def delete_profile(
                 marker.parent.mkdir(exist_ok=True)
                 marker.touch()
             await close_session(key, strict=True)
-            folder = PROFILE_DIR / key
-            if folder.exists():
-                await asyncio.to_thread(shutil.rmtree, folder)
+            await asyncio.to_thread(discard_profile, key)
         except (PlaywrightError, OSError) as exc:
             logger.warning("Falha ao apagar o perfil %s", key, exc_info=True)
             raise HTTPException(503, "Não foi possível encerrar e apagar o navegador do bot.") from exc
@@ -589,6 +865,55 @@ async def agent_start(
     session.last_used = time.monotonic()
     await session.publish()
     return session.agent
+
+
+@app.post("/sessions/{bot_id}/check")
+async def check_app(
+    bot_id: UUID, body: dict[str, Any], x_browser_token: str | None = Header(None)
+) -> dict[str, Any]:
+    """Liga o navegador do bot, vê se um app ou site tem novidade e desliga de novo.
+
+    Body: {"app": "whatsapp"} (um dos APP_CHECKS) ou {"url": "https://..."} (qualquer site).
+    Se o navegador já estava aberto (a pessoa ou o bot usando), continua aberto: quem fecha é o
+    reaper. O perfil fica no volume, então desligar não perde login nenhum.
+    """
+    require_token(x_browser_token)
+    if body.get("url"):
+        check = site_check(str(body["url"])[:2048])
+        if check is None:
+            raise HTTPException(400, "Endereço não permitido.")
+    else:
+        check = APP_CHECKS.get(str(body.get("app", "")))
+        if check is None:
+            raise HTTPException(400, "App sem verificação.")
+    timeout = number(body.get("timeout", CHECK_TIMEOUT), 5, 120)
+    key = str(bot_id)
+    if retired_marker(key).exists():
+        raise HTTPException(410, "O bot foi excluído.")
+    was_open = key in sessions
+    if not was_open and check.cookies:
+        # Sem o cookie de login no perfil, nem liga o navegador: o app ia pedir login.
+        stored = await asyncio.to_thread(stored_cookies, profile_path(key))
+        if not has_login(stored, check):
+            return {"status": "needs_login", "closed": True}
+    session = await agent_session(bot_id, x_browser_token)
+    if session.checking:
+        raise HTTPException(409, "Já estou conferindo esse navegador.")
+    session.checking = True
+    try:
+        result = await run_check(session, check, timeout)
+    except PlaywrightError as exc:
+        logger.warning("Falha na verificação de %s: %s", key, exc)
+        result = {"status": "timeout" if "Timeout" in str(exc) else "error"}
+    finally:
+        session.checking = False
+        session.last_used = time.monotonic()
+    if not was_open and not session.in_use():
+        async with opening:
+            if sessions.get(key) is session and not session.in_use():
+                await close_session(key)
+    result["closed"] = key not in sessions
+    return result
 
 
 @app.get("/sessions/{bot_id}/agent")

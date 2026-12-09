@@ -39,7 +39,7 @@ AGENT_MIN_TIER: Tier = "equilibrado"
 # A ZaiZai orienta e encaminha; o nível do meio basta.
 GUIDE_TIER: Tier = "equilibrado"
 
-Kind = Literal["reply", "agent", "agent_task", "suggest"]
+Kind = Literal["reply", "agent", "agent_task", "suggest", "watch"]
 Source = Literal["pool", "pack", "econ", "byok"]
 
 # Preço por milhão de tokens (entrada, saída) em US$ de cada nível. Ajuste com
@@ -55,6 +55,8 @@ CACHE_WRITE = 1.25
 TYPICAL_REPLY = (3000, 400)
 TYPICAL_STEP = (3500, 80)
 TYPICAL_SUGGEST = (2500, 250)
+# Triagem de um evento do vigia: curta, no nível Rápido.
+TYPICAL_TRIAGE = (900, 60)
 
 PACK_DAYS = 90
 
@@ -74,6 +76,12 @@ PACKS: dict[str, Pack] = {
         Pack("p10k", 10000, 59000, "+10.000 créditos"),
     )
 }
+
+
+def pack_label(sku: str, credits: int) -> str:
+    if sku in PACKS:
+        return PACKS[sku].label
+    return f"+{credits:,} créditos de cortesia".replace(",", ".")
 
 
 def credit_unit_usd() -> float:
@@ -442,9 +450,8 @@ def public_status(conn: Connection, company_id: UUID, user_id: UUID, byok: bool)
         "agent_task_cap": state.agent_task_cap,
         "packs_left": round(state.packs_left, 2),
         "packs": [
-            {**row, "used": float(row["used"]), "label": PACKS[row["sku"]].label}
+            {**row, "used": float(row["used"]), "label": pack_label(row["sku"], row["credits"])}
             for row in packs
-            if row["sku"] in PACKS
         ],
         "catalog": [
             {"sku": p.sku, "credits": p.credits, "price_cents": p.price_cents, "label": p.label}

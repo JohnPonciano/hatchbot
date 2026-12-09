@@ -1,0 +1,255 @@
+"""Painel do dono da plataforma (super admin): todas as empresas e todos os usuários.
+
+Quem é super admin fica em users.platform_admin. Para promover alguém:
+
+    python -m app.platform promote pessoa@empresa.com
+"""
+
+import sys
+from typing import Any
+from uuid import UUID
+
+from .credits import PACK_DAYS
+from .db import Connection, connect
+
+
+class PlatformError(Exception):
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def audit(
+    conn: Connection, actor_id: UUID, company_id: UUID | None, action: str, subject: str
+) -> None:
+    conn.execute(
+        """INSERT INTO platform_audit (actor_id, company_id, action, subject)
+           VALUES (%s, %s, %s, %s)""",
+        (actor_id, company_id, action, subject[:300]),
+    )
+
+
+MONTH_START = "date_trunc('month', now() AT TIME ZONE %(tz)s) AT TIME ZONE %(tz)s"
+
+
+def overview(conn: Connection, timezone: str) -> dict[str, Any]:
+    params = {"tz": timezone}
+    totals = conn.execute(
+        f"""SELECT
+               (SELECT count(*) FROM companies) AS companies,
+               (SELECT count(*) FROM companies WHERE suspended_at IS NOT NULL) AS suspended,
+               (SELECT count(*) FROM users WHERE disabled_at IS NULL) AS users,
+               (SELECT count(*) FROM bots) AS bots,
+               (SELECT coalesce(sum(credits), 0)::float FROM credit_ledger
+                WHERE source = 'pool' AND created_at >= {MONTH_START}) AS credits_month,
+               (SELECT coalesce(sum(price_cents), 0) FROM credit_packs
+                WHERE paid_at >= {MONTH_START} AND sku <> 'grant') AS packs_revenue_cents,
+               (SELECT count(*) FROM credit_packs WHERE paid_at IS NULL) AS packs_pending""",
+        params,
+    ).fetchone()
+    companies = conn.execute(
+        f"""SELECT c.id, c.name, c.is_demo, c.created_at, c.suspended_at, c.monthly_credits,
+                  c.allow_external_ai,
+                  (SELECT count(*) FROM users u
+                   WHERE u.company_id = c.id AND u.disabled_at IS NULL) AS users,
+                  (SELECT count(*) FROM bots b WHERE b.company_id = c.id) AS bots,
+                  (SELECT coalesce(sum(l.credits), 0)::float FROM credit_ledger l
+                   WHERE l.company_id = c.id AND l.source = 'pool'
+                       AND l.created_at >= {MONTH_START}) AS credits_used,
+                  (SELECT coalesce(sum(p.credits - p.used), 0)::float FROM credit_packs p
+                   WHERE p.company_id = c.id AND p.paid_at IS NOT NULL
+                       AND p.expires_at > now()) AS packs_left,
+                  (SELECT max(m.created_at) FROM messages m
+                   JOIN conversations v ON v.id = m.conversation_id
+                   WHERE v.company_id = c.id) AS last_activity
+           FROM companies c
+           ORDER BY c.suspended_at IS NOT NULL, last_activity DESC NULLS LAST, c.name
+           LIMIT 500""",
+        params,
+    ).fetchall()
+    return {"totals": totals, "companies": companies}
+
+
+def users(conn: Connection, query: str) -> list[dict[str, Any]]:
+    pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    return conn.execute(
+        """SELECT u.id, u.name, u.email, u.role, u.platform_admin, u.disabled_at,
+                  c.id AS company_id, c.name AS company, c.suspended_at, c.is_demo,
+                  (SELECT max(s.expires_at) FROM sessions s WHERE s.user_id = u.id) AS session_until
+           FROM users u JOIN companies c ON c.id = u.company_id
+           WHERE %s = '' OR u.email ILIKE %s OR u.name ILIKE %s OR c.name ILIKE %s
+           ORDER BY u.platform_admin DESC, c.name, u.name
+           LIMIT 200""",
+        (query, pattern, pattern, pattern),
+    ).fetchall()
+
+
+def company_name(conn: Connection, company_id: UUID) -> str:
+    row = conn.execute("SELECT name FROM companies WHERE id = %s", (company_id,)).fetchone()
+    if row is None:
+        raise PlatformError(404, "Empresa não encontrada.")
+    return row["name"]
+
+
+def update_company(
+    conn: Connection,
+    actor_id: UUID,
+    company_id: UUID,
+    monthly_credits: int | None,
+    suspended: bool | None,
+) -> None:
+    with conn.transaction():
+        name = company_name(conn, company_id)
+        if suspended is not None:
+            actor = conn.execute(
+                "SELECT company_id FROM users WHERE id = %s", (actor_id,)
+            ).fetchone()
+            if suspended and actor and actor["company_id"] == company_id:
+                raise PlatformError(409, "Você não pode suspender a sua própria empresa.")
+            conn.execute(
+                """UPDATE companies SET suspended_at = CASE WHEN %s
+                       THEN coalesce(suspended_at, clock_timestamp()) END WHERE id = %s""",
+                (suspended, company_id),
+            )
+            if suspended:
+                conn.execute(
+                    """DELETE FROM sessions WHERE user_id IN
+                       (SELECT id FROM users WHERE company_id = %s)""",
+                    (company_id,),
+                )
+            audit(
+                conn,
+                actor_id,
+                company_id,
+                "company.suspended" if suspended else "company.reactivated",
+                name,
+            )
+        if monthly_credits is not None:
+            conn.execute(
+                "UPDATE companies SET monthly_credits = %s WHERE id = %s",
+                (monthly_credits, company_id),
+            )
+            audit(
+                conn,
+                actor_id,
+                company_id,
+                "company.plan",
+                f"{name}: {monthly_credits} créditos por mês",
+            )
+
+
+def grant_credits(
+    conn: Connection, actor_id: UUID, company_id: UUID, credits: int, note: str
+) -> dict[str, Any]:
+    with conn.transaction():
+        name = company_name(conn, company_id)
+        row = conn.execute(
+            """INSERT INTO credit_packs (company_id, sku, credits, price_cents, paid_at,
+                   expires_at, note)
+               VALUES (%s, 'grant', %s, 0, clock_timestamp(),
+                   clock_timestamp() + %s * interval '1 day', %s)
+               RETURNING id, credits, expires_at""",
+            (company_id, credits, PACK_DAYS, note or None),
+        ).fetchone()
+        assert row is not None
+        audit(
+            conn,
+            actor_id,
+            company_id,
+            "credits.grant",
+            f"{name}: +{credits} créditos" + (f" ({note})" if note else ""),
+        )
+        return row
+
+
+def update_user(
+    conn: Connection,
+    actor_id: UUID,
+    user_id: UUID,
+    enabled: bool | None,
+    role: str | None,
+    platform_admin: bool | None,
+) -> None:
+    with conn.transaction():
+        target = conn.execute(
+            "SELECT email, company_id FROM users WHERE id = %s FOR UPDATE", (user_id,)
+        ).fetchone()
+        if target is None:
+            raise PlatformError(404, "Usuário não encontrado.")
+        if user_id == actor_id and (enabled is False or platform_admin is False):
+            raise PlatformError(409, "Peça a outro super admin para mudar o seu acesso.")
+        company_id, email = target["company_id"], target["email"]
+        if enabled is not None:
+            conn.execute(
+                """UPDATE users SET disabled_at = CASE WHEN %s THEN NULL
+                       ELSE coalesce(disabled_at, clock_timestamp()) END WHERE id = %s""",
+                (enabled, user_id),
+            )
+            if not enabled:
+                conn.execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
+            audit(conn, actor_id, company_id, "user.enabled" if enabled else "user.disabled", email)
+        if role is not None:
+            if role == "member":
+                admins = conn.execute(
+                    """SELECT count(*) AS n FROM users WHERE company_id = %s AND role = 'admin'
+                           AND disabled_at IS NULL AND id <> %s""",
+                    (company_id, user_id),
+                ).fetchone()
+                if admins is None or admins["n"] == 0:
+                    raise PlatformError(409, "A empresa precisa de pelo menos um admin.")
+            conn.execute("UPDATE users SET role = %s WHERE id = %s", (role, user_id))
+            audit(conn, actor_id, company_id, "user.role", f"{email}: {role}")
+        if platform_admin is not None:
+            conn.execute(
+                "UPDATE users SET platform_admin = %s WHERE id = %s", (platform_admin, user_id)
+            )
+            audit(
+                conn,
+                actor_id,
+                company_id,
+                "user.platform_admin" if platform_admin else "user.platform_member",
+                email,
+            )
+
+
+def history(conn: Connection) -> list[dict[str, Any]]:
+    return conn.execute(
+        """SELECT a.id, a.action, a.subject, a.created_at, u.name AS actor, c.name AS company
+           FROM platform_audit a JOIN users u ON u.id = a.actor_id
+           LEFT JOIN companies c ON c.id = a.company_id
+           ORDER BY a.id DESC LIMIT 100"""
+    ).fetchall()
+
+
+def promote(conn: Connection, email: str) -> bool:
+    with conn.transaction():
+        row = conn.execute(
+            "UPDATE users SET platform_admin = true WHERE email = %s RETURNING id",
+            (email.strip().lower(),),
+        ).fetchone()
+    return row is not None
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2 or argv[0] not in {"promote", "demote"}:
+        print("Uso: python -m app.platform promote|demote pessoa@empresa.com")
+        return 2
+    with connect() as conn:
+        if argv[0] == "promote":
+            ok = promote(conn, argv[1])
+        else:
+            with conn.transaction():
+                ok = (
+                    conn.execute(
+                        "UPDATE users SET platform_admin = false WHERE email = %s RETURNING id",
+                        (argv[1].strip().lower(),),
+                    ).fetchone()
+                    is not None
+                )
+    print(("Pronto: " if ok else "Usuário não encontrado: ") + argv[1])
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

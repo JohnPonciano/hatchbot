@@ -77,3 +77,23 @@ export const modelTiers: Record<ModelTier, { label: string; hint: string }> = {
   avancado: { label: 'Avançado', hint: 'Respostas mais caprichadas para análises e textos difíceis. Gasta mais créditos.' },
 }
 export const tierOptions = Object.keys(modelTiers) as ModelTier[]
+
+/** O que o bot sabe conferir sozinho no computador dele. Fora disso, qualquer site https. */
+export const checkApps: Record<string, string> = {
+  whatsapp: 'WhatsApp',
+  instagram: 'Instagram',
+  linkedin: 'LinkedIn',
+  x: 'X',
+  facebook: 'Facebook',
+  tiktok: 'TikTok',
+  gmail: 'Gmail',
+}
+
+export function checkTargetLabel(target: string) {
+  if (checkApps[target]) return checkApps[target]
+  try {
+    return new URL(target).hostname.replace(/^www\./, '')
+  } catch {
+    return target
+  }
+}

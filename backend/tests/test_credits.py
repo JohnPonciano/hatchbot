@@ -342,7 +342,7 @@ def test_profile_tier_stays_out_of_the_prompt():
 
 
 @needs_database
-def test_small_pack_never_records_more_than_it_debits(database):
+def test_small_pack_never_records_more_than_it_debits(database):  # noqa: F811
     ana = login(client())
     set_company(database, monthly_credits=0)
     assert ana.post("/api/credits/packs", json={"sku": "p2k"}).status_code == 201

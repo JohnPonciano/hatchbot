@@ -75,6 +75,8 @@ services:
       CREDIT_PRICE_AVANCADO: ${CREDIT_PRICE_AVANCADO:-}
       # Token que o gateway de pagamento usa para confirmar a compra de um pacote de créditos.
       BILLING_WEBHOOK_TOKEN: ${BILLING_WEBHOOK_TOKEN:-}
+      # E-mails separados por vírgula que viram super admin da plataforma ao subir a API.
+      DOT_PLATFORM_ADMINS: ${DOT_PLATFORM_ADMINS:-}
       DOT_INTEGRATIONS_KEY_FILE: /var/lib/dot-secrets/integrations.key
       BROWSER_URL: http://browser:9000
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
@@ -82,6 +84,11 @@ services:
       LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
       LOCAL_LLM_ALLOWED_HOSTS: ${LOCAL_LLM_ALLOWED_HOSTS:-}
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
+      # Hosts internos (separados por vírgula) que podem ser servidores MCP. O resto precisa ser HTTPS público.
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+      # Máquina de desenvolvimento dos bots (perfil workstation): http://workstation:9100.
+      WORKSTATION_URL: ${WORKSTATION_URL:-}
+      WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
     extra_hosts:
       # Deixa o container falar com Ollama/LM Studio rodando na máquina host.
       - host.docker.internal:host-gateway
@@ -90,7 +97,7 @@ services:
     depends_on:
       bootstrap:
         condition: service_completed_successfully
-    networks: [app, data, browser]
+    networks: [app, data, browser, workstation]
     restart: unless-stopped
 
   agent-worker:
@@ -120,6 +127,11 @@ services:
       LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
       LOCAL_LLM_ALLOWED_HOSTS: ${LOCAL_LLM_ALLOWED_HOSTS:-}
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
+      # Hosts internos (separados por vírgula) que podem ser servidores MCP. O resto precisa ser HTTPS público.
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
+      # Máquina de desenvolvimento dos bots (perfil workstation): http://workstation:9100.
+      WORKSTATION_URL: ${WORKSTATION_URL:-}
+      WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
     extra_hosts:
       - host.docker.internal:host-gateway
     volumes:
@@ -128,7 +140,7 @@ services:
     depends_on:
       bootstrap:
         condition: service_completed_successfully
-    networks: [app, data, browser]
+    networks: [app, data, browser, workstation]
     restart: unless-stopped
 
   worker:
@@ -143,11 +155,35 @@ services:
       DOT_DEMO_MODE: ${DOT_DEMO_MODE:-1}
       DOT_PUSH_VAPID_PRIVATE_KEY: ${DOT_PUSH_VAPID_PRIVATE_KEY:-}
       DOT_PUSH_VAPID_SUBJECT: ${DOT_PUSH_VAPID_SUBJECT:-}
+      # Vigias e a conferência do computador do bot fazem triagem com IA no worker.
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_MODEL_RAPIDO: ${LLM_MODEL_RAPIDO:-}
+      LLM_MODEL_AVANCADO: ${LLM_MODEL_AVANCADO:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      CREDIT_UNIT_USD: ${CREDIT_UNIT_USD:-0.003}
+      CREDIT_PRICE_RAPIDO: ${CREDIT_PRICE_RAPIDO:-}
+      CREDIT_PRICE_EQUILIBRADO: ${CREDIT_PRICE_EQUILIBRADO:-}
+      CREDIT_PRICE_AVANCADO: ${CREDIT_PRICE_AVANCADO:-}
+      DOT_INTEGRATIONS_KEY_FILE: /var/lib/dot-secrets/integrations.key
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/v1}
+      LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
+      LOCAL_LLM_ALLOWED_HOSTS: ${LOCAL_LLM_ALLOWED_HOSTS:-}
+      LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
+      # Conferência periódica do computador do bot: o worker liga o navegador e desliga depois.
+      BROWSER_URL: http://browser:9000
+      BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
+      WORKER_COMPUTER_CHECKS: ${WORKER_COMPUTER_CHECKS:-2}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - integration-secrets:/var/lib/dot-secrets:ro
     command: ["python", "-m", "app.worker"]
     depends_on:
       bootstrap:
         condition: service_completed_successfully
-    networks: [data, push]
+    networks: [data, push, browser]
     restart: unless-stopped
 
   web:
@@ -166,9 +202,12 @@ services:
       BROWSER_MAX_SESSIONS: ${BROWSER_MAX_SESSIONS:-3}
       BROWSER_MAX_TABS: ${BROWSER_MAX_TABS:-6}
       BROWSER_IDLE_SECONDS: ${BROWSER_IDLE_SECONDS:-120}
+      BROWSER_CHECK_TIMEOUT: ${BROWSER_CHECK_TIMEOUT:-45}
     volumes:
       - browser-profiles:/profiles
     shm_size: 1gb
+    # Tempo para fechar cada Chromium e gravar o perfil antes do Docker matar o processo.
+    stop_grace_period: 30s
     depends_on: [browser-egress]
     networks: [browser]
     restart: unless-stopped
@@ -177,7 +216,30 @@ services:
     build:
       context: ./browser
       target: egress
-    networks: [browser, egress]
+    networks: [browser, egress, workstation]
+    restart: unless-stopped
+
+  # Máquina de desenvolvimento dos bots: git, Node, Python, Claude Code e Codex. Cada bot roda com
+  # um usuário próprio em /work/<bot>; a internet sai só pelo proxy HTTPS (sem rede interna).
+  workstation:
+    profiles: [workstation]
+    build: ./workstation
+    environment:
+      WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
+      WORKSTATION_EGRESS_PROXY: http://browser-egress:9001
+      WORKSTATION_MAX_JOBS: ${WORKSTATION_MAX_JOBS:-2}
+      WORKSTATION_JOB_TIMEOUT: ${WORKSTATION_JOB_TIMEOUT:-1800}
+      WORKSTATION_MAX_MB: ${WORKSTATION_MAX_MB:-4096}
+    volumes:
+      - workstations:/work
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 2048
+    mem_limit: ${WORKSTATION_MEMORY:-4g}
+    stop_grace_period: 30s
+    depends_on: [browser-egress]
+    networks: [workstation]
     restart: unless-stopped
 
   # IA local: ative o perfil ollama e selecione Docker em Integrações.
@@ -244,12 +306,15 @@ networks:
     internal: ${DATA_INTERNAL:-true}
   browser:
     internal: true
+  workstation:
+    internal: true
   egress:
 
 volumes:
   postgres:
   integration-secrets:
   browser-profiles:
+  workstations:
   ollama-models:
   caddy-data:
   caddy-config:

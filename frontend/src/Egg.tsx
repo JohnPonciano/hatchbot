@@ -85,21 +85,87 @@ const eyes: Record<BotShape, { x: number; y: number }> = {
   star: { x: 44, y: 40 }, clover: { x: 44, y: 38 }, bean: { x: 46, y: 38 },
 }
 
-/** O bonequinho do bot: formato + cor + olhinhos que acompanham o cursor. */
-export function Creature({ shape, color, size = 40, className = '' }: {
-  shape: BotShape; color: BotColor; size?: number; className?: string
+/** O humor do bichinho conta o que o bot está fazendo sem precisar ler nada. */
+export type Mood = 'awake' | 'working' | 'alarmed' | 'sleeping' | 'happy' | 'watching'
+
+export const moodLabels: Record<Mood, string> = {
+  awake: 'Acordado',
+  working: 'Trabalhando, focado',
+  alarmed: 'Encontrou um problema',
+  sleeping: 'Dormindo, sem tarefas',
+  happy: 'Tem novidade para você',
+  watching: 'De olho no vigia',
+}
+
+function Face({ mood, x, y, small }: { mood: Mood; x: number; y: number; small: boolean }) {
+  const ink = '#141414'
+  const line = { fill: 'none', stroke: ink, strokeWidth: 4.5, strokeLinecap: 'round' as const }
+  // Olho esquerdo começa em x-4 e o direito em x+10; a boca fica abaixo, no meio dos dois.
+  const mouth = { x: x + 6.5, y: y + 26 }
+  switch (mood) {
+    case 'sleeping':
+      return <g className="face face-sleeping">
+        <path d={`M${x - 4} ${y + 9} Q${x - 0.5} ${y + 14} ${x + 3} ${y + 9}`} {...line} />
+        <path d={`M${x + 10} ${y + 8} Q${x + 13.5} ${y + 13} ${x + 17} ${y + 8}`} {...line} />
+        {!small && <g className="sleep-z" fill={ink} fontWeight="800" fontFamily="system-ui, sans-serif">
+          <text x="70" y="22" fontSize="15">z</text>
+          <text x="80" y="10" fontSize="11">z</text>
+        </g>}
+      </g>
+    case 'happy':
+      return <g className="face face-happy">
+        <path d={`M${x - 4} ${y + 11} Q${x - 0.5} ${y + 3} ${x + 3} ${y + 11}`} {...line} />
+        <path d={`M${x + 10} ${y + 10} Q${x + 13.5} ${y + 2} ${x + 17} ${y + 10}`} {...line} />
+        {!small && <path d={`M${mouth.x - 5} ${mouth.y - 2} Q${mouth.x} ${mouth.y + 4} ${mouth.x + 5} ${mouth.y - 2}`} {...line} strokeWidth={3.5} />}
+      </g>
+    case 'alarmed':
+      return <g className="face face-alarmed">
+        <circle cx={x - 0.5} cy={y + 8} r="6.5" fill={ink} />
+        <circle cx={x + 13.5} cy={y + 7} r="6.5" fill={ink} />
+        <circle cx={x + 1.5} cy={y + 5.5} r="1.8" fill="#fff" />
+        <circle cx={x + 15.5} cy={y + 4.5} r="1.8" fill="#fff" />
+        {!small && <ellipse cx={mouth.x} cy={mouth.y + 1} rx="3.4" ry="4.2" fill={ink} />}
+      </g>
+    case 'working':
+      return <g className="face face-working">
+        <g className="focus-eyes" fill={ink}>
+          <rect x={x - 4} y={y + 6} width="7" height="9" rx="3.5" transform={`rotate(-8 ${x} ${y + 10})`} />
+          <rect x={x + 10} y={y + 5} width="7" height="9" rx="3.5" transform={`rotate(-8 ${x + 14} ${y + 10})`} />
+        </g>
+        <path d={`M${x - 6} ${y + 2} L${x + 4} ${y + 4}`} {...line} strokeWidth={3} />
+        <path d={`M${x + 9} ${y + 3} L${x + 19} ${y}`} {...line} strokeWidth={3} />
+        {!small && <path d={`M${mouth.x - 3.5} ${mouth.y} L${mouth.x + 3.5} ${mouth.y - 0.6}`} {...line} strokeWidth={3} />}
+      </g>
+    default:
+      return <g fill={ink} className={`creature-eyes ${mood === 'watching' ? 'scan-eyes' : ''}`}>
+        <rect x={x - 4} y={y} width="7" height="17" rx="3.5" transform={`rotate(-8 ${x} ${y + 8})`} />
+        <rect x={x + 10} y={y - 1} width="7" height="17" rx="3.5" transform={`rotate(-8 ${x + 14} ${y + 8})`} />
+      </g>
+  }
+}
+
+/** O bonequinho do bot: formato + cor + carinha do humor + olhinhos que acompanham o cursor. */
+export function Creature({ shape, color, size = 40, className = '', mood = 'awake' }: {
+  shape: BotShape; color: BotColor; size?: number; className?: string; mood?: Mood
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const lean = useRef<SVGGElement>(null)
   const look = useRef<SVGGElement>(null)
+  const asleep = useRef(mood === 'sleeping')
   const eye = eyes[shape]
+
+  useEffect(() => {
+    asleep.current = mood === 'sleeping'
+    schedule()
+  }, [mood])
 
   useEffect(() => watch(() => {
     const root = svg.current
     const body = lean.current
     const gaze = look.current
     if (!root || !body || !gaze) return
-    if (!pointer.active || reduceMotion?.matches) {
+    // Dormindo, ele não segue o cursor.
+    if (!pointer.active || reduceMotion?.matches || asleep.current) {
       gaze.style.transform = ''
       body.style.transform = ''
       return
@@ -129,14 +195,13 @@ export function Creature({ shape, color, size = 40, className = '' }: {
     ], { duration: 420, easing: 'ease-out' })
   }
 
-  return <svg ref={svg} className={`creature ${className}`} width={size} height={size} viewBox="0 0 100 100"
+  return <svg ref={svg} className={`creature mood-${mood} ${className}`} width={size} height={size} viewBox="0 0 100 100"
     style={{ color: colors[color].hex }} aria-hidden="true" onPointerDown={boing}>
-    <g ref={lean} style={{ transformOrigin: '50px 88px', transition: 'transform .35s ease-out' }}>
-      <g fill="currentColor"><Body shape={shape} /></g>
-      <g ref={look} style={{ transformOrigin: `${eye.x + 7}px ${eye.y + 8}px`, transition: 'transform .14s ease-out' }}>
-        <g fill="#141414" className="creature-eyes">
-          <rect x={eye.x - 4} y={eye.y} width="7" height="17" rx="3.5" transform={`rotate(-8 ${eye.x} ${eye.y + 8})`} />
-          <rect x={eye.x + 10} y={eye.y - 1} width="7" height="17" rx="3.5" transform={`rotate(-8 ${eye.x + 14} ${eye.y + 8})`} />
+    <g className="creature-mood">
+      <g ref={lean} style={{ transformOrigin: '50px 88px', transition: 'transform .35s ease-out' }}>
+        <g fill="currentColor"><Body shape={shape} /></g>
+        <g ref={look} style={{ transformOrigin: `${eye.x + 7}px ${eye.y + 8}px`, transition: 'transform .14s ease-out' }}>
+          <Face mood={mood} x={eye.x} y={eye.y} small={size < 26} />
         </g>
       </g>
     </g>
