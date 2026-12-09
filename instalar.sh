@@ -207,9 +207,16 @@ if [ "$configure" = 1 ]; then
     set_env LOCAL_LLM_TIMEOUT 300
     info "Modelos sugeridos: qwen2.5:7b (melhor qualidade) ou qwen2.5:3b (máquinas mais fracas)."
     set_env DOT_OLLAMA_MODEL "$(ask "Modelo" "qwen2.5:7b")"
+    # Já deixa a IA local como padrão de todos os bots, sem passo extra em Integrações.
+    set_env LLM_PROVIDER ollama
+    set_env LLM_MODEL "$(get_env DOT_OLLAMA_MODEL)"
   else
     set_env OLLAMA_URL "http://host.docker.internal:11434/v1"
     set_env DOT_OLLAMA_MODEL ""
+    if [ "$(get_env LLM_PROVIDER)" = ollama ]; then
+      set_env LLM_PROVIDER mock
+      set_env LLM_MODEL ""
+    fi
   fi
 
   set_env COMPOSE_PROFILES "$(IFS=,; echo "${profiles[*]-}")"
@@ -263,7 +270,7 @@ elif [ "$(get_env DOT_DEMO_MODE)" = 1 ]; then
   info "Entre com ana@demo.local ou bruno@demo.local, senha: $(get_env DEMO_PASSWORD)"
 fi
 if [ -n "$model" ]; then
-  info "IA local: em Integrações, escolha Ollama e o modelo $model."
+  info "IA local ligada para todos os bots: Ollama com o modelo $model."
 fi
 echo
 info "Comandos úteis:"

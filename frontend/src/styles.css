@@ -417,6 +417,7 @@ h1, h2, p { margin: 0; }
 .address input { flex: 1; min-width: 0; padding: 8px 0; border: 0; background: transparent; color: var(--text); font-size: .84rem; }
 .address input:focus-visible { outline: none; }
 .address:focus-within { border-color: #555; }
+.browser-header, .browser-tabs, .browser-apps, .browser-footer { flex-shrink: 0; }
 .browser-tabs { display: flex; align-items: center; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .browser-tab { display: flex; align-items: center; max-width: 220px; min-width: 0; border: 1px solid transparent; border-bottom: 0; border-radius: 10px 10px 0 0; color: var(--muted); }
 .browser-tab.active { border-color: var(--line-strong); background: var(--raised); color: var(--text); }
@@ -432,7 +433,7 @@ h1, h2, p { margin: 0; }
 .app-dot { width: 6px; height: 6px; border-radius: 50%; background: #444; }
 .app-chip.connected .app-dot { background: #4ade80; }
 .browser-warning { color: #fbbf24; font-size: .76rem; }
-.browser-screen { position: relative; background: #fff; aspect-ratio: 1280 / 800; max-height: calc(100dvh - 190px); margin: 0 auto; width: 100%; cursor: default; }
+.browser-screen { position: relative; background: #fff; aspect-ratio: 1280 / 800; max-height: calc(100dvh - 240px); min-height: 0; margin: 0 auto; width: 100%; cursor: default; }
 .browser-screen:focus-visible { outline: 2px solid #ffffff66; outline-offset: -2px; }
 .browser-screen img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; background: #fff; }
 .browser-placeholder, .browser-veil { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); background: #0a0a0a; font-size: .9rem; }

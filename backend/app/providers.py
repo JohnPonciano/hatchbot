@@ -339,6 +339,10 @@ class ChatCompletionsProvider:
     label: str = "openai_compatible"
     timeout: float = 15
     unreachable: str = "Falha de conexão ou tempo limite com o provedor de IA."
+    # Ollama aceita response_format json_object e devolve JSON garantido.
+    json_mode: bool = False
+    # Modelos locais pequenos às vezes respondem em texto livre: vira uma resposta comum.
+    lenient: bool = False
 
     def decide(self, context: ChatContext) -> Decision:
         timer = Timer()
@@ -355,6 +359,7 @@ class ChatCompletionsProvider:
                             {"role": "system", "content": SYSTEM_PROMPT},
                             {"role": "user", "content": context.model_dump_json()},
                         ],
+                        **({"response_format": {"type": "json_object"}} if self.json_mode else {}),
                     },
                 )
                 response.raise_for_status()
@@ -372,7 +377,13 @@ class ChatCompletionsProvider:
                     )
                 )
                 content = body["choices"][0]["message"]["content"]
-                return parse_decision(content)
+                try:
+                    return parse_decision(content)
+                except (ValueError, ValidationError):
+                    text = content.strip() if isinstance(content, str) else ""
+                    if not self.lenient or not text or text.startswith("{"):
+                        raise
+                    return Reply(text=text[:1200])
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             record(
@@ -395,12 +406,24 @@ class ChatCompletionsProvider:
             ) from exc
 
 
+def server_ai_is_local() -> bool:
+    """IA padrão do servidor rodando na própria infraestrutura (instalação 100% local)."""
+    return os.getenv("LLM_PROVIDER", "mock") in {"ollama", "lmstudio"}
+
+
 def configured_provider() -> LLMProvider:
     mode = os.getenv("LLM_PROVIDER", "mock")
     if mode == "mock":
         return MockProvider()
+    if mode == "ollama" or mode == "lmstudio":
+        from .local_providers import LOCAL_MODEL_ID, local_provider
+
+        model = os.getenv("LLM_MODEL", "").strip()
+        if not LOCAL_MODEL_ID.fullmatch(model):
+            raise ProviderError("Configure LLM_MODEL com o modelo da IA local.")
+        return local_provider(mode, model)
     if mode != "openai_compatible":
-        raise ProviderError("LLM_PROVIDER deve ser mock ou openai_compatible.")
+        raise ProviderError("LLM_PROVIDER deve ser mock, openai_compatible, ollama ou lmstudio.")
     base_url = os.getenv("LLM_BASE_URL", "").strip()
     model = os.getenv("LLM_MODEL", "").strip()
     try:

@@ -147,10 +147,17 @@ if ($configure) {
         Set-EnvValue 'LOCAL_LLM_TIMEOUT' '300'
         Info 'Modelos sugeridos: qwen2.5:7b (melhor qualidade) ou qwen2.5:3b (máquinas mais fracas).'
         Set-EnvValue 'DOT_OLLAMA_MODEL' (Ask 'Modelo' 'qwen2.5:7b')
+        # Ja deixa a IA local como padrao de todos os bots.
+        Set-EnvValue 'LLM_PROVIDER' 'ollama'
+        Set-EnvValue 'LLM_MODEL' (Get-EnvValue 'DOT_OLLAMA_MODEL')
     } else {
         Set-EnvValue 'COMPOSE_PROFILES' ''
         Set-EnvValue 'OLLAMA_URL' 'http://host.docker.internal:11434/v1'
         Set-EnvValue 'DOT_OLLAMA_MODEL' ''
+        if ((Get-EnvValue 'LLM_PROVIDER') -eq 'ollama') {
+            Set-EnvValue 'LLM_PROVIDER' 'mock'
+            Set-EnvValue 'LLM_MODEL' ''
+        }
     }
 }
 Write-Host ''
@@ -200,7 +207,7 @@ if ($invite) {
 } elseif ((Get-EnvValue 'DOT_DEMO_MODE') -eq '1') {
     Info "Entre com ana@demo.local ou bruno@demo.local, senha: $(Get-EnvValue 'DEMO_PASSWORD')"
 }
-if ($model) { Info "IA local: em Integrações, escolha Ollama e o modelo $model." }
+if ($model) { Info "IA local ligada para todos os bots: Ollama com o modelo $model." }
 Write-Host ''
 Info 'Para iniciar de novo depois: dê dois cliques em iniciar-dot.cmd'
 Info 'Para parar: docker compose down'

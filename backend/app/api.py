@@ -81,6 +81,7 @@ from .providers import (
     MockProvider,
     ProviderError,
     Teammate,
+    server_ai_is_local,
 )
 from .registration import (
     RegistrationAcceptance,
@@ -369,7 +370,7 @@ def change_integration(payload: IntegrationInput, conn: DB, user: CurrentUser) -
 @router.post("/integrations/test", status_code=204)
 def test_integration(payload: IntegrationInput, conn: DB, user: CurrentUser) -> Response:
     allow_integration(user, payload.provider)
-    if not user.allow_external_ai and payload.provider == "server":
+    if not user.allow_external_ai and payload.provider == "server" and not server_ai_is_local():
         raise WorkspaceError(403, "Este workspace usa apenas o modo mock.")
     owner = IntegrationOwner(user.company_id, user.id)
     with conn.transaction():
@@ -784,7 +785,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             provider_factory: Callable[[], LLMProvider] | None = None
             if integration and (user.allow_external_ai or integration.local):
                 provider_factory = partial(integration.build_provider, owner)
-            elif not user.allow_external_ai:
+            elif not user.allow_external_ai and not server_ai_is_local():
                 provider_factory = MockProvider
             run_turn(
                 conn,

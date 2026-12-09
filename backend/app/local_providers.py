@@ -69,6 +69,8 @@ def local_provider(provider: LocalProviderName, model: str) -> LLMProvider:
         provider,
         timeout=GENERATION_TIMEOUT,
         unreachable=unreachable_message(provider),
+        json_mode=provider == "ollama",
+        lenient=True,
     )
 
 

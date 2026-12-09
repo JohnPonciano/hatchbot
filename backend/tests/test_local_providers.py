@@ -159,3 +159,40 @@ def test_local_integration_rejects_invalid_model(database):
 def test_reply_parse_from_local_prose():
     decision = parse_decision('Resposta: {"action": "reply", "text": "Oi"}')
     assert isinstance(decision, Reply) and decision.text == "Oi"
+
+
+def test_ollama_asks_for_json_and_lmstudio_does_not(monkeypatch):
+    bodies: list[dict] = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=chat_reply(CHECK))
+
+    use_transport(monkeypatch, handler)
+    local_provider("ollama", "qwen2.5:7b").decide(CONTEXT)
+    local_provider("lmstudio", "qwen2.5-7b").decide(CONTEXT)
+    assert bodies[0]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in bodies[1]
+
+
+def test_local_prose_becomes_a_plain_reply(monkeypatch):
+    use_transport(monkeypatch, lambda request: httpx.Response(200, json=chat_reply("Oi! Tudo certo.")))
+    decision = local_provider("ollama", "qwen2.5:3b").decide(CONTEXT)
+    assert decision == Reply(text="Oi! Tudo certo.")
+
+
+def test_local_broken_json_is_still_an_error(monkeypatch):
+    use_transport(monkeypatch, lambda request: httpx.Response(200, json=chat_reply('{"action":')))
+    with pytest.raises(ProviderError, match="fora do formato"):
+        local_provider("ollama", "qwen2.5:3b").decide(CONTEXT)
+
+
+def test_server_default_can_be_local_ollama(monkeypatch):
+    from app.providers import configured_provider, server_ai_is_local
+
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("LLM_MODEL", "qwen2.5:7b")
+    monkeypatch.setenv("OLLAMA_URL", "http://ollama:11434/v1")
+    use_transport(monkeypatch, lambda request: httpx.Response(200, json=chat_reply(CHECK)))
+    assert server_ai_is_local()
+    assert isinstance(configured_provider().decide(CONTEXT), Check)

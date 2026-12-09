@@ -120,6 +120,10 @@ services:
   ollama:
     profiles: [ollama]
     image: ollama/ollama:latest
+    environment:
+      # O padrão do Ollama corta o contexto e some com parte das instruções dos bots.
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
     volumes:
       - ollama-models:/root/.ollama
     networks: [app]

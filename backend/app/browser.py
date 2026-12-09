@@ -29,6 +29,9 @@ class App:
 
 # Um app conta como conectado quando o perfil do bot tem o cookie de sessão do login.
 APPS = (
+    # O login do WhatsApp Web fica no IndexedDB, não em cookie: o app abre, mas não aparece
+    # como conectado.
+    App("whatsapp", "WhatsApp", "https://web.whatsapp.com/", "whatsapp.com", frozenset()),
     App(
         "instagram",
         "Instagram",

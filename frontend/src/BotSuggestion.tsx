@@ -2,7 +2,13 @@ import { Bot as BotIcon, Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import type { BotInput, BotSuggestion as Suggestion } from './api'
-import { focuses } from './catalog'
+import { colorOptions, focuses, shapeOptions } from './catalog'
+
+// Cada sugestão ganha uma carinha própria, estável pelo nome.
+function lookFor(name: string) {
+  const hash = [...name].reduce((total, char) => (total * 31 + char.charCodeAt(0)) >>> 0, 7)
+  return { color: colorOptions[hash % colorOptions.length], shape: shapeOptions[(hash >>> 3) % shapeOptions.length] }
+}
 
 
 export function BotSuggestion({ suggestion, onCreate, onOpen }: {
@@ -17,7 +23,7 @@ export function BotSuggestion({ suggestion, onCreate, onOpen }: {
     event.preventDefault()
     setBusy(true)
     try {
-      await onCreate({ name, instructions, focus: suggestion.focus, tone: 'friendly', color: 'sky', shape: 'round' })
+      await onCreate({ name, instructions, focus: suggestion.focus, tone: 'friendly', ...lookFor(name) })
     } finally {
       setBusy(false)
     }
