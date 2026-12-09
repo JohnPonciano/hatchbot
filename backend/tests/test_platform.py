@@ -1,0 +1,110 @@
+"""Painel do dono da plataforma: empresas, usuários, créditos e suspensão."""
+
+from app import platform
+from tests.test_flow import PASSWORD, client, database, login  # noqa: F401
+from tests.test_flow import pytestmark as needs_database
+
+pytestmark = needs_database
+
+BRUNO = "00000000-0000-4000-8000-000000000012"
+
+
+def company_of(admin, email):
+    users = admin.get("/api/platform/users", params={"q": email}).json()
+    return users[0]["company_id"], users[0]["id"]
+
+
+def test_only_platform_admins_reach_the_panel(database):  # noqa: F811
+    bruno = login(client(), "bruno@demo.local")
+    assert bruno.get("/api/me").json()["platform_admin"] is False
+    assert bruno.get("/api/platform/overview").status_code == 403
+    assert bruno.post(f"/api/platform/users/{BRUNO}", json={"enabled": False}).status_code == 403
+    assert client().get("/api/platform/users").status_code == 401
+
+    ana = login(client())
+    assert ana.get("/api/me").json()["platform_admin"] is True
+    overview = ana.get("/api/platform/overview").json()
+    assert {c["name"] for c in overview["companies"]} >= {"Estúdio Aurora", "Estúdio Horizonte"}
+    users = ana.get("/api/platform/users").json()
+    assert {u["email"] for u in users} >= {"ana@demo.local", "bruno@demo.local"}
+    assert ana.get("/api/platform/users", params={"q": "horiz"}).json()[0]["email"] == (
+        "bruno@demo.local"
+    )
+
+
+def test_suspending_a_company_logs_everyone_out(database):  # noqa: F811
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    company_id, _ = company_of(ana, "bruno@demo.local")
+    own_company, _ = company_of(ana, "ana@demo.local")
+    assert (
+        ana.post(f"/api/platform/companies/{own_company}", json={"suspended": True}).status_code
+        == 409
+    )
+
+    assert (
+        ana.post(f"/api/platform/companies/{company_id}", json={"suspended": True}).status_code
+        == 204
+    )
+    assert bruno.get("/api/me").status_code == 401
+    denied = client().post("/api/login", json={"email": "bruno@demo.local", "password": PASSWORD})
+    assert denied.status_code == 403 and "suspenso" in denied.json()["detail"]
+
+    assert (
+        ana.post(f"/api/platform/companies/{company_id}", json={"suspended": False}).status_code
+        == 204
+    )
+    login(client(), "bruno@demo.local")
+    actions = [row["action"] for row in ana.get("/api/platform/audit").json()]
+    assert actions[:2] == ["company.reactivated", "company.suspended"]
+
+
+def test_plan_and_courtesy_credits(database):  # noqa: F811
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    company_id, _ = company_of(ana, "bruno@demo.local")
+    url = f"/api/platform/companies/{company_id}"
+    assert ana.post(url, json={"monthly_credits": 20000}).status_code == 204
+    assert bruno.get("/api/credits").json()["month"]["limit"] == 20000
+    granted = ana.post(url + "/grant", json={"credits": 500, "note": "boas-vindas"})
+    assert granted.status_code == 201, granted.text
+    status = bruno.get("/api/credits").json()
+    assert status["packs_left"] == 500
+    assert status["packs"][0]["label"] == "+500 créditos de cortesia"
+    overview = ana.get("/api/platform/overview").json()
+    row = next(c for c in overview["companies"] if c["id"] == company_id)
+    assert row["monthly_credits"] == 20000 and row["packs_left"] == 500
+    assert overview["totals"]["packs_revenue_cents"] == 0  # cortesia não é receita
+    assert ana.post(url + "/grant", json={"credits": 0}).status_code == 422
+
+
+def test_user_access_roles_and_super_admins(database):  # noqa: F811
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    _, ana_id = company_of(ana, "ana@demo.local")
+    url = f"/api/platform/users/{BRUNO}"
+    # Bruno é o único admin da empresa dele.
+    assert ana.post(url, json={"role": "member"}).status_code == 409
+    assert ana.post(f"/api/platform/users/{ana_id}", json={"enabled": False}).status_code == 409
+    assert (
+        ana.post(f"/api/platform/users/{ana_id}", json={"platform_admin": False}).status_code == 409
+    )
+
+    assert ana.post(url, json={"enabled": False}).status_code == 204
+    assert bruno.get("/api/me").status_code == 401
+    assert ana.post(url, json={"enabled": True, "platform_admin": True}).status_code == 204
+    bruno = login(client(), "bruno@demo.local")
+    assert bruno.get("/api/platform/overview").status_code == 200
+    assert (
+        ana.post(
+            "/api/platform/users/00000000-0000-4000-8000-0000000000ff", json={"enabled": True}
+        ).status_code
+        == 404
+    )
+
+
+def test_promote_from_the_command_line(database):  # noqa: F811
+    with database() as conn:
+        assert platform.promote(conn, "Bruno@Demo.Local")
+        assert not platform.promote(conn, "ninguem@demo.local")
+    assert login(client(), "bruno@demo.local").get("/api/platform/users").status_code == 200

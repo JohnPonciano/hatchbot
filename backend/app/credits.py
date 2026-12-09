@@ -75,6 +75,12 @@ PACKS: dict[str, Pack] = {
 }
 
 
+def pack_label(sku: str, credits: int) -> str:
+    if sku in PACKS:
+        return PACKS[sku].label
+    return f"+{credits:,} créditos de cortesia".replace(",", ".")
+
+
 def credit_unit_usd() -> float:
     try:
         value = float(os.getenv("CREDIT_UNIT_USD", "0.003"))
@@ -414,9 +420,8 @@ def public_status(conn: Connection, company_id: UUID, user_id: UUID, byok: bool)
         "agent_task_cap": state.agent_task_cap,
         "packs_left": round(state.packs_left, 2),
         "packs": [
-            {**row, "used": float(row["used"]), "label": PACKS[row["sku"]].label}
+            {**row, "used": float(row["used"]), "label": pack_label(row["sku"], row["credits"])}
             for row in packs
-            if row["sku"] in PACKS
         ],
         "catalog": [
             {"sku": p.sku, "credits": p.credits, "price_cents": p.price_cents, "label": p.label}

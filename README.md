@@ -201,6 +201,25 @@ curl -X POST "$DOT_PUBLIC_URL/api/billing/packs/<id-do-pacote>/paid" -H "X-Billi
 
 Os preços dos pacotes ficam em `PACKS`, em `backend/app/credits.py`.
 
+### Plataforma (super admin)
+
+Quem administra o ZaiZai vê a página **Plataforma** no menu. Lá dá para:
+
+- ver todas as empresas e pessoas, com uso de créditos e última atividade;
+- mudar a franquia mensal de uma empresa e liberar créditos de cortesia (valem 90 dias e não contam como receita);
+- suspender e reativar uma empresa: as sessões dela caem na hora e ninguém de lá entra até reativar;
+- desativar e reativar pessoas, trocar o papel na empresa e promover outros super admins;
+- consultar o registro de tudo que foi feito na Plataforma.
+
+Na demonstração, `ana@demo.local` já é super admin. Em produção, ponha os e-mails em `DOT_PLATFORM_ADMINS` (separados por vírgula) e reinicie a API, ou rode:
+
+```sh
+docker compose exec api python -m app.platform promote voce@empresa.com
+docker compose exec api python -m app.platform demote voce@empresa.com
+```
+
+A pessoa precisa ter conta antes. Ninguém consegue suspender a própria empresa, se desativar ou tirar o próprio acesso de super admin, e toda empresa fica com pelo menos um admin.
+
 ### Navegador: copiloto e envio
 
 No navegador do bot, **Como respondo?** lê a conversa aberta e sugere a resposta. A pessoa copia o texto ou o escreve no campo selecionado, e envia ela mesma. Em WhatsApp, Instagram, Messenger e Telegram, o modo agente nunca envia: ele escreve a resposta, não aperta Enter nem clica em Enviar, e pede para a pessoa conferir e enviar. O navegador de um bot fecha depois de 2 minutos sem uso (`BROWSER_IDLE_SECONDS`), a menos que alguém esteja olhando ou o agente esteja trabalhando.

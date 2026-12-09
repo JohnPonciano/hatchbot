@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import {
-  ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3,
+  ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3, Crown,
   Database, Gauge, Globe, History, Leaf, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
   Settings2, ShieldCheck, Sparkles, Timer, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
 import type { Bot, BotInput, BrowsePayload, CreditStatus, Followup, Message, Notice, Routine, Task, User } from './api'
 import { modeText } from './Credits'
+import { PlatformView } from './Platform'
 import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
@@ -29,7 +30,7 @@ const timeFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '
 const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
-const pages = { tasks: 'Tarefas', notifications: 'Notificações', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace' }
+const pages = { tasks: 'Tarefas', notifications: 'Notificações', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace', platform: 'Plataforma' }
 type Page = keyof typeof pages
 const mobileLayout = '(max-width: 760px)'
 const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -629,6 +630,8 @@ function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch
         </button>)}
       {user.role === 'admin' && <button className={`rail-link ${page === 'workspace' ? 'active' : ''}`}
         onClick={() => openPage('workspace')}><ShieldCheck size={16} /><span>Workspace</span></button>}
+      {user.platform_admin && <button className={`rail-link ${page === 'platform' ? 'active' : ''}`}
+        onClick={() => openPage('platform')}><Crown size={16} /><span>Plataforma</span></button>}
     </nav>
     <div className="rail-user">
       <span className="avatar">{user.name.slice(0, 2).toUpperCase()}</span>
@@ -915,6 +918,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       {page === 'integrations' && <IntegrationsView onExpired={onLogout} />}
       {page === 'usage' && <UsageView onExpired={onLogout} />}
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user} onExpired={onLogout} />}
+      {page === 'platform' && user.platform_admin && <PlatformView user={user} onExpired={onLogout} />}
     </main>
     {settings && !isPrimary && <BotSettings key={bot.id} bot={bot} saving={busy === 'bot'} save={async (input, id) => (await storeBot(input, id)) !== null}
       close={() => setSettings(false)} browse={() => { setSettings(false); setBrowsing({ id: bot.id }) }} />}

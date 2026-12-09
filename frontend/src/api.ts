@@ -5,6 +5,7 @@ export interface User {
   name: string
   role: WorkspaceRole
   allow_external_ai: boolean
+  platform_admin?: boolean
 }
 
 export type WorkspaceRole = 'admin' | 'member'
@@ -274,6 +275,57 @@ export interface ReplyDraft {
   locked_send: boolean
 }
 
+export interface PlatformCompany {
+  id: string
+  name: string
+  is_demo: boolean
+  created_at: string
+  suspended_at: string | null
+  monthly_credits: number
+  allow_external_ai: boolean
+  users: number
+  bots: number
+  credits_used: number
+  packs_left: number
+  last_activity: string | null
+}
+
+export interface PlatformOverview {
+  totals: {
+    companies: number
+    suspended: number
+    users: number
+    bots: number
+    credits_month: number
+    packs_revenue_cents: number
+    packs_pending: number
+  }
+  companies: PlatformCompany[]
+}
+
+export interface PlatformUser {
+  id: string
+  name: string
+  email: string
+  role: WorkspaceRole
+  platform_admin: boolean
+  disabled_at: string | null
+  company_id: string
+  company: string
+  suspended_at: string | null
+  is_demo: boolean
+  session_until: string | null
+}
+
+export interface PlatformEvent {
+  id: number
+  action: string
+  subject: string
+  created_at: string
+  actor: string
+  company: string | null
+}
+
 export interface Bot extends BotInput {
   id: string
   pinned?: boolean
@@ -433,6 +485,16 @@ export const api = {
   routines: (signal?: AbortSignal) => request<Routine[]>('/routines', { signal }),
   usage: (signal?: AbortSignal) => request<Usage>('/usage', { signal }),
   credits: (signal?: AbortSignal) => request<CreditStatus>('/credits', { signal }),
+  platformOverview: (signal?: AbortSignal) => request<PlatformOverview>('/platform/overview', { signal }),
+  platformUsers: (query: string, signal?: AbortSignal) =>
+    request<PlatformUser[]>(`/platform/users?q=${encodeURIComponent(query)}`, { signal }),
+  platformAudit: (signal?: AbortSignal) => request<PlatformEvent[]>('/platform/audit', { signal }),
+  platformCompany: (id: string, change: { monthly_credits?: number; suspended?: boolean }) =>
+    request<void>(`/platform/companies/${id}`, { method: 'POST', body: change }),
+  platformGrant: (id: string, credits: number, note: string) =>
+    request<{ id: string }>(`/platform/companies/${id}/grant`, { method: 'POST', body: { credits, note } }),
+  platformUser: (id: string, change: { enabled?: boolean; role?: WorkspaceRole; platform_admin?: boolean }) =>
+    request<void>(`/platform/users/${id}`, { method: 'POST', body: change }),
   buyPack: (sku: string) =>
     request<CreditPack & { pending: boolean }>('/credits/packs', { method: 'POST', body: { sku } }),
   saveCreditSettings: (settings: CreditSettings) =>

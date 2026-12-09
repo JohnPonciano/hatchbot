@@ -74,6 +74,8 @@ services:
       CREDIT_PRICE_AVANCADO: ${CREDIT_PRICE_AVANCADO:-}
       # Token que o gateway de pagamento usa para confirmar a compra de um pacote de créditos.
       BILLING_WEBHOOK_TOKEN: ${BILLING_WEBHOOK_TOKEN:-}
+      # E-mails separados por vírgula que viram super admin da plataforma ao subir a API.
+      DOT_PLATFORM_ADMINS: ${DOT_PLATFORM_ADMINS:-}
       DOT_INTEGRATIONS_KEY_FILE: /var/lib/dot-secrets/integrations.key
       BROWSER_URL: http://browser:9000
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}

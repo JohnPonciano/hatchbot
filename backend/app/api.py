@@ -33,7 +33,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
-from . import agent, attachments, browser, credits, push, usage
+from . import agent, attachments, browser, credits, platform, push, usage
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
 from .chat import append_message, mentioned, run_turn
@@ -256,6 +256,7 @@ class User:
     company: str
     role: Role
     allow_external_ai: bool
+    platform_admin: bool = False
 
 
 def db_session() -> Iterator[Connection]:
@@ -272,11 +273,12 @@ def require_user(conn: DB, dot_session: SessionToken = None) -> User:
         raise HTTPException(401, "Entre para acessar o Dot.")
     row = conn.execute(
         """SELECT u.id, u.company_id, u.email, u.name, u.role, c.name AS company,
-                  c.allow_external_ai
+                  c.allow_external_ai, u.platform_admin
            FROM sessions s JOIN users u ON u.id = s.user_id
            JOIN companies c ON c.id = u.company_id
            WHERE s.token_hash = %s AND s.expires_at > clock_timestamp()
-             AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)""",
+             AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
+             AND (c.suspended_at IS NULL OR u.platform_admin)""",
         (token_hash(dot_session), demo_mode()),
     ).fetchone()
     conn.commit()
@@ -295,6 +297,15 @@ def require_admin(user: CurrentUser) -> User:
 
 
 WorkspaceAdmin = Annotated[User, Depends(require_admin)]
+
+
+def require_platform_admin(user: CurrentUser) -> User:
+    if not user.platform_admin:
+        raise HTTPException(403, "Esta área é só para quem administra a plataforma.")
+    return user
+
+
+PlatformAdmin = Annotated[User, Depends(require_platform_admin)]
 
 
 @router.get("/auth/config")
@@ -433,7 +444,7 @@ def health(conn: DB) -> dict[str, str]:
 def login(payload: Login, response: Response, conn: DB, dot_session: SessionToken = None) -> User:
     row = conn.execute(
         """SELECT u.id, u.company_id, u.email, u.name, u.role, u.password_hash, c.name AS company,
-                  c.allow_external_ai
+                  c.allow_external_ai, u.platform_admin, c.suspended_at IS NOT NULL AS suspended
            FROM users u JOIN companies c ON c.id = u.company_id
            WHERE u.email = %s AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
            FOR UPDATE OF u""",
@@ -441,6 +452,8 @@ def login(payload: Login, response: Response, conn: DB, dot_session: SessionToke
     ).fetchone()
     if not row or not verify_password(payload.password, row.pop("password_hash")):
         raise HTTPException(401, "E-mail ou senha inválidos.")
+    if row.pop("suspended") and not row["platform_admin"]:
+        raise HTTPException(403, "O acesso desta empresa está suspenso. Fale com o suporte do ZaiZai.")
     if dot_session:
         conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(dot_session),))
     conn.execute("DELETE FROM sessions WHERE expires_at <= clock_timestamp()")
@@ -977,6 +990,78 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
         "econ": plan.econ,
         "locked_send": browser.send_locked(str(page.get("url", ""))),
     }
+
+
+@router.get("/platform/overview")
+def platform_overview(conn: DB, user: PlatformAdmin) -> dict:
+    with conn.transaction():
+        return platform.overview(conn, usage.TIMEZONE)
+
+
+@router.get("/platform/users")
+def platform_users(
+    conn: DB,
+    user: PlatformAdmin,
+    q: Annotated[str, Query(max_length=120)] = "",
+) -> list[dict]:
+    with conn.transaction():
+        return platform.users(conn, q.strip())
+
+
+@router.get("/platform/audit")
+def platform_audit(conn: DB, user: PlatformAdmin) -> list[dict]:
+    with conn.transaction():
+        return platform.history(conn)
+
+
+class CompanyChange(Payload):
+    monthly_credits: Annotated[int, Field(ge=0, le=10_000_000)] | None = None
+    suspended: bool | None = None
+
+
+@router.post("/platform/companies/{company_id}", status_code=204)
+def platform_company(
+    company_id: UUID, payload: CompanyChange, conn: DB, user: PlatformAdmin
+) -> Response:
+    try:
+        platform.update_company(
+            conn, user.id, company_id, payload.monthly_credits, payload.suspended
+        )
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    return Response(status_code=204)
+
+
+class GrantInput(Payload):
+    credits: Annotated[int, Field(ge=1, le=1_000_000)]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+
+
+@router.post("/platform/companies/{company_id}/grant", status_code=201)
+def platform_grant(
+    company_id: UUID, payload: GrantInput, conn: DB, user: PlatformAdmin
+) -> dict:
+    try:
+        return platform.grant_credits(conn, user.id, company_id, payload.credits, payload.note)
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+class UserChange(Payload):
+    enabled: bool | None = None
+    role: Role | None = None
+    platform_admin: bool | None = None
+
+
+@router.post("/platform/users/{user_id}", status_code=204)
+def platform_user(user_id: UUID, payload: UserChange, conn: DB, user: PlatformAdmin) -> Response:
+    try:
+        platform.update_user(
+            conn, user.id, user_id, payload.enabled, payload.role, payload.platform_admin
+        )
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    return Response(status_code=204)
 
 
 @router.get("/chat")
