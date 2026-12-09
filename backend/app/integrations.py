@@ -5,9 +5,16 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 from .db import Connection
-from .local_providers import LOCAL_MODEL_ID, LocalProviderName, is_local, local_provider
+from .local_providers import (
+    LOCAL_MODEL_ID,
+    LocalProviderName,
+    base_url,
+    is_local,
+    list_local_models,
+    local_provider,
+)
 from .native_providers import MODEL_ID, NativeProviderName, native_provider
-from .providers import LLMProvider, MockProvider, configured_provider
+from .providers import LLMProvider, MockProvider, ProviderError, configured_provider
 from .secret_store import decrypt_key, encrypt_key
 
 IntegrationProvider = NativeProviderName | LocalProviderName | Literal["server", "mock"]
@@ -20,6 +27,8 @@ class IntegrationInput(BaseModel):
     # Modelos opcionais dos níveis Rápido e Avançado; vazios usam o modelo principal.
     model_fast: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
     model_advanced: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
+    local_endpoint: Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)] = ""
+    clear_api_key: bool = False
     api_key: Annotated[SecretStr, Field(max_length=4096)] | None = None
 
     @field_validator("api_key")
@@ -41,6 +50,7 @@ class IntegrationStatus(BaseModel):
     model_fast: str = ""
     model_advanced: str = ""
     has_key: bool = False
+    local_endpoint: str = ""
 
 
 class IntegrationInputError(Exception):
@@ -52,7 +62,7 @@ class IntegrationOwner:
     company_id: UUID
     user_id: UUID
 
-    def scope(self, provider: NativeProviderName) -> str:
+    def scope(self, provider: str) -> str:
         return f"{self.company_id}:{self.user_id}:{provider}"
 
 
@@ -63,6 +73,7 @@ class SavedIntegration:
     encrypted_key: str | None = field(repr=False)
     model_fast: str | None = None
     model_advanced: str | None = None
+    local_endpoint: str | None = None
 
     @property
     def local(self) -> bool:
@@ -75,6 +86,7 @@ class SavedIntegration:
             model_fast=self.model_fast or "",
             model_advanced=self.model_advanced or "",
             has_key=self.encrypted_key is not None,
+            local_endpoint=self.local_endpoint or "",
         )
 
     def model_for(self, tier: str) -> str | None:
@@ -90,7 +102,10 @@ class SavedIntegration:
         model = self.model_for(tier)
         if self.provider == "ollama" or self.provider == "lmstudio":
             assert model is not None
-            return local_provider(self.provider, model)
+            key = ""
+            if self.encrypted_key and self.local_endpoint:
+                key = decrypt_key(local_scope(owner, self.provider, self.local_endpoint), self.encrypted_key)
+            return local_provider(self.provider, model, self.local_endpoint, key)
         assert model is not None and self.encrypted_key is not None
         key = decrypt_key(owner.scope(self.provider), self.encrypted_key)
         return native_provider(self.provider, model, key)
@@ -99,7 +114,7 @@ class SavedIntegration:
 def load_integration(
     conn: Connection, owner: IntegrationOwner, *, lock: bool = False
 ) -> SavedIntegration | None:
-    query = """SELECT provider, model, encrypted_key, model_fast, model_advanced
+    query = """SELECT provider, model, encrypted_key, model_fast, model_advanced, local_endpoint
                FROM llm_integrations
                WHERE company_id = %s AND user_id = %s"""
     row = conn.execute(
@@ -143,6 +158,43 @@ def requested_key(
     raise IntegrationInputError("Informe a chave da API do provedor selecionado.")
 
 
+def local_scope(owner: IntegrationOwner, provider: LocalProviderName, endpoint: str) -> str:
+    return f"{owner.scope(provider)}:{endpoint}"
+
+
+def local_options(
+    provider: LocalProviderName,
+    payload: IntegrationInput,
+    saved: SavedIntegration | None,
+    owner: IntegrationOwner,
+) -> tuple[str | None, str]:
+    endpoint = payload.local_endpoint
+    if endpoint:
+        try:
+            url = base_url(provider, endpoint)
+        except ProviderError as exc:
+            raise IntegrationInputError(str(exc)) from exc
+        endpoint = "docker" if endpoint == "docker" else url
+    if payload.api_key is not None:
+        if not endpoint or endpoint == "docker":
+            raise IntegrationInputError("A chave local só é usada na opção Outro computador.")
+        return endpoint, payload.api_key.get_secret_value()
+    if (
+        endpoint and saved and saved.provider == provider and saved.local_endpoint == endpoint
+        and saved.encrypted_key and not payload.clear_api_key
+    ):
+        return endpoint, decrypt_key(local_scope(owner, provider, endpoint), saved.encrypted_key)
+    return endpoint or None, ""
+
+
+def local_catalog(
+    provider: LocalProviderName, payload: IntegrationInput,
+    saved: SavedIntegration | None, owner: IntegrationOwner,
+) -> list[str]:
+    endpoint, key = local_options(provider, payload, saved, owner)
+    return list_local_models(provider, endpoint, key)
+
+
 def save_integration(
     conn: Connection, owner: IntegrationOwner, payload: IntegrationInput
 ) -> IntegrationStatus:
@@ -154,12 +206,15 @@ def save_integration(
             )
             return IntegrationStatus()
 
-        model, encrypted = None, None
+        model, encrypted, endpoint = None, None, None
         fast, advanced = None, None
         if payload.provider == "ollama" or payload.provider == "lmstudio":
-            # IA local não usa chave: o servidor fala direto com a máquina do cliente.
             model = requested_model(payload)
             fast, advanced = tier_models(payload)
+            saved = load_integration(conn, owner, lock=True)
+            endpoint, key = local_options(payload.provider, payload, saved, owner)
+            if endpoint and key:
+                encrypted = encrypt_key(local_scope(owner, payload.provider, endpoint), key)
         elif payload.provider != "mock":
             model = requested_model(payload)
             fast, advanced = tier_models(payload)
@@ -169,12 +224,14 @@ def save_integration(
 
         conn.execute(
             """INSERT INTO llm_integrations
-                   (company_id, user_id, provider, model, encrypted_key, model_fast, model_advanced)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)
+                   (company_id, user_id, provider, model, encrypted_key, model_fast, model_advanced,
+                    local_endpoint)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (company_id, user_id) DO UPDATE SET provider = excluded.provider,
                    model = excluded.model, encrypted_key = excluded.encrypted_key,
-                   model_fast = excluded.model_fast, model_advanced = excluded.model_advanced""",
-            (owner.company_id, owner.user_id, payload.provider, model, encrypted, fast, advanced),
+                   model_fast = excluded.model_fast, model_advanced = excluded.model_advanced,
+                   local_endpoint = excluded.local_endpoint""",
+            (owner.company_id, owner.user_id, payload.provider, model, encrypted, fast, advanced, endpoint),
         )
         return IntegrationStatus(
             provider=payload.provider,
@@ -182,6 +239,7 @@ def save_integration(
             model_fast=fast or "",
             model_advanced=advanced or "",
             has_key=encrypted is not None,
+            local_endpoint=endpoint or "",
         )
 
 
@@ -193,7 +251,8 @@ def provider_for_test(
     if payload.provider == "server":
         return configured_provider()
     if payload.provider == "ollama" or payload.provider == "lmstudio":
-        return local_provider(payload.provider, requested_model(payload))
+        endpoint, key = local_options(payload.provider, payload, saved, owner)
+        return local_provider(payload.provider, requested_model(payload), endpoint, key)
     return native_provider(
         payload.provider,
         requested_model(payload),

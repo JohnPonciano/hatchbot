@@ -79,6 +79,7 @@ services:
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/v1}
       LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
+      LOCAL_LLM_ALLOWED_HOSTS: ${LOCAL_LLM_ALLOWED_HOSTS:-}
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
     extra_hosts:
       # Deixa o container falar com Ollama/LM Studio rodando na máquina host.
@@ -131,7 +132,7 @@ services:
     networks: [browser]
     restart: unless-stopped
 
-  # IA 100% local: ative com COMPOSE_PROFILES=ollama e use OLLAMA_URL=http://ollama:11434/v1.
+  # IA local: ative o perfil ollama e selecione Docker em Integrações.
   ollama:
     profiles: [ollama]
     image: ollama/ollama:latest

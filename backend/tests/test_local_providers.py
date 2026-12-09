@@ -142,6 +142,7 @@ def test_local_ai_works_even_when_external_ai_is_disabled(database, monkeypatch)
             "model_fast": "",
             "model_advanced": "",
             "has_key": False,
+            "local_endpoint": "",
         }
         assert (
             admin.post(
@@ -202,3 +203,80 @@ def test_server_default_can_be_local_ollama(monkeypatch):
     use_transport(monkeypatch, lambda request: httpx.Response(200, json=chat_reply(CHECK)))
     assert server_ai_is_local()
     assert isinstance(configured_provider().decide(CONTEXT), Check)
+
+
+def test_docker_connection_uses_compose_service_even_with_host_default(monkeypatch):
+    monkeypatch.setenv("OLLAMA_URL", "http://host.docker.internal:11434/v1")
+
+    def handler(request):
+        assert request.url.host == "ollama"
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "llama3.2"}]})
+        return httpx.Response(200, json=chat_reply(CHECK))
+
+    use_transport(monkeypatch, handler)
+    assert list_local_models("ollama", "docker") == ["llama3.2"]
+    assert isinstance(local_provider("ollama", "llama3.2", "docker").decide(CONTEXT), Check)
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://example.org:1234/v1",
+        "http://169.254.169.254:1234/v1",
+        "http://127.0.0.1:1234/v1",
+        "http://192.168.1.51:1234/v1",
+        "http://192.168.1.50:22",
+        "http://192.168.1.50:1234/admin",
+        "http://user:key@192.168.1.50:1234/",
+        "http://192.168.1.50:1234/?query",
+    ],
+)
+def test_custom_lan_destination_validation(monkeypatch, endpoint):
+    monkeypatch.setenv("LOCAL_LLM_ALLOWED_HOSTS", "192.168.1.50")
+    with pytest.raises(ProviderError):
+        local_provider("lmstudio", "demo", endpoint)
+
+
+def test_remote_lmstudio_connection_reuses_key_only_for_saved_endpoint(database, monkeypatch, tmp_path):
+    from app.secret_store import initialize_key
+
+    monkeypatch.setenv("DOT_INTEGRATIONS_KEY_FILE", str(tmp_path / "integration.key"))
+    initialize_key()
+    monkeypatch.setenv("LOCAL_LLM_ALLOWED_HOSTS", "192.168.1.50, 192.168.1.51")
+    seen = []
+
+    def handler(request):
+        assert request.url.port == 1234
+        seen.append((request.url.host, request.headers.get("authorization")))
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "studio-demo"}]})
+        assert request.url.path == "/v1/chat/completions"
+        return httpx.Response(200, json=chat_reply('{"action":"reply","text":"Oi do LM Studio."}'))
+
+    use_transport(monkeypatch, handler)
+    endpoint = {"provider": "lmstudio", "local_endpoint": "http://192.168.1.50"}
+    model = {**endpoint, "model": "studio-demo"}
+    with client() as browser:
+        login(browser)
+        response = browser.post("/api/integrations", json={**model, "api_key": "local-demo"})
+        assert response.status_code == 200
+        assert "local-demo" not in response.text
+        assert response.json()["local_endpoint"] == "http://192.168.1.50:1234/v1"
+        assert response.json()["has_key"]
+        assert browser.post("/api/integrations/models", json=endpoint).json() == ["studio-demo"]
+        assert browser.post("/api/integrations/test", json=model).status_code == 204
+        assert browser.post("/api/chat", json={"content": "oi"}).status_code == 204
+        changed = {**endpoint, "local_endpoint": "http://192.168.1.51:1234/v1"}
+        assert browser.post("/api/integrations/models", json=changed).status_code == 200
+        assert browser.post("/api/integrations", json={**model, "clear_api_key": True}).json()["has_key"] is False
+        assert browser.post("/api/integrations/test", json=model).status_code == 204
+        monkeypatch.delenv("LOCAL_LLM_ALLOWED_HOSTS")
+        assert browser.post("/api/integrations/models", json=endpoint).status_code == 422
+    assert seen == [
+        ("192.168.1.50", "Bearer local-demo"),
+        ("192.168.1.50", "Bearer local-demo"),
+        ("192.168.1.50", "Bearer local-demo"),
+        ("192.168.1.51", None),
+        ("192.168.1.50", None),
+    ]

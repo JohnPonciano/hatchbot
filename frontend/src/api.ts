@@ -308,6 +308,7 @@ export interface IntegrationStatus {
   model_fast: string
   model_advanced: string
   has_key: boolean
+  local_endpoint: string
 }
 
 export interface IntegrationInput {
@@ -315,6 +316,8 @@ export interface IntegrationInput {
   model?: string
   model_fast?: string
   model_advanced?: string
+  local_endpoint?: string
+  clear_api_key?: boolean
   api_key?: string
 }
 

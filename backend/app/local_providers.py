@@ -1,12 +1,8 @@
-"""IA rodando na infraestrutura do cliente: Ollama e LM Studio.
-
-Os dois falam a API de chat da OpenAI. O endereço vem só da configuração do servidor
-(OLLAMA_URL, LMSTUDIO_URL), nunca do usuário: assim ninguém usa o Dot para fazer
-requisições à rede interna.
-"""
+"""API de chat compatível com OpenAI para Ollama e LM Studio."""
 
 import os
 import re
+from ipaddress import IPv4Address, IPv4Network
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -24,6 +20,9 @@ DEFAULT_URLS: dict[LocalProviderName, str] = {
     "lmstudio": "http://host.docker.internal:1234/v1",
 }
 ENV_KEYS: dict[LocalProviderName, str] = {"ollama": "OLLAMA_URL", "lmstudio": "LMSTUDIO_URL"}
+DOCKER_OLLAMA_URL = "http://ollama:11434/v1"
+LAN_NETWORKS = tuple(IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
 # Modelos locais rodam em CPU/GPU do cliente e podem demorar bem mais que uma API.
 GENERATION_TIMEOUT = float(os.getenv("LOCAL_LLM_TIMEOUT", "120"))
 
@@ -32,7 +31,41 @@ def is_local(provider: str) -> bool:
     return provider in LOCAL_PROVIDERS
 
 
-def base_url(provider: LocalProviderName) -> str:
+def lan_url(provider: LocalProviderName, url: str) -> str:
+    """Endereços digitados no app precisam estar na lista de IPs do operador do servidor."""
+    try:
+        if any(ord(char) < 33 for char in url):
+            raise ValueError
+        parts = urlsplit(url)
+        host = IPv4Address(parts.hostname or "")
+        port = parts.port
+        if (
+            parts.scheme not in {"http", "https"} or parts.username is not None
+            or parts.password is not None or parts.query or parts.fragment
+            or parts.path not in {"", "/", "/v1", "/v1/"}
+            or not any(host in network for network in LAN_NETWORKS)
+            or (port is not None and not 1024 <= port <= 65535)
+        ):
+            raise ValueError
+    except ValueError as exc:
+        raise ProviderError("Informe uma URL HTTP ou HTTPS com o IP privado do computador e o caminho /v1.") from exc
+    allowed = {address.strip() for address in os.getenv("LOCAL_LLM_ALLOWED_HOSTS", "").split(",")}
+    if str(host) not in allowed:
+        raise ProviderError(
+            "Este IP precisa ser incluído em LOCAL_LLM_ALLOWED_HOSTS na configuração do servidor."
+        )
+    port = port or (11434 if provider == "ollama" else 1234)
+    return f"{parts.scheme}://{host}:{port}/v1"
+
+
+def base_url(provider: LocalProviderName, endpoint: str | None = None) -> str:
+    if endpoint == "docker":
+        if provider != "ollama":
+            raise ProviderError("A opção Docker está disponível apenas para o Ollama.")
+        return DOCKER_OLLAMA_URL
+    if endpoint:
+        return lan_url(provider, endpoint)
+
     url = os.getenv(ENV_KEYS[provider], "").strip() or DEFAULT_URLS[provider]
     try:
         parts = urlsplit(url)
@@ -53,39 +86,53 @@ def base_url(provider: LocalProviderName) -> str:
     return url.rstrip("/")
 
 
-def unreachable_message(provider: LocalProviderName) -> str:
+def unreachable_message(provider: LocalProviderName, url: str) -> str:
+    if url == DOCKER_OLLAMA_URL:
+        return (
+            "Não consegui falar com o Ollama do Docker. Confira se o serviço ollama "
+            "está rodando no mesmo projeto Docker Compose que o ZaiZai."
+        )
     return (
-        f"Não consegui falar com o {LABELS[provider]} em {base_url(provider)}. "
-        "Confira se ele está aberto, com o servidor ligado e aceitando conexões da rede "
+        f"Não consegui falar com o {LABELS[provider]} em {url}. "
+        "Confira se o servidor está ligado e aceitando conexões da rede "
         f"(no Ollama, OLLAMA_HOST=0.0.0.0), ou ajuste {ENV_KEYS[provider]} no servidor."
     )
 
 
-def local_provider(provider: LocalProviderName, model: str) -> LLMProvider:
+def local_provider(
+    provider: LocalProviderName, model: str, endpoint: str | None = None, key: str = ""
+) -> LLMProvider:
+    url = base_url(provider, endpoint)
     return ChatCompletionsProvider(
-        base_url(provider),
+        url,
         model,
-        "",
+        key,
         provider,
         timeout=GENERATION_TIMEOUT,
-        unreachable=unreachable_message(provider),
+        unreachable=unreachable_message(provider, url),
         json_mode=provider == "ollama",
         lenient=True,
     )
 
 
-def list_local_models(provider: LocalProviderName) -> list[str]:
+def list_local_models(
+    provider: LocalProviderName, endpoint: str | None = None, key: str = ""
+) -> list[str]:
+    url = base_url(provider, endpoint)
     try:
         with httpx.Client(timeout=8, follow_redirects=False, trust_env=False) as client:
-            response = client.get(f"{base_url(provider)}/models")
+            response = client.get(
+                f"{url}/models", headers={"Authorization": f"Bearer {key}"} if key else None
+            )
             response.raise_for_status()
             body = response.json()
     except httpx.HTTPStatusError as exc:
+        hint = " Confira a chave da API." if exc.response.status_code in {401, 403} else ""
         raise ProviderError(
-            f"O {LABELS[provider]} retornou HTTP {exc.response.status_code} ao listar modelos."
+            f"O {LABELS[provider]} retornou HTTP {exc.response.status_code} ao listar modelos.{hint}"
         ) from exc
     except (httpx.RequestError, httpx.InvalidURL) as exc:
-        raise ProviderError(unreachable_message(provider)) from exc
+        raise ProviderError(unreachable_message(provider, url)) from exc
     except ValueError as exc:
         raise ProviderError(
             f"O {LABELS[provider]} retornou uma lista de modelos inválida."
