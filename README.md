@@ -377,7 +377,10 @@ públicas. Para digitar, enviar ou usar um botão de formulário, abra o navegad
 o controle. A fila de navegação fica no PostgreSQL. Se o worker reiniciar durante uma
 navegação, o cartão marca a interrupção e você pode criar outra tarefa. O navegador de um
 bot fecha depois de 2 minutos sem uso (`BROWSER_IDLE_SECONDS`), a menos que alguém
-esteja olhando ou o agente esteja trabalhando.
+esteja olhando ou o agente esteja trabalhando. Fechar por inatividade só libera memória e
+CPU: o Chromium grava o perfil ao fechar, e cookies, logins e abas salvas voltam quando o
+bot abre o navegador de novo. A máquina de desenvolvimento também não fica ligada à toa:
+processos só rodam durante uma tarefa, e os arquivos ficam no volume.
 
 #### Computador de cada bot: persistência e isolamento
 
