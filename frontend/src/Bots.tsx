@@ -4,7 +4,7 @@ import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
 import type { Bot, BotInput, ModelTier, Routine } from './api'
 import { useBrowserStatus } from './BrowserPanel'
-import { focusOptions, focuses, modelTiers, tierOptions, toneOptions, tones } from './catalog'
+import { checkApps, checkTargetLabel, focusOptions, focuses, modelTiers, tierOptions, toneOptions, tones } from './catalog'
 import { MachineSection } from './Dev'
 import { BotMcpPicker } from './Mcp'
 
@@ -109,56 +109,92 @@ export function BotSettings({ bot, saving, save, close, browse }: {
   </div>
 }
 
-const CHECK_OPTIONS = [0, 15, 30, 60, 180]
+const CHECK_OPTIONS = [15, 30, 60, 180]
+const OTHER_SITE = 'site'
 
 function checkLabel(minutes: number) {
-  if (minutes === 0) return 'Desligado'
   if (minutes % 60 === 0) return minutes === 60 ? 'A cada hora' : `A cada ${minutes / 60} horas`
   return `A cada ${minutes} minutos`
 }
 
-/** Conferência periódica: o bot liga o computador, vê se chegou mensagem nova e desliga. */
+/** Conferência periódica: o bot liga o computador, vê se algo mudou num item e desliga. */
 function ComputerCheck({ botId, botName }: { botId: string; botName: string }) {
-  const [routine, setRoutine] = useState<Routine | null>()
-  const [busy, setBusy] = useState(false)
+  const [routines, setRoutines] = useState<Routine[]>()
+  const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [pick, setPick] = useState('whatsapp')
+  const [url, setUrl] = useState('')
+  const [minutes, setMinutes] = useState(30)
 
   useEffect(() => {
     const controller = new AbortController()
     api.routines(controller.signal, botId)
-      .then(list => setRoutine(list.find(item => item.action === 'check_computer') ?? null))
-      .catch(() => { if (!controller.signal.aborted) setRoutine(null) })
+      .then(list => setRoutines(list.filter(item => item.action === 'check_computer')))
+      .catch(() => { if (!controller.signal.aborted) setRoutines([]) })
     return () => controller.abort()
   }, [botId])
 
-  const value = routine?.active ? routine.interval_minutes : 0
-  const options = CHECK_OPTIONS.includes(value) ? CHECK_OPTIONS : [...CHECK_OPTIONS, value].sort((a, b) => a - b)
+  function keep(updated: Routine) {
+    setRoutines(list => [...(list ?? []).filter(item => item.id !== updated.id), updated]
+      .sort((a, b) => checkTargetLabel(a.target).localeCompare(checkTargetLabel(b.target))))
+  }
 
-  async function change(minutes: number) {
-    setBusy(true)
+  async function act(key: string, work: () => Promise<void>) {
+    setBusy(key)
     setError('')
     try {
-      if (minutes > 0) setRoutine(await api.createRoutine(botId, 'check_computer', minutes))
-      else if (routine) {
-        await api.toggleRoutine(routine.id, false)
-        setRoutine({ ...routine, active: false })
-      }
+      await work()
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
-      setBusy(false)
+      setBusy('')
     }
   }
 
+  const target = pick === OTHER_SITE ? url.trim() : pick
+  const watching = new Set((routines ?? []).filter(item => item.active).map(item => item.target))
+
   return <div className="computer-check">
-    <label>Conferir o WhatsApp sozinho
-      <select value={value} disabled={busy || routine === undefined}
-        onChange={event => void change(Number(event.target.value))}>
-        {options.map(minutes => <option key={minutes} value={minutes}>{checkLabel(minutes)}</option>)}
+    <span className="drawer-label">Conferir sozinho</span>
+    <small className="muted">{botName} liga o computador de tempos em tempos, vê se algo mudou e desliga. Não abre conversa e nunca responde sozinho.</small>
+    {routines === undefined ? <small className="muted">Carregando…</small>
+      : routines.map(routine => <div key={routine.id} className="check-row">
+        <strong>{checkTargetLabel(routine.target)}</strong>
+        <select aria-label={`Intervalo de ${checkTargetLabel(routine.target)}`} value={routine.interval_minutes}
+          disabled={!!busy || !routine.active}
+          onChange={event => void act(routine.id, async () => keep(await api.createRoutine(botId, 'check_computer', Number(event.target.value), routine.target)))}>
+          {(CHECK_OPTIONS.includes(routine.interval_minutes) ? CHECK_OPTIONS : [...CHECK_OPTIONS, routine.interval_minutes].sort((a, b) => a - b))
+            .map(value => <option key={value} value={value}>{checkLabel(value)}</option>)}
+        </select>
+        <button type="button" className="text-button" disabled={!!busy}
+          onClick={() => void act(routine.id, async () => {
+            if (routine.active) {
+              await api.toggleRoutine(routine.id, false)
+              keep({ ...routine, active: false })
+            } else keep(await api.createRoutine(botId, 'check_computer', routine.interval_minutes, routine.target))
+          })}>
+          {routine.active ? 'Pausar' : 'Retomar'}
+        </button>
+        {routine.active && routine.last_error && <small className="task-error">{routine.last_error}</small>}
+      </div>)}
+    <div className="check-row">
+      <select aria-label="O que conferir" value={pick} onChange={event => setPick(event.target.value)}>
+        {Object.entries(checkApps).map(([id, name]) => <option key={id} value={id} disabled={watching.has(id)}>{name}</option>)}
+        <option value={OTHER_SITE}>Outro site…</option>
       </select>
-    </label>
-    <small className="muted">{botName} liga o computador, vê se chegou mensagem nova e desliga. Não abre conversa e nunca responde sozinho.</small>
-    {routine?.active && routine.last_error && <small className="task-error">{routine.last_error}</small>}
+      <select aria-label="Intervalo" value={minutes} onChange={event => setMinutes(Number(event.target.value))}>
+        {CHECK_OPTIONS.map(value => <option key={value} value={value}>{checkLabel(value)}</option>)}
+      </select>
+      <button type="button" className="secondary" disabled={!!busy || !target || watching.has(target)}
+        onClick={() => void act('new', async () => {
+          keep(await api.createRoutine(botId, 'check_computer', minutes, target))
+          setUrl('')
+        })}>
+        {busy === 'new' ? 'Adicionando…' : 'Adicionar'}
+      </button>
+      {pick === OTHER_SITE && <input type="url" placeholder="https://site.com/pagina" value={url} maxLength={500}
+        aria-label="Endereço do site" onChange={event => setUrl(event.target.value)} />}
+    </div>
     {error && <small className="task-error">{error}</small>}
   </div>
 }

@@ -601,7 +601,12 @@ h1, h2, p { margin: 0; }
 .drawer-section .look-shape { width: 50px; height: 50px; }
 .drawer-section .look-shape .creature { width: 32px; height: 32px; }
 .drawer-apps { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .82rem; }
-.computer-check { display: grid; gap: 4px; margin-top: 4px; }
+.computer-check { display: grid; gap: 6px; margin-top: 8px; }
+.computer-check .check-row { display: grid; grid-template-columns: minmax(0, 1fr) 172px 80px; align-items: center; gap: 6px; }
+.computer-check .check-row strong { font-size: .86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.computer-check .check-row select { width: 100%; padding-top: 8px; padding-bottom: 8px; font-size: .84rem; }
+.computer-check .check-row button { padding: 8px 10px; font-size: .84rem; }
+.computer-check .check-row input, .computer-check .check-row .task-error { grid-column: 1 / -1; }
 .computer-check small { font-size: .78rem; line-height: 1.35; }
 .drawer-body select, .drawer-body textarea {
   width: 100%; padding: 11px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised); color: inherit; font: inherit;

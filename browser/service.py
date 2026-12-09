@@ -19,6 +19,7 @@ import tempfile
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -402,18 +403,26 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
 
 # ---------------------------------------------------------------- verificação periódica
 #
-# O worker liga o navegador do bot de tempos em tempos só para ver se há novidade. A leitura
-# não usa IA nem abre conversa nenhuma: o que estava não lido continua não lido para a pessoa.
+# O navegador do bot não fica ligado o tempo todo: o worker liga de tempos em tempos só para ver
+# se algo mudou (um app conectado ou qualquer site) e desliga de novo. A leitura não usa IA nem
+# abre conversa nenhuma: o que estava não lido continua não lido para a pessoa.
 
 
+@dataclass(frozen=True)
 class AppCheck:
-    def __init__(self, url: str, host: str, probe: str, chats: str) -> None:
-        self.url = url
-        self.host = host
-        # JS que devolve "ready" (app aberto e logado), "login" (pede QR code/login) ou null.
-        self.probe = probe
-        # JS que devolve as conversas com mensagens não lidas: [{name, unread, preview}].
-        self.chats = chats
+    url: str
+    # Uma aba já aberta neste host é reaproveitada sem recarregar.
+    host: str
+    # Domínio e cookies de login: sem nenhum deles no perfil, o app pede login e o navegador
+    # nem precisa ligar.
+    domain: str = ""
+    cookies: frozenset[str] = frozenset()
+    # JS que devolve "ready" (logado), "login" ou null, para apps que montam a tela devagar.
+    probe: str | None = None
+    # JS que devolve os itens não lidos: [{name, unread, preview}].
+    items: str | None = None
+    # Site qualquer: a novidade é texto novo na página, não um contador.
+    site: bool = False
 
 
 WHATSAPP_PROBE = """() => {
@@ -446,16 +455,80 @@ WHATSAPP_CHATS = """() => {
 
 APP_CHECKS: dict[str, AppCheck] = {
     "whatsapp": AppCheck(
-        "https://web.whatsapp.com/", "web.whatsapp.com", WHATSAPP_PROBE, WHATSAPP_CHATS
+        "https://web.whatsapp.com/", "web.whatsapp.com",
+        probe=WHATSAPP_PROBE, items=WHATSAPP_CHATS,
+    ),
+    "instagram": AppCheck(
+        "https://www.instagram.com/direct/inbox/", "www.instagram.com",
+        "instagram.com", frozenset({"sessionid"}),
+    ),
+    "linkedin": AppCheck(
+        "https://www.linkedin.com/messaging/", "www.linkedin.com",
+        "linkedin.com", frozenset({"li_at"}),
+    ),
+    "x": AppCheck("https://x.com/notifications", "x.com", "x.com", frozenset({"auth_token"})),
+    "facebook": AppCheck(
+        "https://www.facebook.com/notifications", "www.facebook.com",
+        "facebook.com", frozenset({"c_user"}),
+    ),
+    "tiktok": AppCheck(
+        "https://www.tiktok.com/messages", "www.tiktok.com", "tiktok.com", frozenset({"sessionid"}),
+    ),
+    "gmail": AppCheck(
+        "https://mail.google.com/mail/u/0/#inbox", "mail.google.com",
+        "google.com", frozenset({"SID", "__Secure-1PSID"}),
     ),
 }
-UNREAD_TITLE = re.compile(r"^\s*\((\d+)\)")
+# Quase todo app põe as não lidas no título: "(3) WhatsApp", "Caixa de entrada (12) - Gmail".
+COUNTER = re.compile(r"\((\d{1,5})\+?\)")
+LOGIN_URL = re.compile(
+    r"/(login|signin|sign_in|accounts/login|i/flow/login|checkpoint)\b|//accounts\.google\.com/",
+    re.IGNORECASE,
+)
+MAX_LINES = 400
+SITE_TEXT_JS = "() => document.body ? document.body.innerText : ''"
 
 
 def unread_from_title(title: str) -> int:
-    """WhatsApp Web põe as não lidas no título da aba: "(3) WhatsApp". Sem número, 0."""
-    match = UNREAD_TITLE.match(title or "")
+    """Não lidas pelo título da aba. Sem número, 0."""
+    match = COUNTER.search(title or "")
     return int(match.group(1)) if match else 0
+
+
+def page_lines(text: str) -> list[str]:
+    """Linhas de texto da página, sem repetição, para achar o que é novo entre conferências."""
+    lines: list[str] = []
+    seen: set[str] = set()
+    for raw in (text or "").splitlines():
+        line = " ".join(raw.split())[:300]
+        if len(line) < 3 or line in seen:
+            continue
+        seen.add(line)
+        lines.append(line)
+        if len(lines) >= MAX_LINES:
+            break
+    return lines
+
+
+def site_check(url: str) -> AppCheck | None:
+    """Qualquer site HTTPS público que a pessoa quiser que o bot confira."""
+    if not url.lower().startswith("https://"):
+        return None
+    normalized = normalize_url(url)
+    if normalized is None:
+        return None
+    return AppCheck(normalized, (urlsplit(normalized).hostname or "").lower(), site=True)
+
+
+def has_login(cookies: list[dict[str, Any]], check: AppCheck) -> bool:
+    return any(
+        cookie.get("name") in check.cookies
+        and (
+            (host := str(cookie.get("domain", "")).lstrip(".").lower()) == check.domain
+            or host.endswith("." + check.domain)
+        )
+        for cookie in cookies
+    )
 
 
 def on_host(page: Page, host: str) -> bool:
@@ -466,6 +539,14 @@ def on_host(page: Page, host: str) -> bool:
 
 
 async def wait_probe(page: Page, check: AppCheck, timeout: float) -> str | None:
+    if check.probe is None:
+        with contextlib.suppress(PlaywrightError):
+            await page.wait_for_load_state("domcontentloaded", timeout=timeout * 1000)
+        # Apps de página única continuam carregando depois do DOM: espera a rede acalmar.
+        with contextlib.suppress(PlaywrightError):
+            await page.wait_for_load_state("networkidle", timeout=min(timeout, 8) * 1000)
+        await asyncio.sleep(1)
+        return "login" if LOGIN_URL.search(page.url) else "ready"
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         with contextlib.suppress(PlaywrightError):
@@ -477,7 +558,10 @@ async def wait_probe(page: Page, check: AppCheck, timeout: float) -> str | None:
 
 
 async def run_check(session: Session, check: AppCheck, timeout: float) -> dict[str, Any]:
-    page = next((tab for tab in session.pages() if on_host(tab, check.host)), None)
+    # Um site sempre é lido de novo; um app aberto numa aba já está atualizado.
+    page = None if check.site else next(
+        (tab for tab in session.pages() if on_host(tab, check.host)), None
+    )
     temporary: Page | None = None
     if page is None:
         if session.viewers or session.agent is not None:
@@ -505,8 +589,18 @@ async def read_app(page: Page, check: AppCheck, timeout: float) -> dict[str, Any
         return {"status": "timeout"}
     if state == "login":
         return {"status": "needs_login"}
-    # O título só ganha o contador um instante depois de a lista aparecer.
     title = ""
+    if check.site:
+        with contextlib.suppress(PlaywrightError):
+            title = await page.title()
+        text: Any = ""
+        with contextlib.suppress(PlaywrightError):
+            text = await page.evaluate(SITE_TEXT_JS)
+        return {
+            "status": "ok", "unread": 0, "title": title[:200],
+            "lines": page_lines(text if isinstance(text, str) else ""),
+        }
+    # O título só ganha o contador um instante depois de a tela aparecer.
     for _ in range(4):
         with contextlib.suppress(PlaywrightError):
             title = await page.title()
@@ -516,10 +610,17 @@ async def read_app(page: Page, check: AppCheck, timeout: float) -> dict[str, Any
     unread = unread_from_title(title)
     result: dict[str, Any] = {"status": "ok", "unread": unread}
     if unread > 0:
-        chats: Any = []
-        with contextlib.suppress(PlaywrightError):
-            chats = await page.evaluate(check.chats)
-        result["chats"] = chats if isinstance(chats, list) else []
+        if check.items:
+            items: Any = []
+            with contextlib.suppress(PlaywrightError):
+                items = await page.evaluate(check.items)
+            result["items"] = items if isinstance(items, list) else []
+        else:
+            # Sem leitor próprio: o texto da tela vai para a triagem entender o que chegou.
+            text = ""
+            with contextlib.suppress(PlaywrightError):
+                text = await page.evaluate(SITE_TEXT_JS)
+            result["text"] = "\n".join(page_lines(text if isinstance(text, str) else ""))[:4000]
     return result
 
 
@@ -770,18 +871,31 @@ async def agent_start(
 async def check_app(
     bot_id: UUID, body: dict[str, Any], x_browser_token: str | None = Header(None)
 ) -> dict[str, Any]:
-    """Liga o navegador do bot, vê se o app tem novidade e desliga de novo.
+    """Liga o navegador do bot, vê se um app ou site tem novidade e desliga de novo.
 
+    Body: {"app": "whatsapp"} (um dos APP_CHECKS) ou {"url": "https://..."} (qualquer site).
     Se o navegador já estava aberto (a pessoa ou o bot usando), continua aberto: quem fecha é o
     reaper. O perfil fica no volume, então desligar não perde login nenhum.
     """
     require_token(x_browser_token)
-    check = APP_CHECKS.get(str(body.get("app", "")))
-    if check is None:
-        raise HTTPException(400, "App sem verificação.")
+    if body.get("url"):
+        check = site_check(str(body["url"])[:2048])
+        if check is None:
+            raise HTTPException(400, "Endereço não permitido.")
+    else:
+        check = APP_CHECKS.get(str(body.get("app", "")))
+        if check is None:
+            raise HTTPException(400, "App sem verificação.")
     timeout = number(body.get("timeout", CHECK_TIMEOUT), 5, 120)
     key = str(bot_id)
+    if retired_marker(key).exists():
+        raise HTTPException(410, "O bot foi excluído.")
     was_open = key in sessions
+    if not was_open and check.cookies:
+        # Sem o cookie de login no perfil, nem liga o navegador: o app ia pedir login.
+        stored = await asyncio.to_thread(stored_cookies, profile_path(key))
+        if not has_login(stored, check):
+            return {"status": "needs_login", "closed": True}
     session = await agent_session(bot_id, x_browser_token)
     if session.checking:
         raise HTTPException(409, "Já estou conferindo esse navegador.")

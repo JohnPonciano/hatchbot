@@ -334,8 +334,8 @@ def agent_finish(bot_id: UUID) -> None:
         logger.warning("Não consegui encerrar o modo agente do bot %s", bot_id)
 
 
-def check(bot_id: UUID, app: str = "whatsapp") -> dict:
-    """Liga o navegador do bot, vê se o app tem novidade e desliga de novo.
+def check(bot_id: UUID, target: str = "whatsapp") -> dict:
+    """Liga o navegador do bot, vê se um app (whatsapp, gmail...) ou site tem novidade e desliga.
 
     status: ok (com unread e, se houver, chats), needs_login, busy (alguém usando o navegador
     ou limite de navegadores abertos), timeout ou error.
@@ -343,7 +343,8 @@ def check(bot_id: UUID, app: str = "whatsapp") -> dict:
     try:
         with httpx.Client(timeout=90, trust_env=False) as client:
             response = client.post(
-                f"{_base_url()}/sessions/{bot_id}/check", headers=_headers(), json={"app": app}
+                f"{_base_url()}/sessions/{bot_id}/check", headers=_headers(),
+                json={"url": target} if target.startswith("https://") else {"app": target},
             )
     except httpx.HTTPError as exc:
         raise BrowserUnavailable("O navegador dos bots está indisponível.") from exc

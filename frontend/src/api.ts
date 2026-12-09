@@ -297,6 +297,8 @@ export interface ApprovalPayload {
 export interface Routine {
   id: string
   action: RoutineAction
+  /** Conferência do computador: app (whatsapp, gmail…) ou endereço https do site. */
+  target: string
   interval_minutes: number
   next_run_at: string
   last_run_at: string | null
@@ -712,8 +714,8 @@ export const api = {
     request<void>('/credits/settings', { method: 'POST', body: settings }),
   suggestReply: (botId: string, note: string) =>
     request<ReplyDraft>(`/bots/${botId}/browser/suggest`, { method: 'POST', body: { note } }),
-  createRoutine: (botId: string | undefined, action: RoutineAction, intervalMinutes: number) =>
-    request<Routine>('/routines', { method: 'POST', body: { bot_id: botId, action, interval_minutes: intervalMinutes } }),
+  createRoutine: (botId: string | undefined, action: RoutineAction, intervalMinutes: number, target?: string) =>
+    request<Routine>('/routines', { method: 'POST', body: { bot_id: botId, action, interval_minutes: intervalMinutes, ...(target ? { target } : {}) } }),
   toggleRoutine: (id: string, active: boolean) =>
     request<{ id: string; active: boolean }>(`/routines/${id}`, { method: 'POST', body: { active } }),
   confirm: (id: string) => request<{ id: string }>(`/proposals/${id}/confirm`, { method: 'POST' }),

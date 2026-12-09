@@ -79,9 +79,10 @@ def process_routine(conn: Connection, checks: Checks | None = None) -> bool:
     execução já reagendada) e roda depois, fora da transação, em `checks` se houver.
     """
     can_check = checks is None or checks.free()
+    busy_bots = [] if checks is None else checks.busy_bots()
     with conn.transaction():
         routine = conn.execute(
-            """SELECT r.id, r.action, r.conversation_id, c.company_id, c.user_id, c.bot_id,
+            """SELECT r.id, r.action, r.target, r.conversation_id, c.company_id, c.user_id, c.bot_id,
                       b.name AS bot_name, b.instructions, b.focus, b.tone, b.model_tier,
                       company.allow_external_ai
                FROM routines r JOIN conversations c ON c.id = r.conversation_id
@@ -91,9 +92,10 @@ def process_routine(conn: Connection, checks: Checks | None = None) -> bool:
                WHERE r.active AND r.next_run_at <= clock_timestamp()
                  AND u.disabled_at IS NULL AND company.suspended_at IS NULL
                  AND (NOT company.is_demo OR %s)
-                 AND (r.action <> 'check_computer' OR (%s AND c.bot_id IS NOT NULL))
+                 AND (r.action <> 'check_computer'
+                      OR (%s AND c.bot_id IS NOT NULL AND NOT c.bot_id = ANY(%s::uuid[])))
                ORDER BY r.next_run_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED""",
-            (demo_mode(), can_check),
+            (demo_mode(), can_check, busy_bots),
         ).fetchone()
         if routine is None:
             return False

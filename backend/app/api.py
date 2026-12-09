@@ -246,6 +246,8 @@ class RoutineInput(Payload):
     bot_id: BotId | None = None
     action: RoutineAction
     interval_minutes: Annotated[int, Field(ge=1, le=10080)]
+    # Conferência do computador: um app (whatsapp, gmail...) ou o endereço HTTPS de um site.
+    target: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
 
 
 class RoutineToggle(Payload):
@@ -1730,7 +1732,7 @@ def followups(conn: DB, user: CurrentUser) -> list[dict]:
     ).fetchall()
 
 
-ROUTINE_COLUMNS = """r.id, r.action, r.interval_minutes, r.next_run_at, r.last_run_at,
+ROUTINE_COLUMNS = """r.id, r.action, r.target, r.interval_minutes, r.next_run_at, r.last_run_at,
     r.last_error, r.active, c.bot_id, b.name AS bot_name"""
 
 
@@ -1769,30 +1771,52 @@ def create_routine(payload: RoutineInput, conn: DB, user: CurrentUser) -> dict:
                 raise HTTPException(404, "Bot não encontrado.")
             bot_name = bot["name"]
         computer_check = payload.action == "check_computer"
+        target = ""
         if computer_check:
             if payload.bot_id is None:
-                raise HTTPException(422, "Só bots com computador próprio conferem o WhatsApp.")
+                raise HTTPException(422, "Só bots com computador próprio fazem conferências.")
             if payload.interval_minutes < computer.MIN_INTERVAL:
                 raise HTTPException(
                     422, f"Confiro o computador no máximo a cada {computer.MIN_INTERVAL} minutos."
                 )
+            checked = computer.valid_target(payload.target or "whatsapp")
+            if checked is None:
+                raise HTTPException(
+                    422, "Escolha um app do computador do bot ou um endereço que comece com https://."
+                )
+            target = checked
+        elif payload.target:
+            raise HTTPException(422, "Essa rotina não confere nada no computador.")
         conversation_id = conversation_for(conn, user, payload.bot_id)
+        if computer_check:
+            others = conn.execute(
+                """SELECT count(*) AS n FROM routines WHERE conversation_id = %s
+                       AND action = 'check_computer' AND active AND target <> %s""",
+                (conversation_id, target),
+            ).fetchone()
+            assert others is not None
+            if others["n"] >= computer.MAX_PER_BOT:
+                raise HTTPException(
+                    409,
+                    f"Cada bot confere até {computer.MAX_PER_BOT} itens. Pause um para adicionar outro.",
+                )
         # A conferência do computador começa já, para a pessoa ver funcionando.
         first_run = 0 if computer_check else payload.interval_minutes
         conn.execute(
-            """INSERT INTO routines (conversation_id, action, interval_minutes, next_run_at)
-               VALUES (%s, %s, %s, clock_timestamp() + %s * interval '1 minute')
-               ON CONFLICT (conversation_id, action) DO UPDATE SET
+            """INSERT INTO routines (conversation_id, action, target, interval_minutes, next_run_at)
+               VALUES (%s, %s, %s, %s, clock_timestamp() + %s * interval '1 minute')
+               ON CONFLICT (conversation_id, action, target) DO UPDATE SET
                    interval_minutes = excluded.interval_minutes,
                    next_run_at = excluded.next_run_at, active = true, last_error = NULL""",
-            (conversation_id, payload.action, payload.interval_minutes, first_run),
+            (conversation_id, payload.action, target, payload.interval_minutes, first_run),
         )
         if computer_check:
+            name = computer.label(target)
             text = (
                 f"Combinado: {every(payload.interval_minutes)} eu ligo meu computador, confiro "
-                f"se chegou mensagem nova no {computer.APP_NAME} e desligo de novo. Só trabalho "
-                "quando tiver novidade, não abro nenhuma conversa e nunca respondo sozinho: "
-                "te aviso aqui com um resumo e, se for urgente, um rascunho."
+                f"se tem novidade em {name} e desligo de novo. Só trabalho quando tiver "
+                "novidade, não abro nenhuma conversa e nunca respondo sozinho: te aviso aqui "
+                "com um resumo e, se for urgente, um rascunho."
             )
         else:
             text = (
@@ -1805,8 +1829,8 @@ def create_routine(payload: RoutineInput, conn: DB, user: CurrentUser) -> dict:
             f"""SELECT {ROUTINE_COLUMNS} FROM routines r
                 JOIN conversations c ON c.id = r.conversation_id
                 LEFT JOIN bots b ON b.id = c.bot_id
-                WHERE r.conversation_id = %s AND r.action = %s""",
-            (conversation_id, payload.action),
+                WHERE r.conversation_id = %s AND r.action = %s AND r.target = %s""",
+            (conversation_id, payload.action, target),
         ).fetchone()
     assert row is not None
     return row

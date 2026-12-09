@@ -384,27 +384,39 @@ processos só rodam durante uma tarefa, e os arquivos ficam no volume.
 
 #### Conferência periódica do computador do bot
 
-Em **Configurações do bot → Computador do bot**, escolha de quanto em quanto tempo o bot
-confere o WhatsApp sozinho (mínimo de 5 minutos). A cada intervalo o worker:
+O navegador do bot não fica ligado o tempo todo. Em **Configurações do bot → Conferir
+sozinho**, escolha o que o bot confere e de quanto em quanto tempo (até 5 itens por bot,
+mínimo de 5 minutos):
 
-1. liga o navegador do bot (`POST /sessions/{bot_id}/check` no serviço de navegador);
-2. lê as não lidas **sem IA**: o número vem do título da aba ("(3) WhatsApp") e a lista
-   de conversas não lidas vem da barra lateral. Nenhuma conversa é aberta, então tudo
-   continua não lido para você;
-3. se só tiver o que já tinha na conferência anterior, não faz mais nada. Se chegou
-   coisa nova, faz uma triagem curta no nível Rápido e, se for urgente, um rascunho de
-   resposta no nível do bot (tokens em `llm_usage`, créditos no extrato como vigia).
-   Então avisa no chat, o que também manda push. O bot nunca responde nem envia nada;
-4. desliga o navegador se ele não estava aberto antes. O perfil fica no volume, então o
-   login do WhatsApp continua lá.
+- **um app do computador**: WhatsApp, Instagram, LinkedIn, X, Facebook, TikTok ou Gmail;
+- **qualquer site** público com HTTPS (a página de pedidos da loja, um painel, uma lista).
 
-Se o WhatsApp pedir o QR code, o bot avisa uma vez no chat e a rotina mostra o erro até
-você ler o QR code no navegador do bot. Se alguém estiver usando o navegador, ou se o
-limite de navegadores abertos for atingido, a conferência fica para o próximo intervalo.
-A chamada ao navegador roda fora de transação, em até `WORKER_COMPUTER_CHECKS`
-conferências paralelas (padrão 2), para não atrasar push e tarefas. O tempo para o app
-carregar é `BROWSER_CHECK_TIMEOUT` (padrão 45 s). O worker agora fica também na rede
-`browser`.
+A cada intervalo o worker:
+
+1. liga o navegador do bot (`POST /sessions/{bot_id}/check` no serviço de navegador, com
+   `{"app": "gmail"}` ou `{"url": "https://..."}`). Se o perfil nem tem o cookie de login
+   do app, ele nem liga o navegador;
+2. confere **sem IA**:
+   - num app, o número de não lidas vem do título da aba ("(3) WhatsApp", "Caixa de
+     entrada (12)"). No WhatsApp também vem a lista de conversas não lidas;
+   - num site, as linhas de texto da página são comparadas com as da conferência anterior.
+     A primeira conferência só registra como a página está.
+
+   Nenhuma conversa é aberta, então tudo continua não lido para você;
+3. se nada mudou, não faz mais nada. Se chegou coisa nova, faz uma triagem curta no nível
+   Rápido e, se for urgente, escreve o porquê e, nos apps, um rascunho de resposta no nível
+   do bot. Os tokens ficam em `llm_usage` e os créditos aparecem no extrato como vigia.
+   Depois avisa no chat, o que também manda push. O bot nunca responde nem envia nada;
+4. desliga o navegador se ele não estava aberto antes. O perfil fica no volume, então os
+   logins continuam lá.
+
+O navegador de um bot confere um item por vez. Se o app pedir login, o bot avisa uma vez no
+chat e a rotina mostra o erro até você entrar de novo pelo navegador do bot. Se alguém
+estiver usando o navegador, ou se o limite de navegadores abertos for atingido, a
+conferência é refeita em 2 minutos. A chamada ao navegador roda fora de transação, com até
+`WORKER_COMPUTER_CHECKS` conferências em paralelo (padrão 2), para não atrasar push e
+tarefas. O tempo para o app carregar é `BROWSER_CHECK_TIMEOUT` (padrão 45 s). O worker
+fica também na rede `browser`.
 
 #### Computador de cada bot: persistência e isolamento
 

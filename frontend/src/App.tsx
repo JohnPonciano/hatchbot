@@ -25,7 +25,7 @@ import { Hatch } from './Hatch'
 import { IntegrationsView } from './Integrations'
 import { BotSuggestion } from './BotSuggestion'
 import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
-import { focuses } from './catalog'
+import { checkTargetLabel, focuses } from './catalog'
 import { AuthModes, ConfirmRegistration, InviteOnlyRegistration, RequestRegistration } from './CompanyRegistration'
 import { UsageView } from './Usage'
 import { Marketplace } from './Marketplace'
@@ -573,7 +573,7 @@ const statuses = { pending: 'Pendente', completed: 'Concluída', failed: 'Falhou
 const routineTitles: Record<RoutineAction, string> = {
   check_campaign_failures: 'Disparos que falharam',
   check_missing_leads: 'Leads fora do CRM',
-  check_computer: 'Novidades no WhatsApp do computador',
+  check_computer: 'Conferência do computador',
 }
 
 function every(minutes: number) {
@@ -597,7 +597,7 @@ function TasksView({ tasks, ready, busy, cancel, followups, routines, toggle }: 
       : <ul className="item-list">{routines.map(routine => <li key={routine.id} className="list-item">
         <span className="item-icon"><Repeat size={19} /></span>
         <div className="item-body">
-          <h2>{routineTitles[routine.action]}{routine.bot_name ? ` · ${routine.bot_name}` : ''}</h2>
+          <h2>{routine.action === 'check_computer' ? `Conferir ${checkTargetLabel(routine.target)} no computador` : routineTitles[routine.action]}{routine.bot_name ? ` · ${routine.bot_name}` : ''}</h2>
           <p>{every(routine.interval_minutes)} · {routine.active ? `próxima ${formatDate(routine.next_run_at)}` : 'pausada'}{routine.last_run_at ? ` · última ${formatDate(routine.last_run_at)}` : ''}</p>
           {routine.last_error && <p className="task-error">{routine.last_error}</p>}
         </div>
