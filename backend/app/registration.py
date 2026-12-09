@@ -75,60 +75,65 @@ def registration_enabled() -> bool:
     return os.getenv("DOT_SIGNUP_ENABLED", "0") == "1"
 
 
+def mail_settings() -> RegistrationSettings:
+    """Endereço público e SMTP para os e-mails de cadastro. ValueError/KeyError se faltar algo."""
+    public_url = os.environ["DOT_PUBLIC_URL"].strip().rstrip("/")
+    endpoint = urlsplit(public_url)
+    if (
+        not endpoint.hostname
+        or endpoint.username
+        or endpoint.password
+        or endpoint.path
+        or endpoint.query
+        or endpoint.fragment
+    ):
+        raise ValueError("URL da aplicação inválida.")
+    if endpoint.scheme == "https":
+        if os.getenv("COOKIE_SECURE") != "1" or demo_mode():
+            raise ValueError("Use cookies seguros e desative as contas de demo.")
+    elif not (
+        demo_mode()
+        and endpoint.scheme == "http"
+        and endpoint.hostname in {"127.0.0.1", "localhost", "::1"}
+    ):
+        raise ValueError("Use HTTPS no cadastro.")
+    host = os.environ["DOT_SMTP_HOST"].strip()
+    security_setting = os.getenv("DOT_SMTP_SECURITY", "starttls")
+    security: Literal["starttls", "tls"]
+    if security_setting == "starttls":
+        security = "starttls"
+    elif security_setting == "tls":
+        security = "tls"
+    else:
+        raise ValueError("Modo SMTP inválido.")
+    port = int(os.getenv("DOT_SMTP_PORT") or ("465" if security == "tls" else "587"))
+    username = os.getenv("DOT_SMTP_USER", "")
+    password = os.getenv("DOT_SMTP_PASSWORD", "")
+    if (
+        not host
+        or not 1 <= port <= 65535
+        or bool(username) != bool(password)
+        or not username.isascii()
+        or not password.isascii()
+        or any(char in username + password for char in "\r\n")
+    ):
+        raise ValueError("Configuração SMTP inválida.")
+    return RegistrationSettings(
+        public_url,
+        host,
+        port,
+        email_address(os.environ["DOT_SMTP_FROM"].strip()),
+        security,
+        username,
+        password,
+    )
+
+
 def registration_settings() -> RegistrationSettings:
     if not registration_enabled():
         raise WorkspaceError(404, "Cadastro de empresas por convite.")
     try:
-        public_url = os.environ["DOT_PUBLIC_URL"].strip().rstrip("/")
-        endpoint = urlsplit(public_url)
-        if (
-            not endpoint.hostname
-            or endpoint.username
-            or endpoint.password
-            or endpoint.path
-            or endpoint.query
-            or endpoint.fragment
-        ):
-            raise ValueError("URL da aplicação inválida.")
-        if endpoint.scheme == "https":
-            if os.getenv("COOKIE_SECURE") != "1" or demo_mode():
-                raise ValueError("Use cookies seguros e desative as contas de demo.")
-        elif not (
-            demo_mode()
-            and endpoint.scheme == "http"
-            and endpoint.hostname in {"127.0.0.1", "localhost", "::1"}
-        ):
-            raise ValueError("Use HTTPS no cadastro.")
-        host = os.environ["DOT_SMTP_HOST"].strip()
-        security_setting = os.getenv("DOT_SMTP_SECURITY", "starttls")
-        security: Literal["starttls", "tls"]
-        if security_setting == "starttls":
-            security = "starttls"
-        elif security_setting == "tls":
-            security = "tls"
-        else:
-            raise ValueError("Modo SMTP inválido.")
-        port = int(os.getenv("DOT_SMTP_PORT") or ("465" if security == "tls" else "587"))
-        username = os.getenv("DOT_SMTP_USER", "")
-        password = os.getenv("DOT_SMTP_PASSWORD", "")
-        if (
-            not host
-            or not 1 <= port <= 65535
-            or bool(username) != bool(password)
-            or not username.isascii()
-            or not password.isascii()
-            or any(char in username + password for char in "\r\n")
-        ):
-            raise ValueError("Configuração SMTP inválida.")
-        return RegistrationSettings(
-            public_url,
-            host,
-            port,
-            email_address(os.environ["DOT_SMTP_FROM"].strip()),
-            security,
-            username,
-            password,
-        )
+        return mail_settings()
     except (KeyError, ValueError) as exc:
         logger.warning("Cadastro público indisponível: %s", type(exc).__name__)
         raise WorkspaceError(
@@ -136,16 +141,12 @@ def registration_settings() -> RegistrationSettings:
         ) from exc
 
 
-def send_registration_email(settings: RegistrationSettings, email: str, token: str) -> None:
+def send_mail(settings: RegistrationSettings, email: str, subject: str, body: str) -> bool:
     message = EmailMessage()
     message["From"] = settings.sender
     message["To"] = email_address(email)
-    message["Subject"] = "Confirme seu e-mail para criar um workspace no Dot"
-    message.set_content(
-        "Abra o link para criar seu workspace no Dot. Ele expira em uma hora.\n\n"
-        f"{settings.public_url}/#cadastro={token}\n\n"
-        "Se você não solicitou este cadastro, pode ignorar esta mensagem."
-    )
+    message["Subject"] = subject
+    message.set_content(body)
     tls = ssl.create_default_context()
     try:
         smtp: smtplib.SMTP
@@ -160,7 +161,20 @@ def send_registration_email(settings: RegistrationSettings, email: str, token: s
                 smtp.login(settings.username, settings.password)
             smtp.send_message(message)
     except (OSError, smtplib.SMTPException) as exc:
-        logger.warning("Falha no envio do cadastro do Dot: %s", type(exc).__name__)
+        logger.warning("Falha no envio de e-mail do Dot: %s", type(exc).__name__)
+        return False
+    return True
+
+
+def send_registration_email(settings: RegistrationSettings, email: str, token: str) -> None:
+    send_mail(
+        settings,
+        email,
+        "Confirme seu e-mail para criar um workspace no Dot",
+        "Abra o link para criar seu workspace no Dot. Ele expira em uma hora.\n\n"
+        f"{settings.public_url}/#cadastro={token}\n\n"
+        "Se você não solicitou este cadastro, pode ignorar esta mensagem.",
+    )
 
 
 def count_request(conn: Connection, subject: str, limit: int, seconds: int) -> bool:

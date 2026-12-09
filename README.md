@@ -103,6 +103,14 @@ O chat usa as 12 últimas mensagens e até três checagens salvas da conversa. A
 
 Na rota `/`, escolha **Entrar** ou **Cadastrar**. Os instaladores ativam o cadastro inicial em modo local. Em uma instalação existente, defina `DOT_LOCAL_SIGNUP=1` no `.env`, atualize os contêineres e abra `http://127.0.0.1:8077` para criar o primeiro workspace sem SMTP. Depois, membros da equipe entram por convite.
 
+### Pedido de acesso (aprovação pela equipe)
+
+Com `DOT_SIGNUP_REQUESTS=1` (padrão), **Cadastrar** na rota `/` abre o formulário **Peça seu acesso**: e-mail, nome, nome da empresa (opcional) e como a pessoa conheceu o ZaiZai. O pedido cai na aba **Cadastros** da Plataforma, com um contador de pendentes.
+
+Ao **Aprovar**, o ZaiZai cria a empresa (dá para ajustar o nome antes) e um convite de administrador que vale 72 horas. Com SMTP configurado (`DOT_PUBLIC_URL` e `DOT_SMTP_*`, como na seção abaixo), o convite vai por e-mail; sem SMTP, a Plataforma mostra o link uma única vez para você copiar e mandar. **Recusar** só fecha o pedido, sem avisar a pessoa. As duas ações ficam no registro da Plataforma.
+
+A resposta do formulário é sempre a mesma, tenha a pessoa conta ou não, e há limite de pedidos por IP e por e-mail. Esse modo tem prioridade sobre o cadastro automático por e-mail; para usar o cadastro automático, defina `DOT_SIGNUP_REQUESTS=0`.
+
 ### Cadastro pelo site
 
 O primeiro administrador seleciona **Cadastrar** no login, confirma seu e-mail de trabalho e escolhe o nome da empresa, seu nome e a senha. O link vale por uma hora e só pode ser usado uma vez. O Dot abre o painel **Workspace**, onde o administrador pode convidar a equipe. As pessoas entram na empresa pelo convite individual enviado pelo administrador.

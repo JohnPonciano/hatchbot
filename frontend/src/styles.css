@@ -66,11 +66,11 @@ h1, h2, p { margin: 0; }
 .login-heading p, .login-footer, .demo-accounts { font-size: .875rem; color: var(--muted); line-height: 1.5; }
 .login-form { display: grid; gap: 16px; }
 .login-form label { display: grid; gap: 7px; font-size: .84rem; font-weight: 500; color: #bdbdbd; }
-.login-form input {
+.login-form input, .login-form select {
   width: 100%; padding: 12px 16px; border: 1px solid var(--line-strong); border-radius: 14px;
   background: var(--raised); color: inherit;
 }
-.login-form input:focus { border-color: #555; }
+.login-form input:focus, .login-form select:focus { border-color: #555; }
 .full { width: 100%; margin-top: 3px; padding-block: 12px; }
 .demo-accounts { border-top: 1px solid var(--line); margin-top: 22px; padding-top: 15px; }
 .demo-accounts button { font-size: .77rem; }
@@ -638,7 +638,7 @@ h1, h2, p { margin: 0; }
   .rail-pinned { justify-content: flex-start; }
   .rail-list { flex: 1 0 auto; overflow: visible; }
   .rail-link, .rail-user .icon-button { min-height: 44px; }
-  .rail-search, .login-form input, .drawer-body select, .drawer-body textarea { font-size: 16px; }
+  .rail-search, .login-form input, .login-form select, .drawer-body select, .drawer-body textarea { font-size: 16px; }
   .stage-header { grid-template-columns: auto minmax(0, 1fr) auto; padding: 6px 8px; gap: 6px; }
   .stage-header > .bot-pill, .stage-title { justify-self: center; max-width: 100%; }
   .stage-actions { gap: 0; }
@@ -1091,6 +1091,20 @@ h1, h2, p { margin: 0; }
 .platform-user.disabled { opacity: .7; }
 .platform-user-info { min-width: 0; }
 .platform-user-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.platform-count { min-width: 18px; padding: 0 6px; border-radius: 999px; background: #fb923c; color: #111; font-size: .7rem; line-height: 18px; text-align: center; }
+.platform-filter { display: flex; gap: 6px; margin-bottom: 12px; }
+.platform-filter button { padding: 6px 12px; font-size: .8rem; }
+.platform-signup { justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.platform-signup-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.platform-signup-actions label { display: grid; gap: 4px; color: var(--muted); font-size: .76rem; }
+.platform-signup-actions input, .platform-approved-link input {
+  padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); color: var(--text); font-size: .84rem;
+}
+.platform-approved { display: grid; gap: 10px; margin-bottom: 14px; padding: 14px 16px; border: 1px solid #1d4a2c; border-radius: 16px; background: var(--surface); font-size: .86rem; }
+.platform-approved p { margin: 0; line-height: 1.5; }
+.platform-approved-link { display: flex; flex-wrap: wrap; gap: 8px; }
+.platform-approved-link input { flex: 1; min-width: 220px; font-family: ui-monospace, monospace; font-size: .78rem; }
+.login-form label small { color: var(--muted); font-weight: 400; }
 .platform-audit .list-item { justify-content: space-between; }
 .platform-audit small { display: block; color: var(--muted); font-size: .78rem; }
 

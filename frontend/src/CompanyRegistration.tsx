@@ -1,10 +1,10 @@
-import { ArrowRight, Building2, Mail } from 'lucide-react'
+import { ArrowRight, Building2, CheckCircle2, Mail } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { api, errorMessage } from './api'
-import type { User } from './api'
+import { api, errorMessage, signupSources } from './api'
+import type { SignupSource, User } from './api'
 
-export type SignupMode = 'local' | 'email' | 'invite'
+export type SignupMode = 'local' | 'access' | 'email' | 'invite'
 
 export function AuthModes({ mode, change, pending }: {
   mode: 'login' | 'signup'; change: () => void; pending?: boolean;
@@ -31,6 +31,64 @@ function RegistrationCard({ title, children, onExit, icon }: {
 export function InviteOnlyRegistration({ onExit }: { onExit: () => void }) {
   return <RegistrationCard title="Cadastro por convite" icon={<Mail size={21} />} onExit={onExit}>
     <p className="registration-intro">Peça um convite ao administrador do seu workspace. Abra o link do convite para escolher seu nome e criar sua senha.</p>
+  </RegistrationCard>
+}
+
+export function RequestAccess({ onExit }: { onExit: () => void }) {
+  const [email, setEmail] = useState('')
+  const [name, setName] = useState('')
+  const [company, setCompany] = useState('')
+  const [source, setSource] = useState<SignupSource | ''>('')
+  const [detail, setDetail] = useState('')
+  const [sent, setSent] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const askDetail = source === 'indicacao' || source === 'outro' || source === 'evento'
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!source) return
+    setError('')
+    setBusy(true)
+    try {
+      await api.requestAccess({
+        email: email.trim(), name: name.trim(), company: company.trim(), source,
+        source_detail: askDetail ? detail.trim() : '',
+      })
+      setSent(true)
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <RegistrationCard title={sent ? 'Pedido recebido' : 'Peça seu acesso'}
+    icon={sent ? <CheckCircle2 size={21} /> : <Building2 size={21} />} onExit={onExit}>
+    {sent ? <div className="registration-status" role="status">
+      <p>Obrigado, {name.trim().split(/\s+/)[0]}! Nossa equipe vai avaliar o pedido e mandar o convite para <strong>{email.trim()}</strong>.</p>
+      <p>Quando chegar, é só abrir o link para criar sua senha.</p>
+      <button className="secondary" type="button" onClick={onExit}>Voltar para o login</button>
+    </div> : <form className="login-form" onSubmit={submit}>
+      <p className="registration-intro">O ZaiZai está em acesso antecipado. Conte um pouco sobre você e liberamos seu workspace.</p>
+      <label>E-mail<input type="email" autoComplete="email" maxLength={254} required value={email}
+        onChange={event => setEmail(event.target.value)} disabled={busy} /></label>
+      <label>Seu nome<input autoComplete="name" maxLength={80} required value={name}
+        onChange={event => setName(event.target.value)} disabled={busy} /></label>
+      <label><span>Nome da empresa <small>(opcional)</small></span><input autoComplete="organization" maxLength={100} value={company}
+        onChange={event => setCompany(event.target.value)} disabled={busy} /></label>
+      <label>Como conheceu o ZaiZai?<select required value={source} disabled={busy}
+        onChange={event => setSource(event.target.value as SignupSource | '')}>
+        <option value="" disabled>Escolha uma opção</option>
+        {Object.entries(signupSources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select></label>
+      {askDetail && <label><span>{source === 'indicacao' ? 'Quem indicou?' : source === 'evento' ? 'Qual evento?' : 'Conte onde'} <small>(opcional)</small></span>
+        <input maxLength={200} value={detail} onChange={event => setDetail(event.target.value)} disabled={busy} /></label>}
+      {error && <p className="feedback" role="alert">{error}</p>}
+      <button className="primary full" disabled={busy || !email.trim() || !name.trim() || !source}>
+        {busy ? 'Enviando…' : 'Pedir acesso'} <ArrowRight size={16} />
+      </button>
+    </form>}
   </RegistrationCard>
 }
 

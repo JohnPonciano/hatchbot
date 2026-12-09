@@ -33,7 +33,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    attachments, browser, computer, credits, jobs, mcp, platform, push, templates, usage, watch, workstation,
+    attachments, browser, computer, credits, jobs, mcp, platform, push, signups, templates, usage,
+    watch, workstation,
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
@@ -350,7 +351,29 @@ def public_config(request: Request, conn: DB) -> dict[str, bool]:
         "demo": demo_mode(),
         "registration": registration_enabled(),
         "local_registration": local_registration_available(conn, request.url.hostname),
+        "signup_requests": signups.requests_enabled(),
     }
+
+
+def client_ip(request: Request) -> str:
+    source = request.headers.get("x-dot-client-ip") or (
+        request.client.host if request.client else ""
+    )
+    try:
+        return str(ip_address(source))
+    except ValueError:
+        return "unknown"
+
+
+@router.post("/auth/registration/access", status_code=202)
+def request_access(payload: signups.SignupRequest, request: Request, conn: DB) -> Response:
+    if not signups.requests_enabled():
+        raise WorkspaceError(404, "Pedidos de cadastro fechados no momento.")
+    try:
+        signups.submit(conn, payload, client_ip(request))
+    except signups.SignupError as exc:
+        raise WorkspaceError(exc.status, exc.detail) from exc
+    return Response(status_code=202)
 
 
 @router.post("/auth/registration/local", status_code=201)
@@ -366,15 +389,8 @@ def register_locally(
 def start_registration(
     payload: RegistrationRequest, request: Request, conn: DB, background: BackgroundTasks
 ) -> Response:
-    source = request.headers.get("x-dot-client-ip") or (
-        request.client.host if request.client else ""
-    )
-    try:
-        client_ip = str(ip_address(source))
-    except ValueError:
-        client_ip = "unknown"
     settings = registration_settings()
-    token = request_registration(conn, payload, client_ip)
+    token = request_registration(conn, payload, client_ip(request))
     if token is not None:
         background.add_task(send_registration_email, settings, payload.email, token)
     return Response(status_code=202)
@@ -1351,6 +1367,50 @@ def platform_users(
 def platform_audit(conn: DB, user: PlatformAdmin) -> list[dict]:
     with conn.transaction():
         return platform.history(conn)
+
+
+@router.get("/platform/signups")
+def platform_signups(
+    conn: DB,
+    user: PlatformAdmin,
+    status: Literal["pending", "approved", "rejected"] = "pending",
+) -> list[dict]:
+    with conn.transaction():
+        return signups.listing(conn, status)
+
+
+class SignupApproval(Payload):
+    company: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
+
+
+@router.post("/platform/signups/{request_id}/approve")
+def platform_approve_signup(
+    request_id: UUID, payload: SignupApproval, request: Request, conn: DB, user: PlatformAdmin
+) -> dict:
+    origin = urlsplit(request.headers.get("origin", ""))
+    base_url = (
+        os.getenv("DOT_PUBLIC_URL", "").strip()
+        or (f"{origin.scheme}://{origin.netloc}" if origin.scheme in {"http", "https"} else "")
+        or str(request.base_url)
+    )
+    try:
+        with conn.transaction():
+            approved = signups.approve(conn, user.id, request_id, payload.company, base_url)
+    except signups.SignupError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    mail = signups.welcome_mail()
+    emailed = mail is not None and signups.send_welcome(mail, approved)
+    return {**approved, "emailed": emailed}
+
+
+@router.post("/platform/signups/{request_id}/reject", status_code=204)
+def platform_reject_signup(request_id: UUID, conn: DB, user: PlatformAdmin) -> Response:
+    try:
+        with conn.transaction():
+            signups.reject(conn, user.id, request_id)
+    except signups.SignupError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    return Response(status_code=204)
 
 
 class CompanyChange(Payload):

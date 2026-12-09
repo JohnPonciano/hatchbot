@@ -484,6 +484,7 @@ export interface PlatformOverview {
     credits_month: number
     packs_revenue_cents: number
     packs_pending: number
+    signups_pending: number
   }
   companies: PlatformCompany[]
 }
@@ -500,6 +501,51 @@ export interface PlatformUser {
   suspended_at: string | null
   is_demo: boolean
   session_until: string | null
+}
+
+export const signupSources = {
+  instagram: 'Instagram',
+  linkedin: 'LinkedIn',
+  tiktok: 'TikTok',
+  youtube: 'YouTube',
+  google: 'Google',
+  indicacao: 'Indicação de alguém',
+  evento: 'Evento',
+  outro: 'Outro',
+} as const
+export type SignupSource = keyof typeof signupSources
+export type SignupStatus = 'pending' | 'approved' | 'rejected'
+
+export interface AccessRequest {
+  email: string
+  name: string
+  company: string
+  source: SignupSource
+  source_detail: string
+}
+
+export interface PlatformSignup {
+  id: string
+  email: string
+  name: string
+  company: string | null
+  source: SignupSource
+  source_detail: string | null
+  status: SignupStatus
+  created_at: string
+  decided_at: string | null
+  company_id: string | null
+  decided_by: string | null
+}
+
+export interface ApprovedSignup {
+  email: string
+  name: string
+  company: string
+  company_id: string
+  link: string
+  expires_at: string
+  emailed: boolean
 }
 
 export interface PlatformEvent {
@@ -586,12 +632,13 @@ async function request<T>(
       typeof error.detail === 'string' ? error.detail : 'A solicitação falhou. Tente de novo.',
     )
   }
-  return response.status === 204 ? undefined as T : response.json()
+  return response.status === 204 || response.status === 202 ? undefined as T : response.json()
 }
 
 export const api = {
   me: (signal: AbortSignal) => request<User>('/me', { signal }),
-  publicConfig: (signal: AbortSignal) => request<{ demo: boolean; registration: boolean; local_registration: boolean }>('/auth/config', { signal }),
+  publicConfig: (signal: AbortSignal) => request<{ demo: boolean; registration: boolean; local_registration: boolean; signup_requests?: boolean }>('/auth/config', { signal }),
+  requestAccess: (payload: AccessRequest) => request<void>('/auth/registration/access', { method: 'POST', body: payload }),
   requestRegistration: (email: string) =>
     request<void>('/auth/registration/request', { method: 'POST', body: { email } }),
   registerLocally: (email: string, company: string, name: string, password: string) =>
@@ -706,6 +753,11 @@ export const api = {
     request<void>(`/platform/companies/${id}`, { method: 'POST', body: change }),
   platformGrant: (id: string, credits: number, note: string) =>
     request<{ id: string }>(`/platform/companies/${id}/grant`, { method: 'POST', body: { credits, note } }),
+  platformSignups: (status: SignupStatus, signal?: AbortSignal) =>
+    request<PlatformSignup[]>(`/platform/signups?status=${status}`, { signal }),
+  platformApproveSignup: (id: string, company: string) =>
+    request<ApprovedSignup>(`/platform/signups/${id}/approve`, { method: 'POST', body: { company } }),
+  platformRejectSignup: (id: string) => request<void>(`/platform/signups/${id}/reject`, { method: 'POST' }),
   platformUser: (id: string, change: { enabled?: boolean; role?: WorkspaceRole; platform_admin?: boolean }) =>
     request<void>(`/platform/users/${id}`, { method: 'POST', body: change }),
   buyPack: (sku: string) =>

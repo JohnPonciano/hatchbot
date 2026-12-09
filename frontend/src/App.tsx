@@ -26,7 +26,7 @@ import { IntegrationsView } from './Integrations'
 import { BotSuggestion } from './BotSuggestion'
 import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
 import { checkTargetLabel, focuses } from './catalog'
-import { AuthModes, ConfirmRegistration, InviteOnlyRegistration, RequestRegistration } from './CompanyRegistration'
+import { AuthModes, ConfirmRegistration, InviteOnlyRegistration, RequestAccess, RequestRegistration } from './CompanyRegistration'
 import { UsageView } from './Usage'
 import { Marketplace } from './Marketplace'
 import type { SignupMode } from './CompanyRegistration'
@@ -103,7 +103,7 @@ function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSig
     void api.publicConfig(controller.signal).then(config => {
       if (!controller.signal.aborted) {
         setDemo(config.demo)
-        setRegistration(config.registration ? 'email' : config.local_registration ? 'local' : 'invite')
+        setRegistration(config.local_registration ? 'local' : config.signup_requests ? 'access' : config.registration ? 'email' : 'invite')
       }
     }).catch(failure => {
       if (!controller.signal.aborted) { setRegistration('invite'); setError(errorMessage(failure)) }
@@ -1115,6 +1115,7 @@ export function App() {
   if (user === null) {
     if (signup === 'local') return <ConfirmRegistration onExit={() => setSignup(null)}
       onAccept={accepted => { setNewWorkspace(true); setUser(accepted); setSignup(null) }} />
+    if (signup === 'access') return <RequestAccess onExit={() => setSignup(null)} />
     if (signup === 'email') return <RequestRegistration onExit={() => setSignup(null)} />
     if (signup === 'invite') return <InviteOnlyRegistration onExit={() => setSignup(null)} />
     return <LoginView onLogin={setUser} onSignup={setSignup} />

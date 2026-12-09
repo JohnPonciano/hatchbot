@@ -652,7 +652,7 @@ def test_operator_provisions_enterprise_when_demo_is_disabled(database, monkeypa
     main()
     token = capsys.readouterr().out.strip().split("#convite=")[1]
     with client() as browser:
-        assert browser.get("/api/auth/config").json() == {"demo": False, "registration": False, "local_registration": False}
+        assert browser.get("/api/auth/config").json() == {"demo": False, "registration": False, "local_registration": False, "signup_requests": True}
         assert (
             browser.post(
                 "/api/login", json={"email": "ana@demo.local", "password": PASSWORD}
@@ -720,7 +720,7 @@ def test_public_registration_creates_workspace_and_team(database, registration_m
     from app.api import app
 
     with TestClient(app, headers=HEADERS, base_url="https://dot.example.test") as owner:
-        assert owner.get("/api/auth/config").json() == {"demo": False, "registration": True, "local_registration": False}
+        assert owner.get("/api/auth/config").json() == {"demo": False, "registration": True, "local_registration": False, "signup_requests": True}
         response = owner.post(
             "/api/auth/registration/request", json={"email": "FUNDADOR@empresa.local"}
         )

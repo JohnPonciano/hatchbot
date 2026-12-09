@@ -1,0 +1,176 @@
+"""Pedidos de cadastro com aprovação da equipe do ZaiZai.
+
+Na página inicial, quem quer usar o ZaiZai deixa e-mail, nome, empresa (opcional) e por onde
+conheceu. O pedido entra na fila da Plataforma. Um super admin aprova ou recusa:
+
+- aprovar cria a empresa e o convite de administrador (vale 72 h). O link aparece na
+  Plataforma para copiar e, se o SMTP estiver configurado, também vai por e-mail;
+- recusar só fecha o pedido. A pessoa não é avisada.
+
+A resposta pública é sempre a mesma, exista conta ou não, para não revelar quem já usa.
+"""
+
+import logging
+import os
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from pydantic import StringConstraints, field_validator
+
+from . import platform
+from .db import Connection
+from .enterprise import Email, EnterpriseInput, InviteInput, create_workspace, issue_invite
+from .enterprise import audit as workspace_audit
+from .registration import count_request, email_address, mail_settings, send_mail
+
+logger = logging.getLogger(__name__)
+
+SOURCES: dict[str, str] = {
+    "instagram": "Instagram",
+    "linkedin": "LinkedIn",
+    "tiktok": "TikTok",
+    "youtube": "YouTube",
+    "google": "Google",
+    "indicacao": "Indicação",
+    "evento": "Evento",
+    "outro": "Outro",
+}
+Source = Literal["instagram", "linkedin", "tiktok", "youtube", "google", "indicacao", "evento", "outro"]
+
+
+def requests_enabled() -> bool:
+    return os.getenv("DOT_SIGNUP_REQUESTS", "1") == "1"
+
+
+class SignupRequest(EnterpriseInput):
+    email: Email
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    company: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
+    source: Source
+    source_detail: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+
+    @field_validator("email")
+    @classmethod
+    def validate_address(cls, value: str) -> str:
+        email_address(value)
+        return value
+
+
+class SignupError(Exception):
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def submit(conn: Connection, payload: SignupRequest, client_ip: str) -> None:
+    """Guarda o pedido. Não diz se o e-mail já tem conta: a resposta é sempre igual."""
+    with conn.transaction():
+        conn.execute("DELETE FROM registration_limits WHERE expires_at <= clock_timestamp()")
+        if not count_request(conn, f"signup-ip:{client_ip}", 10, 3600):
+            raise SignupError(429, "Muitos pedidos daqui. Tente de novo mais tarde.")
+        if not count_request(conn, f"signup-email:{payload.email}", 3, 3600):
+            return
+        if conn.execute("SELECT 1 FROM users WHERE email = %s", (payload.email,)).fetchone():
+            return
+        conn.execute(
+            """INSERT INTO signup_requests (email, name, company, source, source_detail)
+               VALUES (%s, %s, %s, %s, %s)
+               ON CONFLICT (email) WHERE status = 'pending' DO UPDATE SET
+                   name = excluded.name, company = excluded.company, source = excluded.source,
+                   source_detail = excluded.source_detail, created_at = clock_timestamp()""",
+            (
+                payload.email,
+                payload.name,
+                payload.company or None,
+                payload.source,
+                payload.source_detail or None,
+            ),
+        )
+
+
+COLUMNS = """s.id, s.email, s.name, s.company, s.source, s.source_detail, s.status,
+    s.created_at, s.decided_at, s.company_id, d.name AS decided_by"""
+
+
+def listing(conn: Connection, status: str) -> list[dict[str, Any]]:
+    return conn.execute(
+        f"""SELECT {COLUMNS} FROM signup_requests s LEFT JOIN users d ON d.id = s.decided_by
+            WHERE s.status = %s
+            ORDER BY CASE WHEN s.status = 'pending' THEN s.created_at END,
+                     s.decided_at DESC NULLS LAST, s.created_at DESC
+            LIMIT 300""",
+        (status,),
+    ).fetchall()
+
+
+
+def pending(conn: Connection, request_id: UUID) -> dict[str, Any]:
+    row = conn.execute(
+        "SELECT * FROM signup_requests WHERE id = %s FOR UPDATE", (request_id,)
+    ).fetchone()
+    if row is None:
+        raise SignupError(404, "Pedido de cadastro não encontrado.")
+    if row["status"] != "pending":
+        raise SignupError(409, "Esse pedido já foi avaliado.")
+    return row
+
+
+def approve(
+    conn: Connection, actor_id: UUID, request_id: UUID, company: str, base_url: str
+) -> dict[str, Any]:
+    """Cria a empresa e o convite do administrador. Devolve o link (só desta vez)."""
+    row = pending(conn, request_id)
+    if conn.execute("SELECT 1 FROM users WHERE email = %s", (row["email"],)).fetchone():
+        raise SignupError(409, "Esse e-mail já tem conta no ZaiZai.")
+    name = (company or row["company"] or f"Empresa de {row['name']}")[:100]
+    company_id = create_workspace(conn, name)
+    workspace_audit(conn, company_id, None, "workspace_created", name)
+    invite = issue_invite(conn, company_id, None, InviteInput(email=row["email"], role="admin"))
+    conn.execute(
+        """UPDATE signup_requests SET status = 'approved', company_id = %s, decided_by = %s,
+               decided_at = clock_timestamp() WHERE id = %s""",
+        (company_id, actor_id, request_id),
+    )
+    platform.audit(conn, actor_id, company_id, "signup.approved", f"{row['email']} · {name}")
+    link = f"{base_url.rstrip('/')}/#convite={invite.token}"
+    return {
+        "email": row["email"],
+        "name": row["name"],
+        "company": name,
+        "company_id": company_id,
+        "link": link,
+        "expires_at": invite.expires_at,
+    }
+
+
+def reject(conn: Connection, actor_id: UUID, request_id: UUID) -> None:
+    row = pending(conn, request_id)
+    conn.execute(
+        """UPDATE signup_requests SET status = 'rejected', decided_by = %s,
+               decided_at = clock_timestamp() WHERE id = %s""",
+        (actor_id, request_id),
+    )
+    platform.audit(conn, actor_id, None, "signup.rejected", row["email"])
+
+
+def welcome_mail() -> Any:
+    """Configuração de e-mail, se houver. Sem SMTP, o link fica só na Plataforma."""
+    try:
+        return mail_settings()
+    except (KeyError, ValueError):
+        return None
+
+
+def send_welcome(settings: Any, approved: dict[str, Any]) -> bool:
+    first = approved["name"].split()[0] if approved["name"].split() else approved["name"]
+    return send_mail(
+        settings,
+        approved["email"],
+        "Seu acesso ao ZaiZai foi aprovado",
+        f"Oi, {first}!\n\n"
+        f"Seu cadastro no ZaiZai foi aprovado. Abra o link para criar sua senha e entrar no "
+        f"workspace {approved['company']}. Ele vale por 72 horas.\n\n"
+        f"{approved['link']}\n\n"
+        "Se você não pediu este acesso, pode ignorar esta mensagem.",
+    )

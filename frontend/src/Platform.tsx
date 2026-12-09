@@ -1,15 +1,15 @@
-import { Ban, Building2, Coins, Crown, History, RotateCcw, Search, UserCheck, UserX, Users } from 'lucide-react'
+import { Ban, Building2, Check, Coins, Copy, Crown, History, Inbox, RotateCcw, Search, UserCheck, UserX, Users, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { api, ApiError, errorMessage } from './api'
-import type { PlatformCompany, PlatformEvent, PlatformOverview, PlatformUser, User } from './api'
+import { api, ApiError, errorMessage, signupSources } from './api'
+import type { ApprovedSignup, PlatformCompany, PlatformEvent, PlatformOverview, PlatformSignup, PlatformUser, SignupStatus, User } from './api'
 
 const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
 const when = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 const day = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' })
 
-type Tab = 'companies' | 'users' | 'audit'
+type Tab = 'signups' | 'companies' | 'users' | 'audit'
 
 const actions: Record<string, string> = {
   'company.suspended': 'Suspendeu a empresa',
@@ -21,7 +21,11 @@ const actions: Record<string, string> = {
   'user.role': 'Mudou o papel',
   'user.platform_admin': 'Tornou super admin',
   'user.platform_member': 'Tirou o super admin',
+  'signup.approved': 'Aprovou o cadastro',
+  'signup.rejected': 'Recusou o cadastro',
 }
+
+const statusNames: Record<SignupStatus, string> = { pending: 'Aguardando', approved: 'Aprovados', rejected: 'Recusados' }
 
 function Total({ icon, label, value, note }: { icon: ReactNode; label: string; value: string; note?: string }) {
   return <div className="usage-stat">
@@ -85,6 +89,57 @@ function CompanyRow({ company, run }: { company: PlatformCompany; run: (work: ()
   </li>
 }
 
+function SignupRow({ signup, run, onApproved }: {
+  signup: PlatformSignup
+  run: (work: () => Promise<unknown>, done: string) => Promise<void>
+  onApproved: (approved: ApprovedSignup) => void
+}) {
+  const [company, setCompany] = useState(signup.company ?? '')
+  const source = signupSources[signup.source] ?? signup.source
+  const pending = signup.status === 'pending'
+
+  function approve(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void run(async () => onApproved(await api.platformApproveSignup(signup.id, company.trim())),
+      `Cadastro de ${signup.name} aprovado.`)
+  }
+
+  return <li className="list-item platform-signup">
+    <div className="platform-user-info">
+      <strong>{signup.name}</strong>
+      <small>{signup.email}{signup.company ? ` · ${signup.company}` : ' · sem empresa informada'}</small>
+      <small>Conheceu por {source}{signup.source_detail ? ` (${signup.source_detail})` : ''} · pediu em {when.format(new Date(signup.created_at))}</small>
+      {!pending && <small>{signup.status === 'approved' ? 'Aprovado' : 'Recusado'}{signup.decided_by ? ` por ${signup.decided_by}` : ''}
+        {signup.decided_at ? ` em ${when.format(new Date(signup.decided_at))}` : ''}</small>}
+    </div>
+    {pending && <form className="platform-signup-actions" onSubmit={approve}>
+      <label>Nome do workspace<input value={company} maxLength={100} placeholder={`Empresa de ${signup.name.split(/\s+/)[0]}`}
+        onChange={event => setCompany(event.target.value)} /></label>
+      <button className="primary"><Check size={15} /> Aprovar</button>
+      <button type="button" className="text-button danger-text" onClick={() => {
+        if (!window.confirm(`Recusar o pedido de ${signup.name}? A pessoa não é avisada.`)) return
+        void run(() => api.platformRejectSignup(signup.id), `Pedido de ${signup.name} recusado.`)
+      }}><X size={15} /> Recusar</button>
+    </form>}
+  </li>
+}
+
+function ApprovedNotice({ approved, onClose }: { approved: ApprovedSignup; onClose: () => void }) {
+  const [copied, setCopied] = useState(false)
+  return <div className="platform-approved" role="status">
+    <p><strong>{approved.company}</strong> foi criada. {approved.emailed
+      ? <>O convite foi enviado para {approved.email}.</>
+      : <>O e-mail não está configurado: mande este link para {approved.email}.</>} Ele vale até {when.format(new Date(approved.expires_at))} e só aparece agora.</p>
+    <div className="platform-approved-link">
+      <input readOnly value={approved.link} aria-label="Link do convite" onFocus={event => event.target.select()} />
+      <button className="secondary" type="button" onClick={() => {
+        void navigator.clipboard?.writeText(approved.link).then(() => setCopied(true))
+      }}><Copy size={15} /> {copied ? 'Copiado' : 'Copiar'}</button>
+      <button className="text-button" type="button" onClick={onClose}>Fechar</button>
+    </div>
+  </div>
+}
+
 function UserRow({ person, me, run }: { person: PlatformUser; me: User; run: (work: () => Promise<unknown>, done: string) => Promise<void> }) {
   const disabled = Boolean(person.disabled_at)
   const self = person.id === me.id
@@ -115,7 +170,10 @@ function UserRow({ person, me, run }: { person: PlatformUser; me: User; run: (wo
 }
 
 export function PlatformView({ user, onExpired }: { user: User; onExpired: () => void }) {
-  const [tab, setTab] = useState<Tab>('companies')
+  const [tab, setTab] = useState<Tab>('signups')
+  const [signups, setSignups] = useState<PlatformSignup[] | null>(null)
+  const [signupStatus, setSignupStatus] = useState<SignupStatus>('pending')
+  const [approved, setApproved] = useState<ApprovedSignup | null>(null)
   const [overview, setOverview] = useState<PlatformOverview | null>(null)
   const [people, setPeople] = useState<PlatformUser[] | null>(null)
   const [events, setEvents] = useState<PlatformEvent[] | null>(null)
@@ -133,12 +191,14 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
   useEffect(() => {
     const controller = new AbortController()
     const signal = controller.signal
-    const load = tab === 'companies' ? api.platformOverview(signal).then(setOverview)
+    if (tab === 'signups') api.platformOverview(signal).then(setOverview).catch(() => undefined)
+    const load = tab === 'signups' ? api.platformSignups(signupStatus, signal).then(setSignups)
+      : tab === 'companies' ? api.platformOverview(signal).then(setOverview)
       : tab === 'users' ? api.platformUsers(query, signal).then(setPeople)
         : api.platformAudit(signal).then(setEvents)
     load.catch(failure => { if (!signal.aborted) fail(failure) })
     return () => controller.abort()
-  }, [tab, query, version, fail])
+  }, [tab, query, signupStatus, version, fail])
 
   const run = useCallback(async (work: () => Promise<unknown>, done: string) => {
     setError('')
@@ -165,13 +225,26 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
         note={totals.packs_pending ? `${totals.packs_pending} aguardando pagamento` : 'Neste mês'} />
     </div>}
     <div className="platform-tabs" role="tablist">
-      {([['companies', 'Empresas', Building2], ['users', 'Usuários', Users], ['audit', 'Registro', History]] as const).map(([key, label, Icon]) =>
+      {([['signups', 'Cadastros', Inbox], ['companies', 'Empresas', Building2], ['users', 'Usuários', Users], ['audit', 'Registro', History]] as const).map(([key, label, Icon]) =>
         <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} onClick={() => { setTab(key); setNotice('') }}>
           <Icon size={15} /> {label}
+          {key === 'signups' && totals?.signups_pending ? <span className="platform-count">{totals.signups_pending}</span> : null}
         </button>)}
     </div>
     {error && <div className="feedback" role="alert">{error}</div>}
     {notice && <p className="integration-success" role="status">{notice}</p>}
+    {tab === 'signups' && <>
+      {approved && <ApprovedNotice approved={approved} onClose={() => setApproved(null)} />}
+      <div className="platform-filter" role="group" aria-label="Situação dos pedidos">
+        {(Object.keys(statusNames) as SignupStatus[]).map(key =>
+          <button key={key} type="button" className={signupStatus === key ? 'secondary active' : 'text-button'}
+            aria-pressed={signupStatus === key} onClick={() => { setSignups(null); setSignupStatus(key) }}>{statusNames[key]}</button>)}
+      </div>
+      {!signups ? <p className="loading" role="status">Carregando pedidos…</p>
+        : signups.length === 0 ? <p className="usage-empty">{signupStatus === 'pending' ? 'Nenhum pedido esperando avaliação.' : 'Nenhum pedido aqui.'}</p>
+          : <ul className="item-list">{signups.map(signup =>
+            <SignupRow key={signup.id} signup={signup} run={run} onApproved={setApproved} />)}</ul>}
+    </>}
     {tab === 'companies' && (!overview ? <p className="loading" role="status">Carregando empresas…</p>
       : <ul className="platform-companies">{overview.companies.map(company =>
         <CompanyRow key={`${company.id}-${company.monthly_credits}`} company={company} run={run} />)}</ul>)}

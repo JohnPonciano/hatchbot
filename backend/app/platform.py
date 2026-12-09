@@ -45,7 +45,8 @@ def overview(conn: Connection, timezone: str) -> dict[str, Any]:
                 WHERE source = 'pool' AND created_at >= {MONTH_START}) AS credits_month,
                (SELECT coalesce(sum(price_cents), 0) FROM credit_packs
                 WHERE paid_at >= {MONTH_START} AND sku <> 'grant') AS packs_revenue_cents,
-               (SELECT count(*) FROM credit_packs WHERE paid_at IS NULL) AS packs_pending""",
+               (SELECT count(*) FROM credit_packs WHERE paid_at IS NULL) AS packs_pending,
+               (SELECT count(*) FROM signup_requests WHERE status = 'pending') AS signups_pending""",
         params,
     ).fetchone()
     companies = conn.execute(
