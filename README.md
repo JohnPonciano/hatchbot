@@ -92,9 +92,13 @@ O chat usa as 12 últimas mensagens e até três checagens salvas da conversa. A
 
 ## Workspace B2B
 
+### Entrar ou cadastrar
+
+Na rota `/`, escolha **Entrar** ou **Cadastrar**. Os instaladores ativam o cadastro inicial em modo local. Em uma instalação existente, defina `DOT_LOCAL_SIGNUP=1` no `.env`, atualize os contêineres e abra `http://127.0.0.1:8077` para criar o primeiro workspace sem SMTP. Depois, membros da equipe entram por convite.
+
 ### Cadastro pelo site
 
-O primeiro administrador seleciona **Cadastrar empresa** no login, confirma seu e-mail de trabalho e escolhe o nome da empresa, seu nome e a senha. O link vale por uma hora e só pode ser usado uma vez. O Dot abre o painel **Workspace**, onde o administrador pode convidar a equipe. As pessoas entram na empresa pelo convite individual enviado pelo administrador.
+O primeiro administrador seleciona **Cadastrar** no login, confirma seu e-mail de trabalho e escolhe o nome da empresa, seu nome e a senha. O link vale por uma hora e só pode ser usado uma vez. O Dot abre o painel **Workspace**, onde o administrador pode convidar a equipe. As pessoas entram na empresa pelo convite individual enviado pelo administrador.
 
 Para habilitar o cadastro pelo site, configure estas variáveis no `.env` da implantação:
 
@@ -142,6 +146,12 @@ No HanniBOT, envie **Preciso de um bot para acompanhar os leads do CRM.**. Ele a
 4. Peça **Me avisa em dois minutos se ainda tem lead faltando.**. A equipe compartilha o resultado de uma única consulta e apresenta uma proposta. A tarefa só entra na fila do worker após você confirmar.
 
 Os bots e suas instruções ficam privados na conta que os criou. A conversa preserva o nome de cada bot na data da resposta. O modo mock executa comportamentos predefinidos para os focos Consulta, Análise e Acompanhamento. O provedor OpenAI-compatible recebe as instruções de cada perfil e as contribuições anteriores da rodada.
+
+## Marketplace de ZaiBots
+
+No **Marketplace**, escolha **Criar template**, selecione um bot e revise o nome, a descrição, as instruções e as ferramentas. **Publicar template** torna essa configuração visível às contas da mesma instalação. **Baixar JSON** permite compartilhar o arquivo para uso em outra instalação. A pessoa que recebe pode usar **Importar JSON** ou abrir um template do catálogo e escolher **Criar minha cópia**.
+
+Um template leva as configurações do bot e os identificadores dos plugins selecionados. Chats, arquivos, perfis de navegador, logins e chaves ficam na conta de origem. Revise o texto antes de compartilhar, pois as instruções escritas manualmente podem conter dados pessoais. Em **Meus templates**, você pode retirar uma publicação. Cópias já criadas continuam disponíveis aos respectivos donos.
 
 ## Usar um provedor real
 

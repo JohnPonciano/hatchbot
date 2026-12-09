@@ -652,7 +652,7 @@ def test_operator_provisions_enterprise_when_demo_is_disabled(database, monkeypa
     main()
     token = capsys.readouterr().out.strip().split("#convite=")[1]
     with client() as browser:
-        assert browser.get("/api/auth/config").json() == {"demo": False, "registration": False}
+        assert browser.get("/api/auth/config").json() == {"demo": False, "registration": False, "local_registration": False}
         assert (
             browser.post(
                 "/api/login", json={"email": "ana@demo.local", "password": PASSWORD}
@@ -720,7 +720,7 @@ def test_public_registration_creates_workspace_and_team(database, registration_m
     from app.api import app
 
     with TestClient(app, headers=HEADERS, base_url="https://dot.example.test") as owner:
-        assert owner.get("/api/auth/config").json() == {"demo": False, "registration": True}
+        assert owner.get("/api/auth/config").json() == {"demo": False, "registration": True, "local_registration": False}
         response = owner.post(
             "/api/auth/registration/request", json={"email": "FUNDADOR@empresa.local"}
         )
@@ -797,3 +797,29 @@ def test_registration_disabled_or_misconfigured_provisions_nothing(
         assert registration_mail == []
     with database() as conn:
         assert conn.execute("SELECT count(*) AS n FROM company_registrations").fetchone()["n"] == 0
+
+
+def test_local_signup_creates_first_workspace_only_and_requires_loopback(database, monkeypatch):
+    monkeypatch.setenv("DOT_SIGNUP_ENABLED", "0")
+    monkeypatch.delenv("DOT_LOCAL_SIGNUP", raising=False)
+    registration = {
+        "email": "first-admin@example.com",
+        "name": "Primeira pessoa",
+        "company": "Equipe Local",
+        "password": "senha-de-teste-local",
+    }
+    path = "/api/auth/registration/local"
+    headers = {"host": "127.0.0.1:8077"}
+    with client() as browser:
+        assert browser.post(path, json=registration, headers=headers).status_code == 404
+        monkeypatch.setenv("DOT_LOCAL_SIGNUP", "1")
+        assert browser.get("/api/auth/config").json()["local_registration"] is False
+        assert browser.post(path, json=registration).status_code == 404
+        assert browser.get("/api/auth/config", headers=headers).json()["local_registration"] is True
+        response = browser.post(path, json=registration, headers=headers)
+        assert response.status_code == 201, response.text
+        assert response.json()["company"] == "Equipe Local"
+        assert browser.get("/api/me").json()["role"] == "admin"
+        assert browser.get("/api/auth/config", headers=headers).json()["local_registration"] is False
+        second = {**registration, "email": "second-admin@example.com"}
+        assert browser.post(path, json=second, headers=headers).status_code == 404
