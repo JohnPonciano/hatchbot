@@ -222,6 +222,6 @@ Dentro do Dot, abra **Notificações → Ativar neste dispositivo** e aceite a p
 
 ## Anexos no chat
 
-Use **+** ao lado do campo de mensagem para anexar até três arquivos, somando até 5 MB. Você pode enviar PNG, JPG, WebP, PDF, DOCX, TXT, CSV e Markdown, com ou sem uma mensagem. As imagens aparecem no histórico e os anexos podem ser baixados pelo dono da conversa.
+Escolha **Imagem** ou **Documento** no **+** ao lado do campo de mensagem, ou arraste os arquivos para a conversa. Você pode anexar até três arquivos, somando até 5 MB. Você pode enviar PNG, JPG, WebP, PDF, DOCX, TXT, CSV e Markdown, com ou sem uma mensagem. As imagens aparecem no histórico e os anexos podem ser baixados pelo dono da conversa.
 
 O bot recebe um trecho do texto extraído de cada documento e pode analisar imagens com um modelo compatível com visão. PDFs sem camada de texto não passam por OCR. O modo de demonstração confirma o recebimento sem analisar o conteúdo. Quando você usa um provedor externo, o conteúdo enviado para análise segue para o provedor configurado.

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import type { DragEvent, FormEvent, KeyboardEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3,
-  Database, FileText, Gauge, Globe, History, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
-  Settings2, ShieldCheck, Sparkles, Timer, UserRound, X,
+  Database, FileText, Gauge, Globe, History, Image as ImageIcon, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
+  Settings2, ShieldCheck, Sparkles, Timer, Upload, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, attachmentUrl, errorMessage } from './api'
 import type { Bot, BotInput, Followup, Message, Notice, Routine, Task, User } from './api'
@@ -156,8 +156,11 @@ function gapSeparator(previous: Message | undefined, current: Message) {
   return Date.parse(current.created_at) - Date.parse(previous.created_at) > 30 * 60 * 1000
 }
 
-const attachmentFormats = '.png,.jpg,.jpeg,.webp,.pdf,.docx,.txt,.csv,.md'
-const acceptedExtensions = attachmentFormats.split(',')
+const attachmentFormats = {
+  images: '.png,.jpg,.jpeg,.webp',
+  documents: '.pdf,.docx,.txt,.csv,.md',
+}
+const acceptedExtensions = Object.values(attachmentFormats).join(',').split(',')
 const maxAttachmentBytes = 5 * 1024 * 1024
 
 function BotChat({ user, bot, team, report, onSent, pulse, onBotCreated, openBot, railOpen }: {
@@ -174,7 +177,14 @@ function BotChat({ user, bot, team, report, onSent, pulse, onBotCreated, openBot
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [fileError, setFileError] = useState('')
-  const picker = useRef<HTMLInputElement>(null)
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false)
+  const [draggingFiles, setDraggingFiles] = useState(false)
+  const dragDepth = useRef(0)
+  const menuId = useId()
+  const attachmentControl = useRef<HTMLDivElement>(null)
+  const attachmentButton = useRef<HTMLButtonElement>(null)
+  const imagePicker = useRef<HTMLInputElement>(null)
+  const documentPicker = useRef<HTMLInputElement>(null)
   const [working, setWorking] = useState('')
   const [clock, setClock] = useState(() => Date.now())
   const names = team.map(member => member.name)
@@ -244,19 +254,63 @@ function BotChat({ user, bot, team, report, onSent, pulse, onBotCreated, openBot
     return () => window.clearInterval(timer)
   }, [])
 
-  function addFiles(selection: FileList | null) {
-    if (!selection?.length) return
+  useEffect(() => {
+    if (!attachmentMenuOpen) return
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !attachmentControl.current?.contains(event.target)) {
+        setAttachmentMenuOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [attachmentMenuOpen])
+
+  function addFiles(selection: FileList | null, category?: keyof typeof attachmentFormats) {
+    if (!selection?.length || working) return
+    const extensions = category ? attachmentFormats[category].split(',') : acceptedExtensions
     const next = [...files, ...Array.from(selection)]
     if (next.length > 3 || next.reduce((size, file) => size + file.size, 0) > maxAttachmentBytes) {
       setFileError('Escolha até três arquivos, somando no máximo 5 MB.')
       return
     }
-    if (next.some(file => !file.size || !acceptedExtensions.some(ext => file.name.toLowerCase().endsWith(ext)))) {
-      setFileError('Use arquivos não vazios em PNG, JPG, WebP, PDF, DOCX, TXT, CSV ou Markdown.')
+    if (Array.from(selection).some(file => !file.size || !extensions.some(ext => file.name.toLowerCase().endsWith(ext)))) {
+      const formats = category === 'images' ? 'PNG, JPG ou WebP'
+        : category === 'documents' ? 'PDF, DOCX, TXT, CSV ou Markdown'
+        : 'PNG, JPG, WebP, PDF, DOCX, TXT, CSV ou Markdown'
+      setFileError(`Use arquivos não vazios em ${formats}.`)
       return
     }
     setFileError('')
     setFiles(next)
+  }
+
+  function dragFiles(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = working ? 'none' : 'copy'
+    if (event.type === 'dragenter' && !working) {
+      if (++dragDepth.current === 1) setDraggingFiles(true)
+    }
+  }
+
+  function leaveFiles() {
+    if (dragDepth.current > 0 && --dragDepth.current === 0) setDraggingFiles(false)
+  }
+
+  function dropFiles(event: DragEvent<HTMLElement>) {
+    if (!dragDepth.current && !event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    dragDepth.current = 0
+    setDraggingFiles(false)
+    setAttachmentMenuOpen(false)
+    addFiles(event.dataTransfer.files)
+  }
+
+  function openPicker(category: keyof typeof attachmentFormats) {
+    setAttachmentMenuOpen(false)
+    attachmentButton.current?.focus()
+    const picker = category === 'images' ? imagePicker : documentPicker
+    picker.current?.click()
   }
 
   async function send(content: string, includeFiles = false) {
@@ -265,6 +319,9 @@ function BotChat({ user, bot, team, report, onSent, pulse, onBotCreated, openBot
     if (!selected.length) setDraft('')
     setFileError('')
     setWorking('send')
+    setAttachmentMenuOpen(false)
+    dragDepth.current = 0
+    setDraggingFiles(false)
     const optimistic: Message = {
       id: Number.MAX_SAFE_INTEGER, role: 'user', bot_name: null, content: content.trim(),
       created_at: new Date().toISOString(), proposal_id: null, run_at: null, task_id: null,
@@ -353,7 +410,11 @@ function BotChat({ user, bot, team, report, onSent, pulse, onBotCreated, openBot
     }
   }
 
-  return <section className="chat" aria-label={`Conversa com ${bot.name}`}>
+  return <section className="chat" aria-label={`Conversa com ${bot.name}`}
+    onDragEnter={dragFiles} onDragOver={dragFiles} onDragLeave={leaveFiles} onDrop={dropFiles}>
+    {draggingFiles && <div className="chat-drop-target" aria-hidden="true">
+      <Upload size={22} /><span>Solte os arquivos aqui</span>
+    </div>}
     <div className="chat-scroll" ref={scroll}>
       <div className="chat-inner">
         {!ready ? <p className="loading">Carregando conversa…</p> : messages.length === 0
@@ -448,7 +509,7 @@ function BotChat({ user, bot, team, report, onSent, pulse, onBotCreated, openBot
       </div>
     </div>
     <div className="composer-area">
-      {suggestions.length > 0 && <ul className="mention-menu" role="listbox" aria-label="Chamar um bot">
+      {suggestions.length > 0 && !attachmentMenuOpen && <ul className="mention-menu" role="listbox" aria-label="Chamar um bot">
         {suggestions.map((member, position) => <li key={member.id} role="option" aria-selected={position === Math.min(picked, suggestions.length - 1)}>
           <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => pick(member)}>
             <Creature shape={member.shape} color={member.color} size={22} /><strong>{member.name}</strong>
@@ -465,12 +526,34 @@ function BotChat({ user, bot, team, report, onSent, pulse, onBotCreated, openBot
         </li>)}
       </ul>}
       <form className="composer" onSubmit={submit}>
-        <input ref={picker} type="file" accept={attachmentFormats} multiple hidden onChange={event => {
-          addFiles(event.currentTarget.files)
-          event.currentTarget.value = ''
-        }} />
-        <button type="button" className="composer-plus" title="Anexar imagens ou documentos" aria-label="Anexar imagens ou documentos"
-          disabled={!!working || files.length >= 3} onClick={() => picker.current?.click()}><Plus size={18} /></button>
+        <div ref={attachmentControl} className="attachment-control" onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setAttachmentMenuOpen(false)
+        }} onKeyDown={event => {
+          if (event.key === 'Escape' && attachmentMenuOpen) {
+            event.preventDefault()
+            setAttachmentMenuOpen(false)
+            attachmentButton.current?.focus()
+          }
+        }}>
+          <input ref={imagePicker} type="file" accept={attachmentFormats.images} multiple hidden onChange={event => {
+            addFiles(event.currentTarget.files, 'images')
+            event.currentTarget.value = ''
+          }} />
+          <input ref={documentPicker} type="file" accept={attachmentFormats.documents} multiple hidden onChange={event => {
+            addFiles(event.currentTarget.files, 'documents')
+            event.currentTarget.value = ''
+          }} />
+          <button ref={attachmentButton} type="button" className="composer-plus" title="Anexar arquivos" aria-label="Anexar arquivos"
+            aria-expanded={attachmentMenuOpen} aria-controls={attachmentMenuOpen ? menuId : undefined}
+            disabled={!!working || files.length >= 3} onClick={event => {
+              event.currentTarget.focus()
+              setAttachmentMenuOpen(open => !open)
+            }}><Plus size={18} /></button>
+          {attachmentMenuOpen && <div id={menuId} className="attachment-menu" role="group" aria-label="Tipo de anexo">
+            <button type="button" onClick={() => openPicker('images')}><ImageIcon size={18} /> Imagem</button>
+            <button type="button" onClick={() => openPicker('documents')}><FileText size={18} /> Documento</button>
+          </div>}
+        </div>
         <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} readOnly={working === 'send' && files.length > 0} enterKeyHint="send" maxLength={2000} value={draft}
           onChange={event => { setDraft(event.target.value); setCaret(event.target.selectionStart); setPicked(0); setMenuClosed(false) }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} />
