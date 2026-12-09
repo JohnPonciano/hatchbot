@@ -12,4 +12,5 @@ RUN pip install --no-cache-dir --break-system-packages -r requirements.txt \
     && mkdir -p /profiles && chown pwuser:pwuser /profiles
 COPY service.py egress.py .
 USER pwuser
-CMD ["uvicorn", "service:app", "--host", "0.0.0.0", "--port", "9000"]
+# Ao parar, fecha os navegadores com calma para gravar cookies e logins no volume.
+CMD ["uvicorn", "service:app", "--host", "0.0.0.0", "--port", "9000", "--timeout-graceful-shutdown", "10"]

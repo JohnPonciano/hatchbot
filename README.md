@@ -290,6 +290,29 @@ navegação, o cartão marca a interrupção e você pode criar outra tarefa. O 
 bot fecha depois de 2 minutos sem uso (`BROWSER_IDLE_SECONDS`), a menos que alguém
 esteja olhando ou o agente esteja trabalhando.
 
+#### Computador de cada bot: persistência e isolamento
+
+- Cada bot tem um perfil Chromium próprio no volume `browser-profiles`, numa pasta
+  com o ID do bot. Cookies e logins sobrevivem a reinícios e atualizações. Os
+  scripts de atualização conferem o volume antes de subir a nova versão e fazem
+  backup dele.
+- Ao parar, o serviço tem 30 segundos (`stop_grace_period`) para fechar cada
+  navegador e gravar o perfil.
+- Se o contêiner cair sem fechar o Chromium, as travas antigas (`Singleton*`) são
+  removidas antes de reabrir. Sem isso, o perfil não abria e parecia que os
+  logins tinham sumido.
+- Downloads ficam desligados. Antes, iam para uma pasta temporária que sumia
+  quando o navegador fechava. Para entregar arquivos, use os anexos do chat, que
+  ficam no banco, separados por empresa e usuário.
+- A API só fala com o navegador de um bot depois de conferir a empresa e o dono.
+  O serviço de navegador só aceita IDs no formato UUID, nunca caminhos, e só abre
+  endereços web públicos. `file://`, `chrome://` e a rede interna ficam
+  bloqueados.
+- Ao excluir um bot, o perfil é retirado do lugar de uma vez e então apagado. O
+  bot fica marcado como encerrado, então o perfil nunca é recriado. Se a exclusão
+  for interrompida no meio, o que sobrou é limpo quando o serviço reinicia.
+- Testes: `cd browser && python -m pytest tests`.
+
 Com as mesmas variáveis disponíveis no terminal, verifique o formato do endpoint em uma requisição independente:
 
 ```sh

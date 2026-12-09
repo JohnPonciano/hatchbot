@@ -171,6 +171,8 @@ services:
     volumes:
       - browser-profiles:/profiles
     shm_size: 1gb
+    # Tempo para fechar cada Chromium e gravar o perfil antes do Docker matar o processo.
+    stop_grace_period: 30s
     depends_on: [browser-egress]
     networks: [browser]
     restart: unless-stopped

@@ -51,6 +51,11 @@ INTERNAL_HOSTS = {"localhost", "api", "browser", "db", "web", "worker", "bootstr
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9+]{1,40}$")
 BUTTONS = {"left", "right", "middle"}
 CHROME_EPOCH_OFFSET = 11_644_473_600
+# Travas que o Chromium deixa no perfil. Se o contêiner cair sem fechar o navegador, elas
+# apontam para um processo que não existe mais e o perfil não abre: parece que o login sumiu.
+STALE_LOCKS = ("SingletonLock", "SingletonSocket", "SingletonCookie")
+# Pastas internas do volume; nunca são perfis de bot.
+RESERVED = {".retired", ".trash"}
 
 
 class Busy(Exception):
@@ -415,6 +420,42 @@ def retired_marker(key: str) -> Path:
     return PROFILE_DIR / ".retired" / key
 
 
+def profile_path(key: str) -> Path:
+    """Pasta do perfil de um bot. A chave é sempre um UUID: nada de caminho vindo de fora."""
+    return PROFILE_DIR / str(UUID(key))
+
+
+def clear_stale_locks(profile: Path) -> None:
+    # Só chamado sob `opening`, quando este serviço não tem o perfil aberto.
+    for name in STALE_LOCKS:
+        lock = profile / name
+        if lock.is_symlink() or lock.exists():
+            lock.unlink(missing_ok=True)
+
+
+def discard_profile(key: str) -> None:
+    """Tira o perfil do lugar de uma vez e só então apaga.
+
+    Se a remoção falhar no meio, o que sobra fica em .trash e nunca é reaberto como perfil
+    meio apagado do bot.
+    """
+    folder = profile_path(key)
+    if not folder.exists():
+        return
+    trash = PROFILE_DIR / ".trash"
+    trash.mkdir(exist_ok=True)
+    target = trash / f"{key}-{time.time_ns()}"
+    folder.rename(target)
+    shutil.rmtree(target, ignore_errors=True)
+
+
+def empty_trash() -> None:
+    trash = PROFILE_DIR / ".trash"
+    if trash.is_dir():
+        for leftover in trash.iterdir():
+            shutil.rmtree(leftover, ignore_errors=True)
+
+
 async def get_session(key: str) -> Session:
     async with opening:
         if retired_marker(key).exists():
@@ -430,9 +471,13 @@ async def get_session(key: str) -> Session:
                 raise Busy
             await close_session(idle[0].key)
         assert playwright is not None
+        profile = profile_path(key)
+        await asyncio.to_thread(clear_stale_locks, profile)
         context = await playwright.chromium.launch_persistent_context(
-            str(PROFILE_DIR / key),
+            str(profile),
             headless=True,
+            # Sem downloads: iriam para uma pasta temporária que some quando o navegador fecha.
+            accept_downloads=False,
             viewport=VIEWPORT,
             user_agent=USER_AGENT,
             locale="pt-BR",
@@ -480,6 +525,9 @@ async def reaper() -> None:
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     global playwright, egress_proxy
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(PROFILE_DIR, 0o700)
+    await asyncio.to_thread(empty_trash)
     local_proxy = None
     if not egress_proxy:
         local_proxy = await start_egress("127.0.0.1", 0)
@@ -522,10 +570,10 @@ async def profile(bot_id: UUID, x_browser_token: str | None = Header(None)) -> d
             for cookie in await session.context.cookies()
         ]
     else:
-        cookies = await asyncio.to_thread(stored_cookies, PROFILE_DIR / str(bot_id))
+        cookies = await asyncio.to_thread(stored_cookies, profile_path(str(bot_id)))
     return {
         "running": session is not None,
-        "has_profile": (PROFILE_DIR / str(bot_id)).is_dir(),
+        "has_profile": profile_path(str(bot_id)).is_dir(),
         "cookies": cookies,
     }
 
@@ -543,9 +591,7 @@ async def delete_profile(
                 marker.parent.mkdir(exist_ok=True)
                 marker.touch()
             await close_session(key, strict=True)
-            folder = PROFILE_DIR / key
-            if folder.exists():
-                await asyncio.to_thread(shutil.rmtree, folder)
+            await asyncio.to_thread(discard_profile, key)
         except (PlaywrightError, OSError) as exc:
             logger.warning("Falha ao apagar o perfil %s", key, exc_info=True)
             raise HTTPException(503, "Não foi possível encerrar e apagar o navegador do bot.") from exc
