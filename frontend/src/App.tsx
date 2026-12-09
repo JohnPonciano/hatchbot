@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3,
@@ -182,11 +182,21 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     const start = caret - (mentionQuery?.length ?? 0) - 1
     const next = `${draft.slice(0, start)}@${member.name} ${draft.slice(caret)}`
     const position = start + member.name.length + 2
+    pendingCaret.current = position
     setDraft(next)
     setCaret(position)
     setPicked(0)
-    window.requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(position, position) })
   }
+  // Posiciona o cursor logo depois de "@Nome " no mesmo quadro em que o texto muda,
+  // para quem digita rápido não ver as letras caírem fora de ordem.
+  const pendingCaret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const position = pendingCaret.current
+    if (position === null || !input.current) return
+    pendingCaret.current = null
+    input.current.focus()
+    input.current.setSelectionRange(position, position)
+  }, [draft])
   const scroll = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const latest = messages.at(-1)?.id
