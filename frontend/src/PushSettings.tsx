@@ -82,7 +82,9 @@ export function PushSettings() {
         setConfig({ ...config, active: true })
       }
     } catch (error) {
-      setError(errorMessage(error))
+      setError(error instanceof DOMException
+        ? 'O navegador não conseguiu alterar a inscrição de push. Confira a permissão e tente de novo.'
+        : errorMessage(error))
     } finally {
       setBusy(false)
     }
