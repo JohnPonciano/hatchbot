@@ -7,6 +7,7 @@ from .actions import run_routine_action
 from .auth import demo_mode
 from .db import Connection, connect
 from .leads import check_leads, check_summary
+from .push import process_delivery
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +114,8 @@ def main() -> None:
                 while True:
                     ran_task = process_one(conn)
                     ran_routine = process_routine(conn)
-                    if not ran_task and not ran_routine:
+                    ran_push = process_delivery(conn)
+                    if not ran_task and not ran_routine and not ran_push:
                         time.sleep(1)
         except Error:
             logger.exception(

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3,
-  Database, Gauge, Globe, History, ListChecks, LogOut, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
+  Database, Gauge, Globe, History, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
   Settings2, ShieldCheck, Sparkles, Timer, UserRound,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
@@ -18,6 +18,7 @@ import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
 import { focuses } from './catalog'
 import { ConfirmRegistration, RequestRegistration } from './CompanyRegistration'
 import { UsageView } from './Usage'
+import { browserSubscription, PushSettings } from './PushSettings'
 
 const dateFormat = new Intl.DateTimeFormat('pt-BR', {
   dateStyle: 'short', timeStyle: 'medium',
@@ -28,6 +29,17 @@ const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
 const pages = { tasks: 'Tarefas', notifications: 'Notificações', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace' }
 type Page = keyof typeof pages
+const mobileLayout = '(max-width: 760px)'
+const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+
+function pushDestination(search: string) {
+  const params = new URLSearchParams(search)
+  const bot = params.get('bot')
+  return {
+    notices: params.get('page') === 'notifications',
+    bot: bot && (bot === 'principal' || botIdPattern.test(bot)) ? bot : null,
+  }
+}
 const HANNI: Bot = {
   id: 'principal', name: 'ZaiZai', focus: 'custom', tone: 'friendly', color: 'pearl', shape: 'flower', pinned: true,
   instructions: 'Oi! Eu sou a ZaiZai. Te ajudo a usar o app, dou dicas e sugiro bots para cada trabalho da sua rotina.',
@@ -144,9 +156,9 @@ function gapSeparator(previous: Message | undefined, current: Message) {
   return Date.parse(current.created_at) - Date.parse(previous.created_at) > 30 * 60 * 1000
 }
 
-function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot }: {
+function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot, railOpen }: {
   user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: () => void; pulse: number;
-  onBotCreated: (bot: Bot) => void; openBot: (id: string) => void;
+  onBotCreated: (bot: Bot) => void; openBot: (id: string) => void; railOpen: boolean;
 }) {
   const [picked, setPicked] = useState(0)
   const [caret, setCaret] = useState(0)
@@ -175,7 +187,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     setPicked(0)
     window.requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(position, position) })
   }
-  const bottom = useRef<HTMLDivElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const latest = messages.at(-1)?.id
   const isPrimary = bot.id === HANNI.id
@@ -204,14 +216,22 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       .then(recent => {
         if (controller.signal.aborted) return
         apply(recent)
-        return api.markRead(botId).then(onSent)
+        if (!document.hidden && !(railOpen && matchMedia(mobileLayout).matches)) {
+          return api.markRead(botId).then(onSent)
+        }
       })
       .catch((error: unknown) => { if (!controller.signal.aborted) report(error) })
     return () => controller.abort()
-  }, [apply, botId, report, pulse, onSent])
+  }, [apply, botId, report, pulse, onSent, railOpen])
 
-  useEffect(() => { input.current?.focus() }, [bot.id])
-  useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }) }, [latest, working, ready])
+  useEffect(() => {
+    if (!matchMedia(mobileLayout).matches && matchMedia('(pointer: fine)').matches) {
+      input.current?.focus({ preventScroll: true })
+    }
+  }, [bot.id])
+  useEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
+  }, [latest, working, ready, railOpen])
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 1000)
     return () => window.clearInterval(timer)
@@ -299,7 +319,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   }
 
   return <section className="chat" aria-label={`Conversa com ${bot.name}`}>
-    <div className="chat-scroll">
+    <div className="chat-scroll" ref={scroll}>
       <div className="chat-inner">
         {!ready ? <p className="loading">Carregando conversa…</p> : messages.length === 0
           ? <div className="welcome">
@@ -379,13 +399,12 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
               {working === 'send' && messages.at(-1)?.kind !== 'status' && <div className="typing" aria-label={`${bot.name} está escrevendo`}><span /><span /><span /></div>}
             </div>
           </>}
-        <div ref={bottom} />
       </div>
     </div>
     <div className="composer-area">
       {suggestions.length > 0 && <ul className="mention-menu" role="listbox" aria-label="Chamar um bot">
         {suggestions.map((member, position) => <li key={member.id} role="option" aria-selected={position === Math.min(picked, suggestions.length - 1)}>
-          <button type="button" onMouseDown={event => { event.preventDefault(); pick(member) }}>
+          <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => pick(member)}>
             <Creature shape={member.shape} color={member.color} size={22} /><strong>{member.name}</strong>
             <small>{member.id === HANNI.id ? 'Sua assistente' : focuses[member.focus].label}</small>
           </button>
@@ -393,7 +412,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       </ul>}
       <form className="composer" onSubmit={submit}>
         {!isPrimary && <button type="button" className="composer-plus" title={`Abrir o navegador de ${bot.name}`} aria-label={`Abrir o navegador de ${bot.name}`} onClick={browse}><Plus size={18} /></button>}
-        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} maxLength={2000} value={draft}
+        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} enterKeyHint="send" maxLength={2000} value={draft}
           onChange={event => { setDraft(event.target.value); setCaret(event.target.selectionStart); setPicked(0); setMenuClosed(false) }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} />
         <button className="primary send-button" disabled={!draft.trim() || !!working || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>
@@ -457,6 +476,7 @@ function NoticesView({ notices, ready, busy, read }: {
 }) {
   return <div className="list-page">
     <h1>Notificações</h1><p className="page-intro">Aqui aparecem os avisos de checagens agendadas.</p>
+    <PushSettings />
     {!ready ? <p className="loading">Carregando notificações…</p> : notices.length === 0
       ? <Empty icon={<Bell size={23} />} title="Tudo em dia">Quando uma tarefa encontrar leads pendentes, o Dot avisa você aqui.</Empty>
       : <ul className="item-list">{notices.map(notice => <li key={notice.id} className={`list-item ${notice.read_at ? '' : 'unread'}`}>
@@ -480,9 +500,9 @@ function StatusBadge({ bot }: { bot: Bot }) {
   return null
 }
 
-function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch, logout }: {
+function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch, logout, close }: {
   bots: Bot[]; active: string | null; page: Page | null; unread: number; user: User; busy: boolean;
-  open: (id: string) => void; openPage: (page: Page) => void; hatch: () => void; logout: () => void;
+  open: (id: string) => void; openPage: (page: Page) => void; hatch: () => void; logout: () => void; close: () => void;
 }) {
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
@@ -490,13 +510,14 @@ function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch
   // O HanniBOT e os fixados ficam no topo com avatar grande; o resto vem na lista.
   const pinned = searching ? [] : filtered.filter(bot => bot.pinned)
   const rest = searching ? filtered : filtered.filter(bot => !bot.pinned)
-  return <aside className="rail">
+  return <aside className="rail" aria-label="Bots e atalhos">
     <div className="rail-top">
+      <button className="round-button mobile-rail-toggle" title="Voltar" aria-label="Voltar" onClick={close}><ArrowLeft size={18} /></button>
       <button className="round-button" title="Buscar bots" aria-label="Buscar bots" aria-pressed={searching}
         onClick={() => { setSearching(value => !value); setQuery('') }}><Search size={17} /></button>
       <button className="round-button" title="Chocar novo bot" aria-label="Chocar novo bot" onClick={hatch}><Plus size={18} /></button>
     </div>
-    {searching && <input className="rail-search" autoFocus placeholder="Buscar bot" value={query} onChange={event => setQuery(event.target.value)} />}
+    {searching && <input className="rail-search" autoFocus aria-label="Buscar bot" placeholder="Buscar bot" value={query} onChange={event => setQuery(event.target.value)} />}
     {pinned.length > 0 && <div className="rail-pinned">
       {pinned.map(bot => <button key={bot.id} className={`pinned ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)}
         title={statusLabel(bot) ?? bot.name}>
@@ -529,8 +550,11 @@ function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch
 
 function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () => void; initialPage: Page | null }) {
   const [bots, setBots] = useState<Bot[] | null>(null)
-  const [active, setActive] = useState(HANNI.id)
-  const [page, setPage] = useState<Page | null>(initialPage)
+  const [active, setActive] = useState(() => pushDestination(location.search).bot ?? HANNI.id)
+  const [page, setPage] = useState<Page | null>(() => pushDestination(location.search).notices ? 'notifications' : initialPage)
+  const [railOpen, setRailOpen] = useState(false)
+  const stageMenu = useRef<HTMLButtonElement>(null)
+  const rail = useRef<HTMLDivElement>(null)
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [notices, setNotices] = useState<Notice[] | null>(null)
   const [busy, setBusy] = useState('')
@@ -544,6 +568,46 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
   const [routines, setRoutines] = useState<Routine[] | null>(null)
   const activeRef = useRef<string | null>(null)
   useEffect(() => { activeRef.current = active }, [active])
+
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!viewport) return
+    function resize() {
+      const mobile = matchMedia(mobileLayout).matches
+      if (mobile && viewport?.scale === 1) {
+        document.documentElement.style.setProperty('--workspace-height', `${viewport.height}px`)
+      } else {
+        document.documentElement.style.removeProperty('--workspace-height')
+      }
+    }
+    resize()
+    viewport.addEventListener('resize', resize)
+    return () => {
+      viewport.removeEventListener('resize', resize)
+      document.documentElement.style.removeProperty('--workspace-height')
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return
+    function open(event: MessageEvent) {
+      if (event.data?.type !== 'dot:open' || typeof event.data.search !== 'string') return
+      const destination = pushDestination(event.data.search)
+      if (destination.notices) setPage('notifications')
+      else if (destination.bot) {
+        setActive(destination.bot)
+        setPage(null)
+      } else return
+      setRailOpen(false)
+      setSettings(false)
+      setBrowsing(false)
+      setHatching(false)
+      setError('')
+      setPulse(value => value + 1)
+    }
+    navigator.serviceWorker.addEventListener('message', open)
+    return () => navigator.serviceWorker.removeEventListener('message', open)
+  }, [])
 
   const report = useCallback((error: unknown) => {
     if (error instanceof ApiError && error.status === 401) onLogout()
@@ -583,7 +647,14 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
     }
     source.addEventListener('message', onEvent)
     source.addEventListener('busy', onEvent)
+    function refreshVisible() {
+      if (document.hidden) return
+      setPulse(value => value + 1)
+      refreshBots()
+    }
+    document.addEventListener('visibilitychange', refreshVisible)
     return () => {
+      document.removeEventListener('visibilitychange', refreshVisible)
       window.clearTimeout(timer)
       source.close()
     }
@@ -656,6 +727,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
     if (bot) {
       setActive(bot.id)
       setPage(null)
+      setRailOpen(false)
     }
   }
 
@@ -679,6 +751,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
   const isPrimary = bot.id === HANNI.id
 
   function openBot(id: string) {
+    setRailOpen(false)
     setActive(id)
     setPage(null)
     setError('')
@@ -699,13 +772,31 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
     </>
   }
 
-  return <div className="messenger">
+  async function logoutDevice() {
+    // Remove the server subscription together with the session. Keep other devices subscribed.
+    const subscription = await browserSubscription().catch(() => null)
+    await api.logout(subscription?.endpoint)
+    onLogout()
+    if (subscription) void subscription.unsubscribe().catch(() => undefined)
+  }
+
+  return <div ref={rail} className={`messenger${railOpen ? ' rail-open' : ''}`}>
     <BotRail bots={availableBots} active={active} page={page} unread={unread} user={user} busy={busy === 'logout'}
-      open={openBot} openPage={next => { setPage(next); setError('') }}
-      hatch={() => setHatching(true)} logout={() => void act('logout', async () => { await api.logout(); onLogout() })} />
+      open={openBot} openPage={next => { setPage(next); setRailOpen(false); setError('') }}
+      close={() => {
+        setRailOpen(false)
+        requestAnimationFrame(() => stageMenu.current?.focus())
+      }}
+      hatch={() => setHatching(true)} logout={() => void act('logout', logoutDevice)} />
     <main className="stage">
       <header className="stage-header">
-        {page ? <button className="icon-button" onClick={() => setPage(null)} aria-label="Voltar para a conversa"><ArrowLeft size={18} /></button> : <span />}
+        <div className="stage-start">
+          <button ref={stageMenu} className="icon-button mobile-rail-toggle" aria-label="Abrir bots e atalhos" onClick={() => {
+            setRailOpen(true)
+            requestAnimationFrame(() => rail.current?.querySelector<HTMLButtonElement>('.rail .mobile-rail-toggle')?.focus())
+          }}><Menu size={20} />{unread > 0 && <span className="mobile-unread" />}</button>
+          {page && <button className="icon-button stage-back" onClick={() => setPage(null)} aria-label="Voltar para a conversa"><ArrowLeft size={18} /></button>}
+        </div>
         {page ? <span className="stage-title">{pages[page]}</span>
           : isPrimary ? <span className="bot-pill"><Creature shape={bot.shape} color={bot.color} size={22} /><span>{HANNI.name}</span></span>
           : <button className="bot-pill" onClick={() => setSettings(true)} title="Configurações do bot">
@@ -715,7 +806,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
           <button className="icon-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}
             aria-pressed={!!bot.pinned} aria-label={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}
             title={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}>{bot.pinned ? <PinOff size={17} /> : <Pin size={17} />}</button>
-          <button className="secondary small" onClick={() => setBrowsing(true)}><Globe size={15} /> Computador</button>
+          <button className="secondary small" aria-label="Computador" onClick={() => setBrowsing(true)}><Globe size={15} /> <span>Computador</span></button>
           <button className="icon-button" onClick={() => setSettings(true)} aria-label="Configurações do bot" title="Configurações"><Settings2 size={17} /></button>
         </div> : <span />}
       </header>
@@ -724,8 +815,9 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
         setSyncError('')
         if (bots === null) void loadBots().catch(report)
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
-      {!page && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={() => setBrowsing(true)}
-        onSent={refreshList} pulse={pulse} onBotCreated={openCreatedBot} openBot={openBot} />}
+      {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
+      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={() => setBrowsing(true)}
+        onSent={refreshList} pulse={pulse} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
         cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
         toggle={(id, value) => void act(id, async () => { await api.toggleRoutine(id, value); setRoutines(await api.routines()) })} />}
@@ -760,6 +852,25 @@ export function App() {
     })
     return () => controller.abort()
   }, [attempt, invite, confirmation])
+
+  useEffect(() => {
+    if (user || invite || confirmation || !('serviceWorker' in navigator)) return
+    function remember(event: MessageEvent) {
+      if (event.data?.type !== 'dot:open' || typeof event.data.search !== 'string') return
+      const destination = pushDestination(event.data.search)
+      const url = new URL(location.href)
+      if (destination.notices) {
+        url.searchParams.delete('bot')
+        url.searchParams.set('page', 'notifications')
+      } else if (destination.bot) {
+        url.searchParams.delete('page')
+        url.searchParams.set('bot', destination.bot)
+      } else return
+      window.history.replaceState(null, '', url)
+    }
+    navigator.serviceWorker.addEventListener('message', remember)
+    return () => navigator.serviceWorker.removeEventListener('message', remember)
+  }, [user, invite, confirmation])
 
   function leaveInvitation() {
     window.history.replaceState(null, '', location.pathname + location.search)

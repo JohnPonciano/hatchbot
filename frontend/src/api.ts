@@ -267,7 +267,13 @@ export const api = {
     request<void>('/workspace/ai-policy', { method: 'POST', body: { allow_external_ai: allowed } }),
   login: (email: string, password: string) =>
     request<User>('/login', { method: 'POST', body: { email, password } }),
-  logout: () => request<void>('/logout', { method: 'POST' }),
+  logout: (endpoint?: string) => request<void>('/logout', { method: 'POST', body: { endpoint } }),
+  pushStatus: (endpoint?: string, signal?: AbortSignal) =>
+    request<{ public_key: string | null; active: boolean }>('/push/status', { method: 'POST', body: { endpoint }, signal }),
+  subscribePush: (endpoint: string, keys: { p256dh: string; auth: string }) =>
+    request<void>('/push/subscribe', { method: 'POST', body: { endpoint, keys } }),
+  unsubscribePush: (endpoint: string) =>
+    request<void>('/push/unsubscribe', { method: 'POST', body: { endpoint } }),
   chat: (botId: string | undefined, before?: number, signal?: AbortSignal) => {
     const query = new URLSearchParams()
     if (botId) query.set('bot_id', botId)

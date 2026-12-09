@@ -50,6 +50,8 @@ services:
       DB_SCHEMA: ${DB_SCHEMA:-}
       LLM_PROVIDER: ${LLM_PROVIDER:-mock}
       DOT_DEMO_MODE: ${DOT_DEMO_MODE:-1}
+      DOT_PUSH_VAPID_PRIVATE_KEY: ${DOT_PUSH_VAPID_PRIVATE_KEY:-}
+      DOT_PUSH_VAPID_SUBJECT: ${DOT_PUSH_VAPID_SUBJECT:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-0}
       DOT_SIGNUP_ENABLED: ${DOT_SIGNUP_ENABLED:-0}
       DOT_PUBLIC_URL: ${DOT_PUBLIC_URL:-}
@@ -89,11 +91,13 @@ services:
       DATABASE_URL: ${DATABASE_URL:-}
       DB_SCHEMA: ${DB_SCHEMA:-}
       DOT_DEMO_MODE: ${DOT_DEMO_MODE:-1}
+      DOT_PUSH_VAPID_PRIVATE_KEY: ${DOT_PUSH_VAPID_PRIVATE_KEY:-}
+      DOT_PUSH_VAPID_SUBJECT: ${DOT_PUSH_VAPID_SUBJECT:-}
     command: ["python", "-m", "app.worker"]
     depends_on:
       bootstrap:
         condition: service_completed_successfully
-    networks: [data]
+    networks: [data, push]
     restart: unless-stopped
 
   web:
@@ -173,6 +177,7 @@ services:
     networks: [data]
 
 networks:
+  push:
   app:
   data:
     # Com banco externo, DATA_INTERNAL=false libera a saída do bootstrap e do worker.
