@@ -16,10 +16,11 @@ from .leads import check_leads, check_summary
 MessageKind = Literal[
     "text", "status", "result", "approval", "bot_suggestion", "browse", "alert", "watch", "mcp", "dev"
 ]
-RoutineAction = Literal["check_campaign_failures", "check_missing_leads"]
+RoutineAction = Literal["check_campaign_failures", "check_missing_leads", "check_computer"]
 ROUTINE_TITLES: dict[str, str] = {
     "check_campaign_failures": "Disparos que falharam",
     "check_missing_leads": "Leads fora do CRM",
+    "check_computer": "Novidades no WhatsApp do computador",
 }
 
 

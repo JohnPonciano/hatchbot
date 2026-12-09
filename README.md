@@ -382,6 +382,30 @@ CPU: o Chromium grava o perfil ao fechar, e cookies, logins e abas salvas voltam
 bot abre o navegador de novo. A máquina de desenvolvimento também não fica ligada à toa:
 processos só rodam durante uma tarefa, e os arquivos ficam no volume.
 
+#### Conferência periódica do computador do bot
+
+Em **Configurações do bot → Computador do bot**, escolha de quanto em quanto tempo o bot
+confere o WhatsApp sozinho (mínimo de 5 minutos). A cada intervalo o worker:
+
+1. liga o navegador do bot (`POST /sessions/{bot_id}/check` no serviço de navegador);
+2. lê as não lidas **sem IA**: o número vem do título da aba ("(3) WhatsApp") e a lista
+   de conversas não lidas vem da barra lateral. Nenhuma conversa é aberta, então tudo
+   continua não lido para você;
+3. se só tiver o que já tinha na conferência anterior, não faz mais nada. Se chegou
+   coisa nova, faz uma triagem curta no nível Rápido e, se for urgente, um rascunho de
+   resposta no nível do bot (tokens em `llm_usage`, créditos no extrato como vigia).
+   Então avisa no chat, o que também manda push. O bot nunca responde nem envia nada;
+4. desliga o navegador se ele não estava aberto antes. O perfil fica no volume, então o
+   login do WhatsApp continua lá.
+
+Se o WhatsApp pedir o QR code, o bot avisa uma vez no chat e a rotina mostra o erro até
+você ler o QR code no navegador do bot. Se alguém estiver usando o navegador, ou se o
+limite de navegadores abertos for atingido, a conferência fica para o próximo intervalo.
+A chamada ao navegador roda fora de transação, em até `WORKER_COMPUTER_CHECKS`
+conferências paralelas (padrão 2), para não atrasar push e tarefas. O tempo para o app
+carregar é `BROWSER_CHECK_TIMEOUT` (padrão 45 s). O worker agora fica também na rede
+`browser`.
+
 #### Computador de cada bot: persistência e isolamento
 
 - Cada bot tem um perfil Chromium próprio no volume `browser-profiles`, numa pasta

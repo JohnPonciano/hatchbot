@@ -1,8 +1,8 @@
 import { Check, Globe, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api } from './api'
-import type { Bot, BotInput, ModelTier } from './api'
+import { api, errorMessage } from './api'
+import type { Bot, BotInput, ModelTier, Routine } from './api'
 import { useBrowserStatus } from './BrowserPanel'
 import { focusOptions, focuses, modelTiers, tierOptions, toneOptions, tones } from './catalog'
 import { MachineSection } from './Dev'
@@ -94,6 +94,7 @@ export function BotSettings({ bot, saving, save, close, browse }: {
           <span className="drawer-label">Computador do bot</span>
           <p className="drawer-apps"><Globe size={14} /> {connected.length ? connected.map(app => app.name).join(', ') : 'Nenhum app conectado ainda'}</p>
           <button className="secondary" type="button" onClick={browse}><Globe size={15} /> Abrir navegador de {bot.name}</button>
+          <ComputerCheck botId={bot.id} botName={bot.name} />
         </div>
         <BotMcpPicker botId={bot.id} botName={bot.name} />
         <MachineSection botId={bot.id} />
@@ -105,5 +106,59 @@ export function BotSettings({ bot, saving, save, close, browse }: {
         </div>
       </form>
     </aside>
+  </div>
+}
+
+const CHECK_OPTIONS = [0, 15, 30, 60, 180]
+
+function checkLabel(minutes: number) {
+  if (minutes === 0) return 'Desligado'
+  if (minutes % 60 === 0) return minutes === 60 ? 'A cada hora' : `A cada ${minutes / 60} horas`
+  return `A cada ${minutes} minutos`
+}
+
+/** Conferência periódica: o bot liga o computador, vê se chegou mensagem nova e desliga. */
+function ComputerCheck({ botId, botName }: { botId: string; botName: string }) {
+  const [routine, setRoutine] = useState<Routine | null>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.routines(controller.signal, botId)
+      .then(list => setRoutine(list.find(item => item.action === 'check_computer') ?? null))
+      .catch(() => { if (!controller.signal.aborted) setRoutine(null) })
+    return () => controller.abort()
+  }, [botId])
+
+  const value = routine?.active ? routine.interval_minutes : 0
+  const options = CHECK_OPTIONS.includes(value) ? CHECK_OPTIONS : [...CHECK_OPTIONS, value].sort((a, b) => a - b)
+
+  async function change(minutes: number) {
+    setBusy(true)
+    setError('')
+    try {
+      if (minutes > 0) setRoutine(await api.createRoutine(botId, 'check_computer', minutes))
+      else if (routine) {
+        await api.toggleRoutine(routine.id, false)
+        setRoutine({ ...routine, active: false })
+      }
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div className="computer-check">
+    <label>Conferir o WhatsApp sozinho
+      <select value={value} disabled={busy || routine === undefined}
+        onChange={event => void change(Number(event.target.value))}>
+        {options.map(minutes => <option key={minutes} value={minutes}>{checkLabel(minutes)}</option>)}
+      </select>
+    </label>
+    <small className="muted">{botName} liga o computador, vê se chegou mensagem nova e desliga. Não abre conversa e nunca responde sozinho.</small>
+    {routine?.active && routine.last_error && <small className="task-error">{routine.last_error}</small>}
+    {error && <small className="task-error">{error}</small>}
   </div>
 }

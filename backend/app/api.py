@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    attachments, browser, credits, jobs, mcp, platform, push, templates, usage, watch, workstation,
+    attachments, browser, computer, credits, jobs, mcp, platform, push, templates, usage, watch, workstation,
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
@@ -1768,23 +1768,39 @@ def create_routine(payload: RoutineInput, conn: DB, user: CurrentUser) -> dict:
             if bot is None:
                 raise HTTPException(404, "Bot não encontrado.")
             bot_name = bot["name"]
+        computer_check = payload.action == "check_computer"
+        if computer_check:
+            if payload.bot_id is None:
+                raise HTTPException(422, "Só bots com computador próprio conferem o WhatsApp.")
+            if payload.interval_minutes < computer.MIN_INTERVAL:
+                raise HTTPException(
+                    422, f"Confiro o computador no máximo a cada {computer.MIN_INTERVAL} minutos."
+                )
         conversation_id = conversation_for(conn, user, payload.bot_id)
+        # A conferência do computador começa já, para a pessoa ver funcionando.
+        first_run = 0 if computer_check else payload.interval_minutes
         conn.execute(
             """INSERT INTO routines (conversation_id, action, interval_minutes, next_run_at)
                VALUES (%s, %s, %s, clock_timestamp() + %s * interval '1 minute')
                ON CONFLICT (conversation_id, action) DO UPDATE SET
                    interval_minutes = excluded.interval_minutes,
                    next_run_at = excluded.next_run_at, active = true, last_error = NULL""",
-            (conversation_id, payload.action, payload.interval_minutes, payload.interval_minutes),
+            (conversation_id, payload.action, payload.interval_minutes, first_run),
         )
-        post(
-            conn,
-            conversation_id,
-            f'Rotina criada: vou repetir "{ROUTINE_TITLES[payload.action]}" '
-            f"{every(payload.interval_minutes)}. A rotina só consulta; "
-            "se eu preparar alguma ação, ela espera o seu OK.",
-            bot_name,
-        )
+        if computer_check:
+            text = (
+                f"Combinado: {every(payload.interval_minutes)} eu ligo meu computador, confiro "
+                f"se chegou mensagem nova no {computer.APP_NAME} e desligo de novo. Só trabalho "
+                "quando tiver novidade, não abro nenhuma conversa e nunca respondo sozinho: "
+                "te aviso aqui com um resumo e, se for urgente, um rascunho."
+            )
+        else:
+            text = (
+                f'Rotina criada: vou repetir "{ROUTINE_TITLES[payload.action]}" '
+                f"{every(payload.interval_minutes)}. A rotina só consulta; "
+                "se eu preparar alguma ação, ela espera o seu OK."
+            )
+        post(conn, conversation_id, text, bot_name)
         row = conn.execute(
             f"""SELECT {ROUTINE_COLUMNS} FROM routines r
                 JOIN conversations c ON c.id = r.conversation_id

@@ -261,7 +261,7 @@ export interface DevPayload {
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
-export type RoutineAction = 'check_campaign_failures' | 'check_missing_leads'
+export type RoutineAction = 'check_campaign_failures' | 'check_missing_leads' | 'check_computer'
 
 export interface ResultRow {
   lead_id: string
@@ -692,7 +692,8 @@ export const api = {
   saveMachine: (botId: string, input: MachineInput) => request<MachineConfig>(`/bots/${botId}/machine`, { method: 'POST', body: input }),
   deleteMachine: (botId: string) => request<void>(`/bots/${botId}/machine`, { method: 'DELETE' }),
   followups: (signal?: AbortSignal) => request<Followup[]>('/followups', { signal }),
-  routines: (signal?: AbortSignal) => request<Routine[]>('/routines', { signal }),
+  routines: (signal?: AbortSignal, botId?: string) =>
+    request<Routine[]>(botId ? `/routines?bot_id=${encodeURIComponent(botId)}` : '/routines', { signal }),
   usage: (signal?: AbortSignal) => request<Usage>('/usage', { signal }),
   credits: (signal?: AbortSignal) => request<CreditStatus>('/credits', { signal }),
   platformOverview: (signal?: AbortSignal) => request<PlatformOverview>('/platform/overview', { signal }),

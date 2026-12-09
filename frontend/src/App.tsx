@@ -6,7 +6,7 @@ import {
   ShieldCheck, Sparkles, Store, Timer, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
-import type { AlertPayload, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, Followup, McpCallPayload, Message, Notice, Routine, Task, User, WatchProposal } from './api'
+import type { AlertPayload, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, Followup, McpCallPayload, Message, Notice, Routine, RoutineAction, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { McpCallCard } from './Mcp'
 import { DevCard } from './Dev'
@@ -570,6 +570,12 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
 
 const statuses = { pending: 'Pendente', completed: 'Concluída', failed: 'Falhou', cancelled: 'Cancelada' }
 
+const routineTitles: Record<RoutineAction, string> = {
+  check_campaign_failures: 'Disparos que falharam',
+  check_missing_leads: 'Leads fora do CRM',
+  check_computer: 'Novidades no WhatsApp do computador',
+}
+
 function every(minutes: number) {
   return intervals.find(option => option.minutes === minutes)?.label ?? `A cada ${minutes} min`
 }
@@ -591,7 +597,7 @@ function TasksView({ tasks, ready, busy, cancel, followups, routines, toggle }: 
       : <ul className="item-list">{routines.map(routine => <li key={routine.id} className="list-item">
         <span className="item-icon"><Repeat size={19} /></span>
         <div className="item-body">
-          <h2>{routine.action === 'check_campaign_failures' ? 'Disparos que falharam' : 'Leads fora do CRM'}{routine.bot_name ? ` · ${routine.bot_name}` : ''}</h2>
+          <h2>{routineTitles[routine.action]}{routine.bot_name ? ` · ${routine.bot_name}` : ''}</h2>
           <p>{every(routine.interval_minutes)} · {routine.active ? `próxima ${formatDate(routine.next_run_at)}` : 'pausada'}{routine.last_run_at ? ` · última ${formatDate(routine.last_run_at)}` : ''}</p>
           {routine.last_error && <p className="task-error">{routine.last_error}</p>}
         </div>

@@ -42,6 +42,7 @@ PROFILE_DIR = Path(os.getenv("PROFILE_DIR", "/profiles"))
 MAX_SESSIONS = int(os.getenv("BROWSER_MAX_SESSIONS", "3"))
 MAX_TABS = int(os.getenv("BROWSER_MAX_TABS", "6"))
 IDLE_SECONDS = int(os.getenv("BROWSER_IDLE_SECONDS", "120"))
+CHECK_TIMEOUT = float(os.getenv("BROWSER_CHECK_TIMEOUT", "45"))
 VIEWPORT = {"width": 1280, "height": 800}
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -125,6 +126,11 @@ class Session:
         self.next_tab = 1
         # Modo agente: o bot está usando o navegador sozinho. paused = a pessoa assumiu.
         self.agent: dict[str, Any] | None = None
+        # Verificação periódica em andamento: o reaper e o limite de sessões não fecham.
+        self.checking = False
+
+    def in_use(self) -> bool:
+        return bool(self.viewers) or self.agent is not None or self.checking
 
     def broadcast(self, message: str) -> None:
         for queue in list(self.viewers):
@@ -394,6 +400,129 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------- verificação periódica
+#
+# O worker liga o navegador do bot de tempos em tempos só para ver se há novidade. A leitura
+# não usa IA nem abre conversa nenhuma: o que estava não lido continua não lido para a pessoa.
+
+
+class AppCheck:
+    def __init__(self, url: str, host: str, probe: str, chats: str) -> None:
+        self.url = url
+        self.host = host
+        # JS que devolve "ready" (app aberto e logado), "login" (pede QR code/login) ou null.
+        self.probe = probe
+        # JS que devolve as conversas com mensagens não lidas: [{name, unread, preview}].
+        self.chats = chats
+
+
+WHATSAPP_PROBE = """() => {
+  if (document.querySelector('#pane-side')) return 'ready'
+  if (document.querySelector('[data-ref] canvas, canvas[aria-label], [data-testid="qrcode"]'))
+    return 'login'
+  return null
+}"""
+
+WHATSAPP_CHATS = """() => {
+  const rows = document.querySelectorAll('#pane-side [role="listitem"], #pane-side [role="row"]')
+  const found = []
+  for (const row of rows) {
+    if (found.length >= 10) break
+    let unread = 0
+    for (const badge of row.querySelectorAll('span[aria-label]')) {
+      const label = badge.getAttribute('aria-label') || ''
+      const match = label.match(/(\\d+)\\s+(mensage|unread)/i) ||
+        (/(não lida|unread)/i.test(label) && (badge.innerText || '').match(/(\\d+)/))
+      if (match) { unread = Number(match[1]); break }
+    }
+    if (!unread) continue
+    const titles = [...row.querySelectorAll('span[title]')].map(span => span.getAttribute('title'))
+    const name = (titles[0] || (row.innerText || '').split('\\n')[0] || '').trim()
+    const preview = (titles.length > 1 ? titles[titles.length - 1] : '') || ''
+    found.push({ name: name.slice(0, 80), unread, preview: preview.replace(/\\s+/g, ' ').slice(0, 200) })
+  }
+  return found
+}"""
+
+APP_CHECKS: dict[str, AppCheck] = {
+    "whatsapp": AppCheck(
+        "https://web.whatsapp.com/", "web.whatsapp.com", WHATSAPP_PROBE, WHATSAPP_CHATS
+    ),
+}
+UNREAD_TITLE = re.compile(r"^\s*\((\d+)\)")
+
+
+def unread_from_title(title: str) -> int:
+    """WhatsApp Web põe as não lidas no título da aba: "(3) WhatsApp". Sem número, 0."""
+    match = UNREAD_TITLE.match(title or "")
+    return int(match.group(1)) if match else 0
+
+
+def on_host(page: Page, host: str) -> bool:
+    try:
+        return (urlsplit(page.url).hostname or "").lower() == host
+    except ValueError:
+        return False
+
+
+async def wait_probe(page: Page, check: AppCheck, timeout: float) -> str | None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with contextlib.suppress(PlaywrightError):
+            state = await page.evaluate(check.probe)
+            if state in {"ready", "login"}:
+                return str(state)
+        await asyncio.sleep(0.5)
+    return None
+
+
+async def run_check(session: Session, check: AppCheck, timeout: float) -> dict[str, Any]:
+    page = next((tab for tab in session.pages() if on_host(tab, check.host)), None)
+    temporary: Page | None = None
+    if page is None:
+        if session.viewers or session.agent is not None:
+            # Alguém está usando o navegador: não muda a aba dessa pessoa. Fica para depois.
+            return {"status": "busy"}
+        current = session.page if session.page and not session.page.is_closed() else None
+        if current is not None and current.url in {"", "about:blank"}:
+            page = current
+        else:
+            # Não troca a página que a pessoa deixou aberta: usa uma aba só para conferir.
+            page = await session.context.new_page()
+            temporary = page
+        await page.goto(check.url, wait_until="commit", timeout=timeout * 1000)
+    try:
+        return await read_app(page, check, timeout)
+    finally:
+        if temporary is not None and not temporary.is_closed():
+            with contextlib.suppress(PlaywrightError):
+                await temporary.close()
+
+
+async def read_app(page: Page, check: AppCheck, timeout: float) -> dict[str, Any]:
+    state = await wait_probe(page, check, timeout)
+    if state is None:
+        return {"status": "timeout"}
+    if state == "login":
+        return {"status": "needs_login"}
+    # O título só ganha o contador um instante depois de a lista aparecer.
+    title = ""
+    for _ in range(4):
+        with contextlib.suppress(PlaywrightError):
+            title = await page.title()
+        if unread_from_title(title):
+            break
+        await asyncio.sleep(0.5)
+    unread = unread_from_title(title)
+    result: dict[str, Any] = {"status": "ok", "unread": unread}
+    if unread > 0:
+        chats: Any = []
+        with contextlib.suppress(PlaywrightError):
+            chats = await page.evaluate(check.chats)
+        result["chats"] = chats if isinstance(chats, list) else []
+    return result
+
+
 playwright: Playwright | None = None
 sessions: dict[str, Session] = {}
 opening = asyncio.Lock()
@@ -464,7 +593,7 @@ async def get_session(key: str) -> Session:
             return sessions[key]
         if len(sessions) >= MAX_SESSIONS:
             idle = sorted(
-                (s for s in sessions.values() if not s.viewers and s.agent is None),
+                (s for s in sessions.values() if not s.in_use()),
                 key=lambda s: s.last_used,
             )
             if not idle:
@@ -517,7 +646,7 @@ async def reaper() -> None:
         await asyncio.sleep(60)
         limit = time.monotonic() - IDLE_SECONDS
         for session in list(sessions.values()):
-            if not session.viewers and session.agent is None and session.last_used < limit:
+            if not session.in_use() and session.last_used < limit:
                 await close_session(session.key)
 
 
@@ -635,6 +764,42 @@ async def agent_start(
     session.last_used = time.monotonic()
     await session.publish()
     return session.agent
+
+
+@app.post("/sessions/{bot_id}/check")
+async def check_app(
+    bot_id: UUID, body: dict[str, Any], x_browser_token: str | None = Header(None)
+) -> dict[str, Any]:
+    """Liga o navegador do bot, vê se o app tem novidade e desliga de novo.
+
+    Se o navegador já estava aberto (a pessoa ou o bot usando), continua aberto: quem fecha é o
+    reaper. O perfil fica no volume, então desligar não perde login nenhum.
+    """
+    require_token(x_browser_token)
+    check = APP_CHECKS.get(str(body.get("app", "")))
+    if check is None:
+        raise HTTPException(400, "App sem verificação.")
+    timeout = number(body.get("timeout", CHECK_TIMEOUT), 5, 120)
+    key = str(bot_id)
+    was_open = key in sessions
+    session = await agent_session(bot_id, x_browser_token)
+    if session.checking:
+        raise HTTPException(409, "Já estou conferindo esse navegador.")
+    session.checking = True
+    try:
+        result = await run_check(session, check, timeout)
+    except PlaywrightError as exc:
+        logger.warning("Falha na verificação de %s: %s", key, exc)
+        result = {"status": "timeout" if "Timeout" in str(exc) else "error"}
+    finally:
+        session.checking = False
+        session.last_used = time.monotonic()
+    if not was_open and not session.in_use():
+        async with opening:
+            if sessions.get(key) is session and not session.in_use():
+                await close_session(key)
+    result["closed"] = key not in sessions
+    return result
 
 
 @app.get("/sessions/{bot_id}/agent")

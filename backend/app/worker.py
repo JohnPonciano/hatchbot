@@ -1,10 +1,13 @@
 import logging
+import os
 import time
 
 from psycopg import Error
 
+from . import computer
 from .actions import run_routine_action
 from .auth import demo_mode
+from .computer import Checks
 from .db import Connection, connect
 from .leads import check_leads, check_summary
 from .push import process_delivery
@@ -69,11 +72,18 @@ def process_one(conn: Connection) -> bool:
         return True
 
 
-def process_routine(conn: Connection) -> bool:
-    """Roda uma rotina vencida. A rotina só consulta; ações continuam esperando aprovação."""
+def process_routine(conn: Connection, checks: Checks | None = None) -> bool:
+    """Roda uma rotina vencida. A rotina só consulta; ações continuam esperando aprovação.
+
+    A conferência do computador do bot liga um navegador e demora: ela é reservada aqui (próxima
+    execução já reagendada) e roda depois, fora da transação, em `checks` se houver.
+    """
+    can_check = checks is None or checks.free()
     with conn.transaction():
         routine = conn.execute(
-            """SELECT r.id, r.action, r.conversation_id, c.company_id, b.name AS bot_name
+            """SELECT r.id, r.action, r.conversation_id, c.company_id, c.user_id, c.bot_id,
+                      b.name AS bot_name, b.instructions, b.focus, b.tone, b.model_tier,
+                      company.allow_external_ai
                FROM routines r JOIN conversations c ON c.id = r.conversation_id
                JOIN users u ON u.company_id = c.company_id AND u.id = c.user_id
                JOIN companies company ON company.id = c.company_id
@@ -81,42 +91,50 @@ def process_routine(conn: Connection) -> bool:
                WHERE r.active AND r.next_run_at <= clock_timestamp()
                  AND u.disabled_at IS NULL AND company.suspended_at IS NULL
                  AND (NOT company.is_demo OR %s)
+                 AND (r.action <> 'check_computer' OR (%s AND c.bot_id IS NOT NULL))
                ORDER BY r.next_run_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED""",
-            (demo_mode(),),
+            (demo_mode(), can_check),
         ).fetchone()
         if routine is None:
             return False
         error = None
-        try:
-            with conn.transaction():
-                run_routine_action(
-                    conn,
-                    routine["action"],
-                    routine["company_id"],
-                    routine["conversation_id"],
-                    routine["bot_name"],
-                )
-        except Exception:
-            logger.exception("Falha ao executar rotina %s", routine["id"])
-            error = "A rotina falhou. Consulte o log do worker."
+        if routine["action"] != "check_computer":
+            try:
+                with conn.transaction():
+                    run_routine_action(
+                        conn,
+                        routine["action"],
+                        routine["company_id"],
+                        routine["conversation_id"],
+                        routine["bot_name"],
+                    )
+            except Exception:
+                logger.exception("Falha ao executar rotina %s", routine["id"])
+                error = "A rotina falhou. Consulte o log do worker."
         conn.execute(
             """UPDATE routines SET last_run_at = clock_timestamp(), last_error = %s,
                    next_run_at = clock_timestamp() + interval_minutes * interval '1 minute'
                WHERE id = %s""",
             (error, routine["id"]),
         )
-        return True
+    if routine["action"] == "check_computer":
+        if checks is None:
+            computer.run(conn, routine)
+        else:
+            checks.submit(routine)
+    return True
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
     logger.info("Worker do Dot iniciado.")
+    checks = Checks(int(os.getenv("WORKER_COMPUTER_CHECKS", "2")))
     while True:
         try:
             with connect() as conn:
                 while True:
                     ran_task = process_one(conn)
-                    ran_routine = process_routine(conn)
+                    ran_routine = process_routine(conn, checks)
                     ran_push = process_delivery(conn)
                     ran_watch = poll_one(conn, demo_mode())
                     ran_triage = triage_one(conn, demo_mode())
