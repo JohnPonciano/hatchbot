@@ -140,3 +140,56 @@ def test_proposal_in_bot_chat_is_signed_by_the_bot(database):
         assert confirmed.status_code == 200, confirmed.text
         last = browser.get("/api/chat", params={"bot_id": bot_id}).json()[-1]
         assert last["bot_name"] == "Vigia" and "confirmado" in last["content"]
+
+
+def test_delete_bot_cleans_its_history_and_browser_or_preserves_bot_on_failure(database, monkeypatch):
+    from tests.test_flow import CHECK, SCHEDULE, confirm, due_now, run_worker
+
+    calls = []
+
+    def retire(bot_id, *, retire):
+        assert retire
+        calls.append(str(bot_id))
+
+    with client() as owner, client() as other:
+        login(owner)
+        login(other, "bruno@demo.local")
+        doomed = create(owner).json()["id"]
+        survivor = create(owner, name="Preservado").json()["id"]
+        for text, bot in [(CHECK, doomed), (SCHEDULE, doomed), ("oi", survivor)]:
+            response = owner.post("/api/chat", json={"content": text, "bot_id": bot})
+            assert response.status_code == 204, response.text
+        history = owner.get("/api/chat", params={"bot_id": doomed}).json()
+        proposal = next(row["proposal_id"] for row in history if row["proposal_id"])
+        task_id = confirm(owner, proposal)
+        due_now(database, task_id)
+        with database() as conn:
+            assert run_worker(conn)
+            assert conn.execute("SELECT 1 FROM notifications WHERE task_id = %s", (task_id,)).fetchone()
+        history = owner.get("/api/chat", params={"bot_id": doomed}).json()
+        endpoint = f"/api/bots/{doomed}/delete"
+        monkeypatch.setattr("app.browser.reset", retire)
+        assert other.post(endpoint).status_code == 404
+        assert calls == []
+
+        def unavailable(*args, **kwargs):
+            raise BrowserUnavailable("fora do ar")
+
+        monkeypatch.setattr("app.browser.reset", unavailable)
+        failed = owner.post(endpoint)
+        assert failed.status_code == 503 and "O bot foi mantido" in failed.json()["detail"]
+        assert any(row["id"] == doomed for row in owner.get("/api/bots").json())
+        assert owner.get("/api/chat", params={"bot_id": doomed}).json() == history
+
+        monkeypatch.setattr("app.browser.reset", retire)
+        response = owner.post(endpoint)
+        assert response.status_code == 204, response.text
+        assert calls == [doomed]
+        assert owner.post(endpoint).status_code == 404
+        assert [row["id"] for row in owner.get("/api/bots").json()] == [survivor]
+        assert owner.get("/api/chat", params={"bot_id": doomed}).json() == []
+        assert owner.get("/api/chat", params={"bot_id": survivor}).json()
+        with database() as conn:
+            assert conn.execute("SELECT 1 FROM tasks WHERE id = %s", (task_id,)).fetchone() is None
+            assert conn.execute("SELECT 1 FROM executions WHERE task_id = %s", (task_id,)).fetchone() is None
+            assert conn.execute("SELECT 1 FROM notifications WHERE task_id = %s", (task_id,)).fetchone() is None

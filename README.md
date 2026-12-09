@@ -92,9 +92,13 @@ O chat usa as 12 últimas mensagens e até três checagens salvas da conversa. A
 
 ## Workspace B2B
 
+### Cadastro na instalação local
+
+Para criar o primeiro workspace na própria máquina, abra **Cadastrar** em `http://127.0.0.1:8077` e informe o nome da empresa, seu nome, e-mail e senha. Os instaladores ativam essa opção no modo local. Em uma instalação existente, defina `DOT_LOCAL_SIGNUP=1` no `.env` e rode `docker compose up -d --build` para aplicar. Assim que o primeiro workspace for criado, novos membros entram por convite.
+
 ### Cadastro pelo site
 
-O primeiro administrador seleciona **Cadastrar empresa** no login, confirma seu e-mail de trabalho e escolhe o nome da empresa, seu nome e a senha. O link vale por uma hora e só pode ser usado uma vez. O Dot abre o painel **Workspace**, onde o administrador pode convidar a equipe. As pessoas entram na empresa pelo convite individual enviado pelo administrador.
+O primeiro administrador seleciona **Cadastrar** no login, confirma seu e-mail de trabalho e escolhe o nome da empresa, seu nome e a senha. O link vale por uma hora e só pode ser usado uma vez. O Dot abre o painel **Workspace**, onde o administrador pode convidar a equipe. As pessoas entram na empresa pelo convite individual enviado pelo administrador.
 
 Para habilitar o cadastro pelo site, configure estas variáveis no `.env` da implantação:
 

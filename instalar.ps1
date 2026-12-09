@@ -122,19 +122,16 @@ if (Test-Path $envPath) {
 }
 
 $publicUrl = 'http://127.0.0.1:8077'
-$adminCompany = ''
-$adminEmail = ''
 
 if ($configure) {
     Set-EnvValue 'COOKIE_SECURE' '0'
     Set-EnvValue 'DOT_DOMAIN' ''
     Set-EnvValue 'DOT_PUBLIC_URL' ''
+    Set-EnvValue 'DOT_LOCAL_SIGNUP' '1'
     if (YesNo 'Criar contas de demonstração (ana@demo.local e bruno@demo.local)?' 's') {
         Set-EnvValue 'DOT_DEMO_MODE' '1'
     } else {
         Set-EnvValue 'DOT_DEMO_MODE' '0'
-        $adminCompany = Ask 'Nome da sua empresa'
-        $adminEmail = Ask 'Seu e-mail (administrador)'
     }
 
     Write-Host ''
@@ -190,27 +187,21 @@ if ((",$(Get-EnvValue 'COMPOSE_PROFILES')," -like '*,ollama,*') -and $model) {
     if ($LASTEXITCODE -ne 0) { Warn "Não consegui baixar o modelo. Tente: docker compose exec ollama ollama pull $model" }
 }
 
-$invite = ''
-if ($adminCompany -and $adminEmail) {
-    $output = Compose exec -T api python -m app.provision $adminCompany $adminEmail --url $publicUrl 2>&1
-    if ($LASTEXITCODE -eq 0) { $invite = "$($output | Select-Object -Last 1)".Trim() }
-    else { Warn "Não consegui criar o workspace: $output" }
-}
 Write-Host ''
 
 # --- Resumo -------------------------------------------------------------------
 Bold 'Pronto!'
 Info "Endereço: $publicUrl"
-if ($invite) {
-    Info 'Abra este link para criar a conta do administrador (vale 72 horas):'
-    Info "  $invite"
-} elseif ((Get-EnvValue 'DOT_DEMO_MODE') -eq '1') {
+if ((Get-EnvValue 'DOT_DEMO_MODE') -eq '1') {
     Info "Entre com ana@demo.local ou bruno@demo.local, senha: $(Get-EnvValue 'DEMO_PASSWORD')"
+}
+if ((Get-EnvValue 'DOT_LOCAL_SIGNUP') -eq '1') {
+    Info 'Abra Cadastrar no login para criar o primeiro workspace, se ainda não houver um.'
 }
 if ($model) { Info "IA local ligada para todos os bots: Ollama com o modelo $model." }
 Write-Host ''
 Info 'Para iniciar de novo depois: dê dois cliques em iniciar-dot.cmd'
 Info 'Para parar: docker compose down'
 
-Start-Process ($(if ($invite) { $invite } else { $publicUrl }))
+Start-Process $publicUrl
 Read-Host 'Pressione Enter para fechar' | Out-Null

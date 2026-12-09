@@ -55,6 +55,10 @@ class Busy(Exception):
     pass
 
 
+class Retired(Exception):
+    pass
+
+
 def token_ok(value: str | None) -> bool:
     expected = os.getenv("BROWSER_TOKEN", "")
     return bool(expected) and secrets.compare_digest(value or "", expected)
@@ -409,15 +413,26 @@ async def block_internal(route: Route) -> None:
     await route.abort("blockedbyclient")
 
 
-async def close_session(key: str) -> None:
-    session = sessions.pop(key, None)
-    if session is not None:
-        with contextlib.suppress(PlaywrightError):
-            await session.context.close()
+async def close_session(key: str, *, strict: bool = False) -> None:
+    session = sessions.get(key)
+    if session is None:
+        return
+    try:
+        await session.context.close()
+    except PlaywrightError:
+        if strict:
+            raise
+    sessions.pop(key, None)
+
+
+def retired_marker(key: str) -> Path:
+    return PROFILE_DIR / ".retired" / key
 
 
 async def get_session(key: str) -> Session:
     async with opening:
+        if retired_marker(key).exists():
+            raise Retired
         if key in sessions:
             return sessions[key]
         if len(sessions) >= MAX_SESSIONS:
@@ -510,22 +525,40 @@ async def profile(bot_id: UUID, x_browser_token: str | None = Header(None)) -> d
         ]
     else:
         cookies = await asyncio.to_thread(stored_cookies, PROFILE_DIR / str(bot_id))
-    return {"running": session is not None, "cookies": cookies}
+    return {
+        "running": session is not None,
+        "has_profile": (PROFILE_DIR / str(bot_id)).is_dir(),
+        "cookies": cookies,
+    }
 
 
 @app.delete("/profiles/{bot_id}", status_code=204)
-async def delete_profile(bot_id: UUID, x_browser_token: str | None = Header(None)) -> None:
+async def delete_profile(
+    bot_id: UUID, x_browser_token: str | None = Header(None), retire: bool = False
+) -> None:
     require_token(x_browser_token)
     key = str(bot_id)
     async with opening:
-        await close_session(key)
-        await asyncio.to_thread(shutil.rmtree, PROFILE_DIR / key, True)
+        try:
+            if retire:
+                marker = retired_marker(key)
+                marker.parent.mkdir(exist_ok=True)
+                marker.touch()
+            await close_session(key, strict=True)
+            folder = PROFILE_DIR / key
+            if folder.exists():
+                await asyncio.to_thread(shutil.rmtree, folder)
+        except (PlaywrightError, OSError) as exc:
+            logger.warning("Falha ao apagar o perfil %s", key, exc_info=True)
+            raise HTTPException(503, "Não foi possível encerrar e apagar o navegador do bot.") from exc
 
 
 async def agent_session(bot_id: UUID, token: str | None) -> Session:
     require_token(token)
     try:
         return await get_session(str(bot_id))
+    except Retired as exc:
+        raise HTTPException(410, "O bot foi excluído.") from exc
     except Busy as exc:
         raise HTTPException(429, "Limite de navegadores abertos.") from exc
     except PlaywrightError as exc:
@@ -626,6 +659,9 @@ async def stream(websocket: WebSocket, bot_id: UUID) -> None:
     await websocket.accept()
     try:
         session = await get_session(str(bot_id))
+    except Retired:
+        await websocket.close(code=1008, reason="O bot foi excluído.")
+        return
     except Busy:
         await websocket.send_text(json.dumps({
             "type": "error",

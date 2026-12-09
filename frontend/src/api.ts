@@ -186,6 +186,7 @@ export interface BrowserApp {
 }
 
 export interface BrowserStatus {
+  has_profile?: boolean
   available: boolean
   running: boolean
   apps: BrowserApp[]
@@ -352,9 +353,11 @@ async function request<T>(
 
 export const api = {
   me: (signal: AbortSignal) => request<User>('/me', { signal }),
-  publicConfig: (signal: AbortSignal) => request<{ demo: boolean; registration: boolean }>('/auth/config', { signal }),
+  publicConfig: (signal: AbortSignal) => request<{ demo: boolean; registration: boolean; local_registration: boolean }>('/auth/config', { signal }),
   requestRegistration: (email: string) =>
     request<void>('/auth/registration/request', { method: 'POST', body: { email } }),
+  registerLocally: (email: string, company: string, name: string, password: string) =>
+    request<User>('/auth/registration/local', { method: 'POST', body: { email, company, name, password } }),
   acceptRegistration: (token: string, company: string, name: string, password: string) =>
     request<User>('/auth/registration/accept', { method: 'POST', body: { token, company, name, password } }),
   previewInvite: (token: string, signal: AbortSignal) =>
@@ -414,6 +417,7 @@ export const api = {
   agent: (botId: string, command: 'pause' | 'resume' | 'stop') =>
     request<{ active: boolean; paused: boolean }>(`/bots/${botId}/browser/agent`, { method: 'POST', body: { command } }),
   bots: (signal?: AbortSignal) => request<Bot[]>('/bots', { signal }),
+  deleteBot: (id: string) => request<void>(`/bots/${id}/delete`, { method: 'POST' }),
   pinBot: (id: string, pinned: boolean) =>
     request<{ id: string; pinned: boolean }>(`/bots/${id}/pin`, { method: 'POST', body: { pinned } }),
   integration: (signal?: AbortSignal) => request<IntegrationStatus>('/integrations', { signal }),

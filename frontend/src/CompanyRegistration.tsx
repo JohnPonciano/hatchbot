@@ -55,8 +55,9 @@ export function RequestRegistration({ onExit }: { onExit: () => void }) {
 }
 
 export function ConfirmRegistration({ token, onAccept, onExit }: {
-  token: string; onAccept: (user: User) => void; onExit: () => void;
+  token?: string; onAccept: (user: User) => void; onExit: () => void;
 }) {
+  const [email, setEmail] = useState('')
   const [company, setCompany] = useState('')
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
@@ -68,7 +69,10 @@ export function ConfirmRegistration({ token, onAccept, onExit }: {
     setError('')
     setBusy(true)
     try {
-      onAccept(await api.acceptRegistration(token, company.trim(), name.trim(), password))
+      const accepted = token
+        ? await api.acceptRegistration(token, company.trim(), name.trim(), password)
+        : await api.registerLocally(email.trim(), company.trim(), name.trim(), password)
+      onAccept(accepted)
     } catch (failure) {
       setError(errorMessage(failure))
     } finally {
@@ -76,9 +80,11 @@ export function ConfirmRegistration({ token, onAccept, onExit }: {
     }
   }
 
-  return <RegistrationCard title="Crie seu workspace" icon={<Building2 size={21} />} onExit={onExit}>
+  return <RegistrationCard title={token ? "Crie seu workspace" : "Crie sua conta"} icon={<Building2 size={21} />} onExit={onExit}>
     <p className="registration-intro">Você será responsável por administrar o workspace e convidar as pessoas da equipe.</p>
     <form className="login-form" onSubmit={submit}>
+      {!token && <label>E-mail<input type="email" autoComplete="email" maxLength={254} required
+        value={email} onChange={event => setEmail(event.target.value)} disabled={busy} /></label>}
       <label>Nome da empresa<input autoComplete="organization" maxLength={100} required value={company}
         onChange={event => setCompany(event.target.value)} disabled={busy} /></label>
       <label>Seu nome<input autoComplete="name" maxLength={80} required value={name}
@@ -88,7 +94,7 @@ export function ConfirmRegistration({ token, onAccept, onExit }: {
       <p className="muted">Use pelo menos 12 caracteres.</p>
       {error && <p className="feedback" role="alert">{error}</p>}
       <button className="primary full" disabled={busy || !company.trim() || !name.trim()}>
-        {busy ? 'Criando…' : 'Criar empresa'} <ArrowRight size={16} />
+        {busy ? 'Criando…' : token ? 'Criar empresa' : 'Criar conta'} <ArrowRight size={16} />
       </button>
     </form>
   </RegistrationCard>

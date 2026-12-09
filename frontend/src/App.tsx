@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
+import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3,
-  Database, Gauge, Globe, History, Leaf, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
-  Settings2, ShieldCheck, Sparkles, Timer, UserRound, X,
+  Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
+  ShieldCheck, Sparkles, Timer, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
 import type { Bot, BotInput, BrowsePayload, CreditStatus, Followup, Message, Notice, Routine, Task, User } from './api'
 import { modeText } from './Credits'
 import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
+import { BotActionsMenu, DeleteBotDialog } from './BotActions'
+import type { BotMenuAnchor } from './BotActions'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
 import { BrowseCard, ComposerExtras, FILE_ACCEPT, IMAGE_ACCEPT, isUserExtras, MessageExtras, PlusMenu, useUploads } from './ChatExtras'
 import { Creature } from './Egg'
@@ -79,10 +81,10 @@ function Feedback({ children }: { children: ReactNode }) {
   return <div className="feedback" role="alert">{children}</div>
 }
 
-function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSignup: () => void }) {
+function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSignup: (kind: 'local' | 'email') => void }) {
   const [email, setEmail] = useState('')
   const [demo, setDemo] = useState(false)
-  const [registration, setRegistration] = useState(false)
+  const [registration, setRegistration] = useState<'local' | 'email' | null>(null)
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -93,7 +95,7 @@ function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSig
     void api.publicConfig(controller.signal).then(config => {
       if (!controller.signal.aborted) {
         setDemo(config.demo)
-        setRegistration(config.registration)
+        setRegistration(config.registration ? 'email' : config.local_registration ? 'local' : null)
       }
     }).catch(failure => {
       if (!controller.signal.aborted) setError(errorMessage(failure))
@@ -127,8 +129,8 @@ function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSig
         {error && <Feedback>{error}</Feedback>}
         <button className="primary full" disabled={busy}>{busy ? 'Entrando…' : 'Entrar no ZaiZai'}<ArrowRight size={17} /></button>
       </form>
-      {registration && <button className="secondary full signup-entry" type="button" onClick={onSignup}>
-        Cadastrar empresa
+      {registration && <button className="secondary full signup-entry" type="button" onClick={() => onSignup(registration)}>
+        Cadastrar
       </button>}
       {demo && <div className="demo-accounts">
         <span>Contas de demonstração</span>
@@ -590,9 +592,10 @@ function StatusBadge({ bot }: { bot: Bot }) {
   return null
 }
 
-function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch, logout, close }: {
+function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch, logout, close, openActions }: {
   bots: Bot[]; active: string | null; page: Page | null; unread: number; user: User; busy: boolean;
   open: (id: string) => void; openPage: (page: Page) => void; hatch: () => void; logout: () => void; close: () => void;
+  openActions: (event: MouseEvent<HTMLButtonElement>, bot: Bot) => void;
 }) {
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
@@ -610,13 +613,13 @@ function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch
     {searching && <input className="rail-search" autoFocus aria-label="Buscar bot" placeholder="Buscar bot" value={query} onChange={event => setQuery(event.target.value)} />}
     {pinned.length > 0 && <div className="rail-pinned">
       {pinned.map(bot => <button key={bot.id} className={`pinned ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)}
-        title={statusLabel(bot) ?? bot.name}>
+        title={statusLabel(bot) ?? bot.name} onContextMenu={event => openActions(event, bot)}>
         <span className="pinned-avatar"><Creature shape={bot.shape} color={bot.color} size={54} />
           {bot.id === HANNI.id ? <span className="badge main" aria-label="Assistente principal"><Sparkles size={10} strokeWidth={2.6} /></span> : <StatusBadge bot={bot} />}</span><span>{bot.name}</span>
       </button>)}
     </div>}
     <ul className="rail-list">
-      {rest.map(bot => <li key={bot.id}><button className={`rail-row ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)}>
+      {rest.map(bot => <li key={bot.id}><button className={`rail-row ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)} onContextMenu={event => openActions(event, bot)}>
         <span className="pinned-avatar"><Creature shape={bot.shape} color={bot.color} size={36} /><StatusBadge bot={bot} /></span>
         <span><strong>{bot.name}</strong><small className={bot.needs_you ? 'needs' : ''}>{statusLabel(bot) ?? bot.last_message ?? 'Diga oi'}</small></span>
       </button></li>)}
@@ -652,6 +655,9 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
   const [syncError, setSyncError] = useState('')
   const [hatching, setHatching] = useState(false)
   const [settings, setSettings] = useState(false)
+  const [botMenu, setBotMenu] = useState<BotMenuAnchor | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Bot | null>(null)
+  const dismissBotMenu = useCallback(() => setBotMenu(null), [])
   const [browsing, setBrowsing] = useState<BrowseTarget | null>(null)
   const [pulse, setPulse] = useState(0)
   const [followups, setFollowups] = useState<Followup[] | null>(null)
@@ -732,11 +738,17 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       } catch {
         return
       }
+      if (event.type === 'bot_deleted' && typeof botId === 'string') {
+        setBots(items => items?.filter(item => item.id !== botId) ?? null)
+        setActive(current => current === botId ? HANNI.id : current)
+        setBrowsing(current => current?.id === botId ? null : current)
+      }
       if (event.type === 'message' && (botId ?? HANNI.id) === activeRef.current) setPulse(value => value + 1)
       refreshBots()
     }
     source.addEventListener('message', onEvent)
     source.addEventListener('busy', onEvent)
+    source.addEventListener('bot_deleted', onEvent)
     function refreshVisible() {
       if (document.hidden) return
       setPulse(value => value + 1)
@@ -849,6 +861,26 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
     setBrowsing(null)
   }
 
+  function showBotActions(event: MouseEvent<HTMLButtonElement>, target: Bot) {
+    if (target.id === HANNI.id) return
+    event.preventDefault()
+    const rect = event.currentTarget.getBoundingClientRect()
+    const x = event.type === 'contextmenu' && event.clientX ? event.clientX : rect.left
+    const y = event.type === 'contextmenu' && event.clientY ? event.clientY : rect.bottom
+    setBotMenu({ bot: target, x, y, trigger: event.currentTarget })
+  }
+
+  function removeBotFromWorkspace(botId: string) {
+    setBots(items => items?.filter(item => item.id !== botId) ?? null)
+    setBrowsing(current => current?.id === botId ? null : current)
+    if (active === botId) {
+      setActive(HANNI.id)
+      setSettings(false)
+    }
+    setDeleteTarget(null)
+    setError('')
+  }
+
   function openCreatedBot(created: Bot) {
     setBots(current => [...(current ?? []).filter(item => item.id !== created.id), created])
     openBot(created.id)
@@ -872,7 +904,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
 
   return <div ref={rail} className={`messenger${railOpen ? ' rail-open' : ''}`}>
     <BotRail bots={availableBots} active={active} page={page} unread={unread} user={user} busy={busy === 'logout'}
-      open={openBot} openPage={next => { setPage(next); setRailOpen(false); setError('') }}
+      open={openBot} openActions={showBotActions} openPage={next => { setPage(next); setRailOpen(false); setError('') }}
       close={() => {
         setRailOpen(false)
         requestAnimationFrame(() => stageMenu.current?.focus())
@@ -897,7 +929,9 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
             aria-pressed={!!bot.pinned} aria-label={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}
             title={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}>{bot.pinned ? <PinOff size={17} /> : <Pin size={17} />}</button>
           <button className="secondary small" aria-label="Computador" onClick={() => setBrowsing({ id: bot.id })}><Globe size={15} /> <span>Computador</span></button>
-          <button className="icon-button" onClick={() => setSettings(true)} aria-label="Configurações do bot" title="Configurações"><Settings2 size={17} /></button>
+          <button className="icon-button" onClick={event => showBotActions(event, bot)}
+            aria-label={`Opções de ${bot.name}`} title="Opções do bot" aria-haspopup="menu"
+            aria-expanded={botMenu?.bot.id === bot.id}><Ellipsis size={19} /></button>
         </div> : <span />}
       </header>
       {(error || syncError) && <div className="global-error"><Feedback>{error || syncError}<button className="text-button" onClick={() => {
@@ -916,6 +950,11 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       {page === 'usage' && <UsageView onExpired={onLogout} />}
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user} onExpired={onLogout} />}
     </main>
+    {botMenu && <BotActionsMenu anchor={botMenu} dismiss={dismissBotMenu}
+      settings={() => { openBot(botMenu.bot.id); setSettings(true); dismissBotMenu() }}
+      remove={() => { setDeleteTarget(botMenu.bot); dismissBotMenu() }} />}
+    {deleteTarget && <DeleteBotDialog key={deleteTarget.id} bot={deleteTarget}
+      close={() => setDeleteTarget(null)} deleted={() => removeBotFromWorkspace(deleteTarget.id)} />}
     {settings && !isPrimary && <BotSettings key={bot.id} bot={bot} saving={busy === 'bot'} save={async (input, id) => (await storeBot(input, id)) !== null}
       close={() => setSettings(false)} browse={() => { setSettings(false); setBrowsing({ id: bot.id }) }} />}
     {browsing && availableBots.some(item => item.id === browsing.id && item.id !== HANNI.id) && <BrowserPanel key={`${browsing.id}-${browsing.takeOver ? 'take' : 'view'}`}
@@ -929,7 +968,7 @@ export function App() {
   const [attempt, setAttempt] = useState(0)
   const [invite, setInvite] = useState(() => new URLSearchParams(location.hash.slice(1)).get('convite'))
   const [confirmation, setConfirmation] = useState(() => new URLSearchParams(location.hash.slice(1)).get('cadastro'))
-  const [signup, setSignup] = useState(false)
+  const [signup, setSignup] = useState<'local' | 'email' | null>(null)
   const [newWorkspace, setNewWorkspace] = useState(false)
   const logout = useCallback(() => { setUser(null); setNewWorkspace(false) }, [])
 
@@ -977,8 +1016,11 @@ export function App() {
   if (user === undefined) return <main className="login-shell stand-by"><DotMark />{error
     ? <><Feedback>{error}</Feedback><button className="secondary" onClick={() => { setError(''); setAttempt(value => value + 1) }}><CircleHelp size={16} /> Tentar novamente</button></>
     : <p role="status">Abrindo o ZaiZai…</p>}</main>
-  if (user === null) return signup
-    ? <RequestRegistration onExit={() => setSignup(false)} />
-    : <LoginView onLogin={setUser} onSignup={() => setSignup(true)} />
+  if (user === null) {
+    if (signup === 'local') return <ConfirmRegistration onExit={() => setSignup(null)}
+      onAccept={accepted => { setNewWorkspace(true); setUser(accepted); setSignup(null) }} />
+    if (signup === 'email') return <RequestRegistration onExit={() => setSignup(null)} />
+    return <LoginView onLogin={setUser} onSignup={setSignup} />
+  }
   return <Workspace key={user.id} user={user} onLogout={logout} initialPage={newWorkspace ? 'workspace' : null} />
 }

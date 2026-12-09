@@ -94,9 +94,12 @@ from .providers import (
     server_ai_is_local,
 )
 from .registration import (
+    LocalRegistration,
     RegistrationAcceptance,
     RegistrationRequest,
+    complete_local_registration,
     complete_registration,
+    local_registration_available,
     registration_enabled,
     registration_settings,
     request_registration,
@@ -299,8 +302,21 @@ WorkspaceAdmin = Annotated[User, Depends(require_admin)]
 
 
 @router.get("/auth/config")
-def public_config() -> dict[str, bool]:
-    return {"demo": demo_mode(), "registration": registration_enabled()}
+def public_config(request: Request, conn: DB) -> dict[str, bool]:
+    return {
+        "demo": demo_mode(),
+        "registration": registration_enabled(),
+        "local_registration": local_registration_available(conn, request.url.hostname),
+    }
+
+
+@router.post("/auth/registration/local", status_code=201)
+def register_locally(
+    payload: LocalRegistration, request: Request, response: Response, conn: DB,
+    dot_session: SessionToken = None,
+) -> User:
+    complete_local_registration(conn, payload, request.url.hostname)
+    return login(Login(email=payload.email, password=payload.password), response, conn, dot_session)
 
 
 @router.post("/auth/registration/request", status_code=202)
@@ -713,6 +729,33 @@ def owned_bot(conn: Connection, user: User, bot_id: UUID) -> None:
         raise HTTPException(404, "Bot não encontrado.")
 
 
+@router.post("/bots/{bot_id}/delete", status_code=204)
+def delete_bot(bot_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        deleted = conn.execute(
+            """DELETE FROM bots WHERE id = %s AND company_id = %s AND user_id = %s
+               RETURNING id""",
+            (bot_id, user.company_id, user.id),
+        ).fetchone()
+        if deleted is None:
+            raise HTTPException(404, "Bot não encontrado.")
+        conn.execute(
+            "DELETE FROM push_deliveries WHERE bot_id = %s AND user_id = %s",
+            (bot_id, user.id),
+        )
+        try:
+            browser.reset(bot_id, retire=True)
+        except browser.BrowserUnavailable as exc:
+            raise HTTPException(
+                503, "O bot foi mantido porque não foi possível limpar o navegador. Tente novamente."
+            ) from exc
+        conn.execute(
+            "SELECT pg_notify('dot_events', %s)",
+            (json.dumps({"type": "bot_deleted", "user_id": str(user.id), "bot_id": str(bot_id)}),),
+        )
+    return Response(status_code=204)
+
+
 @router.get("/bots/{bot_id}/browser")
 def bot_browser(bot_id: UUID, conn: DB, user: CurrentUser) -> browser.BrowserStatus:
     owned_bot(conn, user, bot_id)
@@ -757,9 +800,11 @@ async def bot_browser_stream(websocket: WebSocket, bot_id: UUID, app_id: str | N
         await websocket.close(code=1008, reason="Sessão inválida.")
         return
     token = websocket.cookies.get(SESSION_COOKIE)
+    origin = websocket.headers.get("origin")
+    host = websocket.headers.get("host")
 
     async def still_authorized() -> bool:
-        return await asyncio.to_thread(user_from_token, token) is not None
+        return await asyncio.to_thread(websocket_owner, token, origin, host, bot_id)
 
     await websocket.accept()
     await browser.proxy(websocket, bot_id, APP_URLS.get(app_id or ""), still_authorized)

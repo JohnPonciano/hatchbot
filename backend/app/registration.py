@@ -17,7 +17,7 @@ from .db import Connection
 from .enterprise import (
     Email,
     EnterpriseInput,
-    InviteAcceptance,
+    InviteToken,
     WorkspaceError,
     audit,
     create_workspace,
@@ -46,8 +46,18 @@ class RegistrationRequest(EnterpriseInput):
         return value
 
 
-class RegistrationAcceptance(InviteAcceptance):
+class WorkspaceSignup(EnterpriseInput):
     company: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    password: Annotated[str, StringConstraints(min_length=12, max_length=256)]
+
+
+class RegistrationAcceptance(WorkspaceSignup, InviteToken):
+    pass
+
+
+class LocalRegistration(WorkspaceSignup, RegistrationRequest):
+    pass
 
 
 @dataclass(frozen=True)
@@ -194,6 +204,39 @@ def request_registration(
         return token
 
 
+def local_registration_available(conn: Connection, hostname: str | None) -> bool:
+    if (
+        os.getenv("DOT_LOCAL_SIGNUP") != "1" or registration_enabled()
+        or os.getenv("DOT_PUBLIC_URL", "").strip()
+        or hostname not in {"localhost", "127.0.0.1", "::1"}
+    ):
+        return False
+    return conn.execute("SELECT 1 FROM companies WHERE NOT is_demo LIMIT 1").fetchone() is None
+
+
+def create_workspace_owner(conn: Connection, payload: WorkspaceSignup, email: str) -> None:
+    company_id = create_workspace(conn, payload.company)
+    user = conn.execute(
+        """INSERT INTO users (id, company_id, email, name, password_hash, role)
+           VALUES (gen_random_uuid(), %s, %s, %s, %s, 'admin')
+           ON CONFLICT (email) DO NOTHING RETURNING id""",
+        (company_id, email, payload.name, hash_password(payload.password)),
+    ).fetchone()
+    if not user:
+        raise WorkspaceError(409, "Este cadastro não pôde ser concluído. Tente entrar com seu e-mail.")
+    audit(conn, company_id, user["id"], "workspace_created", payload.company)
+
+
+def complete_local_registration(
+    conn: Connection, payload: LocalRegistration, hostname: str | None
+) -> None:
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(814061221)")
+        if not local_registration_available(conn, hostname):
+            raise WorkspaceError(404, "O cadastro inicial está indisponível. Entre ou use um convite.")
+        create_workspace_owner(conn, payload, payload.email)
+
+
 def complete_registration(conn: Connection, payload: RegistrationAcceptance) -> str:
     with conn.transaction():
         registration = conn.execute(
@@ -206,19 +249,8 @@ def complete_registration(conn: Connection, payload: RegistrationAcceptance) -> 
                 404, "O link de cadastro expirou ou já foi usado. Solicite um novo."
             )
         email = registration["email"]
-        company_id = create_workspace(conn, payload.company)
-        user = conn.execute(
-            """INSERT INTO users (id, company_id, email, name, password_hash, role)
-               VALUES (gen_random_uuid(), %s, %s, %s, %s, 'admin')
-               ON CONFLICT (email) DO NOTHING RETURNING id""",
-            (company_id, email, payload.name, hash_password(payload.password)),
-        ).fetchone()
-        if not user:
-            raise WorkspaceError(
-                409, "Este cadastro não pôde ser concluído. Tente entrar com seu e-mail."
-            )
+        create_workspace_owner(conn, payload, email)
         conn.execute(
             "DELETE FROM company_registrations WHERE token_hash = %s", (token_hash(payload.token),)
         )
-        audit(conn, company_id, user["id"], "workspace_created", payload.company)
         return email
