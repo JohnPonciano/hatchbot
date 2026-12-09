@@ -206,6 +206,20 @@ LLM_MODEL=modelo-do-provedor
 LLM_API_KEY=chave-do-provedor
 ```
 
+Exemplo com o **Alibaba Cloud Model Studio** (Qwen), que tem endpoint OpenAI-compatible:
+
+```dotenv
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+LLM_MODEL=qwen-plus
+LLM_MODEL_RAPIDO=qwen-flash
+LLM_MODEL_AVANCADO=qwen3-max
+LLM_API_KEY=chave-do-model-studio
+LLM_TIMEOUT=60
+```
+
+Use o endereço da região em que a chave foi criada: `dashscope-intl` (Singapura), `dashscope-us` (Virgínia) ou `dashscope` (Pequim). Com a região errada, o provedor responde HTTP 401. Os modelos citados leem só texto: para anexos com imagem, aponte um nível para um modelo com visão, como `qwen-vl-plus`.
+
 Use a URL base, incluindo o prefixo de API exigido pelo provedor. A API acrescenta `/chat/completions` e usa autenticação Bearer quando há chave. Deixe `LLM_API_KEY` vazia para um endpoint local que dispense autenticação. O endpoint precisa responder com JSON em `choices[0].message.content`. O conteúdo deve ser uma string com uma ação JSON aceita pelo adapter. Formatos diferentes, inclusive a API Responses, precisam de um adapter próprio que implemente `LLMProvider`.
 
 ### Níveis de modelo e créditos
