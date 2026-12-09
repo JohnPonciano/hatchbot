@@ -33,7 +33,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
-from . import agent, attachments, browser, credits, push, usage
+from . import agent, attachments, browser, credits, push, templates, usage
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
 from .chat import append_message, mentioned, run_turn
@@ -76,10 +76,8 @@ from .native_providers import list_models
 from .providers import (
     HANNI_NAME,
     BotColor,
-    BotFocus,
     BotProfile,
     BotShape,
-    BotTone,
     ChatContext,
     ChatMessage,
     Browse,
@@ -93,10 +91,14 @@ from .providers import (
     configured_provider,
     server_ai_is_local,
 )
+from .templates import BotInput
 from .registration import (
+    LocalRegistration,
     RegistrationAcceptance,
     RegistrationRequest,
+    complete_local_registration,
     complete_registration,
+    local_registration_available,
     registration_enabled,
     registration_settings,
     request_registration,
@@ -112,6 +114,15 @@ SESSION_SECONDS = 12 * 60 * 60
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    if request.url.path.startswith("/api/templates"):
+        errors = exc.errors()
+        message = next(
+            ("Revise o texto e remova e-mails ou credenciais."
+             for error in errors if "remova e-mails" in error["msg"]),
+            "Template inválido. Confira o formato e as ferramentas selecionadas.",
+        )
+        return JSONResponse(status_code=422, content={"detail": message})
+
     if request.url.path.startswith("/api/integrations"):
         return JSONResponse(
             status_code=422,
@@ -194,18 +205,6 @@ class AgentCommand(Payload):
     command: Literal["pause", "resume", "stop"]
 
 
-class BotInput(Payload):
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=48)]
-    instructions: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)
-    ]
-    focus: BotFocus
-    tone: BotTone = "friendly"
-    color: BotColor = "pearl"
-    shape: BotShape = "round"
-    model_tier: ModelTier = "equilibrado"
-
-
 class Bot(BotProfile):
     id: UUID
     # No perfil o nível fica fora do prompt; na API ele aparece.
@@ -213,6 +212,7 @@ class Bot(BotProfile):
     color: BotColor = "pearl"
     shape: BotShape = "round"
     pinned: bool = False
+    default_plugins: list[str] = Field(default_factory=list)
 
 
 class BotSummary(Bot):
@@ -242,7 +242,7 @@ class RoutineToggle(Payload):
 
 
 BOT_COLUMNS = (
-    "id, name, instructions, focus, tone, color, shape, model_tier, "
+    "id, name, instructions, focus, tone, color, shape, model_tier, default_plugins, "
     "pinned_at IS NOT NULL AS pinned"
 )
 MAX_PINNED = 3
@@ -299,8 +299,21 @@ WorkspaceAdmin = Annotated[User, Depends(require_admin)]
 
 
 @router.get("/auth/config")
-def public_config() -> dict[str, bool]:
-    return {"demo": demo_mode(), "registration": registration_enabled()}
+def public_config(request: Request, conn: DB) -> dict[str, bool]:
+    return {
+        "demo": demo_mode(),
+        "registration": registration_enabled(),
+        "local_registration": local_registration_available(conn, request.url.hostname),
+    }
+
+
+@router.post("/auth/registration/local", status_code=201)
+def register_locally(
+    payload: LocalRegistration, request: Request, response: Response, conn: DB,
+    dot_session: SessionToken = None,
+) -> User:
+    complete_local_registration(conn, payload, request.url.hostname)
+    return login(Login(email=payload.email, password=payload.password), response, conn, dot_session)
 
 
 @router.post("/auth/registration/request", status_code=202)
@@ -549,7 +562,7 @@ def conversation_for(conn: Connection, user: User, bot_id: UUID | None = None) -
 def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
     rows = conn.execute(
         """SELECT b.id, b.name, b.instructions, b.focus, b.tone, b.color, b.shape, b.model_tier,
-                  b.pinned_at IS NOT NULL AS pinned,
+                  b.default_plugins, b.pinned_at IS NOT NULL AS pinned,
                   last.content AS last_message, last.created_at AS last_at,
                   COALESCE(c.busy_since > clock_timestamp() - interval '2 minutes', false)
                       AS working,
@@ -583,8 +596,8 @@ def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
         raise HTTPException(409, "Este nome é reservado para o bot principal.")
     row = conn.execute(
         f"""INSERT INTO bots
-                   (company_id, user_id, name, instructions, focus, tone, color, shape, model_tier)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
+                   (company_id, user_id, name, instructions, focus, tone, color, shape, model_tier, default_plugins)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
                RETURNING {BOT_COLUMNS}""",
         (
             user.company_id,
@@ -596,6 +609,7 @@ def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
             payload.color,
             payload.shape,
             payload.model_tier,
+            payload.default_plugins,
         ),
     ).fetchone()
     if row is None:
@@ -655,7 +669,8 @@ def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> 
         with conn.transaction():
             row = conn.execute(
                 f"""UPDATE bots SET name = %s, instructions = %s, focus = %s, tone = %s,
-                       color = %s, shape = %s, model_tier = %s
+                       color = %s, shape = %s, model_tier = %s,
+                       default_plugins = COALESCE(%s, default_plugins)
                    WHERE id = %s AND company_id = %s AND user_id = %s
                    RETURNING {BOT_COLUMNS}""",
                 (
@@ -666,6 +681,7 @@ def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> 
                     payload.color,
                     payload.shape,
                     payload.model_tier,
+                    payload.default_plugins if "default_plugins" in payload.model_fields_set else None,
                     bot_id,
                     user.company_id,
                     user.id,
@@ -711,6 +727,60 @@ def owned_bot(conn: Connection, user: User, bot_id: UUID) -> None:
     ).fetchone()
     if row is None:
         raise HTTPException(404, "Bot não encontrado.")
+
+
+@router.get("/templates")
+def template_catalog(
+    conn: DB, user: CurrentUser,
+    q: Annotated[str, Query(max_length=80)] = "",
+    mine: bool = False,
+    page: Annotated[int, Query(ge=1, le=1000)] = 1,
+) -> templates.Catalog:
+    return templates.list_templates(conn, user.id, q.strip(), mine, page)
+
+
+@router.post("/templates/preview")
+def preview_template(payload: templates.TemplatePackage, user: CurrentUser) -> templates.TemplatePackage:
+    return payload
+
+
+@router.post("/templates", status_code=201)
+def publish_template(payload: templates.Publication, conn: DB, user: CurrentUser) -> templates.Listing:
+    with conn.transaction():
+        owned_bot(conn, user, payload.bot_id)
+        return templates.publish(conn, user.id, payload.template)
+
+
+@router.post("/templates/import", status_code=201)
+def import_template(payload: templates.TemplateImport, conn: DB, user: CurrentUser) -> Bot:
+    with conn.transaction():
+        return insert_bot(payload.template.bot.model_copy(update={"name": payload.name}), conn, user)
+
+
+@router.post("/templates/{template_id}/install", status_code=201)
+def install_template(
+    template_id: UUID, payload: templates.TemplateInstall, conn: DB, user: CurrentUser
+) -> Bot:
+    with conn.transaction():
+        row = conn.execute(
+            "SELECT template FROM bot_templates WHERE id = %s FOR SHARE", (template_id,)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Template não encontrado.")
+        package = templates.TemplatePackage.model_validate(row["template"])
+        return insert_bot(package.bot.model_copy(update={"name": payload.name}), conn, user)
+
+
+@router.post("/templates/{template_id}/unpublish", status_code=204)
+def unpublish_template(template_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        cursor = conn.execute(
+            "DELETE FROM bot_templates WHERE id = %s AND publisher_id = %s",
+            (template_id, user.id),
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(404, "Template não encontrado.")
+    return Response(status_code=204)
 
 
 @router.get("/bots/{bot_id}/browser")

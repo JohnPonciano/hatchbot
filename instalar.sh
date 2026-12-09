@@ -129,6 +129,7 @@ if [ "$configure" = 1 ]; then
   info "  3) Servidor em casa, publicado pelo Cloudflare Tunnel (sem abrir portas)"
   mode="$(ask "Escolha" 1)"
   profiles=()
+  set_env DOT_LOCAL_SIGNUP 0
 
   if [ "$mode" = 3 ]; then
     domain="$(ask "Domínio público configurado no túnel (ex.: zaizai.suaempresa.com.br)" "")"
@@ -166,12 +167,11 @@ if [ "$configure" = 1 ]; then
     set_env COOKIE_SECURE 0
     set_env DOT_DOMAIN ""
     set_env DOT_PUBLIC_URL ""
+    set_env DOT_LOCAL_SIGNUP 1
     if yes_no "Criar contas de demonstração (ana@demo.local e bruno@demo.local)?" s; then
       set_env DOT_DEMO_MODE 1
     else
       set_env DOT_DEMO_MODE 0
-      admin_company="$(ask "Nome da sua empresa" "")"
-      admin_email="$(ask "Seu e-mail (administrador)" "")"
     fi
   fi
 
@@ -268,6 +268,9 @@ if [ -n "$invite" ]; then
   info "  $invite"
 elif [ "$(get_env DOT_DEMO_MODE)" = 1 ]; then
   info "Entre com ana@demo.local ou bruno@demo.local, senha: $(get_env DEMO_PASSWORD)"
+fi
+if [ "$(get_env DOT_LOCAL_SIGNUP)" = 1 ]; then
+  info "Abra Cadastrar no login para criar o primeiro workspace, se ainda não houver um."
 fi
 if [ -n "$model" ]; then
   info "IA local ligada para todos os bots: Ollama com o modelo $model."

@@ -3,7 +3,7 @@ import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3,
   Database, Gauge, Globe, History, Leaf, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
-  Settings2, ShieldCheck, Sparkles, Timer, UserRound, X,
+  Settings2, ShieldCheck, Sparkles, Store, Timer, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
 import type { Bot, BotInput, BrowsePayload, CreditStatus, Followup, Message, Notice, Routine, Task, User } from './api'
@@ -18,8 +18,10 @@ import { IntegrationsView } from './Integrations'
 import { BotSuggestion } from './BotSuggestion'
 import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
 import { focuses } from './catalog'
-import { ConfirmRegistration, RequestRegistration } from './CompanyRegistration'
+import { AuthModes, ConfirmRegistration, InviteOnlyRegistration, RequestRegistration } from './CompanyRegistration'
 import { UsageView } from './Usage'
+import { Marketplace } from './Marketplace'
+import type { SignupMode } from './CompanyRegistration'
 import { browserSubscription, PushSettings } from './PushSettings'
 
 const dateFormat = new Intl.DateTimeFormat('pt-BR', {
@@ -29,7 +31,7 @@ const timeFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '
 const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
-const pages = { tasks: 'Tarefas', notifications: 'Notificações', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace' }
+const pages = { marketplace: 'Marketplace', tasks: 'Tarefas', notifications: 'Notificações', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace' }
 type Page = keyof typeof pages
 const mobileLayout = '(max-width: 760px)'
 const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -79,10 +81,10 @@ function Feedback({ children }: { children: ReactNode }) {
   return <div className="feedback" role="alert">{children}</div>
 }
 
-function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSignup: () => void }) {
+function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSignup: (mode: SignupMode) => void }) {
   const [email, setEmail] = useState('')
   const [demo, setDemo] = useState(false)
-  const [registration, setRegistration] = useState(false)
+  const [registration, setRegistration] = useState<SignupMode>()
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -93,10 +95,10 @@ function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSig
     void api.publicConfig(controller.signal).then(config => {
       if (!controller.signal.aborted) {
         setDemo(config.demo)
-        setRegistration(config.registration)
+        setRegistration(config.registration ? 'email' : config.local_registration ? 'local' : 'invite')
       }
     }).catch(failure => {
-      if (!controller.signal.aborted) setError(errorMessage(failure))
+      if (!controller.signal.aborted) { setRegistration('invite'); setError(errorMessage(failure)) }
     })
     return () => controller.abort()
   }, [])
@@ -117,6 +119,7 @@ function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSig
   return <main className="login-shell">
     <section className="login-card">
       <Brand />
+      <AuthModes mode="login" pending={!registration} change={() => onSignup(registration ?? 'invite')} />
       <div className="login-heading">
         <h1>Entre no seu espaço</h1>
         <p>Entre com seu e-mail de trabalho ou abra o convite enviado pelo administrador.</p>
@@ -127,9 +130,6 @@ function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSig
         {error && <Feedback>{error}</Feedback>}
         <button className="primary full" disabled={busy}>{busy ? 'Entrando…' : 'Entrar no ZaiZai'}<ArrowRight size={17} /></button>
       </form>
-      {registration && <button className="secondary full signup-entry" type="button" onClick={onSignup}>
-        Cadastrar empresa
-      </button>}
       {demo && <div className="demo-accounts">
         <span>Contas de demonstração</span>
         <div>{demoEmails.map(account => <button className="text-button" type="button" key={account} onClick={() => {
@@ -175,7 +175,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [working, setWorking] = useState('')
   const [clock, setClock] = useState(() => Date.now())
   const [plusOpen, setPlusOpen] = useState(false)
-  const [plugins, setPlugins] = useState<string[]>([])
+  const [plugins, setPlugins] = useState<string[]>(() => bot.default_plugins ?? [])
   const [agentMode, setAgentMode] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [credit, setCredit] = useState<CreditStatus | null>(null)
@@ -281,7 +281,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     const chosen = withExtras ? plugins : []
     const agent = withExtras && agentMode
     setDraft('')
-    if (withExtras) { uploads.clear(); setPlugins([]); setAgentMode(false) }
+    if (withExtras) { uploads.clear(); if (!bot.default_plugins?.length) setPlugins([]); setAgentMode(false) }
     setWorking('send')
     const extras = attachments.length || chosen.length || agent
       ? { attachments, plugins: chosen.map(appName), agent } : null
@@ -623,7 +623,7 @@ function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch
       {searching && filtered.length === 0 && <li className="rail-empty">Nenhum bot com esse nome.</li>}
     </ul>
     <nav className="rail-nav" aria-label="Atalhos">
-      {([['tasks', ListChecks], ['notifications', Bell], ['integrations', Plug], ['usage', Gauge]] as const).map(([key, Icon]) =>
+      {([['marketplace', Store], ['tasks', ListChecks], ['notifications', Bell], ['integrations', Plug], ['usage', Gauge]] as const).map(([key, Icon]) =>
         <button key={key} className={`rail-link ${page === key ? 'active' : ''}`} onClick={() => openPage(key)}>
           <Icon size={16} /><span>{pages[key]}</span>{key === 'notifications' && unread > 0 && <span className="count">{unread}</span>}
         </button>)}
@@ -912,6 +912,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
         cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
         toggle={(id, value) => void act(id, async () => { await api.toggleRoutine(id, value); setRoutines(await api.routines()) })} />}
       {page === 'notifications' && <NoticesView notices={notices ?? []} ready={notices !== null} busy={busy} read={id => void act(id, async () => { await api.read(id); setNotices(await api.notifications()) })} />}
+      {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
       {page === 'integrations' && <IntegrationsView onExpired={onLogout} />}
       {page === 'usage' && <UsageView onExpired={onLogout} />}
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user} onExpired={onLogout} />}
@@ -929,7 +930,7 @@ export function App() {
   const [attempt, setAttempt] = useState(0)
   const [invite, setInvite] = useState(() => new URLSearchParams(location.hash.slice(1)).get('convite'))
   const [confirmation, setConfirmation] = useState(() => new URLSearchParams(location.hash.slice(1)).get('cadastro'))
-  const [signup, setSignup] = useState(false)
+  const [signup, setSignup] = useState<SignupMode | null>(null)
   const [newWorkspace, setNewWorkspace] = useState(false)
   const logout = useCallback(() => { setUser(null); setNewWorkspace(false) }, [])
 
@@ -977,8 +978,12 @@ export function App() {
   if (user === undefined) return <main className="login-shell stand-by"><DotMark />{error
     ? <><Feedback>{error}</Feedback><button className="secondary" onClick={() => { setError(''); setAttempt(value => value + 1) }}><CircleHelp size={16} /> Tentar novamente</button></>
     : <p role="status">Abrindo o ZaiZai…</p>}</main>
-  if (user === null) return signup
-    ? <RequestRegistration onExit={() => setSignup(false)} />
-    : <LoginView onLogin={setUser} onSignup={() => setSignup(true)} />
+  if (user === null) {
+    if (signup === 'local') return <ConfirmRegistration onExit={() => setSignup(null)}
+      onAccept={accepted => { setNewWorkspace(true); setUser(accepted); setSignup(null) }} />
+    if (signup === 'email') return <RequestRegistration onExit={() => setSignup(null)} />
+    if (signup === 'invite') return <InviteOnlyRegistration onExit={() => setSignup(null)} />
+    return <LoginView onLogin={setUser} onSignup={setSignup} />
+  }
   return <Workspace key={user.id} user={user} onLogout={logout} initialPage={newWorkspace ? 'workspace' : null} />
 }

@@ -167,6 +167,7 @@ export interface BotInput {
   color: BotColor
   shape: BotShape
   model_tier?: ModelTier
+  default_plugins?: string[]
 }
 
 export interface BotSuggestion {
@@ -176,6 +177,25 @@ export interface BotSuggestion {
   focus: BotFocus
   reason: string
   created_bot_id?: string
+}
+
+export interface TemplatePackage {
+  version: 1
+  description: string
+  bot: BotInput
+}
+
+export interface TemplateListing {
+  id: string
+  template: TemplatePackage
+  published_at: string
+  mine: boolean
+}
+
+export interface TemplateCatalog {
+  items: TemplateListing[]
+  tools: { id: string; name: string }[]
+  has_more: boolean
 }
 
 export interface BrowserApp {
@@ -352,9 +372,11 @@ async function request<T>(
 
 export const api = {
   me: (signal: AbortSignal) => request<User>('/me', { signal }),
-  publicConfig: (signal: AbortSignal) => request<{ demo: boolean; registration: boolean }>('/auth/config', { signal }),
+  publicConfig: (signal: AbortSignal) => request<{ demo: boolean; registration: boolean; local_registration: boolean }>('/auth/config', { signal }),
   requestRegistration: (email: string) =>
     request<void>('/auth/registration/request', { method: 'POST', body: { email } }),
+  registerLocally: (email: string, company: string, name: string, password: string) =>
+    request<User>('/auth/registration/local', { method: 'POST', body: { email, company, name, password } }),
   acceptRegistration: (token: string, company: string, name: string, password: string) =>
     request<User>('/auth/registration/accept', { method: 'POST', body: { token, company, name, password } }),
   previewInvite: (token: string, signal: AbortSignal) =>
@@ -423,6 +445,18 @@ export const api = {
     request<void>('/integrations/test', { method: 'POST', body: input }),
   integrationModels: (input: IntegrationInput) =>
     request<string[]>('/integrations/models', { method: 'POST', body: input }),
+  templateCatalog: (query: string, mine: boolean, page: number, signal?: AbortSignal) =>
+    request<TemplateCatalog>('/templates?' + new URLSearchParams({ q: query, mine: String(mine), page: String(page) }), { signal }),
+  previewTemplate: (template: object) =>
+    request<TemplatePackage>('/templates/preview', { method: 'POST', body: template }),
+  publishTemplate: (botId: string, template: TemplatePackage) =>
+    request<TemplateListing>('/templates', { method: 'POST', body: { bot_id: botId, template } }),
+  importTemplate: (name: string, template: TemplatePackage) =>
+    request<Bot>('/templates/import', { method: 'POST', body: { name, template } }),
+  installTemplate: (id: string, name: string) =>
+    request<Bot>(`/templates/${id}/install`, { method: 'POST', body: { name } }),
+  unpublishTemplate: (id: string) =>
+    request<void>(`/templates/${id}/unpublish`, { method: 'POST' }),
   saveBot: (input: BotInput, id?: string) =>
     request<Bot>(id ? `/bots/${id}` : '/bots', { method: 'POST', body: input }),
   createSuggestedBot: (messageId: number, input: BotInput) =>
