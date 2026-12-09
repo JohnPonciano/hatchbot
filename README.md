@@ -4,6 +4,21 @@ MVP local com um chat privado, uma ferramenta somente leitura que compara formul
 
 Crie perfis de bots com nome, foco e instruções e reúna até quatro deles na mesma conversa. Cada bot pode se apoiar nas respostas dos anteriores na rodada.
 
+## Instalação rápida
+
+Os instaladores verificam o Docker, geram o `.env` com senhas aleatórias, sobem tudo e mostram como entrar. Podem ser rodados de novo para atualizar ou mudar a configuração.
+
+- **Linux e macOS:** `./instalar.sh`
+- **Windows:** dois cliques em `instalar.cmd` (ou `powershell -ExecutionPolicy Bypass -File .\instalar.ps1`)
+
+O instalador pergunta:
+
+1. **Onde rodar.** *Local* deixa o Dot só nesta máquina, em http://127.0.0.1:8077. *Servidor* (só no `instalar.sh`) publica com domínio e HTTPS automático pelo Caddy. O DNS do domínio precisa apontar para o servidor, com as portas 80 e 443 liberadas.
+2. **Contas.** Contas de demonstração, ou o seu workspace de verdade: o instalador cria a empresa e mostra o link de convite do primeiro administrador.
+3. **IA 100% local.** Sobe o Ollama em um container e baixa o modelo escolhido (padrão `qwen2.5:7b`, uns 8 GB de RAM). Depois, em **Integrações**, escolha **Ollama**. Nenhuma mensagem sai da máquina. Sem o Ollama, use as APIs externas em **Integrações**.
+
+Os serviços opcionais são ativados por `COMPOSE_PROFILES` no `.env`: `ollama` para a IA local e `public` para o Caddy com HTTPS.
+
 ## Subir em modo mock
 
 Requer Docker com o plugin Compose v2. Os comandos são independentes do agente de desenvolvimento.
