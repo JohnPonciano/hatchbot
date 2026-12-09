@@ -51,12 +51,12 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | null
+  payload?: ResultPayload | ApprovalPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
 
-export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion' | 'browse'
+export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion' | 'browse' | 'watch' | 'alert'
 
 export interface Attachment {
   id: string
@@ -91,6 +91,75 @@ export interface EconPayload {
   action?: never
   econ: true
   reason: string | null
+}
+
+export type WatchSource = 'leads' | 'campaign' | 'inbox'
+
+/** Card em que o bot propõe ficar de olho em algo; só roda depois do OK. */
+export interface WatchProposal {
+  action?: never
+  status: 'proposed' | 'active' | 'cancelled'
+  source: WatchSource
+  label: string
+  what: string
+  urgent_when: string
+  interval_minutes: number
+  watch_id?: string
+}
+
+export type AlertStatus = 'urgent' | 'resolved' | 'dismissed' | 'removed'
+
+/** O vigia achou algo urgente: o que aconteceu, por que importa e o rascunho. */
+export interface AlertPayload {
+  action?: never
+  status: AlertStatus
+  event_id: number
+  watch_id: string
+  what: string
+  source: WatchSource
+  sender: string
+  subject: string
+  summary: string
+  why: string
+  draft: string
+  received_at: string
+  no_credits?: boolean
+}
+
+export interface Watch {
+  id: string
+  source: WatchSource
+  what: string
+  urgent_when: string
+  interval_minutes: number
+  active: boolean
+  next_run_at: string
+  last_run_at: string | null
+  last_error: string | null
+  hold_until: string | null
+  held: boolean
+  created_at: string
+  has_key: boolean
+  bot_id: string | null
+  bot_name: string
+  open_alerts: number
+  events_today: number
+  last_event_at: string | null
+}
+
+export interface WatchAlert {
+  id: number
+  watch_id: string
+  sender: string
+  subject: string
+  summary: string
+  why: string
+  draft: string
+  received_at: string
+  message_id: number | null
+  what: string
+  bot_id: string | null
+  bot_name: string
 }
 
 export interface SendOptions {
@@ -378,10 +447,10 @@ export class ApiError extends Error {
 
 async function request<T>(
   route: string,
-  options: { method?: 'POST'; body?: object; signal?: AbortSignal } = {},
+  options: { method?: 'POST' | 'DELETE'; body?: object; signal?: AbortSignal } = {},
 ): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' })
-  if (options.method === 'POST') headers.set('X-Dot-Request', '1')
+  if (options.method) headers.set('X-Dot-Request', '1')
   if (options.body) headers.set('Content-Type', 'application/json')
   const response = await fetch('/api' + route, {
     method: options.method,
@@ -506,6 +575,17 @@ export const api = {
   toggleRoutine: (id: string, active: boolean) =>
     request<{ id: string; active: boolean }>(`/routines/${id}`, { method: 'POST', body: { active } }),
   confirm: (id: string) => request<{ id: string }>(`/proposals/${id}/confirm`, { method: 'POST' }),
+  watches: (signal?: AbortSignal) => request<{ watches: Watch[]; alerts: WatchAlert[] }>('/watches', { signal }),
+  confirmWatch: (messageId: number) =>
+    request<{ watch: Watch; key: string | null }>(`/watch-proposals/${messageId}/confirm`, { method: 'POST' }),
+  cancelWatch: (messageId: number) => request<void>(`/watch-proposals/${messageId}/cancel`, { method: 'POST' }),
+  updateWatch: (id: string, change: { active?: boolean; urgent_when?: string; interval_minutes?: number }) =>
+    request<Watch>(`/watches/${id}`, { method: 'POST', body: change }),
+  deleteWatch: (id: string) => request<void>(`/watches/${id}`, { method: 'DELETE' }),
+  watchKey: (id: string) => request<{ key: string; url: string }>(`/watches/${id}/key`, { method: 'POST' }),
+  testWatch: (id: string) => request<{ queued: boolean }>(`/watches/${id}/test`, { method: 'POST' }),
+  decideAlert: (eventId: number, status: 'resolved' | 'dismissed' | 'urgent') =>
+    request<{ id: number; status: AlertStatus }>(`/watch-events/${eventId}`, { method: 'POST', body: { status } }),
   tasks: (signal?: AbortSignal) => request<Task[]>('/tasks', { signal }),
   cancel: (id: string) => request<void>(`/tasks/${id}/cancel`, { method: 'POST' }),
   notifications: (signal?: AbortSignal) => request<Notice[]>('/notifications', { signal }),

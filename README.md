@@ -201,6 +201,30 @@ curl -X POST "$DOT_PUBLIC_URL/api/billing/packs/<id-do-pacote>/paid" -H "X-Billi
 
 Os preços dos pacotes ficam em `PACKS`, em `backend/app/credits.py`.
 
+### Vigias: o bot fica de olho e te chama quando é urgente
+
+Peça para um bot "ficar de olho" em algo, por exemplo: *"Fica de olho nos leads do CRM e me chama se aparecer pedido de demonstração."* O bot mostra um card com o que vai vigiar, o que conta como urgente e a frequência, e o vigia só começa depois de **Ligar vigia**. A partir daí:
+
+- o worker lê a fonte o tempo todo, mesmo com o app fechado;
+- cada coisa nova passa por uma triagem curta no nível Rápido (gasta poucos créditos; o extrato mostra como `watch`);
+- se for urgente, o bot posta um alerta no chat com o que aconteceu, por que importa e um rascunho de resposta, e manda um push de alerta para o celular;
+- o que não é urgente entra no resumo do dia, às 18h;
+- **Não era urgente** ensina o vigia a não chamar de novo para coisas parecidas.
+
+O bot nunca responde nem envia nada sozinho. Quando você pede algo que ele ainda não consegue ler (e-mail, WhatsApp, Instagram, agenda), ele diz isso em vez de prometer.
+
+A página **Vigias** lista os alertas abertos e os vigias, onde dá para pausar, mudar a frequência e o critério de urgência, testar o alerta e apagar.
+
+Fontes de hoje: `leads` (formulários x CRM), `campaign` (disparos que falharam) e `inbox`, um endereço de entrada para qualquer sistema mandar avisos. Gere a chave em Vigias e envie:
+
+```sh
+curl -X POST "$DOT_PUBLIC_URL/api/hooks/watches/<id-do-vigia>/events" \
+  -H "X-Watch-Key: <chave>" -H "Content-Type: application/json" \
+  -d '{"id":"pedido-123","from":"Loja","subject":"Pedido parado","text":"O pedido 123 está parado."}'
+```
+
+`id` é opcional e evita duplicados. O limite é de 120 avisos por hora por vigia. Uma integração nova (o e-mail nativo, por exemplo) entra como uma função em `SOURCES`, em `backend/app/watch.py`, ou entregando os eventos nesse mesmo endereço.
+
 ### Plataforma (super admin)
 
 Quem administra o ZaiZai vê a página **Plataforma** no menu. Lá dá para:

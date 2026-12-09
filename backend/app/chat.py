@@ -24,8 +24,10 @@ from .providers import (
     Review,
     Schedule,
     SuggestBot,
+    WatchRequest,
     configured_provider,
 )
+from .watch import proposal as watch_proposal
 
 
 def append_message(
@@ -149,7 +151,7 @@ def run_turn(
             continue
 
         with conn.transaction():
-            kind: Literal["text", "result", "bot_suggestion", "browse"] = "text"
+            kind: Literal["text", "result", "bot_suggestion", "browse", "watch"] = "text"
             browse = isinstance(decision, Browse) and bot is not None and on_browse is not None
             payload: dict[str, Any] | None = None
             schedule = isinstance(decision, Schedule) and not has_proposal
@@ -193,6 +195,9 @@ def run_turn(
                     if schedule
                     else "A equipe já apresentou a proposta para essa checagem."
                 )
+            elif isinstance(decision, WatchRequest):
+                content, watch_kind, payload = watch_proposal(decision)
+                kind = "watch" if watch_kind == "watch" else "text"
             elif isinstance(decision, Browse):
                 content = NO_BROWSER
                 if browse:

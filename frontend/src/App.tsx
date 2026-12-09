@@ -2,11 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3, Crown,
-  Database, Gauge, Globe, History, Leaf, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Repeat, Search,
+  Database, Gauge, Globe, History, Leaf, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
   Settings2, ShieldCheck, Sparkles, Timer, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
-import type { Bot, BotInput, BrowsePayload, CreditStatus, Followup, Message, Notice, Routine, Task, User } from './api'
+import type { AlertPayload, Bot, BotInput, BrowsePayload, CreditStatus, Followup, Message, Notice, Routine, Task, User, WatchProposal } from './api'
+import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { modeText } from './Credits'
 import { PlatformView } from './Platform'
 import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
@@ -30,7 +31,7 @@ const timeFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '
 const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
-const pages = { tasks: 'Tarefas', notifications: 'Notificações', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace', platform: 'Plataforma' }
+const pages = { tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace', platform: 'Plataforma' }
 type Page = keyof typeof pages
 const mobileLayout = '(max-width: 760px)'
 const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -409,6 +410,36 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                         <MessageExtras extras={message.payload} />
                         {message.content && <div className="bubble">{withMentions(message.content, names)}</div>}
                       </div>
+                    : message.kind === 'watch' && message.payload && 'what' in message.payload && !('event_id' in message.payload)
+                      ? <WatchProposalCard proposal={message.payload as WatchProposal} text={message.content}
+                        onConfirm={async () => {
+                          try {
+                            await api.confirmWatch(message.id)
+                            await refresh()
+                            onSent()
+                          } catch (error) {
+                            report(error)
+                          }
+                        }}
+                        onCancel={async () => {
+                          try {
+                            await api.cancelWatch(message.id)
+                            await refresh()
+                          } catch (error) {
+                            report(error)
+                          }
+                        }} />
+                    : message.kind === 'alert' && message.payload && 'event_id' in message.payload
+                      ? <AlertCard alert={message.payload as AlertPayload} botName={message.bot_name ?? bot.name}
+                        onDecide={async status => {
+                          try {
+                            await api.decideAlert((message.payload as AlertPayload).event_id, status)
+                            await refresh()
+                            onSent()
+                          } catch (error) {
+                            report(error)
+                          }
+                        }} />
                     : message.kind === 'status'
                     ? <StatusLine text={message.content} live={index === messages.length - 1 && (working === 'send' || !!bot.working)} />
                     : message.payload?.action === 'suggest_bot'
@@ -591,8 +622,8 @@ function StatusBadge({ bot }: { bot: Bot }) {
   return null
 }
 
-function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch, logout, close }: {
-  bots: Bot[]; active: string | null; page: Page | null; unread: number; user: User; busy: boolean;
+function BotRail({ bots, active, page, unread, alerts, user, busy, open, openPage, hatch, logout, close }: {
+  bots: Bot[]; active: string | null; page: Page | null; unread: number; alerts: number; user: User; busy: boolean;
   open: (id: string) => void; openPage: (page: Page) => void; hatch: () => void; logout: () => void; close: () => void;
 }) {
   const [query, setQuery] = useState('')
@@ -624,9 +655,10 @@ function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch
       {searching && filtered.length === 0 && <li className="rail-empty">Nenhum bot com esse nome.</li>}
     </ul>
     <nav className="rail-nav" aria-label="Atalhos">
-      {([['tasks', ListChecks], ['notifications', Bell], ['integrations', Plug], ['usage', Gauge]] as const).map(([key, Icon]) =>
+      {([['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['usage', Gauge]] as const).map(([key, Icon]) =>
         <button key={key} className={`rail-link ${page === key ? 'active' : ''}`} onClick={() => openPage(key)}>
           <Icon size={16} /><span>{pages[key]}</span>{key === 'notifications' && unread > 0 && <span className="count">{unread}</span>}
+          {key === 'watches' && alerts > 0 && <span className="count alert-count" aria-label={`${alerts} alertas urgentes`}>{alerts}</span>}
         </button>)}
       {user.role === 'admin' && <button className={`rail-link ${page === 'workspace' ? 'active' : ''}`}
         onClick={() => openPage('workspace')}><ShieldCheck size={16} /><span>Workspace</span></button>}
@@ -650,6 +682,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
   const rail = useRef<HTMLDivElement>(null)
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [notices, setNotices] = useState<Notice[] | null>(null)
+  const [alerts, setAlerts] = useState(0)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [syncError, setSyncError] = useState('')
@@ -759,14 +792,16 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
     async function poll() {
       try {
         const tasksPage = page === 'tasks'
-        const [nextNotices, nextTasks, nextFollowups, nextRoutines] = await Promise.all([
+        const [nextNotices, nextTasks, nextFollowups, nextRoutines, nextWatches] = await Promise.all([
           api.notifications(controller.signal),
           tasksPage ? api.tasks(controller.signal) : Promise.resolve(null),
           tasksPage ? api.followups(controller.signal) : Promise.resolve(null),
           tasksPage ? api.routines(controller.signal) : Promise.resolve(null),
+          page === 'watches' ? Promise.resolve(null) : api.watches(controller.signal),
         ])
         if (controller.signal.aborted) return
         setNotices(nextNotices)
+        if (nextWatches) setAlerts(nextWatches.alerts.length)
         if (nextTasks) setTasks(nextTasks)
         if (nextFollowups) setFollowups(nextFollowups)
         if (nextRoutines) setRoutines(nextRoutines)
@@ -874,7 +909,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
   }
 
   return <div ref={rail} className={`messenger${railOpen ? ' rail-open' : ''}`}>
-    <BotRail bots={availableBots} active={active} page={page} unread={unread} user={user} busy={busy === 'logout'}
+    <BotRail bots={availableBots} active={active} page={page} unread={unread} alerts={alerts} user={user} busy={busy === 'logout'}
       open={openBot} openPage={next => { setPage(next); setRailOpen(false); setError('') }}
       close={() => {
         setRailOpen(false)
@@ -915,6 +950,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
         cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
         toggle={(id, value) => void act(id, async () => { await api.toggleRoutine(id, value); setRoutines(await api.routines()) })} />}
       {page === 'notifications' && <NoticesView notices={notices ?? []} ready={notices !== null} busy={busy} read={id => void act(id, async () => { await api.read(id); setNotices(await api.notifications()) })} />}
+      {page === 'watches' && <WatchesView onExpired={onLogout} openBot={openBot} onChange={setAlerts} />}
       {page === 'integrations' && <IntegrationsView onExpired={onLogout} />}
       {page === 'usage' && <UsageView onExpired={onLogout} />}
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user} onExpired={onLogout} />}

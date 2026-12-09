@@ -13,7 +13,9 @@ from psycopg.types.json import Jsonb
 from .db import Connection
 from .leads import check_leads, check_summary
 
-MessageKind = Literal["text", "status", "result", "approval", "bot_suggestion", "browse"]
+MessageKind = Literal[
+    "text", "status", "result", "approval", "bot_suggestion", "browse", "alert", "watch"
+]
 RoutineAction = Literal["check_campaign_failures", "check_missing_leads"]
 ROUTINE_TITLES: dict[str, str] = {
     "check_campaign_failures": "Disparos que falharam",

@@ -29,14 +29,20 @@ self.addEventListener('fetch', event => {
 self.addEventListener('push', event => {
   let data
   try { data = event.data?.json() } catch { return }
-  if (!['message', 'notice'].includes(data?.kind)) return
+  if (!['message', 'notice', 'alert'].includes(data?.kind)) return
   const bot = typeof data.bot === 'string' && uuid.test(data.bot) ? data.bot : 'principal'
   const notice = data.kind === 'notice'
-  event.waitUntil(self.registration.showNotification('ZaiZai', {
-    body: notice ? 'Você tem um novo aviso de checagem.' : 'Você recebeu uma resposta.',
+  const alert = data.kind === 'alert'
+  // O conteúdo não viaja no push: o texto fica no app, atrás do login.
+  event.waitUntil(self.registration.showNotification(alert ? 'ZaiZai: urgente' : 'ZaiZai', {
+    body: alert ? 'Um vigia encontrou algo urgente. Toque para ver o resumo e o rascunho.'
+      : notice ? 'Você tem um novo aviso de checagem.' : 'Você recebeu uma resposta.',
     icon: '/icons/dot-192.png',
     badge: '/icons/dot-192.png',
-    tag: notice ? 'dot-notices' : 'dot-chat-' + bot,
+    tag: alert ? 'dot-alert-' + bot + '-' + Date.now() : notice ? 'dot-notices' : 'dot-chat-' + bot,
+    requireInteraction: alert,
+    renotify: alert,
+    vibrate: alert ? [200, 100, 200, 100, 400] : undefined,
     data: { url: notice ? '/?page=notifications' : '/?bot=' + bot },
   }))
 })

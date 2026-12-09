@@ -8,6 +8,7 @@ from .auth import demo_mode
 from .db import Connection, connect
 from .leads import check_leads, check_summary
 from .push import process_delivery
+from .watch import poll_one, triage_one
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +116,9 @@ def main() -> None:
                     ran_task = process_one(conn)
                     ran_routine = process_routine(conn)
                     ran_push = process_delivery(conn)
-                    if not ran_task and not ran_routine and not ran_push:
+                    ran_watch = poll_one(conn, demo_mode())
+                    ran_triage = triage_one(conn, demo_mode())
+                    if not (ran_task or ran_routine or ran_push or ran_watch or ran_triage):
                         time.sleep(1)
         except Error:
             logger.exception(

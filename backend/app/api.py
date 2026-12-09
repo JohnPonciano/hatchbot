@@ -9,7 +9,7 @@ from datetime import datetime
 from decimal import Decimal
 from functools import partial
 from ipaddress import ip_address
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote, unquote, urlsplit
 from uuid import UUID
 
@@ -33,7 +33,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
-from . import agent, attachments, browser, credits, platform, push, usage
+from . import agent, attachments, browser, credits, platform, push, usage, watch
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
 from .chat import append_message, mentioned, run_turn
@@ -158,6 +158,8 @@ async def private_api(
         request.method not in {"GET", "HEAD", "OPTIONS"}
         and request.headers.get("x-dot-request") != "1"
         and not request.url.path.startswith("/api/billing/")
+        # Sistemas de fora entregam avisos aos vigias, autenticados pela chave do vigia.
+        and not request.url.path.startswith("/api/hooks/")
     ):
         return JSONResponse(status_code=403, content={"detail": "Cabeçalho da aplicação ausente."})
     response = await call_next(request)
@@ -238,6 +240,28 @@ class RoutineInput(Payload):
 
 class RoutineToggle(Payload):
     active: bool
+
+
+class WatchChange(Payload):
+    active: bool | None = None
+    urgent_when: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] | None = None
+    interval_minutes: Annotated[int, Field(ge=1, le=1440)] | None = None
+
+
+class AlertDecision(Payload):
+    status: Literal["resolved", "dismissed", "urgent"]
+
+
+class HookEvent(BaseModel):
+    """Aviso que um sistema de fora manda para o vigia (formato livre e tolerante)."""
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+    id: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
+    sender: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = Field(
+        "", alias="from"
+    )
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+    text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=8000)] = ""
 
 
 BOT_COLUMNS = (
@@ -1426,6 +1450,108 @@ def toggle_routine(routine_id: UUID, payload: RoutineToggle, conn: DB, user: Cur
         if row is None:
             raise HTTPException(404, "Rotina não encontrada.")
     return row
+
+
+def watch_call(action: Callable[[], Any]) -> Any:
+    try:
+        return action()
+    except watch.WatchError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+
+
+@router.get("/watches")
+def watches(conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        return watch.listing(conn, user.company_id, user.id)
+
+
+@router.post("/watch-proposals/{message_id}/confirm", status_code=201)
+def confirm_watch(
+    message_id: Annotated[int, Path(gt=0, lt=2**63)], conn: DB, user: CurrentUser
+) -> dict:
+    with conn.transaction():
+        result = watch_call(lambda: watch.confirm(conn, user.company_id, user.id, message_id))
+    assert isinstance(result, dict)
+    return result
+
+
+@router.post("/watch-proposals/{message_id}/cancel", status_code=204)
+def cancel_watch(
+    message_id: Annotated[int, Path(gt=0, lt=2**63)], conn: DB, user: CurrentUser
+) -> Response:
+    with conn.transaction():
+        watch_call(lambda: watch.cancel(conn, user.company_id, user.id, message_id))
+    return Response(status_code=204)
+
+
+@router.post("/watches/{watch_id}")
+def change_watch(watch_id: UUID, payload: WatchChange, conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        result = watch_call(
+            lambda: watch.update(
+                conn,
+                user.company_id,
+                user.id,
+                watch_id,
+                active=payload.active,
+                urgent_when=payload.urgent_when,
+                interval_minutes=payload.interval_minutes,
+            )
+        )
+    assert isinstance(result, dict)
+    return result
+
+
+@router.delete("/watches/{watch_id}", status_code=204)
+def delete_watch(watch_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        watch_call(lambda: watch.delete(conn, user.company_id, user.id, watch_id))
+    return Response(status_code=204)
+
+
+@router.post("/watches/{watch_id}/key")
+def rotate_watch_key(watch_id: UUID, conn: DB, user: CurrentUser) -> dict:
+    """Gera a chave do endereço de entrada. Ela aparece só agora; a anterior para de valer."""
+    with conn.transaction():
+        key = watch_call(lambda: watch.rotate_key(conn, user.company_id, user.id, watch_id))
+    return {"key": key, "url": f"/api/hooks/watches/{watch_id}/events"}
+
+
+@router.post("/watches/{watch_id}/test", status_code=202)
+def test_watch(watch_id: UUID, conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        watch_call(lambda: watch.test_event(conn, user.company_id, user.id, watch_id))
+    return {"queued": True}
+
+
+@router.post("/watch-events/{event_id}")
+def decide_alert(
+    event_id: Annotated[int, Path(gt=0, lt=2**63)],
+    payload: AlertDecision,
+    conn: DB,
+    user: CurrentUser,
+) -> dict:
+    with conn.transaction():
+        result = watch_call(
+            lambda: watch.resolve(conn, user.company_id, user.id, event_id, payload.status)
+        )
+    assert isinstance(result, dict)
+    return result
+
+
+@router.post("/hooks/watches/{watch_id}/events", status_code=202)
+def watch_hook(
+    watch_id: UUID,
+    event: HookEvent,
+    conn: DB,
+    x_watch_key: Annotated[str, Header(max_length=200)] = "",
+) -> dict:
+    if not (event.subject or event.text):
+        raise HTTPException(422, "Mande pelo menos subject ou text.")
+    item = watch.item_from_hook(event.id, event.sender, event.subject, event.text)
+    with conn.transaction():
+        added = watch_call(lambda: watch.ingest(conn, watch_id, x_watch_key, item))
+    return {"accepted": True, "duplicate": not added}
 
 
 def user_from_token(token: str | None) -> User | None:

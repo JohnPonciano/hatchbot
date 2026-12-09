@@ -6,9 +6,12 @@ import httpx
 from pydantic import ValidationError
 
 from .providers import (
+    ALERT_PROMPT,
     BROWSE_PROMPT,
     DRAFT_PROMPT,
     SYSTEM_PROMPT,
+    TRIAGE_PROMPT,
+    Alert,
     BrowseContext,
     BrowseStep,
     ChatCompletionsProvider,
@@ -19,9 +22,13 @@ from .providers import (
     ImageInput,
     LLMProvider,
     ProviderError,
+    Triage,
+    TriageContext,
+    parse_alert,
     parse_decision,
     parse_draft,
     parse_step,
+    parse_triage,
 )
 from .usage import Timer, UsageEvent, rate_limits, read_tokens, record
 
@@ -181,6 +188,12 @@ class NativeMessagesProvider:
 
     def draft_reply(self, context: DraftContext) -> Draft:
         return parse_draft(self.complete(DRAFT_PROMPT, context.model_dump_json()))
+
+    def triage(self, context: TriageContext) -> Triage:
+        return parse_triage(self.complete(TRIAGE_PROMPT, context.model_dump_json()))
+
+    def alert(self, context: TriageContext) -> Alert:
+        return parse_alert(self.complete(ALERT_PROMPT, context.model_dump_json()))
 
 
 def native_provider(provider: NativeProviderName, model: str, key: str) -> LLMProvider:
