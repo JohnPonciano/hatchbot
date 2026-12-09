@@ -146,7 +146,7 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
         </form>
         <div className="bot-editor admin-policy">
           <h2><ShieldCheck size={18} />Política de IA</h2>
-          <p>Com a IA externa desativada, o HanniBOT e os demais bots usam apenas o modo mock.</p>
+          <p>Com a IA externa desativada, a ZaiZai e os demais bots usam apenas o modo mock.</p>
           <label className="policy-toggle"><input type="checkbox" checked={workspace.allow_external_ai}
             disabled={busy} onChange={event => {
               const allowed = event.target.checked

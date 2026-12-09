@@ -507,6 +507,7 @@ h1, h2, p { margin: 0; }
 .rail-row:hover { background: #222; }
 .rail-row.active { background: #2a2a2a; }
 .rail-row > span { display: grid; gap: 2px; min-width: 0; }
+.rail-row > .pinned-avatar { display: inline-grid; flex-shrink: 0; min-width: auto; }
 .rail-row strong { font-size: .86rem; font-weight: 600; }
 .rail-row small { color: var(--muted); font-size: .76rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-empty { color: var(--muted); font-size: .8rem; padding: 8px 10px; }
@@ -753,3 +754,19 @@ h1, h2, p { margin: 0; }
 .registration-status { display: grid; gap: 12px; }
 .registration-status .secondary { justify-self: start; }
 .registration-back { margin-top: 14px; }
+
+/* ZaiZai e menções */
+.badge.main { position: absolute; right: -2px; bottom: -2px; top: auto; min-width: 18px; padding: 0; display: grid; place-items: center; width: 18px; height: 18px;
+  border-radius: 50%; background: #fff; color: #000; border: 2px solid var(--rail, #111); }
+.mention { color: #fff; font-weight: 600; background: rgba(255,255,255,.1); border-radius: 6px; padding: 0 3px; }
+.message.user .mention { color: #000; background: rgba(0,0,0,.08); }
+.message-author { display: flex; align-items: center; gap: 7px; margin: 14px 0 4px; font-size: .78rem; font-weight: 600; color: #bdbdbd; }
+.composer-area { position: relative; }
+.mention-menu { position: absolute; bottom: calc(100% - 6px); left: 50%; transform: translateX(-50%); width: min(420px, calc(100% - 32px));
+  list-style: none; margin: 0; padding: 6px; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--raised);
+  box-shadow: 0 18px 40px rgba(0,0,0,.45); z-index: 5; }
+.mention-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 11px;
+  background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.mention-menu strong { font-size: .88rem; }
+.mention-menu small { margin-left: auto; color: var(--muted); font-size: .76rem; }
+.mention-menu [aria-selected="true"] button, .mention-menu button:hover { background: #262626; }

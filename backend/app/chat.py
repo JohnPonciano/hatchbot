@@ -1,3 +1,4 @@
+import re
 from collections import Counter
 from collections.abc import Callable, Sequence
 from typing import Any, Literal
@@ -55,6 +56,28 @@ def review_check(context: ChatContext) -> str:
     return f"{intro}as origens das pendências de demonstração são {breakdown}."
 
 
+MAX_BOT_REPLIES = 4
+
+Roster = Sequence[tuple[str, BotProfile | None]]
+
+
+def mentioned(text: str, roster: Roster) -> list[BotProfile | None]:
+    """Bots citados com @Nome, na ordem em que aparecem. None é a ZaiZai."""
+    found: dict[int, tuple[int, BotProfile | None]] = {}
+    taken: list[tuple[int, int]] = []
+    for name, bot in sorted(roster, key=lambda item: -len(item[0])):
+        pattern = re.compile(r"(?<![\w@])@" + re.escape(name) + r"(?!\w)", re.IGNORECASE)
+        for match in pattern.finditer(text):
+            span = match.span()
+            if any(start < span[1] and span[0] < end for start, end in taken):
+                continue
+            taken.append(span)
+            key = id(bot)
+            if key not in found or span[0] < found[key][0]:
+                found[key] = (span[0], bot)
+    return [bot for _, bot in sorted(found.values(), key=lambda item: item[0])]
+
+
 def run_turn(
     conn: Connection,
     company_id: UUID,
@@ -62,12 +85,19 @@ def run_turn(
     context: ChatContext,
     bots: Sequence[BotProfile | None],
     provider_factory: Callable[[], LLMProvider] | None = None,
+    roster: Roster = (),
 ) -> None:
+    """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida."""
     has_proposal = False
     provider = None
-    for bot in bots:
+    queue = list(bots)
+    answered: list[BotProfile | None] = []
+    while queue and len(answered) < MAX_BOT_REPLIES:
+        bot = queue.pop(0)
+        answered.append(bot)
         context.bot = bot
-        bot_name = HANNI_NAME if context.is_primary else (bot.name if bot else None)
+        context.is_primary = bot is None
+        bot_name = HANNI_NAME if bot is None else bot.name
         try:
             if provider is None:
                 provider = (provider_factory or configured_provider)()
@@ -120,7 +150,7 @@ def run_turn(
                 )
             elif isinstance(decision, SuggestBot):
                 content = (
-                    "Abra uma conversa com HanniBOT para receber uma sugestão de especialista."
+                    f"Chame @{HANNI_NAME} para receber uma sugestão de especialista."
                 )
                 if context.is_primary:
                     content = decision.reason
@@ -147,3 +177,6 @@ def run_turn(
         context.teammate_replies.append(
             ChatMessage(role="assistant", content=content, bot_name=bot_name)
         )
+        for teammate in mentioned(content, roster):
+            if teammate is not bot and teammate not in answered and teammate not in queue:
+                queue.append(teammate)

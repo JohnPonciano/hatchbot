@@ -34,7 +34,7 @@ from starlette.requests import Request
 from . import browser, usage
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
-from .chat import append_message, run_turn
+from .chat import append_message, mentioned, run_turn
 from .db import Connection, connect
 from .enterprise import (
     AccessInput,
@@ -80,6 +80,7 @@ from .providers import (
     LLMProvider,
     MockProvider,
     ProviderError,
+    Teammate,
 )
 from .registration import (
     RegistrationAcceptance,
@@ -733,23 +734,29 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         if payload.bot_ids:
             raise HTTPException(422, "Envie bot_id ou bot_ids, não os dois.")
         payload = payload.model_copy(update={"bot_ids": [payload.bot_id]})
+        # bot_ids recebe o dono da conversa; as menções podem trocar quem responde.
 
     owner = IntegrationOwner(user.company_id, user.id)
-    bots: list[BotProfile | None] = []
     with conn.transaction():
         integration = load_integration(conn, owner)
-        if payload.bot_ids:
-            rows = conn.execute(
-                """SELECT id, name, instructions, focus, tone FROM bots
-                   WHERE company_id = %s AND user_id = %s AND id = ANY(%s::uuid[])""",
-                (user.company_id, user.id, payload.bot_ids),
-            ).fetchall()
-            found = {
-                row["id"]: BotProfile(**{k: v for k, v in row.items() if k != "id"}) for row in rows
-            }
-            if len(found) != len(payload.bot_ids):
-                raise HTTPException(404, "Um dos bots selecionados não foi encontrado.")
-            bots = [found[bot_id] for bot_id in payload.bot_ids]
+        rows = conn.execute(
+            """SELECT id, name, instructions, focus, tone FROM bots
+               WHERE company_id = %s AND user_id = %s ORDER BY created_at, id""",
+            (user.company_id, user.id),
+        ).fetchall()
+        team = {
+            row["id"]: BotProfile(**{k: v for k, v in row.items() if k != "id"}) for row in rows
+        }
+        roster: list[tuple[str, BotProfile | None]] = [(HANNI_NAME, None)]
+        roster += [(bot.name, bot) for bot in team.values()]
+        if any(bot_id not in team for bot_id in payload.bot_ids):
+            raise HTTPException(404, "Um dos bots selecionados não foi encontrado.")
+        # Quem responde: os bots citados com @Nome; sem citação, o dono da conversa.
+        bots: list[BotProfile | None] = [team[bot_id] for bot_id in payload.bot_ids]
+        if payload.bot_id is not None:
+            bots = mentioned(payload.content, roster) or bots
+        elif not bots:
+            bots = mentioned(payload.content, roster) or [None]
         conversation_id = conversation_for(conn, user, payload.bot_id)
         history = conn.execute(
             """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s
@@ -769,7 +776,8 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         recent_checks=[saved_check(**row) for row in checks],
         message=payload.content,
         team_focuses=[bot.focus for bot in bots if bot],
-        is_primary=not payload.bot_ids,
+        is_primary=bots == [None],
+        team=[Teammate(name=name, focus=bot.focus if bot else "guide") for name, bot in roster],
     )
     with usage.recording() as calls:
         try:
@@ -783,8 +791,9 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                 user.company_id,
                 conversation_id,
                 context,
-                bots or [None],
+                bots,
                 provider_factory,
+                roster,
             )
         except ProviderError as exc:
             return JSONResponse(status_code=502, content={"detail": str(exc)})

@@ -658,7 +658,7 @@ def test_hanni_suggests_private_specialist_and_creates_it_once(database):
     with client() as owner, client() as colleague:
         login(owner)
         accept_member(colleague, invite_member(owner))
-        assert send(owner, HANNI_REQUEST)["bot_name"] == "HanniBOT"
+        assert send(owner, HANNI_REQUEST)["bot_name"] == "ZaiZai"
         suggestion = owner.get("/api/chat").json()[-1]
         assert suggestion["kind"] == "bot_suggestion"
         assert suggestion["payload"]["action"] == "suggest_bot"

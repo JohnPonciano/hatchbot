@@ -15,6 +15,7 @@ import { Hatch } from './Hatch'
 import { IntegrationsView } from './Integrations'
 import { BotSuggestion } from './BotSuggestion'
 import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
+import { focuses } from './catalog'
 import { ConfirmRegistration, RequestRegistration } from './CompanyRegistration'
 import { UsageView } from './Usage'
 
@@ -28,10 +29,29 @@ const demoEmails = ['ana@demo.local', 'bruno@demo.local']
 const pages = { tasks: 'Tarefas', notifications: 'Notificações', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace' }
 type Page = keyof typeof pages
 const HANNI: Bot = {
-  id: 'principal', name: 'HanniBOT', focus: 'research', tone: 'friendly', color: 'sky', shape: 'star', pinned: true,
-  instructions: 'Seu assistente principal. Conte o que você quer resolver e eu posso sugerir um bot especialista.',
+  id: 'principal', name: 'ZaiZai', focus: 'custom', tone: 'friendly', color: 'pearl', shape: 'flower', pinned: true,
+  instructions: 'Oi! Eu sou a ZaiZai. Te ajudo a usar o app, dou dicas e sugiro bots para cada trabalho da sua rotina.',
 }
-const specialistPrompt = { icon: Plus, title: 'Delegar para um especialista', content: 'Preciso de um bot para acompanhar os leads do CRM.' }
+const zaiPrompts = [
+  { icon: Plus, title: 'Sugerir um bot', content: 'Quero um bot para responder as mensagens do meu WhatsApp.' },
+  { icon: CircleHelp, title: 'Como funciona o @', content: 'Como eu chamo outro bot numa conversa?' },
+  { icon: Sparkles, title: 'Dicas para começar', content: 'Me dá umas dicas para usar melhor a minha equipe.' },
+]
+
+/** Destaca @Nome dos bots da equipe no texto. */
+function withMentions(text: string, names: string[]): ReactNode {
+  if (!names.length || !text.includes('@')) return text
+  const escaped = [...names].sort((a, b) => b.length - a.length).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}_@])@(${escaped.join('|')})(?![\\p{L}\\p{N}_])`, 'giu')
+  const parts: ReactNode[] = []
+  let last = 0
+  for (const match of text.matchAll(pattern)) {
+    parts.push(text.slice(last, match.index), <span key={match.index} className="mention">{match[0]}</span>)
+    last = match.index + match[0].length
+  }
+  parts.push(text.slice(last))
+  return parts
+}
 
 function DotMark({ className = '' }: { className?: string }) {
   return <span className={`dot-mark ${className}`} aria-hidden="true"><Sparkles size={21} strokeWidth={2} /></span>
@@ -124,10 +144,13 @@ function gapSeparator(previous: Message | undefined, current: Message) {
   return Date.parse(current.created_at) - Date.parse(previous.created_at) > 30 * 60 * 1000
 }
 
-function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openBot }: {
-  user: User; bot: Bot; report: (error: unknown) => void; onSent: () => void; browse: () => void; pulse: number;
+function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot }: {
+  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: () => void; pulse: number;
   onBotCreated: (bot: Bot) => void; openBot: (id: string) => void;
 }) {
+  const [picked, setPicked] = useState(0)
+  const [caret, setCaret] = useState(0)
+  const [menuClosed, setMenuClosed] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
   const [ready, setReady] = useState(false)
   const [hasMore, setHasMore] = useState(false)
@@ -135,6 +158,23 @@ function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openB
   const [draft, setDraft] = useState('')
   const [working, setWorking] = useState('')
   const [clock, setClock] = useState(() => Date.now())
+  const names = team.map(member => member.name)
+  const byName = new Map(team.map(member => [member.name.toLowerCase(), member]))
+  // "@Li" antes do cursor abre a lista de bots para citar.
+  const typed = /(?:^|\s)@([\p{L}\p{N}_-]{0,24})$/u.exec(draft.slice(0, caret))
+  const mentionQuery = typed ? typed[1].toLowerCase() : null
+  const suggestions = mentionQuery === null || menuClosed ? []
+    : team.filter(member => member.id !== bot.id && member.name.toLowerCase().startsWith(mentionQuery)).slice(0, 6)
+
+  function pick(member: Bot) {
+    const start = caret - (mentionQuery?.length ?? 0) - 1
+    const next = `${draft.slice(0, start)}@${member.name} ${draft.slice(caret)}`
+    const position = start + member.name.length + 2
+    setDraft(next)
+    setCaret(position)
+    setPicked(0)
+    window.requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(position, position) })
+  }
   const bottom = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const latest = messages.at(-1)?.id
@@ -234,6 +274,24 @@ function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openB
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (suggestions.length && !event.nativeEvent.isComposing) {
+      const current = Math.min(picked, suggestions.length - 1)
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        setPicked((current + (event.key === 'ArrowDown' ? 1 : suggestions.length - 1)) % suggestions.length)
+        return
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault()
+        pick(suggestions[current])
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setMenuClosed(true)
+        return
+      }
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
       void send(draft)
@@ -249,7 +307,7 @@ function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openB
             <h1>Fale com {bot.name}</h1>
             <p>{bot.instructions}</p>
             <div className="prompts">
-              {(isPrimary ? [specialistPrompt, ...prompts] : prompts).map(({ icon: Icon, title, content }) => <button key={title} onClick={() => void send(content)} className="prompt">
+              {(isPrimary ? zaiPrompts : prompts).map(({ icon: Icon, title, content }) => <button key={title} onClick={() => void send(content)} className="prompt">
                 <Icon size={17} /><span>{title}</span>
               </button>)}
             </div>
@@ -259,6 +317,13 @@ function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openB
             <div className="messages" role="log" aria-label="Histórico da conversa">
               {messages.map((message, index) => <div key={message.id} className="message-group">
                 {gapSeparator(messages[index - 1], message) && <div className="day-separator">{dayFormat.format(new Date(message.created_at))}</div>}
+                {message.role === 'assistant' && message.bot_name && message.bot_name !== bot.name
+                  && messages[index - 1]?.bot_name !== message.bot_name && <div className="message-author">
+                  {byName.get(message.bot_name.toLowerCase())
+                    ? <Creature shape={byName.get(message.bot_name.toLowerCase())!.shape} color={byName.get(message.bot_name.toLowerCase())!.color} size={18} />
+                    : null}
+                  <span>{message.bot_name}</span>
+                </div>}
                 <article className={`message ${message.role} kind-${message.kind ?? 'text'}`} title={timeFormat.format(new Date(message.created_at))}>
                   {message.kind === 'status'
                     ? <StatusLine text={message.content} live={index === messages.length - 1 && (working === 'send' || !!bot.working)} />
@@ -295,7 +360,7 @@ function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openB
                               report(error)
                             }
                           }} />
-                        : <div className="bubble">{message.content}</div>}
+                        : <div className="bubble">{withMentions(message.content, names)}</div>}
                   {message.proposal_id && message.run_at && <div className="proposal">
                     <div className="proposal-heading"><CalendarClock size={18} /><strong>Rechecar leads do CRM</strong></div>
                     <dl>
@@ -318,10 +383,19 @@ function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openB
       </div>
     </div>
     <div className="composer-area">
+      {suggestions.length > 0 && <ul className="mention-menu" role="listbox" aria-label="Chamar um bot">
+        {suggestions.map((member, position) => <li key={member.id} role="option" aria-selected={position === Math.min(picked, suggestions.length - 1)}>
+          <button type="button" onMouseDown={event => { event.preventDefault(); pick(member) }}>
+            <Creature shape={member.shape} color={member.color} size={22} /><strong>{member.name}</strong>
+            <small>{member.id === HANNI.id ? 'Sua assistente' : focuses[member.focus].label}</small>
+          </button>
+        </li>)}
+      </ul>}
       <form className="composer" onSubmit={submit}>
         {!isPrimary && <button type="button" className="composer-plus" title={`Abrir o navegador de ${bot.name}`} aria-label={`Abrir o navegador de ${bot.name}`} onClick={browse}><Plus size={18} /></button>}
-        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name}`} rows={1} maxLength={2000} value={draft}
-          onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} />
+        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} maxLength={2000} value={draft}
+          onChange={event => { setDraft(event.target.value); setCaret(event.target.selectionStart); setPicked(0); setMenuClosed(false) }}
+          onSelect={event => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} />
         <button className="primary send-button" disabled={!draft.trim() || !!working || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>
       </form>
     </div>
@@ -426,7 +500,8 @@ function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch
     {pinned.length > 0 && <div className="rail-pinned">
       {pinned.map(bot => <button key={bot.id} className={`pinned ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)}
         title={statusLabel(bot) ?? bot.name}>
-        <span className="pinned-avatar"><Creature shape={bot.shape} color={bot.color} size={54} /><StatusBadge bot={bot} /></span><span>{bot.name}</span>
+        <span className="pinned-avatar"><Creature shape={bot.shape} color={bot.color} size={54} />
+          {bot.id === HANNI.id ? <span className="badge main" aria-label="Assistente principal"><Sparkles size={10} strokeWidth={2.6} /></span> : <StatusBadge bot={bot} />}</span><span>{bot.name}</span>
       </button>)}
     </div>}
     <ul className="rail-list">
@@ -632,7 +707,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       <header className="stage-header">
         {page ? <button className="icon-button" onClick={() => setPage(null)} aria-label="Voltar para a conversa"><ArrowLeft size={18} /></button> : <span />}
         {page ? <span className="stage-title">{pages[page]}</span>
-          : isPrimary ? <span className="bot-pill"><Creature shape={bot.shape} color={bot.color} size={22} /><span>HanniBOT</span></span>
+          : isPrimary ? <span className="bot-pill"><Creature shape={bot.shape} color={bot.color} size={22} /><span>{HANNI.name}</span></span>
           : <button className="bot-pill" onClick={() => setSettings(true)} title="Configurações do bot">
             <Creature shape={bot.shape} color={bot.color} size={22} /><span>{bot.name}</span>
           </button>}
@@ -649,7 +724,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
         setSyncError('')
         if (bots === null) void loadBots().catch(report)
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
-      {!page && <BotChat key={bot.id} user={user} bot={bot} report={report} browse={() => setBrowsing(true)}
+      {!page && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={() => setBrowsing(true)}
         onSent={refreshList} pulse={pulse} onBotCreated={openCreatedBot} openBot={openBot} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
         cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
