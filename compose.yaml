@@ -99,10 +99,38 @@ services:
     environment:
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
       BROWSER_MAX_SESSIONS: ${BROWSER_MAX_SESSIONS:-3}
+      BROWSER_MAX_TABS: ${BROWSER_MAX_TABS:-6}
     volumes:
       - browser-profiles:/profiles
     shm_size: 1gb
     networks: [browser]
+    restart: unless-stopped
+
+  # IA 100% local: ative com COMPOSE_PROFILES=ollama e use OLLAMA_URL=http://ollama:11434/v1.
+  ollama:
+    profiles: [ollama]
+    image: ollama/ollama:latest
+    volumes:
+      - ollama-models:/root/.ollama
+    networks: [app]
+    restart: unless-stopped
+
+  # Publicação com HTTPS automático: ative com COMPOSE_PROFILES=public e DOT_DOMAIN.
+  caddy:
+    profiles: [public]
+    image: caddy:2-alpine
+    environment:
+      DOT_DOMAIN: ${DOT_DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [web]
+    networks: [app]
     restart: unless-stopped
 
   test:
@@ -128,3 +156,6 @@ volumes:
   postgres:
   integration-secrets:
   browser-profiles:
+  ollama-models:
+  caddy-data:
+  caddy-config:

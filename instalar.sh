@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# Instalador do Dot para Linux e macOS.
+#
+#   ./instalar.sh
+#
+# Pergunta como você quer rodar (só nesta máquina ou publicado com domínio e HTTPS),
+# se quer IA 100% local com Ollama, gera o .env com senhas aleatórias e sobe tudo com Docker.
+# Pode rodar de novo quando quiser: ele mantém o .env existente se você pedir.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+bold() { printf '\033[1m%s\033[0m\n' "$*"; }
+info() { printf '  %s\n' "$*"; }
+warn() { printf '\033[33m! %s\033[0m\n' "$*"; }
+fail() { printf '\033[31mx %s\033[0m\n' "$*" >&2; exit 1; }
+
+ask() { # ask "Pergunta" "padrão" -> resposta
+  local answer
+  read -r -p "  $1${2:+ [$2]}: " answer </dev/tty || true
+  printf '%s' "${answer:-$2}"
+}
+
+yes_no() { # yes_no "Pergunta" s|n
+  local hint answer
+  [ "$2" = s ] && hint="S/n" || hint="s/N"
+  read -r -p "  $1 ($hint): " answer </dev/tty || true
+  answer="${answer:-$2}"
+  [[ "$answer" =~ ^[sSyY] ]]
+}
+
+random_secret() {
+  LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "${1:-32}"
+}
+
+set_env() { # set_env CHAVE valor  (substitui ou acrescenta no .env)
+  local key="$1" value="$2" tmp
+  tmp="$(mktemp)"
+  awk -v k="$key" -v v="$value" '
+    BEGIN { done = 0 }
+    $0 ~ "^" k "=" { print k "=" v; done = 1; next }
+    { print }
+    END { if (!done) print k "=" v }
+  ' .env >"$tmp"
+  cat "$tmp" >.env
+  rm -f "$tmp"
+}
+
+get_env() {
+  grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- || true
+}
+
+open_url() {
+  if command -v xdg-open >/dev/null 2>&1; then xdg-open "$1" >/dev/null 2>&1 || true
+  elif command -v open >/dev/null 2>&1; then open "$1" || true
+  fi
+}
+
+bold "Instalador do Dot"
+echo
+
+# --- Docker -------------------------------------------------------------------
+bold "1. Docker"
+if ! command -v docker >/dev/null 2>&1; then
+  if [ "$(uname -s)" = "Linux" ]; then
+    warn "Docker não encontrado."
+    if yes_no "Instalar o Docker agora pelo script oficial (get.docker.com)? Precisa de sudo" s; then
+      curl -fsSL https://get.docker.com | sudo sh
+    else
+      fail "Instale o Docker e rode este instalador de novo: https://docs.docker.com/engine/install/"
+    fi
+  else
+    fail "Instale o Docker Desktop, abra o app e rode este instalador de novo: https://www.docker.com/products/docker-desktop/"
+  fi
+fi
+
+DOCKER=(docker)
+if ! docker info >/dev/null 2>&1; then
+  if [ "$(uname -s)" = "Linux" ]; then
+    if sudo docker info >/dev/null 2>&1; then
+      DOCKER=(sudo docker)
+      info "Usando sudo para falar com o Docker."
+    elif command -v systemctl >/dev/null 2>&1; then
+      info "Iniciando o serviço do Docker..."
+      sudo systemctl enable --now docker >/dev/null 2>&1 || true
+      sudo docker info >/dev/null 2>&1 && DOCKER=(sudo docker)
+    fi
+  fi
+fi
+"${DOCKER[@]}" info >/dev/null 2>&1 || fail "O Docker não está respondendo. Abra o Docker Desktop (ou inicie o serviço) e tente de novo."
+"${DOCKER[@]}" compose version >/dev/null 2>&1 || fail "Falta o plugin Docker Compose v2: https://docs.docker.com/compose/install/"
+COMPOSE=("${DOCKER[@]}" compose)
+info "Docker OK."
+echo
+
+# --- Configuração -------------------------------------------------------------
+bold "2. Configuração"
+configure=1
+if [ -f .env ]; then
+  if yes_no "Já existe um .env. Manter a configuração atual?" s; then
+    configure=0
+  else
+    cp .env ".env.backup.$(date +%Y%m%d%H%M%S)"
+    info "Cópia de segurança salva. As senhas do banco e do navegador serão mantidas."
+  fi
+else
+  cp .env.example .env
+  set_env POSTGRES_PASSWORD "$(random_secret 32)"
+  set_env BROWSER_TOKEN "$(random_secret 40)"
+  set_env DEMO_PASSWORD "$(random_secret 12)"
+fi
+
+admin_company=""
+admin_email=""
+public_url="http://127.0.0.1:8077"
+
+if [ "$configure" = 1 ]; then
+  echo
+  info "Como você vai usar o Dot?"
+  info "  1) Só nesta máquina (local)"
+  info "  2) Publicado na internet, com domínio e HTTPS (servidor/VPS)"
+  mode="$(ask "Escolha" 1)"
+  profiles=()
+
+  if [ "$mode" = 2 ]; then
+    domain="$(ask "Domínio (ex.: dot.suaempresa.com.br)" "")"
+    domain="${domain#http://}"; domain="${domain#https://}"; domain="${domain%%/*}"
+    [ -n "$domain" ] || fail "Informe um domínio."
+    warn "O DNS de $domain precisa apontar para este servidor e as portas 80 e 443 precisam estar liberadas."
+    set_env DOT_DOMAIN "$domain"
+    set_env DOT_PUBLIC_URL "https://$domain"
+    set_env COOKIE_SECURE 1
+    set_env DOT_DEMO_MODE 0
+    profiles+=(public)
+    public_url="https://$domain"
+    admin_company="$(ask "Nome da empresa do primeiro administrador" "")"
+    admin_email="$(ask "E-mail do primeiro administrador" "")"
+  else
+    set_env COOKIE_SECURE 0
+    set_env DOT_DOMAIN ""
+    set_env DOT_PUBLIC_URL ""
+    if yes_no "Criar contas de demonstração (ana@demo.local e bruno@demo.local)?" s; then
+      set_env DOT_DEMO_MODE 1
+    else
+      set_env DOT_DEMO_MODE 0
+      admin_company="$(ask "Nome da sua empresa" "")"
+      admin_email="$(ask "Seu e-mail (administrador)" "")"
+    fi
+  fi
+
+  echo
+  info "IA 100% local: o Ollama roda em um container e nenhuma mensagem sai da máquina."
+  info "Precisa de uns 8 GB de RAM livres para um modelo de 7B. Sem GPU, as respostas ficam mais lentas."
+  if yes_no "Instalar a IA local (Ollama)?" n; then
+    profiles+=(ollama)
+    set_env OLLAMA_URL "http://ollama:11434/v1"
+    set_env LOCAL_LLM_TIMEOUT 300
+    info "Modelos sugeridos: qwen2.5:7b (melhor qualidade) ou qwen2.5:3b (máquinas mais fracas)."
+    set_env DOT_OLLAMA_MODEL "$(ask "Modelo" "qwen2.5:7b")"
+  else
+    set_env OLLAMA_URL "http://host.docker.internal:11434/v1"
+    set_env DOT_OLLAMA_MODEL ""
+  fi
+
+  set_env COMPOSE_PROFILES "$(IFS=,; echo "${profiles[*]-}")"
+else
+  domain="$(get_env DOT_DOMAIN)"
+  [ -n "$domain" ] && public_url="https://$domain"
+fi
+echo
+
+# --- Subir --------------------------------------------------------------------
+bold "3. Subindo o Dot (a primeira vez demora alguns minutos)"
+"${COMPOSE[@]}" up --build -d || fail "O Docker Compose falhou. Veja a mensagem acima (se for '429 Too Many Requests', espere alguns minutos e rode de novo)."
+
+info "Aguardando a API responder..."
+ready=0
+for _ in $(seq 1 90); do
+  if curl -fsS --max-time 2 http://127.0.0.1:8077/api/health 2>/dev/null | grep -q '"ok"'; then
+    ready=1; break
+  fi
+  sleep 2
+done
+if [ "$ready" != 1 ]; then
+  "${COMPOSE[@]}" ps -a
+  "${COMPOSE[@]}" logs --tail=40 bootstrap api worker web
+  fail "O Dot não respondeu a tempo. Veja os logs acima."
+fi
+info "API pronta."
+
+model="$(get_env DOT_OLLAMA_MODEL)"
+if [[ ",$(get_env COMPOSE_PROFILES)," == *",ollama,"* ]] && [ -n "$model" ]; then
+  info "Baixando o modelo $model (pode levar vários minutos)..."
+  "${COMPOSE[@]}" exec -T ollama ollama pull "$model" || warn "Não consegui baixar o modelo. Tente: docker compose exec ollama ollama pull $model"
+fi
+
+invite=""
+if [ -n "$admin_company" ] && [ -n "$admin_email" ]; then
+  invite="$("${COMPOSE[@]}" exec -T api python -m app.provision "$admin_company" "$admin_email" --url "$public_url" 2>&1)" \
+    || { warn "Não consegui criar o workspace: $invite"; invite=""; }
+fi
+echo
+
+# --- Resumo -------------------------------------------------------------------
+bold "Pronto!"
+info "Endereço: $public_url"
+if [ -n "$invite" ]; then
+  info "Abra este link para criar a conta do administrador (vale 72 horas):"
+  info "  $invite"
+elif [ "$(get_env DOT_DEMO_MODE)" = 1 ]; then
+  info "Entre com ana@demo.local ou bruno@demo.local, senha: $(get_env DEMO_PASSWORD)"
+fi
+if [ -n "$model" ]; then
+  info "IA local: em Integrações, escolha Ollama e o modelo $model."
+fi
+echo
+info "Comandos úteis:"
+info "  Parar:      ${COMPOSE[*]} down"
+info "  Iniciar:    ${COMPOSE[*]} up -d"
+info "  Logs:       ${COMPOSE[*]} logs -f api worker"
+info "  Atualizar:  git pull && ./instalar.sh"
+
+[ -z "$(get_env DOT_DOMAIN)" ] && open_url "${invite:-$public_url}"
+exit 0

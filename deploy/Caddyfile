@@ -1,0 +1,5 @@
+# Proxy HTTPS do Dot. O certificado é emitido e renovado automaticamente (Let's Encrypt).
+{$DOT_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:80
+}
