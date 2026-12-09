@@ -1,6 +1,7 @@
 import re
 from collections import Counter
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
@@ -25,6 +26,9 @@ from .providers import (
     Schedule,
     SuggestBot,
     Delegate,
+    ToolResult,
+    ToolSpec,
+    UseTool,
     WatchRequest,
     configured_provider,
 )
@@ -96,6 +100,22 @@ def mentioned(text: str, roster: Roster) -> list[BotProfile | None]:
     return [bot for _, bot in sorted(found.values(), key=lambda item: item[0])]
 
 
+# Chamadas de ferramenta MCP que um bot faz seguidas antes de ter que responder.
+MAX_TOOL_CALLS = 3
+
+
+@dataclass
+class ToolHooks:
+    """Ferramentas MCP do turno. A API monta: quais o bot vê e como cada chamada roda.
+
+    run devolve o resultado quando a ferramenta rodou (só leitura) e None quando postou um
+    cartão pedindo aprovação. Os dois caminhos já registram o cartão na conversa.
+    """
+
+    specs: Callable[[BotProfile | None], list[ToolSpec]]
+    run: Callable[[BotProfile | None, UseTool, str], ToolResult | None]
+
+
 def run_turn(
     conn: Connection,
     company_id: UUID,
@@ -107,6 +127,7 @@ def run_turn(
     on_browse: OnBrowse | None = None,
     billing: TurnBilling | None = None,
     on_delegate: Callable[[BotProfile | None, Delegate], bool] | None = None,
+    tools: ToolHooks | None = None,
 ) -> None:
     """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida.
 
@@ -117,11 +138,19 @@ def run_turn(
     plan: Plan | None = None
     queue = list(bots)
     answered: list[BotProfile | None] = []
+    tool_calls = 0
+    again = False
     while queue and len(answered) < MAX_BOT_REPLIES:
         bot = queue.pop(0)
-        answered.append(bot)
+        if not again:
+            # Bot novo na vez: começa sem resultados de ferramenta de quem veio antes.
+            answered.append(bot)
+            tool_calls = 0
+            context.tool_results = []
+        again = False
         context.bot = bot
         context.is_primary = bot is None
+        context.tools = tools.specs(bot) if tools and tool_calls < MAX_TOOL_CALLS else []
         bot_name = HANNI_NAME if bot is None else bot.name
         try:
             if billing is not None:
@@ -145,6 +174,30 @@ def run_turn(
                 if on_delegate and on_delegate(bot, decision):
                     continue
                 post(conn, conversation_id, "Escolha outro bot da equipe para delegar a tarefa.", bot_name)
+            continue
+
+        if isinstance(decision, UseTool):
+            if tools is None or not context.tools:
+                text = (
+                    "Já usei ferramentas demais nesta mensagem. Me diga como quer seguir."
+                    if tools is not None and tool_calls else
+                    "Não tenho ferramentas MCP ligadas. Ligue um servidor nas configurações do bot."
+                )
+                with conn.transaction():
+                    post(conn, conversation_id, text, bot_name)
+                continue
+            result = tools.run(bot, decision, bot_name)
+            tool_calls += 1
+            if result is None:
+                context.teammate_replies.append(ChatMessage(
+                    role="assistant", bot_name=bot_name,
+                    content=f"Pedi aprovação para usar {decision.tool} ({decision.server}).",
+                ))
+                continue
+            context.tool_results.append(result)
+            # O mesmo bot responde de novo, agora com o resultado no contexto.
+            queue.insert(0, bot)
+            again = True
             continue
 
         if isinstance(decision, CampaignFailures):

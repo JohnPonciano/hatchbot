@@ -280,6 +280,39 @@ docker compose exec api python -m app.platform demote voce@empresa.com
 
 A pessoa precisa ter conta antes. Ninguém consegue suspender a própria empresa, se desativar ou tirar o próprio acesso de super admin, e toda empresa fica com pelo menos um admin.
 
+### Ferramentas MCP
+
+Em **Integrações → Servidores MCP**, conecte servidores
+[MCP](https://modelcontextprotocol.io) com transporte Streamable HTTP. Informe o
+nome, a URL e, se o servidor pedir, um token. O token fica cifrado com a chave de
+`integration-secrets` e nunca volta para o navegador. Ao salvar, o ZaiZai lê as
+ferramentas do servidor (`tools/list`). Use o botão de atualizar quando o
+servidor mudar.
+
+Nas configurações de cada bot, em **Ferramentas MCP**, escolha os servidores que
+ele pode usar. No chat, peça pelo que precisa (no modo mock, cite o nome da
+ferramenta, por exemplo `buscar_pedido pedido: 42`):
+
+- Ferramentas marcadas como só leitura pelo servidor (`readOnlyHint`) rodam na
+  hora. O cartão mostra os argumentos e o resultado, e o bot responde com os
+  dados.
+- As demais aparecem num cartão **Aprovar e rodar**. Nada é chamado antes do seu
+  OK. Depois de aprovada, a chamada roda no `agent-worker` e o bot conta o
+  resultado. Se o worker reiniciar no meio, a chamada não é repetida.
+- Cada mensagem permite até 3 chamadas seguidas por bot. Resultados acima de
+  6 mil caracteres são cortados.
+
+Rede e isolamento:
+
+- Só servidores HTTPS em endereços públicos. A conexão fica presa ao IP conferido
+  (proteção contra DNS rebinding) e redirecionamentos são recusados.
+- Para usar um servidor da rede interna, o operador inclui o host em
+  `MCP_ALLOWED_HOSTS`. Para esses hosts, HTTP também é aceito.
+- Com as APIs externas desligadas no workspace, só os servidores internos
+  liberados funcionam.
+- Servidores e tokens pertencem a quem os cadastrou. Outra pessoa, mesmo da
+  mesma empresa, não vê nem liga esses servidores aos bots dela.
+
 ### Navegador: copiloto e envio
 
 No navegador do bot, **Como respondo?** lê a conversa aberta e sugere uma resposta

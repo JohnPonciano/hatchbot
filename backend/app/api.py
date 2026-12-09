@@ -12,6 +12,7 @@ from urllib.parse import quote, unquote, urlsplit
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -31,10 +32,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
-from . import attachments, browser, credits, jobs, platform, push, templates, usage, watch
+from . import attachments, browser, credits, jobs, mcp, platform, push, templates, usage, watch
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
-from .chat import append_message, mentioned, run_turn
+from .chat import ToolHooks, append_message, mentioned, run_turn
 from .db import Connection, connect
 from .enterprise import (
     AccessInput,
@@ -85,6 +86,9 @@ from .providers import (
     Plugin,
     ProviderError,
     Teammate,
+    ToolResult,
+    ToolSpec,
+    UseTool,
     server_ai_is_local,
 )
 from .templates import BotInput
@@ -470,6 +474,128 @@ def integration_models(payload: IntegrationInput, conn: DB, user: CurrentUser) -
         return local_catalog(provider, payload, saved, owner)
     key = requested_key(provider, payload.api_key, saved, owner)
     return list_models(provider, key)
+
+
+# ---------------------------------------------------------------- MCP
+
+
+class BotServers(Payload):
+    server_ids: Annotated[list[BotId], Field(max_length=mcp.MAX_SERVERS)]
+
+
+def mcp_failure(exc: Exception) -> HTTPException:
+    if isinstance(exc, LookupError):
+        return HTTPException(404, str(exc.args[0]) if exc.args else "Não encontrado.")
+    return HTTPException(422, str(exc))
+
+
+@router.get("/mcp/servers")
+def mcp_servers(conn: DB, user: CurrentUser) -> list[dict]:
+    with conn.transaction():
+        return mcp.listing(conn, IntegrationOwner(user.company_id, user.id))
+
+
+@router.post("/mcp/servers", status_code=201)
+def create_mcp_server(payload: mcp.ServerInput, conn: DB, user: CurrentUser) -> dict:
+    try:
+        return mcp.save(conn, IntegrationOwner(user.company_id, user.id), payload, user.allow_external_ai)
+    except (mcp.McpError, LookupError) as exc:
+        raise mcp_failure(exc) from exc
+
+
+@router.post("/mcp/servers/{server_id}")
+def update_mcp_server(server_id: UUID, payload: mcp.ServerInput, conn: DB, user: CurrentUser) -> dict:
+    try:
+        return mcp.save(
+            conn, IntegrationOwner(user.company_id, user.id), payload, user.allow_external_ai, server_id
+        )
+    except (mcp.McpError, LookupError) as exc:
+        raise mcp_failure(exc) from exc
+
+
+@router.post("/mcp/servers/{server_id}/sync")
+def sync_mcp_server(server_id: UUID, conn: DB, user: CurrentUser) -> dict:
+    try:
+        return mcp.sync(conn, IntegrationOwner(user.company_id, user.id), server_id, user.allow_external_ai)
+    except (mcp.McpError, LookupError) as exc:
+        raise mcp_failure(exc) from exc
+
+
+@router.delete("/mcp/servers/{server_id}", status_code=204)
+def delete_mcp_server(server_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    try:
+        mcp.delete(conn, IntegrationOwner(user.company_id, user.id), server_id)
+    except LookupError as exc:
+        raise mcp_failure(exc) from exc
+    return Response(status_code=204)
+
+
+@router.post("/bots/{bot_id}/mcp")
+def set_bot_mcp(bot_id: UUID, payload: BotServers, conn: DB, user: CurrentUser) -> dict:
+    try:
+        ids = mcp.set_bot_servers(
+            conn, IntegrationOwner(user.company_id, user.id), bot_id, payload.server_ids
+        )
+    except LookupError as exc:
+        raise mcp_failure(exc) from exc
+    return {"bot_id": str(bot_id), "server_ids": ids}
+
+
+def chat_tools(
+    conn: Connection, user: User, conversation_id: UUID, bot_ids: dict[int, UUID]
+) -> ToolHooks:
+    """Ferramentas MCP de cada bot no turno: leitura roda já; o resto vira pedido de aprovação."""
+    owner = IntegrationOwner(user.company_id, user.id)
+    loaded: dict[UUID, mcp.BotTools] = {}
+
+    def of(bot: BotProfile | None) -> mcp.BotTools | None:
+        bot_id = bot_ids.get(id(bot)) if bot is not None else None
+        if bot_id is None:
+            return None
+        if bot_id not in loaded:
+            with conn.transaction():
+                loaded[bot_id] = mcp.tools_for_bot(conn, owner, bot_id, user.allow_external_ai)
+        return loaded[bot_id]
+
+    def specs(bot: BotProfile | None) -> list[ToolSpec]:
+        tools = of(bot)
+        return tools.specs if tools else []
+
+    def run(bot: BotProfile | None, decision: UseTool, bot_name: str) -> ToolResult | None:
+        tools = of(bot)
+        found = tools.find(decision.server, decision.tool) if tools else None
+        if found is None:
+            return ToolResult(
+                server=decision.server, tool=decision.tool, arguments=decision.arguments, error=True,
+                result="Essa ferramenta não está ligada para este bot. Use só as de tools.",
+            )
+        row, spec = found
+        card = {
+            "server_id": str(row["id"]), "server": row["name"], "tool": spec.name,
+            "arguments": decision.arguments, "why": decision.why, "bot_name": bot_name,
+        }
+        if spec.read_only:
+            with conn.transaction():
+                card_id = post(conn, conversation_id, f"Usando {spec.name}", bot_name, "mcp",
+                               {**card, "status": "running", "read_only": True})
+            result = mcp.run(owner, row, spec.name, decision.arguments, user.allow_external_ai)
+            with conn.transaction():
+                jobs.update_card(conn, card_id, "error" if result.error else "done",
+                                 result=result.result[:1500])
+            return result
+        assert bot is not None
+        with conn.transaction():
+            payload = {**card, "action": "mcp_call", "bot_id": str(bot_ids[id(bot)]),
+                       "status": "review"}
+            card_id = post(conn, conversation_id, f"Usar {spec.name}", bot_name, "approval", payload)
+            conn.execute(
+                """INSERT INTO approvals (conversation_id, message_id, action, payload)
+                   VALUES (%s, %s, 'mcp_call', %s)""",
+                (conversation_id, card_id, Jsonb(payload)),
+            )
+        return None
+
+    return ToolHooks(specs, run)
 
 
 @router.get("/health")
@@ -1339,6 +1465,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                 on_browse,
                 billing,
                 on_delegate,
+                chat_tools(conn, user, conversation_id, bot_ids),
             )
         except ProviderError as exc:
             return JSONResponse(status_code=502, content={"detail": str(exc)})
@@ -1450,6 +1577,19 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                 owned_bot(conn, user, target)
                 jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
                              "delegate", data["task"])
+            jobs.update_card(conn, card_id, "queued" if approved else "rejected")
+            return {"id": approval_id, "status": status}
+        if approval["action"] == "mcp_call":
+            card_id = approval["message_id"]
+            data = approval["payload"]
+            if approved:
+                target = UUID(data["bot_id"])
+                owned_bot(conn, user, target)
+                jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
+                             "mcp", f"{data['server']} · {data['tool']}", payload=data)
+            else:
+                post(conn, approval["conversation_id"],
+                     f"Combinado, não usei {data['tool']}.", data["bot_name"])
             jobs.update_card(conn, card_id, "queued" if approved else "rejected")
             return {"id": approval_id, "status": status}
         if approved:

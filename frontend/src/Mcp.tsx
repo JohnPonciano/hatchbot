@@ -1,0 +1,241 @@
+import { Check, Eye, PencilLine, Plug, RefreshCw, ShieldCheck, Trash2, Wrench } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { api, errorMessage } from './api'
+import type { McpCallPayload, McpServer } from './api'
+
+const callStatus: Record<McpCallPayload['status'], string> = {
+  review: 'Esperando sua aprovação',
+  queued: 'Aprovado, na fila',
+  running: 'Rodando…',
+  done: 'Concluído',
+  rejected: 'Recusado',
+  error: 'Deu erro',
+}
+
+function Arguments({ value }: { value: Record<string, unknown> }) {
+  const entries = Object.entries(value)
+  if (!entries.length) return <small className="muted">Sem argumentos</small>
+  return <dl className="mcp-args">{entries.map(([key, item]) => <div key={key}>
+    <dt>{key}</dt><dd>{typeof item === 'string' ? item : JSON.stringify(item)}</dd>
+  </div>)}</dl>
+}
+
+/** Cartão de uma chamada de ferramenta MCP: leitura que já rodou ou ação esperando aprovação. */
+export function McpCallCard({ payload, approvalId, onChanged, report }: {
+  payload: McpCallPayload; approvalId?: string | null; onChanged: () => void; report: (error: unknown) => void;
+}) {
+  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
+
+  async function decide(decision: 'approve' | 'reject') {
+    if (!approvalId) return
+    setBusy(decision)
+    try {
+      await api.decide(approvalId, decision)
+      onChanged()
+    } catch (error) {
+      report(error)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const asking = payload.status === 'review' && !!approvalId
+  return <div className={`card mcp-card ${payload.status}`}>
+    <div className="card-heading">
+      {payload.read_only ? <Eye size={16} /> : <Wrench size={16} />}
+      <strong>{payload.tool}</strong>
+      <span className="mcp-server"><Plug size={12} /> {payload.server}</span>
+    </div>
+    {payload.why && <p className="card-summary">{payload.why}</p>}
+    <Arguments value={payload.arguments} />
+    {payload.result && <pre className={`mcp-result${payload.status === 'error' ? ' failed' : ''}`}>{payload.result}</pre>}
+    {asking ? <>
+      <p className="mcp-warning"><ShieldCheck size={14} /> Esta ferramenta pode alterar dados em {payload.server}. Ela só roda se você aprovar.</p>
+      <div className="card-actions">
+        <button className="primary small" disabled={!!busy} onClick={() => void decide('approve')}><Check size={15} /> {busy === 'approve' ? 'Aprovando…' : 'Aprovar e rodar'}</button>
+        <button className="secondary small" disabled={!!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Recusando…' : 'Recusar'}</button>
+      </div>
+    </> : <small role="status" className={`mcp-status ${payload.status}`}>{callStatus[payload.status]}</small>}
+  </div>
+}
+
+function ServerForm({ server, onSaved, onCancel }: {
+  server?: McpServer; onSaved: (server: McpServer) => void; onCancel?: () => void;
+}) {
+  const [name, setName] = useState(server?.name ?? '')
+  const [url, setUrl] = useState(server?.url ?? '')
+  const [header, setHeader] = useState(server?.token_header ?? 'Authorization')
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const input = { name: name.trim(), url: url.trim(), token_header: header.trim() || 'Authorization', ...(token.trim() ? { token: token.trim() } : {}) }
+      const saved = server ? await api.updateMcpServer(server.id, input) : await api.addMcpServer(input)
+      setToken('')
+      if (!server) { setName(''); setUrl('') }
+      onSaved(saved)
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <form className="mcp-form" onSubmit={submit}>
+    <div className="mcp-form-row">
+      <label>Nome<input value={name} maxLength={40} required placeholder="Loja" onChange={event => setName(event.target.value)} /></label>
+      <label className="grow">URL do servidor<input value={url} required type="url" placeholder="https://exemplo.com/mcp" onChange={event => setUrl(event.target.value)} /></label>
+    </div>
+    <div className="mcp-form-row">
+      <label>Cabeçalho<input value={header} maxLength={41} onChange={event => setHeader(event.target.value)} /></label>
+      <label className="grow">Token {server?.has_token && <small>(salvo; deixe vazio para manter)</small>}
+        <input value={token} type="password" autoComplete="off" placeholder={server?.has_token ? '••••••••' : 'Opcional'} onChange={event => setToken(event.target.value)} /></label>
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <div className="mcp-form-actions">
+      <button className="primary small" disabled={busy || !name.trim() || !url.trim()}>{busy ? 'Conectando…' : server ? 'Salvar e reconectar' : 'Conectar servidor'}</button>
+      {onCancel && <button className="text-button" type="button" disabled={busy} onClick={onCancel}>Cancelar</button>}
+    </div>
+  </form>
+}
+
+function ServerRow({ server, onChanged, onRemoved }: {
+  server: McpServer; onChanged: (server: McpServer) => void; onRemoved: () => void;
+}) {
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+
+  async function act(kind: string, run: () => Promise<void>) {
+    setBusy(kind)
+    setError('')
+    try {
+      await run()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const writes = server.tools.filter(tool => !tool.read_only).length
+  return <li className="mcp-server-item">
+    <div className="mcp-server-head">
+      <span className="item-icon"><Plug size={18} /></span>
+      <div className="item-body">
+        <h2>{server.name}</h2>
+        <p className="muted mcp-url">{server.url}</p>
+        <p>{server.tools.length} {server.tools.length === 1 ? 'ferramenta' : 'ferramentas'}
+          {writes > 0 && <> · {writes} {writes === 1 ? 'pede' : 'pedem'} aprovação</>}
+          {' · '}{server.bot_ids.length ? `${server.bot_ids.length} ${server.bot_ids.length === 1 ? 'bot usa' : 'bots usam'}` : 'nenhum bot usa ainda'}</p>
+        {server.last_error && <p className="form-error">{server.last_error}</p>}
+      </div>
+      <div className="mcp-server-actions">
+        <button className="icon-button" title="Atualizar ferramentas" aria-label={`Atualizar ferramentas de ${server.name}`} disabled={!!busy}
+          onClick={() => void act('sync', async () => onChanged(await api.syncMcpServer(server.id)))}><RefreshCw size={16} className={busy === 'sync' ? 'spin' : ''} /></button>
+        <button className="icon-button" title="Editar" aria-label={`Editar ${server.name}`} disabled={!!busy} onClick={() => setEditing(value => !value)}><PencilLine size={16} /></button>
+        <button className="icon-button" title="Remover" aria-label={`Remover ${server.name}`} disabled={!!busy}
+          onClick={() => { if (window.confirm(`Remover ${server.name}? Os bots deixam de usar as ferramentas dele.`)) void act('delete', async () => { await api.deleteMcpServer(server.id); onRemoved() }) }}><Trash2 size={16} /></button>
+      </div>
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {editing && <ServerForm server={server} onCancel={() => setEditing(false)} onSaved={saved => { setEditing(false); onChanged(saved) }} />}
+    {server.tools.length > 0 && <ul className="mcp-tools">
+      {server.tools.map(tool => <li key={tool.name} title={tool.description}>
+        {tool.read_only ? <Eye size={13} /> : <Wrench size={13} />}
+        <code>{tool.name}</code>
+        <span className={`tag ${tool.read_only ? '' : 'warn'}`}>{tool.read_only ? 'leitura' : 'pede aprovação'}</span>
+      </li>)}
+    </ul>}
+  </li>
+}
+
+/** Lista de servidores MCP da pessoa, na tela de Integrações. */
+export function McpSection() {
+  const [servers, setServers] = useState<McpServer[] | null>(null)
+  const [error, setError] = useState('')
+  const [adding, setAdding] = useState(false)
+
+  const load = useCallback((signal?: AbortSignal) => api.mcpServers(signal)
+    .then(list => { if (!signal?.aborted) setServers(list) })
+    .catch(failure => { if (!signal?.aborted) setError(errorMessage(failure)) }), [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void load(controller.signal)
+    return () => controller.abort()
+  }, [load])
+
+  return <section className="mcp-section">
+    <header className="mcp-section-head">
+      <div>
+        <h2>Servidores MCP</h2>
+        <p className="page-intro">Dê ferramentas aos seus bots: conecte servidores MCP (Streamable HTTP). Ferramentas de leitura rodam direto; as que alteram algo pedem sua aprovação no chat. Depois, ligue o servidor nas configurações de cada bot.</p>
+      </div>
+      {!adding && <button className="secondary small" onClick={() => setAdding(true)}><Plug size={15} /> Adicionar servidor</button>}
+    </header>
+    {adding && <ServerForm onCancel={() => setAdding(false)} onSaved={saved => { setAdding(false); setServers(list => [...(list ?? []), saved]) }} />}
+    {error ? <p className="form-error" role="alert">{error}</p>
+      : servers === null ? <p className="loading" role="status">Carregando servidores…</p>
+      : servers.length === 0 ? !adding && <p className="muted">Nenhum servidor MCP conectado.</p>
+      : <ul className="item-list mcp-servers">{servers.map(server => <ServerRow key={server.id} server={server}
+        onChanged={saved => setServers(list => list?.map(item => item.id === saved.id ? saved : item) ?? null)}
+        onRemoved={() => setServers(list => list?.filter(item => item.id !== server.id) ?? null)} />)}</ul>}
+  </section>
+}
+
+/** Escolha dos servidores MCP que um bot pode usar. Salva na hora. */
+export function BotMcpPicker({ botId, botName }: { botId: string; botName: string }) {
+  const [servers, setServers] = useState<McpServer[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.mcpServers(controller.signal)
+      .then(list => { if (!controller.signal.aborted) setServers(list) })
+      .catch(failure => { if (!controller.signal.aborted) setError(errorMessage(failure)) })
+    return () => controller.abort()
+  }, [])
+
+  async function toggle(server: McpServer, on: boolean) {
+    if (!servers) return
+    const before = servers
+    const linked = (item: McpServer, value: boolean) => ({
+      ...item, bot_ids: value ? [...item.bot_ids.filter(id => id !== botId), botId] : item.bot_ids.filter(id => id !== botId),
+    })
+    // Marca na hora; se o servidor recusar, volta como estava.
+    const next = servers.map(item => item.id === server.id ? linked(item, on) : item)
+    setServers(next)
+    setBusy(true)
+    setError('')
+    try {
+      const saved = await api.setBotMcp(botId, next.filter(item => item.bot_ids.includes(botId)).map(item => item.id))
+      setServers(current => current?.map(item => linked(item, saved.server_ids.includes(item.id))) ?? null)
+    } catch (failure) {
+      setServers(before)
+      setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div className="drawer-section">
+    <span className="drawer-label">Ferramentas MCP</span>
+    {servers === null ? <p className="muted">{error || 'Carregando…'}</p>
+      : servers.length === 0 ? <p className="muted">Nenhum servidor conectado. Adicione em Integrações.</p>
+      : <ul className="mcp-pick">{servers.map(server => <li key={server.id}>
+        <label><input type="checkbox" disabled={busy} checked={server.bot_ids.includes(botId)}
+          onChange={event => void toggle(server, event.target.checked)} />
+          <span><strong>{server.name}</strong><small>{server.tools.length} ferramentas</small></span></label>
+      </li>)}</ul>}
+    {error && servers !== null && <p className="form-error" role="alert">{error}</p>}
+    {servers !== null && servers.some(server => server.bot_ids.includes(botId)) && <p className="muted mcp-hint">Peça pelo nome da ferramenta, por exemplo: "{botName}, usa {servers.find(server => server.bot_ids.includes(botId))?.tools[0]?.name ?? 'a ferramenta'}".</p>}
+  </div>
+}

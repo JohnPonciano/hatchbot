@@ -84,6 +84,8 @@ services:
       LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
       LOCAL_LLM_ALLOWED_HOSTS: ${LOCAL_LLM_ALLOWED_HOSTS:-}
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
+      # Hosts internos (separados por vírgula) que podem ser servidores MCP. O resto precisa ser HTTPS público.
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
     extra_hosts:
       # Deixa o container falar com Ollama/LM Studio rodando na máquina host.
       - host.docker.internal:host-gateway
@@ -122,6 +124,8 @@ services:
       LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
       LOCAL_LLM_ALLOWED_HOSTS: ${LOCAL_LLM_ALLOWED_HOSTS:-}
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
+      # Hosts internos (separados por vírgula) que podem ser servidores MCP. O resto precisa ser HTTPS público.
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
     extra_hosts:
       - host.docker.internal:host-gateway
     volumes:

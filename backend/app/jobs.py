@@ -2,18 +2,19 @@
 
 import logging
 import time
+from collections.abc import Callable
 from functools import partial
 from uuid import UUID
 
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, browser, credits, usage
+from . import agent, browser, credits, mcp, usage
 from .actions import post
 from .auth import demo_mode
 from .db import Connection, connect
 from .integrations import IntegrationOwner, load_integration, workspace_provider
-from .providers import BotProfile, ChatContext, ProviderError, Reply
+from .providers import BotProfile, ChatContext, ChatMessage, LLMProvider, ProviderError, Reply
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +40,14 @@ def propose(
 
 def enqueue(
     conn: Connection, conversation_id: UUID, card_id: int, bot_id: UUID, bot_name: str,
-    kind: str, goal: str, start_url: str | None = None,
+    kind: str, goal: str, start_url: str | None = None, payload: dict | None = None,
 ) -> None:
     conn.execute(
-        """INSERT INTO agent_jobs (conversation_id, card_id, bot_id, bot_name, kind, goal, start_url)
-           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-        (conversation_id, card_id, bot_id, bot_name, kind, goal, start_url),
+        """INSERT INTO agent_jobs (conversation_id, card_id, bot_id, bot_name, kind, goal, start_url,
+               payload)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        (conversation_id, card_id, bot_id, bot_name, kind, goal, start_url,
+         Jsonb(payload) if payload is not None else None),
     )
 
 
@@ -110,6 +113,10 @@ def execute(conn: Connection, job: dict) -> None:
         ), conn).run(job["id"])
         return
 
+    if job["kind"] == "mcp":
+        run_tool(conn, job, owner, bot, build, byok)
+        return
+
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
     try:
         with conn.transaction(), usage.recording() as calls:
@@ -124,6 +131,56 @@ def execute(conn: Connection, job: dict) -> None:
             conclude(conn, job, "done", decision.text)
     except (credits.LimitReached, ProviderError) as exc:
         conclude(conn, job, "error", str(exc))
+
+
+def run_tool(
+    conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
+    build: Callable[[str], LLMProvider], byok: bool,
+) -> None:
+    """Ferramenta MCP aprovada no chat: roda, mostra o resultado no cartão e o bot responde."""
+    data = job["payload"] or {}
+    if job["state"] == "running":
+        # Reinício no meio: a ferramenta pode ter rodado. Não repete uma ação com efeito.
+        conclude(conn, job, "error", f"A chamada de {data.get('tool')} foi interrompida por um "
+                 "reinício. Confira no serviço antes de pedir de novo.")
+        return
+    with conn.transaction():
+        conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
+        row = conn.execute(
+            """SELECT s.id, s.name, s.url, s.token_header, s.encrypted_token
+               FROM mcp_servers s JOIN bot_mcp_servers b ON b.server_id = s.id
+               WHERE s.id = %s AND b.bot_id = %s AND s.company_id = %s AND s.user_id = %s""",
+            (data.get("server_id"), job["bot_id"], owner.company_id, owner.user_id),
+        ).fetchone()
+    if row is None:
+        conclude(conn, job, "error", "O servidor MCP foi removido ou desligado deste bot.")
+        return
+    result = mcp.run(owner, row, str(data.get("tool")), data.get("arguments") or {},
+                     job["allow_external_ai"])
+    status = "error" if result.error else "done"
+    with conn.transaction():
+        update_card(conn, job["card_id"], status, result=result.result[:1500])
+    meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
+    fallback = f"{'Deu erro ao usar' if result.error else 'Usei'} {result.tool}: {result.result[:900]}"
+    try:
+        with conn.transaction(), usage.recording() as calls:
+            with meter.reserve(bot.model_tier) as plan:
+                history = conn.execute(
+                    """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s
+                       AND kind = 'text' ORDER BY id DESC LIMIT 8""",
+                    (job["conversation_id"],),
+                ).fetchall()
+                decision = build(plan.tier).decide(ChatContext(
+                    history=[ChatMessage(**item) for item in reversed(history)], recent_checks=[],
+                    message=f"A pessoa aprovou e a ferramenta {result.tool} rodou. Conte o resultado.",
+                    bot=bot, tool_results=[result],
+                ))
+                meter.charge(plan, credits.credits_for(plan.tier, calls), job["bot_id"], "reply")
+            usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
+        text = decision.text if isinstance(decision, Reply) else fallback
+    except (credits.LimitReached, ProviderError):
+        text = fallback
+    conclude(conn, job, status, text)
 
 
 def process_one(conn: Connection) -> bool:

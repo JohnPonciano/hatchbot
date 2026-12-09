@@ -51,12 +51,12 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
 
-export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion' | 'browse' | 'watch' | 'alert'
+export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion' | 'browse' | 'watch' | 'alert' | 'mcp'
 
 export interface Attachment {
   id: string
@@ -172,6 +172,47 @@ export interface DelegationPayload {
   bot_id: string
   bot_name: string
   task: string
+  status: 'review' | 'queued' | 'running' | 'done' | 'rejected' | 'error'
+}
+
+export interface McpTool {
+  name: string
+  title: string
+  description: string
+  read_only: boolean
+}
+
+export interface McpServer {
+  id: string
+  name: string
+  url: string
+  token_header: string
+  has_token: boolean
+  tools: McpTool[]
+  synced_at: string | null
+  last_error: string | null
+  bot_ids: string[]
+}
+
+export interface McpServerInput {
+  name: string
+  url: string
+  token_header?: string
+  token?: string
+  clear_token?: boolean
+}
+
+export interface McpCallPayload {
+  action?: 'mcp_call'
+  server_id: string
+  server: string
+  tool: string
+  arguments: Record<string, unknown>
+  why: string
+  bot_name: string
+  bot_id?: string
+  read_only?: boolean
+  result?: string
   status: 'review' | 'queued' | 'running' | 'done' | 'rejected' | 'error'
 }
 
@@ -634,6 +675,13 @@ export const api = {
   cancelWatch: (messageId: number) => request<void>(`/watch-proposals/${messageId}/cancel`, { method: 'POST' }),
   updateWatch: (id: string, change: { active?: boolean; urgent_when?: string; interval_minutes?: number }) =>
     request<Watch>(`/watches/${id}`, { method: 'POST', body: change }),
+  mcpServers: (signal?: AbortSignal) => request<McpServer[]>('/mcp/servers', { signal }),
+  addMcpServer: (input: McpServerInput) => request<McpServer>('/mcp/servers', { method: 'POST', body: input }),
+  updateMcpServer: (id: string, input: McpServerInput) => request<McpServer>(`/mcp/servers/${id}`, { method: 'POST', body: input }),
+  syncMcpServer: (id: string) => request<McpServer>(`/mcp/servers/${id}/sync`, { method: 'POST' }),
+  deleteMcpServer: (id: string) => request<void>(`/mcp/servers/${id}`, { method: 'DELETE' }),
+  setBotMcp: (botId: string, serverIds: string[]) =>
+    request<{ server_ids: string[] }>(`/bots/${botId}/mcp`, { method: 'POST', body: { server_ids: serverIds } }),
   deleteWatch: (id: string) => request<void>(`/watches/${id}`, { method: 'DELETE' }),
   watchKey: (id: string) => request<{ key: string; url: string }>(`/watches/${id}/key`, { method: 'POST' }),
   testWatch: (id: string) => request<{ queued: boolean }>(`/watches/${id}/test`, { method: 'POST' }),

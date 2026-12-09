@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import type { IntegrationInput, IntegrationProvider, IntegrationStatus } from './api'
+import { McpSection } from './Mcp'
 
 type LocalSource = 'server' | 'docker' | 'lan'
 
@@ -277,5 +278,6 @@ export function IntegrationsView({ onExpired }: { onExpired: () => void }) {
       setRetry(value => value + 1)
     }}>Tentar novamente</button></div> : active ? <IntegrationForm initial={active} onExpired={onExpired} allowExternal={allowExternal} />
       : <p className="loading" role="status">Carregando integração…</p>}
+    <McpSection />
   </section>
 }
