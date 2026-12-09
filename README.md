@@ -19,6 +19,16 @@ O instalador pergunta:
 
 Os serviços opcionais são ativados por `COMPOSE_PROFILES` no `.env`: `ollama` para a IA local e `public` para o Caddy com HTTPS.
 
+### Servidor em casa com Cloudflare Tunnel e Supabase
+
+Para publicar a partir de um computador comum, sem abrir portas no roteador:
+
+1. No painel da Cloudflare, em **Zero Trust → Networks → Tunnels**, crie um túnel e adicione o hostname público (ex.: `zaizai.suaempresa.com.br`) apontando para `http://web:80`. Copie o token do conector.
+2. No Supabase, abra **Connect → Session pooler** e copie a URI (porta 5432), com a senha do banco. O *Transaction pooler* (porta 6543) não funciona com o app, que usa LISTEN/NOTIFY.
+3. Rode `./instalar.sh`, escolha **3) Servidor em casa** e, em banco de dados, **2) Supabase**.
+
+O instalador ativa o perfil `tunnel` (container `cloudflared`), desliga o PostgreSQL local (`DB_REPLICAS=0`) e cria as tabelas no schema `zaizai` (`DB_SCHEMA`), fora da API de dados do Supabase, que só expõe o `public`. Faça backup do volume `integration-secrets`: sem a chave dele, as chaves de IA salvas no banco não podem ser lidas.
+
 ## Subir em modo mock
 
 Requer Docker com o plugin Compose v2. Os comandos são independentes do agente de desenvolvimento.

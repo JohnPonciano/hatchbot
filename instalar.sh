@@ -21,6 +21,13 @@ ask() { # ask "Pergunta" "padrão" -> resposta
   printf '%s' "${answer:-$2}"
 }
 
+ask_secret() { # ask_secret "Pergunta" -> resposta (sem mostrar na tela)
+  local answer
+  read -r -s -p "  $1: " answer </dev/tty || true
+  echo >&2
+  printf '%s' "$answer"
+}
+
 yes_no() { # yes_no "Pergunta" s|n
   local hint answer
   [ "$2" = s ] && hint="S/n" || hint="s/N"
@@ -36,8 +43,8 @@ random_secret() {
 set_env() { # set_env CHAVE valor  (substitui ou acrescenta no .env)
   local key="$1" value="$2" tmp
   tmp="$(mktemp)"
-  awk -v k="$key" -v v="$value" '
-    BEGIN { done = 0 }
+  K="$key" V="$value" awk '
+    BEGIN { done = 0; k = ENVIRON["K"]; v = ENVIRON["V"] }
     $0 ~ "^" k "=" { print k "=" v; done = 1; next }
     { print }
     END { if (!done) print k "=" v }
@@ -118,11 +125,30 @@ if [ "$configure" = 1 ]; then
   echo
   info "Como você vai usar o Dot?"
   info "  1) Só nesta máquina (local)"
-  info "  2) Publicado na internet, com domínio e HTTPS (servidor/VPS)"
+  info "  2) Publicado na internet, com domínio e HTTPS (servidor/VPS com portas 80 e 443)"
+  info "  3) Servidor em casa, publicado pelo Cloudflare Tunnel (sem abrir portas)"
   mode="$(ask "Escolha" 1)"
   profiles=()
 
-  if [ "$mode" = 2 ]; then
+  if [ "$mode" = 3 ]; then
+    domain="$(ask "Domínio público configurado no túnel (ex.: zaizai.suaempresa.com.br)" "")"
+    domain="${domain#http://}"; domain="${domain#https://}"; domain="${domain%%/*}"
+    [ -n "$domain" ] || fail "Informe um domínio."
+    info "No painel da Cloudflare (Zero Trust > Networks > Tunnels), o hostname $domain deve apontar para http://web:80."
+    info "Copie o token do túnel na tela de instalação do conector (o texto longo depois de --token)."
+    token="$(ask_secret "Token do túnel")"
+    [ -n "$token" ] || fail "Informe o token do túnel."
+    set_env CLOUDFLARE_TUNNEL_TOKEN "'$token'"
+    set_env DOT_DOMAIN ""
+    set_env DOT_PUBLIC_URL "https://$domain"
+    set_env COOKIE_SECURE 1
+    set_env DOT_DEMO_MODE 0
+    profiles+=(tunnel)
+    public_url="https://$domain"
+    admin_company="$(ask "Nome da empresa do primeiro administrador" "")"
+    admin_email="$(ask "E-mail do primeiro administrador" "")"
+  elif [ "$mode" = 2 ]; then
+    set_env CLOUDFLARE_TUNNEL_TOKEN ""
     domain="$(ask "Domínio (ex.: dot.suaempresa.com.br)" "")"
     domain="${domain#http://}"; domain="${domain#https://}"; domain="${domain%%/*}"
     [ -n "$domain" ] || fail "Informe um domínio."
@@ -136,6 +162,7 @@ if [ "$configure" = 1 ]; then
     admin_company="$(ask "Nome da empresa do primeiro administrador" "")"
     admin_email="$(ask "E-mail do primeiro administrador" "")"
   else
+    set_env CLOUDFLARE_TUNNEL_TOKEN ""
     set_env COOKIE_SECURE 0
     set_env DOT_DOMAIN ""
     set_env DOT_PUBLIC_URL ""
@@ -146,6 +173,29 @@ if [ "$configure" = 1 ]; then
       admin_company="$(ask "Nome da sua empresa" "")"
       admin_email="$(ask "Seu e-mail (administrador)" "")"
     fi
+  fi
+
+  echo
+  info "Banco de dados:"
+  info "  1) PostgreSQL nesta máquina (padrão)"
+  info "  2) Supabase ou outro PostgreSQL externo (backup fora desta máquina)"
+  if [ "$(ask "Escolha" 1)" = 2 ]; then
+    info "No Supabase: Connect > Session pooler (porta 5432). Use a URI com a senha do banco."
+    info "O modo Transaction pooler (porta 6543) não serve: o app usa LISTEN/NOTIFY."
+    db_url="$(ask_secret "URL do banco (postgresql://...)")"
+    [[ "$db_url" =~ ^postgres(ql)?:// ]] || fail "A URL precisa começar com postgresql://"
+    [[ "$db_url" == *":6543/"* ]] && fail "Essa é a porta do Transaction pooler. Use o Session pooler (porta 5432)."
+    [[ "$db_url" == *"sslmode="* ]] || db_url="$db_url$([[ "$db_url" == *"?"* ]] && echo "&" || echo "?")sslmode=require"
+    set_env DATABASE_URL "'$db_url'"
+    set_env DB_SCHEMA zaizai
+    set_env DB_REPLICAS 0
+    set_env DATA_INTERNAL false
+    info "As tabelas ficam no schema zaizai, fora da API pública do Supabase."
+  else
+    set_env DATABASE_URL ""
+    set_env DB_SCHEMA ""
+    set_env DB_REPLICAS 1
+    set_env DATA_INTERNAL true
   fi
 
   echo
@@ -171,6 +221,8 @@ echo
 
 # --- Subir --------------------------------------------------------------------
 bold "3. Subindo o Dot (a primeira vez demora alguns minutos)"
+# Recria as redes caso o modo do banco tenha mudado. Os dados (volumes) são mantidos.
+[ "$configure" = 1 ] && "${COMPOSE[@]}" down --remove-orphans >/dev/null 2>&1 || true
 "${COMPOSE[@]}" up --build -d || fail "O Docker Compose falhou. Veja a mensagem acima (se for '429 Too Many Requests', espere alguns minutos e rode de novo)."
 
 info "Aguardando a API responder..."
@@ -220,5 +272,5 @@ info "  Iniciar:    ${COMPOSE[*]} up -d"
 info "  Logs:       ${COMPOSE[*]} logs -f api worker"
 info "  Atualizar:  git pull && ./instalar.sh"
 
-[ -z "$(get_env DOT_DOMAIN)" ] && open_url "${invite:-$public_url}"
+[ -z "$(get_env DOT_DOMAIN)" ] && [ -z "$(get_env CLOUDFLARE_TUNNEL_TOKEN)" ] && open_url "${invite:-$public_url}"
 exit 0
