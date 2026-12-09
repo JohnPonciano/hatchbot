@@ -6,7 +6,7 @@ let registration: Promise<ServiceWorkerRegistration | undefined> | undefined
 export function registerApp() {
   if (!import.meta.env.PROD || !window.isSecureContext || !('serviceWorker' in navigator)) return
   registration ??= navigator.serviceWorker.register('/sw.js').catch(error => {
-    console.warn('Falha ao registrar o Dot como PWA.', error)
+    console.warn('Falha ao registrar o ZaiZai como PWA.', error)
     return undefined
   })
 }
@@ -94,11 +94,11 @@ export function PushSettings() {
     <div>
       <h2>Notificações push</h2>
       <p>{supported === false
-        ? 'Use um navegador compatível em HTTPS. No iPhone ou iPad, adicione o Dot à Tela de Início e abra por ela.'
+        ? 'Use um navegador compatível em HTTPS. No iPhone ou iPad, adicione o ZaiZai à Tela de Início e abra por ela.'
         : config?.public_key === null
           ? 'As notificações push estão desativadas no servidor.'
           : permission === 'denied'
-            ? 'Permita notificações para o Dot nas configurações do navegador ou do dispositivo.'
+            ? 'Permita notificações para o ZaiZai nas configurações do navegador ou do dispositivo.'
             : 'Receba avisos de respostas e checagens neste dispositivo.'}</p>
     </div>
     {error && <p role="alert">{error}</p>}

@@ -129,7 +129,7 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
         <datalist id="integration-models">{models.map(id => <option key={id} value={id} />)}</datalist>
         <p className="integration-help">As próximas mensagens e o contexto recente do chat serão enviados ao provedor ativo.</p>
       </> : allowExternal && !local && <p className="integration-help">{provider === 'mock'
-        ? 'Use o Dot com respostas de demonstração e dados locais.'
+        ? 'Use o ZaiZai com respostas de demonstração e dados locais.'
         : 'Use o provedor definido na configuração do servidor. O padrão é modo mock.'}</p>}
       {active.has_key && provider !== active.provider && <p className="integration-help">Salvar esta configuração remove a chave do provedor anterior.</p>}
       {error && <div className="feedback" role="alert">{error}</div>}

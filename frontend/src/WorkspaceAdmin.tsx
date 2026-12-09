@@ -46,7 +46,7 @@ export function InvitationView({ token, onAccept, onExit }: {
 
   return <main className="login-shell"><section className="login-card">
     <div className="login-heading">
-      <h1>{details ? `Entrar em ${details.company}` : 'Convite para o Dot'}</h1>
+      <h1>{details ? `Entrar em ${details.company}` : 'Convite para o ZaiZai'}</h1>
       {details ? <p>{details.email} · {roles[details.role]}</p> : !error && <p role="status">Validando convite…</p>}
     </div>
     {error && <p className="feedback" role="alert">{error}</p>}

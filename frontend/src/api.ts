@@ -316,7 +316,7 @@ export const api = {
 }
 
 export function errorMessage(error: unknown) {
-  return error instanceof ApiError ? error.message : 'Falha na conexão com o Dot. Tente de novo.'
+  return error instanceof ApiError ? error.message : 'Falha na conexão com o ZaiZai. Tente de novo.'
 }
 
 export function browserStreamUrl(botId: string, appId?: string) {

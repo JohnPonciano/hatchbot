@@ -46,7 +46,7 @@ h1, h2, p { margin: 0; }
 /* Marca */
 .dot-mark {
   display: inline-grid; flex: 0 0 auto; place-items: center; width: 36px; height: 36px;
-  color: #000; border-radius: 50%; background: #fff;
+  color: #000; border-radius: 50%; background: transparent;
 }
 .brand { display: flex; gap: 11px; align-items: center; min-height: 44px; }
 .brand strong, .profile strong { display: block; font-size: 1.05rem; line-height: 1.15; letter-spacing: -.01em; }
@@ -391,7 +391,8 @@ h1, h2, p { margin: 0; }
 @keyframes wobble { 0%, 60%, 100% { transform: rotate(0); } 68% { transform: rotate(-5deg); } 76% { transform: rotate(5deg); } 84% { transform: rotate(-3deg); } 92% { transform: rotate(2deg); } }
 @keyframes shake { 0% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } 100% { transform: rotate(-3deg); } }
 @keyframes crack { to { stroke-dashoffset: 0; } }
-@keyframes glow { from { box-shadow: 0 0 0 0 currentColor; } to { box-shadow: 0 0 0 40px transparent; } }
+/* Brilho que acompanha o contorno do bichinho, sem anel em volta. */
+@keyframes glow { 0% { filter: drop-shadow(0 0 0 #fff0); } 40% { filter: drop-shadow(0 0 26px #ffffff55); } 100% { filter: drop-shadow(0 0 0 #fff0); } }
 @media (prefers-reduced-motion: reduce) {
   .egg-stage .egg, .egg-shell, .hatchling, .hatch-panel { animation: none !important; transition: none !important; }
 }

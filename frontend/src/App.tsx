@@ -66,11 +66,11 @@ function withMentions(text: string, names: string[]): ReactNode {
 }
 
 function DotMark({ className = '' }: { className?: string }) {
-  return <span className={`dot-mark ${className}`} aria-hidden="true"><Sparkles size={21} strokeWidth={2} /></span>
+  return <span className={`dot-mark ${className}`} aria-hidden="true"><Creature shape="flower" color="pearl" size={30} /></span>
 }
 
 function Brand() {
-  return <div className="brand"><DotMark /><div><strong>Dot</strong><small>Sua equipe de bots</small></div></div>
+  return <div className="brand"><DotMark /><div><strong>ZaiZai</strong><small>Uma equipe só pra você</small></div></div>
 }
 
 function Feedback({ children }: { children: ReactNode }) {
@@ -123,7 +123,7 @@ function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSig
         <label>E-mail<input value={email} type="email" autoComplete="username" onChange={e => setEmail(e.target.value)} required /></label>
         <label>Senha<input ref={passwordInput} value={password} type="password" autoComplete="current-password" onChange={e => setPassword(e.target.value)} required /></label>
         {error && <Feedback>{error}</Feedback>}
-        <button className="primary full" disabled={busy}>{busy ? 'Entrando…' : 'Entrar no Dot'}<ArrowRight size={17} /></button>
+        <button className="primary full" disabled={busy}>{busy ? 'Entrando…' : 'Entrar no ZaiZai'}<ArrowRight size={17} /></button>
       </form>
       {registration && <button className="secondary full signup-entry" type="button" onClick={onSignup}>
         Cadastrar empresa
@@ -478,7 +478,7 @@ function NoticesView({ notices, ready, busy, read }: {
     <h1>Notificações</h1><p className="page-intro">Aqui aparecem os avisos de checagens agendadas.</p>
     <PushSettings />
     {!ready ? <p className="loading">Carregando notificações…</p> : notices.length === 0
-      ? <Empty icon={<Bell size={23} />} title="Tudo em dia">Quando uma tarefa encontrar leads pendentes, o Dot avisa você aqui.</Empty>
+      ? <Empty icon={<Bell size={23} />} title="Tudo em dia">Quando uma tarefa encontrar leads pendentes, o ZaiZai avisa você aqui.</Empty>
       : <ul className="item-list">{notices.map(notice => <li key={notice.id} className={`list-item ${notice.read_at ? '' : 'unread'}`}>
         <span className="item-icon"><Bell size={19} /></span>
         <div className="item-body"><h2>Checagem de leads</h2><p><time dateTime={notice.created_at}>{formatDate(notice.created_at)}</time></p><p className="notice-content">{notice.content}</p></div>
@@ -885,7 +885,7 @@ export function App() {
 
   if (user === undefined) return <main className="login-shell stand-by"><DotMark />{error
     ? <><Feedback>{error}</Feedback><button className="secondary" onClick={() => { setError(''); setAttempt(value => value + 1) }}><CircleHelp size={16} /> Tentar novamente</button></>
-    : <p role="status">Abrindo o Dot…</p>}</main>
+    : <p role="status">Abrindo o ZaiZai…</p>}</main>
   if (user === null) return signup
     ? <RequestRegistration onExit={() => setSignup(false)} />
     : <LoginView onLogin={setUser} onSignup={() => setSignup(true)} />

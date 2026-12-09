@@ -8,7 +8,7 @@ function RegistrationCard({ title, children, onExit, icon }: {
   title: string; children: ReactNode; onExit: () => void; icon: ReactNode;
 }) {
   return <main className="login-shell"><section className="login-card registration-card">
-    <div className="brand"><span className="dot-mark">{icon}</span><strong>Dot</strong></div>
+    <div className="brand"><span className="dot-mark">{icon}</span><strong>ZaiZai</strong></div>
     <div className="login-heading"><h1>{title}</h1></div>
     {children}
     <button className="text-button registration-back" type="button" onClick={onExit}>

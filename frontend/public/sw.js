@@ -32,7 +32,7 @@ self.addEventListener('push', event => {
   if (!['message', 'notice'].includes(data?.kind)) return
   const bot = typeof data.bot === 'string' && uuid.test(data.bot) ? data.bot : 'principal'
   const notice = data.kind === 'notice'
-  event.waitUntil(self.registration.showNotification('Dot', {
+  event.waitUntil(self.registration.showNotification('ZaiZai', {
     body: notice ? 'Você tem um novo aviso de checagem.' : 'Você recebeu uma resposta.',
     icon: '/icons/dot-192.png',
     badge: '/icons/dot-192.png',
