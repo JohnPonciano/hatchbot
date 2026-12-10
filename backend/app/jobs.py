@@ -211,10 +211,11 @@ def develop(conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfil
             return
     try:
         if not data.get("job_id"):
-            started = workstation.start(job["bot_id"], {
-                "repo": machine.repo, "base": machine.base_branch, "branch": data["branch"],
+            started = workstation.start(machine.key, {
+                "repo": machine.repo, "base": machine.base_branch,
+                "branch": data["branch"] if machine.repo else machine.base_branch,
                 "goal": job["goal"], "agent": machine.agent, "agent_key": key, "github_token": github,
-                "author": bot.name,
+                "author": bot.name, **workstation.endpoint_for(machine),
             })
             data["job_id"] = started["id"]
             with conn.transaction():
@@ -225,7 +226,7 @@ def develop(conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfil
         deadline = time.monotonic() + DEV_MAX_SECONDS
         last_step = None
         while True:
-            state = workstation.job(job["bot_id"], data["job_id"])
+            state = workstation.job(machine.key, data["job_id"])
             snapshot = (state["step"], len(state.get("log") or []), (state.get("log") or [""])[-1:])
             if snapshot != last_step:
                 last_step = snapshot
@@ -253,6 +254,16 @@ def develop(conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfil
         )
         if not result.get("changed"):
             conclude(conn, job, "done", "Terminei sem mudar nenhum arquivo. " + (summary[-600:] or ""))
+            return
+        if result.get("local"):
+            # Pasta de trabalho da empresa: fica salvo lá, não há GitHub para onde subir.
+            files = result.get("files") or []
+            conclude(
+                conn, job, "done",
+                f"Pronto, salvei na pasta de trabalho da empresa: {len(files)} "
+                f"{'arquivo' if len(files) == 1 else 'arquivos'} ({', '.join(files[:6])}"
+                f"{'…' if len(files) > 6 else ''}).\n\n{summary[-900:]}".strip(),
+            )
             return
         approval = {
             "action": "dev_push", "bot_id": str(job["bot_id"]), "bot_name": job["bot_name"],

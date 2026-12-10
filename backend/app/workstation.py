@@ -18,10 +18,12 @@ from .db import Connection
 from .integrations import IntegrationOwner, load_integration
 from .secret_store import decrypt_key, encrypt_key
 
-Agent = Literal["claude", "codex", "demo"]
+Agent = Literal["claude", "codex", "qwen", "demo"]
 REPO = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$")
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
-AGENT_LABELS = {"claude": "Claude Code", "codex": "Codex", "demo": "Demonstração"}
+AGENT_LABELS = {"claude": "Claude Code", "codex": "Codex", "qwen": "Qwen Code", "demo": "Demonstração"}
+# Sem repositório: a pasta de trabalho da empresa, um git local na máquina, sem GitHub.
+LOCAL_LABEL = "pasta de trabalho da empresa"
 # Provedor de IA do workspace cuja chave serve para cada agente quando a máquina não tem uma.
 AGENT_PROVIDERS = {"claude": "anthropic", "codex": "openai"}
 
@@ -57,7 +59,7 @@ class MachineInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     repo: Annotated[str, StringConstraints(max_length=300)]
     base_branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = "main"
-    agent: Agent = "claude"
+    agent: Agent = "qwen"
     github_token: Annotated[SecretStr, Field(max_length=4096)] | None = None
     agent_key: Annotated[SecretStr, Field(max_length=4096)] | None = None
     clear_agent_key: bool = False
@@ -66,7 +68,7 @@ class MachineInput(BaseModel):
     @classmethod
     def valid_repo(cls, value: str) -> str:
         value = clean_repo(value)
-        if not REPO.fullmatch(value):
+        if value and not REPO.fullmatch(value):
             raise ValueError("Informe o repositório como dono/nome, por exemplo minha-empresa/site.")
         return value
 
@@ -96,10 +98,22 @@ class Machine:
     agent: Agent
     encrypted_github_token: str | None = field(repr=False)
     encrypted_agent_key: str | None = field(repr=False)
+    # Máquina padrão: a pasta da empresa (chave = id da empresa), sem nada salvo para o bot.
+    company_id: UUID | None = None
+
+    @property
+    def key(self) -> UUID:
+        """Pasta da máquina no serviço: a da empresa na padrão, a do bot quando ele tem uma."""
+        return self.company_id or self.bot_id
+
+    @property
+    def label(self) -> str:
+        return self.repo or LOCAL_LABEL
 
     def public(self, uses_workspace_key: bool) -> dict[str, Any]:
         return {
             "repo": self.repo, "base_branch": self.base_branch, "agent": self.agent,
+            "default": self.company_id is not None, "label": self.label,
             "agent_label": AGENT_LABELS[self.agent],
             "has_github_token": self.encrypted_github_token is not None,
             "has_agent_key": self.encrypted_agent_key is not None,
@@ -111,7 +125,34 @@ def scope(owner: IntegrationOwner, bot_id: UUID, what: str) -> str:
     return f"{owner.company_id}:{owner.user_id}:dev:{bot_id}:{what}"
 
 
+def server_agent() -> tuple[str, str, str] | None:
+    """Endereço, modelo e chave da IA do servidor para o Qwen Code (API compatível com OpenAI)."""
+    from .providers import tier_model
+
+    base_url = os.getenv("LLM_BASE_URL", "").strip()
+    key = os.getenv("LLM_API_KEY", "").strip()
+    if os.getenv("LLM_PROVIDER", "mock") != "openai_compatible" or not base_url or not key:
+        return None
+    alibaba = "dashscope" in base_url or "aliyuncs.com" in base_url
+    model = (
+        os.getenv("LLM_MODEL_CODE", "").strip()
+        or ("qwen3-coder-plus" if alibaba else tier_model("avancado"))
+    )
+    return (base_url, model, key) if model else None
+
+
+def company_machine(owner: IntegrationOwner, bot_id: UUID) -> Machine | None:
+    """Máquina padrão de todo bot: a pasta de trabalho da empresa, com o Qwen Code do servidor."""
+    if not configured() or server_agent() is None:
+        return None
+    return Machine(bot_id, "", "main", "qwen", None, None, company_id=owner.company_id)
+
+
 def load(conn: Connection, owner: IntegrationOwner, bot_id: UUID) -> Machine | None:
+    return stored(conn, owner, bot_id) or company_machine(owner, bot_id)
+
+
+def stored(conn: Connection, owner: IntegrationOwner, bot_id: UUID) -> Machine | None:
     row = conn.execute(
         """SELECT w.bot_id, w.repo, w.base_branch, w.agent, w.encrypted_github_token, w.encrypted_agent_key
            FROM bot_workstations w JOIN bots b ON b.id = w.bot_id
@@ -133,7 +174,10 @@ def describe(conn: Connection, owner: IntegrationOwner, bot_id: UUID) -> dict[st
     machine = load(conn, owner, bot_id)
     if machine is None:
         return None
-    shared = machine.encrypted_agent_key is None and workspace_key(conn, owner, machine.agent) is not None
+    shared = machine.encrypted_agent_key is None and (
+        workspace_key(conn, owner, machine.agent) is not None
+        or (machine.agent == "qwen" and server_agent() is not None)
+    )
     return machine.public(shared)
 
 
@@ -150,7 +194,7 @@ def save(conn: Connection, owner: IntegrationOwner, bot_id: UUID, payload: Machi
         ).fetchone()
         if bot is None:
             raise LookupError("Bot não encontrado.")
-        saved = load(conn, owner, bot_id)
+        saved = stored(conn, owner, bot_id)
         github = (
             encrypt_key(scope(owner, bot_id, "github"), payload.github_token.get_secret_value())
             if payload.github_token else
@@ -200,10 +244,21 @@ def secrets_for(conn: Connection, owner: IntegrationOwner, machine: Machine) -> 
         decrypt_key(scope(owner, machine.bot_id, "agent"), machine.encrypted_agent_key)
         if machine.encrypted_agent_key else workspace_key(conn, owner, machine.agent)
     )
+    if not key and machine.agent == "qwen":
+        server = server_agent()
+        key = server[2] if server else None
     if not key:
+        if machine.agent == "qwen":
+            raise SetupError("Configure a IA do servidor (LLM_BASE_URL e LLM_API_KEY) para o Qwen Code.")
         provider = "Anthropic" if machine.agent == "claude" else "OpenAI"
         raise SetupError(f"Falta a chave da {provider} para o {AGENT_LABELS[machine.agent]} desta máquina.")
     return github, key
+
+
+def endpoint_for(machine: Machine) -> dict[str, str]:
+    """Para o Qwen Code: o endereço e o modelo da API do servidor."""
+    server = server_agent() if machine.agent == "qwen" else None
+    return {"agent_base_url": server[0], "agent_model": server[1]} if server else {}
 
 
 def branch_for(goal: str) -> str:

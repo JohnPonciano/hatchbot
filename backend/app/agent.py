@@ -41,6 +41,8 @@ from .providers import (
 logger = logging.getLogger(__name__)
 
 MAX_STEPS = 15
+# Passos seguidos que a IA pode errar antes de desistir e pedir ajuda.
+MAX_MISSES = 3
 # Quanto tempo o agente espera a pessoa devolver o controle antes de desistir.
 PAUSE_LIMIT = 15 * 60
 PAUSE_POLL = 1.5
@@ -190,6 +192,7 @@ class Run:
         ) == "stopped":
             return "stopped", ""
         thought = 0
+        misses = 0
         while thought < MAX_STEPS:
             if self.wait_while_paused() == "stopped":
                 return "stopped", ""
@@ -208,21 +211,33 @@ class Run:
                             "limite renovar ou quando um admin comprar créditos extras em Uso."
                         )
                     mark = len(self.calls)
-                    step = provider.browse_step(
-                        BrowseContext(
-                            goal=job.goal,
-                            bot=job.profile,
-                            page=page,
-                            done_steps=self.card["steps"][-12:],
-                            step=thought,
-                            max_steps=MAX_STEPS,
+                    try:
+                        step = provider.browse_step(
+                            BrowseContext(
+                                goal=job.goal,
+                                bot=job.profile,
+                                page=page,
+                                done_steps=self.card["steps"][-8:],
+                                step=thought,
+                                max_steps=MAX_STEPS,
+                            )
                         )
-                    )
+                        misses = 0
+                    except ProviderError as exc:
+                        # Um passo quebrado (ou a API engasgou) não derruba a tarefa: tenta de novo.
+                        misses += 1
+                        if misses >= MAX_MISSES:
+                            raise
+                        logger.warning("Passo do modo agente falhou (%s/%s): %s", misses, MAX_MISSES, exc)
+                        step = None
                     thought += 1
                     spent = credits.credits_for(job.tier, self.calls[mark:], credits.TYPICAL_STEP)
                     self.spent += self.meter.charge(plan, spent, job.bot_id, "agent")
             except credits.LimitReached as exc:
                 return "limit", str(exc)
+            if step is None:
+                self.update(step="Relendo a página…")
+                continue
             if isinstance(step, Finish):
                 return "done", step.summary
             if isinstance(step, AskUser):

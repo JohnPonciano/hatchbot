@@ -45,6 +45,18 @@ MAX_TABS = int(os.getenv("BROWSER_MAX_TABS", "6"))
 IDLE_SECONDS = int(os.getenv("BROWSER_IDLE_SECONDS", "120"))
 CHECK_TIMEOUT = float(os.getenv("BROWSER_CHECK_TIMEOUT", "45"))
 VIEWPORT = {"width": 1280, "height": 800}
+# Chromium enxuto: sem GPU, extensões, sincronização, tradução e serviços em segundo plano,
+# e com menos processos de renderização. Corta memória e CPU sem mudar o que a página mostra.
+LIGHT_ARGS = (
+    "--disable-gpu", "--disable-extensions", "--disable-component-extensions-with-background-pages",
+    "--disable-background-networking", "--disable-component-update", "--disable-default-apps",
+    "--disable-sync", "--disable-domain-reliability", "--disable-breakpad", "--metrics-recording-only",
+    "--no-first-run", "--no-default-browser-check", "--mute-audio", "--disable-client-side-phishing-detection",
+    "--disable-features=Translate,MediaRouter,OptimizationHints,AcceptCHFrame,InterestFeedContentSuggestions,"
+    "CalculateNativeWinOcclusion,AutofillServerCommunication,BackForwardCache",
+    f"--renderer-process-limit={int(os.getenv('BROWSER_RENDERERS', '2'))}",
+    f"--js-flags=--max-old-space-size={int(os.getenv('BROWSER_JS_HEAP_MB', '512'))}",
+)
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
@@ -119,6 +131,7 @@ class Session:
         self.context = context
         self.page: Page | None = None
         self.cdp: CDPSession | None = None
+        self.casting = False
         self.viewers: set[asyncio.Queue[str]] = set()
         self.last_used = time.monotonic()
         self.last_frame: str | None = None
@@ -204,11 +217,36 @@ class Session:
             cdp = await self.context.new_cdp_session(page)
             self.cdp = cdp
             cdp.on("Page.screencastFrame", lambda params: asyncio.create_task(self._frame(cdp, params)))
-            await cdp.send("Page.startScreencast", {
-                "format": "jpeg", "quality": 62,
-                "maxWidth": VIEWPORT["width"], "maxHeight": VIEWPORT["height"],
-            })
+            self.casting = False
+            if self.viewers:
+                await self._cast(True)
         await self.publish()
+
+    async def _cast(self, on: bool) -> None:
+        """Transmite a tela só enquanto alguém assiste: sem espectador, nada de codificar JPEG."""
+        if self.cdp is None or self.casting == on:
+            return
+        with contextlib.suppress(PlaywrightError):
+            if on:
+                await self.cdp.send("Page.startScreencast", {
+                    "format": "jpeg", "quality": 62,
+                    "maxWidth": VIEWPORT["width"], "maxHeight": VIEWPORT["height"],
+                })
+            else:
+                await self.cdp.send("Page.stopScreencast")
+            self.casting = on
+
+    async def watch(self, queue: asyncio.Queue[str]) -> None:
+        self.viewers.add(queue)
+        async with self.switching:
+            await self._cast(True)
+
+    async def unwatch(self, queue: asyncio.Queue[str]) -> None:
+        self.viewers.discard(queue)
+        if not self.viewers:
+            self.last_frame = None
+            async with self.switching:
+                await self._cast(False)
 
     async def _frame(self, cdp: CDPSession, params: dict[str, Any]) -> None:
         with contextlib.suppress(PlaywrightError):
@@ -324,7 +362,7 @@ SNAPSHOT_JS = """() => {
   const elements = []
   let index = 0
   for (const el of document.querySelectorAll(selector)) {
-    if (elements.length >= 80) break
+    if (elements.length >= 60) break
     const box = el.getBoundingClientRect()
     if (box.width < 2 || box.height < 2 || box.bottom < 0 || box.top > innerHeight * 2) continue
     const style = getComputedStyle(el)
@@ -343,7 +381,7 @@ SNAPSHOT_JS = """() => {
     })
   }
   const text = (document.body ? document.body.innerText : '').replace(/\\n{3,}/g, '\\n\\n')
-  return { url: location.href, title: document.title, text: text.slice(0, 4000), elements }
+  return { url: location.href, title: document.title, text: text.slice(0, 3000), elements }
 }"""
 
 async def settle(page: Page) -> None:
@@ -716,6 +754,7 @@ async def get_session(key: str) -> Session:
             args=[
                 "--disable-blink-features=AutomationControlled", "--disable-dev-shm-usage",
                 "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                *LIGHT_ARGS,
             ],
         )
         await context.route(is_internal, block_internal)
@@ -999,7 +1038,7 @@ async def stream(websocket: WebSocket, bot_id: UUID) -> None:
         return
 
     queue: asyncio.Queue[str] = asyncio.Queue(maxsize=4)
-    session.viewers.add(queue)
+    await session.watch(queue)
     queue.put_nowait(await session.state())
     if session.last_frame:
         queue.put_nowait(session.last_frame)
@@ -1028,5 +1067,5 @@ async def stream(websocket: WebSocket, bot_id: UUID) -> None:
         pass
     finally:
         sender.cancel()
-        session.viewers.discard(queue)
+        await session.unwatch(queue)
         session.last_used = time.monotonic()

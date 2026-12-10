@@ -119,6 +119,18 @@ ADMIN_SESSION_COOKIE = "dot_admin_session"
 SESSION_SECONDS = 12 * 60 * 60
 
 
+# Histórico que vai para a IA: as últimas mensagens, cada uma encurtada. O começo de uma resposta
+# longa basta para dar contexto, e cada caractere a mais é pago em toda mensagem seguinte.
+HISTORY_CHARS = 600
+
+
+def short_message(row: dict) -> ChatMessage:
+    content = row["content"]
+    if len(content) > HISTORY_CHARS:
+        content = content[:HISTORY_CHARS].rstrip() + "…"
+    return ChatMessage(role=row["role"], content=content, bot_name=row["bot_name"])
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     if request.url.path.startswith("/api/templates"):
@@ -238,8 +250,8 @@ class Message(Payload):
         list[BotId], Field(max_length=attachments.MAX_PER_MESSAGE)
     ] = Field(default_factory=list)
     plugins: Annotated[list[str], Field(max_length=3)] = Field(default_factory=list)
-    # Modo agente: o bot pode usar o próprio navegador sozinho para responder.
-    agent: bool = False
+    # Modo agente: o bot pode usar o próprio navegador sozinho. Ligado por padrão: todo bot é agente.
+    agent: bool = True
 
 
 class AgentCommand(Payload):
@@ -669,7 +681,7 @@ def chat_tools(
         if bot_id not in machines:
             with conn.transaction():
                 machine = workstation.load(conn, owner, bot_id)
-            machines[bot_id] = machine.repo if machine else None
+            machines[bot_id] = machine.label if machine else None
         return machines[bot_id]
 
     def develop(bot: BotProfile | None, decision: Develop, bot_name: str) -> str:
@@ -684,12 +696,15 @@ def chat_tools(
             branch = workstation.branch_for(decision.goal)
             payload = {
                 "bot_id": str(bot_id), "bot_name": bot_name, "goal": decision.goal, "repo": machine.repo,
+                "label": machine.label,
                 "base": machine.base_branch, "branch": branch, "agent": machine.agent,
                 "status": "queued", "step": "Na fila da máquina…", "log": [],
             }
-            card_id = post(conn, conversation_id, f"Programando em {machine.repo}: {decision.goal}",
+            card_id = post(conn, conversation_id, f"Programando em {machine.label}: {decision.goal}",
                            bot_name, "dev", payload)
             jobs.enqueue(conn, conversation_id, card_id, bot_id, bot_name, "dev", decision.goal, payload=payload)
+        if not machine.repo:
+            return f"Comecei a trabalhar na {machine.label}."
         return f"Comecei a programar em {machine.repo}, na branch {branch}."
 
     return ToolHooks(specs, run, dev_repo, develop)
@@ -701,9 +716,10 @@ def bot_machine(bot_id: UUID, conn: DB, user: CurrentUser) -> dict:
     with conn.transaction():
         owned_bot(conn, user, bot_id)
         config = workstation.describe(conn, owner, bot_id)
+        machine = workstation.load(conn, owner, bot_id)
     return {
         "config": config,
-        "status": workstation.status(bot_id),
+        "status": workstation.status(machine.key if machine else bot_id),
         "configured": workstation.configured(),
         "demo_agent": workstation.demo_agent_allowed(),
     }
@@ -1778,7 +1794,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         conversation_id = conversation_for(conn, user, payload.bot_id)
         history = conn.execute(
             """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s
-               ORDER BY id DESC LIMIT 12""",
+               ORDER BY id DESC LIMIT 8""",
             (conversation_id,),
         ).fetchall()
         checks = conn.execute(
@@ -1802,7 +1818,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     file_texts, images = attachments.for_context(files)
 
     context = ChatContext(
-        history=[ChatMessage(**row) for row in reversed(history)],
+        history=[short_message(row) for row in reversed(history)],
         recent_checks=[saved_check(**row) for row in checks],
         message=payload.content or "Veja os anexos.",
         team_focuses=[bot.focus for bot in bots if bot],

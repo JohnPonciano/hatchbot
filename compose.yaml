@@ -73,6 +73,8 @@ services:
       LLM_MODEL_AVANCADO: ${LLM_MODEL_AVANCADO:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-15}
+      LLM_THINKING: ${LLM_THINKING:-0}
+      LLM_WEB_SEARCH: ${LLM_WEB_SEARCH:-1}
       # Créditos: custo de 1 crédito em US$ e preço por milhão de tokens de cada nível ("entrada/saída").
       CREDIT_UNIT_USD: ${CREDIT_UNIT_USD:-0.003}
       CREDIT_PRICE_RAPIDO: ${CREDIT_PRICE_RAPIDO:-}
@@ -91,8 +93,10 @@ services:
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
       # Hosts internos (separados por vírgula) que podem ser servidores MCP. O resto precisa ser HTTPS público.
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
-      # Máquina de desenvolvimento dos bots (perfil workstation): http://workstation:9100.
-      WORKSTATION_URL: ${WORKSTATION_URL:-}
+      # Máquina de desenvolvimento dos bots: ligada por padrão; deixe vazio para desligar.
+      WORKSTATION_URL: ${WORKSTATION_URL:-http://workstation:9100}
+      # Modelo do Qwen Code na pasta de trabalho da empresa (vazio: qwen3-coder-plus no Alibaba).
+      LLM_MODEL_CODE: ${LLM_MODEL_CODE:-}
       WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
     extra_hosts:
       # Deixa o container falar com Ollama/LM Studio rodando na máquina host.
@@ -122,6 +126,8 @@ services:
       LLM_MODEL_AVANCADO: ${LLM_MODEL_AVANCADO:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-15}
+      LLM_THINKING: ${LLM_THINKING:-0}
+      LLM_WEB_SEARCH: ${LLM_WEB_SEARCH:-1}
       CREDIT_UNIT_USD: ${CREDIT_UNIT_USD:-0.003}
       CREDIT_PRICE_RAPIDO: ${CREDIT_PRICE_RAPIDO:-}
       CREDIT_PRICE_EQUILIBRADO: ${CREDIT_PRICE_EQUILIBRADO:-}
@@ -135,8 +141,10 @@ services:
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
       # Hosts internos (separados por vírgula) que podem ser servidores MCP. O resto precisa ser HTTPS público.
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
-      # Máquina de desenvolvimento dos bots (perfil workstation): http://workstation:9100.
-      WORKSTATION_URL: ${WORKSTATION_URL:-}
+      # Máquina de desenvolvimento dos bots: ligada por padrão; deixe vazio para desligar.
+      WORKSTATION_URL: ${WORKSTATION_URL:-http://workstation:9100}
+      # Modelo do Qwen Code na pasta de trabalho da empresa (vazio: qwen3-coder-plus no Alibaba).
+      LLM_MODEL_CODE: ${LLM_MODEL_CODE:-}
       WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
     extra_hosts:
       - host.docker.internal:host-gateway
@@ -169,6 +177,8 @@ services:
       LLM_MODEL_AVANCADO: ${LLM_MODEL_AVANCADO:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-15}
+      LLM_THINKING: ${LLM_THINKING:-0}
+      LLM_WEB_SEARCH: ${LLM_WEB_SEARCH:-1}
       CREDIT_UNIT_USD: ${CREDIT_UNIT_USD:-0.003}
       CREDIT_PRICE_RAPIDO: ${CREDIT_PRICE_RAPIDO:-}
       CREDIT_PRICE_EQUILIBRADO: ${CREDIT_PRICE_EQUILIBRADO:-}
@@ -210,9 +220,13 @@ services:
       BROWSER_MAX_TABS: ${BROWSER_MAX_TABS:-6}
       BROWSER_IDLE_SECONDS: ${BROWSER_IDLE_SECONDS:-120}
       BROWSER_CHECK_TIMEOUT: ${BROWSER_CHECK_TIMEOUT:-45}
+      # Processos de renderização e memória de JavaScript por navegador (Chromium enxuto).
+      BROWSER_RENDERERS: ${BROWSER_RENDERERS:-2}
+      BROWSER_JS_HEAP_MB: ${BROWSER_JS_HEAP_MB:-512}
     volumes:
       - browser-profiles:/profiles
-    shm_size: 1gb
+    # O Chromium roda com --disable-dev-shm-usage: não precisa de 1 GB de memória compartilhada.
+    shm_size: 256mb
     # Tempo para fechar cada Chromium e gravar o perfil antes do Docker matar o processo.
     stop_grace_period: 30s
     depends_on: [browser-egress]
@@ -229,7 +243,6 @@ services:
   # Máquina de desenvolvimento dos bots: git, Node, Python, Claude Code e Codex. Cada bot roda com
   # um usuário próprio em /work/<bot>; a internet sai só pelo proxy HTTPS (sem rede interna).
   workstation:
-    profiles: [workstation]
     build: ./workstation
     environment:
       WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}

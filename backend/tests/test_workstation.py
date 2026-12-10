@@ -159,3 +159,25 @@ def test_bad_repo_and_branch_are_refused(database, machine):  # noqa: F811
         assert configure(browser, bot_id, repo="../etc").status_code == 422
         assert configure(browser, bot_id, base_branch="../main").status_code == 422
         assert configure(browser, bot_id, base_branch="-f").status_code == 422
+
+
+def test_every_bot_gets_the_company_workspace_with_server_qwen(monkeypatch):
+    from uuid import uuid4
+
+    from app import workstation as ws
+    from app.integrations import IntegrationOwner
+
+    owner = IntegrationOwner(uuid4(), uuid4())
+    monkeypatch.setenv("WORKSTATION_URL", "http://workstation:9100")
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("LLM_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
+    monkeypatch.setenv("LLM_API_KEY", "k")
+    monkeypatch.delenv("LLM_MODEL_CODE", raising=False)
+    bot = uuid4()
+    machine = ws.company_machine(owner, bot)
+    assert machine is not None and machine.key == owner.company_id and machine.agent == "qwen"
+    assert machine.label == ws.LOCAL_LABEL and machine.public(True)["default"]
+    assert ws.endpoint_for(machine) == {
+        "agent_base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "agent_model": "qwen3-coder-plus"}
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    assert ws.company_machine(owner, bot) is None

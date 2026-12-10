@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from .providers import (
     ALERT_PROMPT,
+    prompt_json,
     BROWSE_PROMPT,
     DRAFT_PROMPT,
     SYSTEM_PROMPT,
@@ -171,7 +172,7 @@ class NativeMessagesProvider:
             ) from exc
 
     def decide(self, context: ChatContext) -> Decision:
-        text = self.complete(SYSTEM_PROMPT, context.model_dump_json(), context.images)
+        text = self.complete(SYSTEM_PROMPT, prompt_json(context), context.images)
         try:
             return parse_decision(text)
         except (ValueError, ValidationError) as exc:
@@ -180,20 +181,20 @@ class NativeMessagesProvider:
             ) from exc
 
     def browse_step(self, context: BrowseContext) -> BrowseStep:
-        text = self.complete(BROWSE_PROMPT, context.model_dump_json())
+        text = self.complete(BROWSE_PROMPT, prompt_json(context))
         try:
             return parse_step(text)
         except (ValueError, ValidationError) as exc:
             raise ProviderError("A IA respondeu um passo de navegação inválido.") from exc
 
     def draft_reply(self, context: DraftContext) -> Draft:
-        return parse_draft(self.complete(DRAFT_PROMPT, context.model_dump_json()))
+        return parse_draft(self.complete(DRAFT_PROMPT, prompt_json(context)))
 
     def triage(self, context: TriageContext) -> Triage:
-        return parse_triage(self.complete(TRIAGE_PROMPT, context.model_dump_json()))
+        return parse_triage(self.complete(TRIAGE_PROMPT, prompt_json(context)))
 
     def alert(self, context: TriageContext) -> Alert:
-        return parse_alert(self.complete(ALERT_PROMPT, context.model_dump_json()))
+        return parse_alert(self.complete(ALERT_PROMPT, prompt_json(context)))
 
 
 def native_provider(provider: NativeProviderName, model: str, key: str) -> LLMProvider:
