@@ -105,7 +105,7 @@ def test_decide_tells_the_model_which_tools_exist(monkeypatch):
         ChatContext(history=[], recent_checks=[], message="me mostra fotos de ipê")
     )
     assert isinstance(decision, Builtin) and decision.tool == "web_search_image"
-    assert seen[0]["builtin_tools"] == ["web_search", "code_interpreter", "web_search_image", "image_search"]
+    assert seen[0]["builtin_tools"] == ["web_search", "code_interpreter", "web_search_image"]
     assert isinstance(parse_decision('{"action":"builtin_tool","tool":"code_interpreter","task":"x"}'), Builtin)
 
 

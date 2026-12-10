@@ -7,7 +7,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import attachments
+from . import attachments, public_pages
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
@@ -23,6 +23,7 @@ from .providers import (
     LLMProvider,
     ProviderError,
     Recall,
+    ReadPage,
     Review,
     RoutineRequest,
     Schedule,
@@ -44,6 +45,7 @@ from .providers import (
     UseTool,
     WatchRequest,
     configured_provider,
+    page_result,
 )
 from .routines import proposal as routine_proposal
 from .watch import proposal as watch_proposal
@@ -131,6 +133,7 @@ MAX_TOOL_CALLS = MAX_STEPS
 # O que aparece no chat enquanto o bot trabalha numa etapa.
 STEP_LABELS = {
     "web_search": "Pesquisando na internet…",
+    "web_ler_pagina": "Lendo a página…",
     "code_interpreter": "Rodando código…",
     "web_search_image": "Buscando imagens…",
     "image_search": "Procurando imagens parecidas…",
@@ -174,6 +177,12 @@ def write_file(
 ) -> FileContent | BuiltinResult | str | None:
     """A segunda etapa de make_file e de builtin_tool, com o mesmo modelo e na mesma cobrança:
     escrever o conteúdo do arquivo ou rodar a ferramenta embutida."""
+    if isinstance(decision, ReadPage):
+        try:
+            read = getattr(provider, "read_page", page_result)
+            return read(decision.url)
+        except ProviderError as exc:
+            return str(exc)
     if isinstance(decision, Builtin):
         # Quem decide se a ferramenta existe é o provedor: run_builtin recusa as que não oferece.
         if decision.tool == "image_search" and not context.images:
@@ -208,6 +217,7 @@ def write_file(
 
 BUILTIN_LABELS = {
     "web_search": "Pesquisei na internet.",
+    "web_ler_pagina": "Li a página.",
     "code_interpreter": "Rodei código para isso.",
     "web_search_image": "Separei algumas imagens.",
     "image_search": "Procurei imagens parecidas com a sua foto.",
@@ -215,15 +225,16 @@ BUILTIN_LABELS = {
 
 
 def builtin_reply(
-    conn: Connection, conversation_id: UUID, decision: Builtin, made: Any, bot_name: str
+    conn: Connection, conversation_id: UUID, decision: Builtin | ReadPage, made: Any, bot_name: str
 ) -> str:
     """Posta a resposta da ferramenta embutida, com a galeria de imagens ou o código que rodou."""
+    tool = decision.tool if isinstance(decision, Builtin) else "web_ler_pagina"
     if not isinstance(made, BuiltinResult):
         text = made if isinstance(made, str) else "Não consegui usar a ferramenta agora."
         post(conn, conversation_id, text, bot_name)
         return text
-    text = made.text or BUILTIN_LABELS[decision.tool]
-    payload: dict[str, Any] = {"builtin_tool": decision.tool}
+    text = made.text or BUILTIN_LABELS[tool]
+    payload: dict[str, Any] = {"builtin_tool": tool}
     if made.images:
         payload["found_images"] = [image.model_dump() for image in made.images]
     if made.code:
@@ -236,15 +247,17 @@ def builtin_reply(
 
 
 def builtin_card(
-    conn: Connection, conversation_id: UUID, decision: Builtin, made: Any, bot_name: str
+    conn: Connection, conversation_id: UUID, decision: Builtin | ReadPage, made: Any, bot_name: str
 ) -> ToolResult:
     """Uma etapa do loop: mostra o que a ferramenta embutida fez (galeria, código) e devolve
     o resultado para o bot continuar e responder."""
+    tool = decision.tool if isinstance(decision, Builtin) else "web_ler_pagina"
+    arguments = {"task": decision.task} if isinstance(decision, Builtin) else {"url": decision.url}
     if not isinstance(made, BuiltinResult):
         text = made if isinstance(made, str) else "Não consegui usar a ferramenta agora."
-        return ToolResult(server="ZaiZai", tool=decision.tool, arguments={"task": decision.task},
+        return ToolResult(server="ZaiZai", tool=tool, arguments=arguments,
                           result=text, error=True)
-    payload: dict[str, Any] = {"builtin_tool": decision.tool, "step": True}
+    payload: dict[str, Any] = {"builtin_tool": tool, "step": True}
     if made.images:
         payload["found_images"] = [image.model_dump() for image in made.images]
     if made.code:
@@ -252,7 +265,7 @@ def builtin_card(
     if made.sources:
         payload["sources"] = [source.model_dump() for source in made.sources]
     if made.images or made.code or made.sources:
-        post(conn, conversation_id, BUILTIN_LABELS[decision.tool], bot_name, "text", payload)
+        post(conn, conversation_id, BUILTIN_LABELS[tool], bot_name, "text", payload)
     details = [made.text] if made.text else []
     for run in made.code:
         details.append(f"Código:\n{run.code[:1500]}\nSaída:\n{run.output[:1500]}")
@@ -261,11 +274,13 @@ def builtin_card(
     if made.sources:
         details.append("Fontes (já aparecem no chat): " + "; ".join(
             f"{source.title or source.url} ({source.url})" for source in made.sources))
-    return ToolResult(server="ZaiZai", tool=decision.tool, arguments={"task": decision.task},
-                      result="\n\n".join(details)[:6000] or "A ferramenta rodou sem saída.")
+    return ToolResult(server="ZaiZai", tool=tool, arguments=arguments,
+                      result=public_pages.shorten("\n\n".join(details), 6000) or "A ferramenta rodou sem saída.")
 
 
 def step_label(decision: Any) -> str | None:
+    if isinstance(decision, ReadPage):
+        return STEP_LABELS["web_ler_pagina"]
     if isinstance(decision, Builtin):
         return STEP_LABELS[decision.tool]
     if isinstance(decision, MakeFile):
@@ -399,7 +414,7 @@ def run_turn(
             keep_going(bot, result)
             continue
 
-        if isinstance(decision, Builtin):
+        if isinstance(decision, (Builtin, ReadPage)):
             with conn.transaction():
                 if context.last_step:
                     # Sem etapas sobrando: a resposta da ferramenta já é a resposta final.

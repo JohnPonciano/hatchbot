@@ -42,8 +42,8 @@ def names(tools: list[dict]) -> set[str]:
 
 def test_action_tools_offer_only_what_fits_the_moment():
     plain = names(action_tools(context()))
-    assert {"reply", "remember", "make_file", "browse", "routine"} <= plain
-    assert not plain & {"forget", "delegate", "use_tool", "develop", "builtin_tool"}
+    assert {"reply", "memoria_guardar", "arquivo_gerar", "web_ler_pagina", "propor_rotina"} <= plain
+    assert not plain & {"memoria_apagar", "equipe_delegar", "mcp_docs_buscar", "dev_programar", "navegador_usar"}
 
     tools = action_tools(context(
         memories=[Memory(n=1, text="A loja abre às 9h")],
@@ -52,11 +52,10 @@ def test_action_tools_offer_only_what_fits_the_moment():
         tools=[ToolSpec(server="Docs", name="buscar", description="Busca")],
         builtin_tools=["code_interpreter"],
     ))
-    assert {"forget", "delegate", "use_tool", "builtin_tool", "suggest_bot"} <= names(tools)
-    builtin = next(tool for tool in tools if tool["function"]["name"] == "builtin_tool")
-    parameters = builtin["function"]["parameters"]
-    assert "action" not in parameters["properties"]
-    assert parameters["properties"]["tool"]["enum"] == ["code_interpreter"]
+    assert {"memoria_apagar", "equipe_delegar", "mcp_docs_buscar", "codigo_rodar", "equipe_sugerir_bot"} <= names(tools)
+    assert "builtin_tool" not in names(tools)
+    codigo = next(tool for tool in tools if tool["function"]["name"] == "codigo_rodar")
+    assert set(codigo["function"]["parameters"]["properties"]) == {"task"}
     reply = next(tool for tool in tools if tool["function"]["name"] == "reply")
     assert {"text", "suggestions"} <= set(reply["function"]["parameters"]["properties"])
     assert reply["function"]["parameters"]["required"] == ["text"]
@@ -109,7 +108,7 @@ def test_native_tools_call_and_fallback(monkeypatch):
     assert provider.decide(context()).action == "check_missing_leads"
     body = bodies[-1]
     assert body["tool_choice"] == "auto" and body["parallel_tool_calls"] is False
-    assert "chame reply" in body["messages"][0]["content"]
+    assert "termine com reply" in body["messages"][0]["content"]
 
     def refuses(request):
         body = json.loads(request.content)
@@ -322,12 +321,14 @@ def test_news_use_web_search_not_images():
     ctx = context(message="Me manda as notícias do dia", builtin_tools=list(BUILTIN_TOOLS))
     assert MockProvider().choose(ctx) == Builtin(tool="web_search", task="Me manda as notícias do dia")
     tools = action_tools(ctx)
-    builtin = next(tool for tool in tools if tool["function"]["name"] == "builtin_tool")
-    hint = builtin["function"]["parameters"]["properties"]["tool"]["description"]
-    assert "web_search: pesquisa na internet" in hint and "só quando a pessoa pedir imagens" in hint
+    assert "web_pesquisar" in names(tools) and "imagens_buscar" not in names(tools)
+    search = next(tool for tool in tools if tool["function"]["name"] == "web_pesquisar")
+    assert search["function"]["parameters"]["required"] == ["query"]
+    assert "notícias de hoje" in search["function"]["description"]
     # Pedido explícito de fotos continua indo para a busca de imagens.
     photos = context(message="Busca imagens de ipê amarelo", builtin_tools=list(BUILTIN_TOOLS))
     assert MockProvider().choose(photos).tool == "web_search_image"
+    assert "imagens_buscar" in names(action_tools(photos))
 
     result = parse_responses({"output": [
         {"type": "web_search_call", "status": "completed", "action": {"sources": [

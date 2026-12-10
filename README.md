@@ -226,7 +226,7 @@ Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o context
 
 ### Bot esperto: agente, raciocínio, roteador e memória
 
-- **Function calling nativo.** No Model Studio (e em OpenAI/xAI), cada ação do bot vai como uma função (`tools`) e o modelo chama a certa, em vez de escrever JSON no texto. Só as ações que fazem sentido no momento são oferecidas (por exemplo, `forget` só quando há memória). Se o provedor recusar `tools` (HTTP 400), a chamada volta para o formato JSON. `LLM_NATIVE_TOOLS=1` liga em outros endpoints compatíveis e `LLM_NATIVE_TOOLS=0` desliga.
+- **Function calling nativo.** No Model Studio (e em OpenAI/xAI), o modelo escolhe funções separadas para pesquisar, ler páginas, buscar imagens e calcular. Cada ferramenta MCP disponível tem uma função com seus próprios parâmetros. Só as ações que fazem sentido no momento são oferecidas (por exemplo, `forget` só quando há memória). Se o provedor recusar `tools` (HTTP 400), a chamada volta para o formato JSON. `LLM_NATIVE_TOOLS=1` liga em outros endpoints compatíveis e `LLM_NATIVE_TOOLS=0` desliga.
 - **Loop de agente.** Numa mesma mensagem o bot encadeia até 8 etapas: roda código, busca imagens, consulta uma ferramenta MCP de leitura, guarda na memória e só então responde. Cada etapa aparece no chat (o card com o código ou a galeria) e o que o bot está fazendo aparece ao vivo ao lado dos pontinhos ("Pensando…", "Rodando código…"). Na última etapa ele tem que responder.
 - **Roteador por mensagem.** Mensagem trivial ("oi", "valeu", "ok") vai no nível **Rápido** e custa menos. Pedido difícil (análise, cálculo, planejamento, código, textos longos, vários arquivos) usa o nível do bot com **raciocínio** (*thinking*) ligado. O nível do bot é o teto: o roteador nunca sobe acima dele. Rotinas sempre pensam antes de entregar. No Qwen o raciocínio vai em streaming, como o modelo exige. `LLM_THINKING=0` desliga sempre; `LLM_THINKING=1` deixa como o modelo decidir.
 - **Respostas maiores.** Até 4.000 caracteres por resposta (antes eram 1.200).
@@ -234,7 +234,12 @@ Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o context
 - **Memória longa.** Quando você conta algo que vale para as próximas conversas ("lembra que a loja abre às 9h"), o bot guarda. Os 40 itens mais recentes vão no contexto de todos os seus bots. **Perfil → O que os bots lembram** lista tudo e deixa apagar um item ou tudo; no chat, "esquece…" também funciona. Até 200 itens por pessoa; senhas, documentos e dados de cartão ou saúde nunca são guardados.
 - **Rotina quieta.** Cada execução vê o que entregou na anterior; se não houver nada novo, o card da rotina registra um resumo e nenhuma mensagem nova te incomoda.
 
-No Model Studio, as conversas também **pesquisam na internet** sozinhas (`enable_search`): preço, notícia, endereço ou cotação vêm na resposta, sem abrir o navegador. `LLM_WEB_SEARCH=0` desliga.
+A busca textual `web_pesquisar` consulta fatos recentes e devolve fontes clicáveis.
+`web_ler_pagina` lê o endereço público enviado no chat. No Qwen, tenta o extrator
+da Responses API com busca habilitada. A leitura direta do servidor é usada quando
+o extrator não está disponível. No YouTube, o bot indica se recebeu legenda pública
+ou apenas os metadados disponíveis. Páginas que exigem login devem ser abertas no
+navegador com a participação da pessoa.
 
 Também no Model Studio, os bots usam quatro **ferramentas embutidas do Qwen**, pela Responses API
 (`/responses` no mesmo `LLM_BASE_URL`):
@@ -279,6 +284,8 @@ Confira as decisões, as ferramentas, os cartões e os arquivos nas transcriçõ
 O relatório compara rodadas com os mesmos casos, modo e juiz e separa o consumo do
 agente das chamadas do juiz. Reserve `--suite holdout` para a validação final,
 depois de ajustar o agente com o conjunto principal.
+
+O plano das próximas etapas está em [Evolução dos bots do ZaiZai](docs/plano-bots.md).
 
 ### Níveis de modelo e créditos
 
