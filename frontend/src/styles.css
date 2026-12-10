@@ -1889,3 +1889,6 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
   border: 1px solid var(--line-strong); border-radius: 999px; color: var(--muted); font-size: .78rem;
   text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .found-sources a:hover { color: var(--text); }
+
+/* Links no texto do bot (fontes de notícias, páginas citadas). */
+.message-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
