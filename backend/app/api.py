@@ -1866,7 +1866,10 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         try:
             build, byok = workspace_provider(owner, integration, user.allow_external_ai)
             meter = credits.Meter(conn, user.company_id, user.id, byok)
-            guide = conn.execute("SELECT guide_tier FROM users WHERE id = %s", (user.id,)).fetchone()
+            # Dentro de uma transação própria: um SELECT solto abriria uma transação implícita e o
+            # rollback do finally apagaria as respostas que o turno salvou.
+            with conn.transaction():
+                guide = conn.execute("SELECT guide_tier FROM users WHERE id = %s", (user.id,)).fetchone()
             billing = credits.TurnBilling(meter, build, calls, bot_ids,
                                           guide_tier=guide["guide_tier"] if guide else credits.GUIDE_TIER)
 
