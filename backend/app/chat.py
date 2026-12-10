@@ -34,7 +34,11 @@ from .providers import (
     Develop,
     FileContent,
     FileContext,
+    Forget,
     MakeFile,
+    Memory,
+    Remember,
+    Reply,
     ToolResult,
     ToolSpec,
     UseTool,
@@ -119,8 +123,34 @@ def mentioned(text: str, roster: Roster) -> list[BotProfile | None]:
     return [bot for _, bot in sorted(found.values(), key=lambda item: item[0])]
 
 
-# Chamadas de ferramenta MCP que um bot faz seguidas antes de ter que responder.
-MAX_TOOL_CALLS = 3
+# Etapas de consulta (ferramentas, código, memória) que um bot faz seguidas antes de responder.
+MAX_STEPS = 8
+# Mantido pelo nome antigo: quantas chamadas MCP cabem numa mensagem.
+MAX_TOOL_CALLS = MAX_STEPS
+
+# O que aparece no chat enquanto o bot trabalha numa etapa.
+STEP_LABELS = {
+    "code_interpreter": "Rodando código…",
+    "web_search_image": "Buscando imagens…",
+    "image_search": "Procurando imagens parecidas…",
+    "make_file": "Montando o arquivo…",
+    "use_tool": "Usando ferramenta…",
+    "remember": "Guardando na memória…",
+    "forget": "Atualizando a memória…",
+    "browse": "Abrindo o navegador…",
+    "check": "Conferindo os leads…",
+    "think": "Pensando…",
+}
+
+OnStep = Callable[[BotProfile | None, str], None]
+
+
+@dataclass
+class MemoryHooks:
+    """Memória longa dos bots: a API monta, com a pessoa e a empresa da conversa."""
+
+    remember: Callable[[BotProfile | None, str], str]
+    forget: Callable[[BotProfile | None, Memory], str]
 
 
 @dataclass
@@ -201,6 +231,41 @@ def builtin_reply(
     return text + found
 
 
+def builtin_card(
+    conn: Connection, conversation_id: UUID, decision: Builtin, made: Any, bot_name: str
+) -> ToolResult:
+    """Uma etapa do loop: mostra o que a ferramenta embutida fez (galeria, código) e devolve
+    o resultado para o bot continuar e responder."""
+    if not isinstance(made, BuiltinResult):
+        text = made if isinstance(made, str) else "Não consegui usar a ferramenta agora."
+        return ToolResult(server="ZaiZai", tool=decision.tool, arguments={"task": decision.task},
+                          result=text, error=True)
+    payload: dict[str, Any] = {"builtin_tool": decision.tool, "step": True}
+    if made.images:
+        payload["found_images"] = [image.model_dump() for image in made.images]
+    if made.code:
+        payload["code_runs"] = [run.model_dump() for run in made.code]
+    if made.images or made.code:
+        post(conn, conversation_id, BUILTIN_LABELS[decision.tool], bot_name, "text", payload)
+    details = [made.text] if made.text else []
+    for run in made.code:
+        details.append(f"Código:\n{run.code[:1500]}\nSaída:\n{run.output[:1500]}")
+    if made.images:
+        details.append(f"{len(made.images)} imagens já aparecem no chat para a pessoa.")
+    return ToolResult(server="ZaiZai", tool=decision.tool, arguments={"task": decision.task},
+                      result="\n\n".join(details)[:6000] or "A ferramenta rodou sem saída.")
+
+
+def step_label(decision: Any) -> str | None:
+    if isinstance(decision, Builtin):
+        return STEP_LABELS[decision.tool]
+    if isinstance(decision, MakeFile):
+        return STEP_LABELS["make_file"]
+    if isinstance(decision, UseTool):
+        return f"Usando {decision.tool}…"
+    return None
+
+
 def run_turn(
     conn: Connection,
     company_id: UUID,
@@ -213,6 +278,8 @@ def run_turn(
     billing: TurnBilling | None = None,
     on_delegate: Callable[[BotProfile | None, Delegate], bool] | None = None,
     tools: ToolHooks | None = None,
+    memory: MemoryHooks | None = None,
+    on_step: OnStep | None = None,
 ) -> None:
     """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida.
 
@@ -224,29 +291,53 @@ def run_turn(
     queue = list(bots)
     answered: list[BotProfile | None] = []
     tool_calls = 0
+    steps = 0
     again = False
+
+    def step(bot: BotProfile | None, text: str) -> None:
+        if on_step is not None:
+            on_step(bot, text)
+
+    def keep_going(bot: BotProfile | None, result: ToolResult) -> None:
+        """Etapa de consulta feita: o resultado entra no contexto e o mesmo bot continua."""
+        nonlocal again
+        context.tool_results.append(result)
+        queue.insert(0, bot)
+        again = True
+
     while queue and len(answered) < MAX_BOT_REPLIES:
         bot = queue.pop(0)
         if not again:
             # Bot novo na vez: começa sem resultados de ferramenta de quem veio antes.
             answered.append(bot)
             tool_calls = 0
+            steps = 0
             context.tool_results = []
         again = False
         context.bot = bot
         context.is_primary = bot is None
-        context.tools = tools.specs(bot) if tools and tool_calls < MAX_TOOL_CALLS else []
+        # Na última etapa o bot não vê mais ferramentas: tem que fechar com uma resposta.
+        context.last_step = steps >= MAX_STEPS - 1
+        context.tools = tools.specs(bot) if tools and not context.last_step else []
         context.dev_repo = tools.dev_repo(bot) if tools else None
         bot_name = HANNI_NAME if bot is None else bot.name
+        steps += 1
+        step(bot, STEP_LABELS["think"] if context.think else "Escrevendo…")
         try:
             if billing is not None:
-                with billing.provider(bot) as (active_provider, plan):
+                with billing.provider(bot, context.tier) as (active_provider, plan):
                     decision = active_provider.decide(context)
+                    label = step_label(decision)
+                    if label:
+                        step(bot, label)
                     made = write_file(active_provider, decision, context, bot)
             else:
                 if provider is None:
                     provider = (provider_factory or configured_provider)()
                 decision = provider.decide(context)
+                label = step_label(decision)
+                if label:
+                    step(bot, label)
                 made = write_file(provider, decision, context, bot)
         except LimitReached as exc:
             with conn.transaction():
@@ -295,18 +386,40 @@ def run_turn(
                     content=f"Pedi aprovação para usar {decision.tool} ({decision.server}).",
                 ))
                 continue
-            context.tool_results.append(result)
             # O mesmo bot responde de novo, agora com o resultado no contexto.
-            queue.insert(0, bot)
-            again = True
+            keep_going(bot, result)
             continue
 
         if isinstance(decision, Builtin):
             with conn.transaction():
-                content = builtin_reply(conn, conversation_id, decision, made, bot_name)
-            context.teammate_replies.append(
-                ChatMessage(role="assistant", content=content, bot_name=bot_name)
-            )
+                if context.last_step:
+                    # Sem etapas sobrando: a resposta da ferramenta já é a resposta final.
+                    content = builtin_reply(conn, conversation_id, decision, made, bot_name)
+                    context.teammate_replies.append(
+                        ChatMessage(role="assistant", content=content, bot_name=bot_name)
+                    )
+                    continue
+                result = builtin_card(conn, conversation_id, decision, made, bot_name)
+            keep_going(bot, result)
+            continue
+
+        if isinstance(decision, (Remember, Forget)):
+            step(bot, STEP_LABELS["remember" if isinstance(decision, Remember) else "forget"])
+            if memory is None:
+                text = "A memória não está disponível nesta conversa."
+            elif isinstance(decision, Remember):
+                text = memory.remember(bot, decision.fact)
+            else:
+                item = next((m for m in context.memories if m.n == decision.memory), None)
+                text = memory.forget(bot, item) if item else f"Não existe o item {decision.memory} na memória."
+            with conn.transaction():
+                post(conn, conversation_id, text, bot_name, "status")
+            if context.last_step:
+                context.teammate_replies.append(
+                    ChatMessage(role="assistant", content=text, bot_name=bot_name)
+                )
+                continue
+            keep_going(bot, ToolResult(server="ZaiZai", tool=decision.action, result=text))
             continue
 
         if isinstance(decision, MakeFile):
@@ -411,6 +524,9 @@ def run_turn(
             if plan is not None and plan.econ and kind == "text":
                 # O chat mostra um selo de modo econômico nessa resposta.
                 payload = {"econ": True, "reason": plan.reason}
+            if isinstance(decision, Reply) and decision.suggestions and kind == "text":
+                # Próximos passos: o chat mostra como botões que mandam o texto.
+                payload = {**(payload or {}), "suggestions": decision.suggestions}
             message_id = post(conn, conversation_id, content, bot_name, kind, payload)
             if browse and isinstance(decision, Browse) and bot is not None and on_browse:
                 on_browse(bot, decision, message_id)

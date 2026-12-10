@@ -224,7 +224,7 @@ class NativeMessagesProvider:
 def native_provider(provider: NativeProviderName, model: str, key: str) -> LLMProvider:
     if provider == "gemini" or provider == "anthropic":
         return NativeMessagesProvider(provider, model, key)
-    return ChatCompletionsProvider(BASE_URLS[provider], model, key, provider)
+    return ChatCompletionsProvider(BASE_URLS[provider], model, key, provider, native_tools=True)
 
 
 def list_models(provider: NativeProviderName, key: str) -> list[str]:

@@ -122,7 +122,7 @@ def test_calls_are_lean(monkeypatch, base_url, thinking):
 
     install_transport(monkeypatch, handler)
     ChatCompletionsProvider(base_url, "qwen-plus", "k").decide(CONTEXT)
-    assert seen["max_tokens"] == 1200
+    assert seen["max_tokens"] == 3000
     assert seen.get("enable_thinking") is thinking
     sent = json.loads(seen["messages"][1]["content"])
     assert "plugins" not in sent and "agent_mode" not in sent and "tool_results" not in sent

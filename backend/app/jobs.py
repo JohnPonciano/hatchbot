@@ -3,13 +3,14 @@
 import logging
 import time
 from collections.abc import Callable
+from typing import Any
 from functools import partial
 from uuid import UUID
 
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, browser, credits, heartbeat, mcp, routines, usage, workstation
+from . import agent, browser, credits, heartbeat, mcp, memory, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .db import Connection, connect
@@ -53,7 +54,7 @@ def enqueue(
     )
 
 
-def update_card(conn: Connection, card_id: int, status: str, **payload: str | None) -> None:
+def update_card(conn: Connection, card_id: int, status: str, **payload: Any) -> None:
     conn.execute(
         """WITH updated AS (
                UPDATE messages SET payload = payload || %s
@@ -66,15 +67,23 @@ def update_card(conn: Connection, card_id: int, status: str, **payload: str | No
     )
 
 
-def conclude(conn: Connection, job: dict, status: str, result: str) -> None:
+def conclude(
+    conn: Connection, job: dict, status: str, result: str, *, quiet: bool = False,
+    payload: dict | None = None,
+) -> None:
+    """Fecha a execução. quiet: a rotina não achou nada novo, então o card mostra um resumo
+    curto e nenhuma mensagem nova incomoda a pessoa."""
     with conn.transaction():
-        update_card(conn, job["card_id"], status, step=None)
+        extra: dict[str, Any] = {"result": result[:1500]} if job.get("kind") == "routine" else {}
+        if quiet:
+            extra["quiet"] = True
+        update_card(conn, job["card_id"], status, step=None, **extra)
         if conn.execute(
             """UPDATE agent_jobs SET state = 'finished'
                WHERE id = %s AND state <> 'finished' RETURNING id""",
             (job["id"],),
-        ).fetchone():
-            post(conn, job["conversation_id"], result, job["bot_name"])
+        ).fetchone() and not quiet:
+            post(conn, job["conversation_id"], result, job["bot_name"], "text", payload)
 
 
 def execute(conn: Connection, job: dict) -> None:
@@ -149,6 +158,21 @@ def execute(conn: Connection, job: dict) -> None:
         conclude(conn, job, "error", str(exc))
 
 
+def last_result(conn: Connection, job: dict) -> str | None:
+    """O que a rotina entregou na execução anterior, para o bot ver se há algo novo."""
+    routine_id = (job.get("payload") or {}).get("routine_id")
+    if not routine_id:
+        return None
+    row = conn.execute(
+        """SELECT payload->>'result' AS result FROM messages
+           WHERE conversation_id = %s AND kind = 'routine' AND id < %s
+               AND payload->>'routine_id' = %s AND payload ? 'result'
+           ORDER BY id DESC LIMIT 1""",
+        (job["conversation_id"], job["card_id"], routine_id),
+    ).fetchone()
+    return row["result"] if row else None
+
+
 def run_routine(
     conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
     build: Callable[[str], LLMProvider], byok: bool,
@@ -157,12 +181,16 @@ def run_routine(
     with conn.transaction():
         update_card(conn, job["card_id"], "running", step="Trabalhando…")
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
+    with conn.transaction():
+        last = last_result(conn, job)
+        memories = memory.load(conn, owner.company_id, owner.user_id)
     try:
         with conn.transaction(), usage.recording() as calls:
             with meter.reserve(bot.model_tier) as plan:
                 decision = build(plan.tier).decide(ChatContext(
                     history=[], recent_checks=[], message=routines.run_message(job["goal"]),
-                    bot=bot, routine=True, agent_mode=True,
+                    bot=bot, routine=True, agent_mode=True, last_result=last, memories=memories,
+                    think=True,
                 ))
                 meter.charge(plan, credits.credits_for(plan.tier, calls), job["bot_id"], "reply")
             usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
@@ -170,7 +198,10 @@ def run_routine(
         conclude(conn, job, "error", f"Não consegui rodar a rotina: {exc}")
         return
     if isinstance(decision, Reply):
-        conclude(conn, job, "done", decision.text)
+        # Sem novidade desde a última vez: só o card registra, sem mensagem nova.
+        quiet = decision.quiet and last is not None
+        extras = {"suggestions": decision.suggestions} if decision.suggestions else None
+        conclude(conn, job, "done", decision.text, quiet=quiet, payload=extras)
         return
     if not isinstance(decision, Browse):
         conclude(conn, job, "error", "Não consegui entregar o resultado desta rotina. "

@@ -34,13 +34,14 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    attachments, browser, computer, credits, jobs, mcp, platform, platform_tools, profile, push, routines,
+    attachments, browser, computer, credits, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
     signups,
     templates, usage, voice, watch, workstation,
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
-from .chat import ToolHooks, append_message, mentioned, run_turn
+from .chat import MemoryHooks, ToolHooks, append_message, mentioned, run_turn
+from .router import route
 from .db import Connection, connect
 from .enterprise import (
     AccessInput,
@@ -82,6 +83,7 @@ from .providers import (
     HANNI_NAME,
     BotColor,
     BotProfile,
+    Memory,
     BotShape,
     ChatContext,
     ChatMessage,
@@ -124,6 +126,8 @@ SESSION_SECONDS = 12 * 60 * 60
 # Histórico que vai para a IA: as últimas mensagens, cada uma encurtada. O começo de uma resposta
 # longa basta para dar contexto, e cada caractere a mais é pago em toda mensagem seguinte.
 HISTORY_CHARS = 600
+# Mensagens anteriores que vão no contexto de cada resposta.
+HISTORY_LIMIT = 20
 
 
 def short_message(row: dict) -> ChatMessage:
@@ -2153,9 +2157,10 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         conversation_id = conversation_for(conn, user, payload.bot_id)
         history = conn.execute(
             """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s
-               ORDER BY id DESC LIMIT 8""",
-            (conversation_id,),
+               ORDER BY id DESC LIMIT %s""",
+            (conversation_id, HISTORY_LIMIT),
         ).fetchall()
+        memories = memory.load(conn, user.company_id, user.id)
         checks = conn.execute(
             """SELECT checked_at, missing FROM tool_results WHERE conversation_id = %s
                ORDER BY checked_at DESC, id DESC LIMIT 3""",
@@ -2179,6 +2184,8 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         append_message(conn, conversation_id, "user", payload.content, payload=extras or None)
         set_busy(conn, user, conversation_id, payload.bot_id, True)
     file_texts, images = attachments.for_context(files)
+    # Roteador: mensagem trivial vai no nível rápido; pedido difícil liga o raciocínio.
+    plan_route = route(payload.content, len(file_texts), len(images))
 
     context = ChatContext(
         history=[short_message(row) for row in reversed(history)],
@@ -2192,8 +2199,12 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         images=images,
         plugins=plugins,
         agent_mode=payload.agent,
+        memories=memories,
+        think=plan_route.think,
+        tier=plan_route.tier,
     )
     bot_ids = {id(bot): bot_id for bot_id, bot in team.items()}
+    steps = StepNotifier(user, payload.bot_id)
     with usage.recording() as calls:
         try:
             build, byok = workspace_provider(owner, integration, user.allow_external_ai)
@@ -2240,16 +2251,74 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                 billing,
                 on_delegate,
                 chat_tools(conn, user, conversation_id, bot_ids),
+                memory_hooks(conn, user, context),
+                steps,
             )
         except ProviderError as exc:
             return JSONResponse(status_code=502, content={"detail": str(exc)})
         finally:
+            steps.close()
             if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
                 conn.rollback()
             with conn.transaction():
                 usage.save(conn, user.company_id, user.id, payload.bot_id, calls)
                 set_busy(conn, user, conversation_id, payload.bot_id, False)
     return Response(status_code=204)
+
+
+def memory_hooks(conn: Connection, user: User, context: ChatContext) -> MemoryHooks:
+    def name(bot: BotProfile | None) -> str:
+        return HANNI_NAME if bot is None else bot.name
+
+    def remember(bot: BotProfile | None, fact: str) -> str:
+        text = memory.remember(conn, user.company_id, user.id, name(bot), fact)
+        # A próxima etapa já vê o item novo.
+        with conn.transaction():
+            # Em transação própria: um SELECT solto abriria uma implícita e o rollback do fim
+            # do turno apagaria as respostas.
+            context.memories = memory.load(conn, user.company_id, user.id)
+        return text
+
+    def forget(bot: BotProfile | None, item: Memory) -> str:
+        text = memory.forget(conn, user.company_id, user.id, item)
+        with conn.transaction():
+            context.memories = memory.load(conn, user.company_id, user.id)
+        return text
+
+    return MemoryHooks(remember, forget)
+
+
+class StepNotifier:
+    """Mostra ao vivo a etapa em que o bot está (Pensando…, Rodando código…). Usa uma conexão
+    própria em autocommit: as do turno ficam dentro de transações e só avisariam no fim."""
+
+    def __init__(self, user: User, bot_id: UUID | None) -> None:
+        self.user = user
+        self.bot_id = bot_id
+        self.conn: Connection | None = None
+        self.last = ""
+
+    def __call__(self, bot: BotProfile | None, text: str) -> None:
+        if text == self.last:
+            return
+        self.last = text
+        try:
+            if self.conn is None:
+                self.conn = connect()
+                self.conn.autocommit = True
+            self.conn.execute("SELECT pg_notify('dot_events', %s)", (json.dumps({
+                "type": "busy", "user_id": str(self.user.id),
+                "bot_id": str(self.bot_id) if self.bot_id else None, "busy": True,
+                "step": text,
+            }),))
+        except psycopg.Error:
+            logger.warning("Não consegui avisar a etapa do bot.", exc_info=True)
+
+    def close(self) -> None:
+        if self.conn is not None:
+            with suppress(psycopg.Error):
+                self.conn.close()
+            self.conn = None
 
 
 def refuse_agent(
@@ -2675,6 +2744,34 @@ def change_watch(watch_id: UUID, payload: WatchChange, conn: DB, user: CurrentUs
     return result
 
 
+@router.get("/memories")
+def list_memories(conn: DB, user: CurrentUser) -> list[dict]:
+    with conn.transaction():
+        return memory.listing(conn, user.company_id, user.id)
+
+
+@router.delete("/memories", status_code=204)
+def clear_memories(conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        conn.execute(
+            "DELETE FROM bot_memories WHERE company_id = %s AND user_id = %s",
+            (user.company_id, user.id),
+        )
+    return Response(status_code=204)
+
+
+@router.delete("/memories/{memory_id}", status_code=204)
+def delete_memory(memory_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        gone = conn.execute(
+            "DELETE FROM bot_memories WHERE id = %s AND company_id = %s AND user_id = %s RETURNING id",
+            (memory_id, user.company_id, user.id),
+        ).fetchone()
+    if gone is None:
+        raise HTTPException(404, "Esse item da memória não existe.")
+    return Response(status_code=204)
+
+
 @router.delete("/watches/{watch_id}", status_code=204)
 def delete_watch(watch_id: UUID, conn: DB, user: CurrentUser) -> Response:
     with conn.transaction():
@@ -2761,7 +2858,7 @@ async def events(dot_session: SessionToken = None) -> StreamingResponse:
                         continue
                     if str(event.get("user_id")) != me:
                         continue
-                    data = {key: event.get(key) for key in ("bot_id", "kind", "busy")}
+                    data = {key: event.get(key) for key in ("bot_id", "kind", "busy", "step")}
                     yield f"event: {event.get('type', 'message')}\ndata: {json.dumps(data)}\n\n"
                 yield ": ping\n\n"
 

@@ -165,6 +165,13 @@ const prompts = [
   { icon: History, title: 'Rever a última checagem', content: 'E o lead de antes?' },
 ]
 
+/** Próximos passos que o bot sugeriu na última resposta: viram botões que mandam o texto. */
+function suggestionsOf(message: Message | undefined): string[] {
+  if (!message || message.role !== 'assistant' || !message.payload || !('suggestions' in message.payload)) return []
+  const items = message.payload.suggestions
+  return Array.isArray(items) ? items.filter((item): item is string => typeof item === 'string').slice(0, 3) : []
+}
+
 function gapSeparator(previous: Message | undefined, current: Message) {
   if (!previous) return true
   return Date.parse(current.created_at) - Date.parse(previous.created_at) > 30 * 60 * 1000
@@ -172,8 +179,8 @@ function gapSeparator(previous: Message | undefined, current: Message) {
 
 export type BrowseTarget = { id: string; takeOver?: boolean }
 
-function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot, railOpen, voice }: {
-  voice: VoiceConfig | null;
+function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot, railOpen, voice, step }: {
+  voice: VoiceConfig | null; step?: string;
   user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; pulse: number;
   onBotCreated: (bot: Bot) => void; openBot: (id: string) => void; railOpen: boolean;
 }) {
@@ -560,7 +567,13 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                   </div>}
                 </article>
               </div>)}
-              {working === 'send' && messages.at(-1)?.kind !== 'status' && <div className="typing" aria-label={`${bot.name} está escrevendo`}><span /><span /><span /></div>}
+              {working === 'send' && messages.at(-1)?.kind !== 'status' && <div className="typing-row" role="status">
+                <div className="typing" aria-label={`${bot.name} está escrevendo`}><span /><span /><span /></div>
+                {step && <span className="typing-step">{step}</span>}
+              </div>}
+              {!working && suggestionsOf(messages.at(-1)).length > 0 && <div className="suggestion-chips" aria-label="Próximos passos sugeridos">
+                {suggestionsOf(messages.at(-1)).map(text => <button key={text} className="suggestion-chip" onClick={() => void send(text)}>{text}</button>)}
+              </div>}
             </div>
           </>}
       </div>
@@ -880,6 +893,8 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const dismissBotMenu = useCallback(() => setBotMenu(null), [])
   const [browsing, setBrowsing] = useState<BrowseTarget | null>(null)
   const [pulse, setPulse] = useState(0)
+  // Etapa em que cada bot está agora (Pensando…, Rodando código…), chega ao vivo pelo /api/events.
+  const [liveSteps, setLiveSteps] = useState<Record<string, string>>({})
   const [followups, setFollowups] = useState<Followup[] | null>(null)
   const [routines, setRoutines] = useState<Routine[] | null>(null)
   const activeRef = useRef<string | null>(null)
@@ -966,11 +981,26 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     }
     function onEvent(event: MessageEvent<string>) {
       let botId: unknown = null
+      let step: unknown = null
+      let busy: unknown = null
       try {
         const data: unknown = JSON.parse(event.data)
         if (typeof data === 'object' && data !== null && 'bot_id' in data) botId = data.bot_id
+        if (typeof data === 'object' && data !== null && 'step' in data) step = data.step
+        if (typeof data === 'object' && data !== null && 'busy' in data) busy = data.busy
       } catch {
         return
+      }
+      if (event.type === 'busy') {
+        const key = typeof botId === 'string' ? botId : HANNI.id
+        setLiveSteps(current => {
+          const next = { ...current }
+          if (typeof step === 'string' && busy) next[key] = step
+          else delete next[key]
+          return next
+        })
+        // Etapa ao vivo: só atualiza o texto, sem recarregar a lista de bots.
+        if (typeof step === 'string') return
       }
       if (event.type === 'bot_deleted' && typeof botId === 'string') {
         setBots(items => items?.filter(item => item.id !== botId) ?? null)
@@ -1198,7 +1228,8 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
       {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
       {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={setBrowsing}
-        onSent={refreshList} pulse={pulse + calls} voice={voice} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen} />}
+        onSent={refreshList} pulse={pulse + calls} voice={voice} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen}
+        step={liveSteps[active]} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
         cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
         toggle={(id, value) => void act(id, async () => { await api.toggleRoutine(id, value); setRoutines(await api.routines()) })}

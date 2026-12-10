@@ -1,0 +1,299 @@
+"""Bot mais esperto: function calling nativo, loop de agente, raciocínio, roteador e memória."""
+
+import json
+
+import httpx
+import pytest
+
+from app import chat
+from app.credits import TIER_RANK
+from app.providers import (
+    REPLY_LIMIT,
+    Builtin,
+    ChatCompletionsProvider,
+    ChatContext,
+    Forget,
+    Memory,
+    Remember,
+    Reply,
+    ToolSpec,
+    Teammate,
+    action_tools,
+    configured_provider,
+    native_decision,
+    parse_decision,
+    read_stream,
+)
+from app.router import route
+from tests.test_flow import client, database, login  # noqa: F401
+from tests.test_flow import pytestmark as needs_database
+from tests.test_providers import install_transport
+
+QWEN = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+
+
+def context(**fields) -> ChatContext:
+    return ChatContext(history=[], recent_checks=[], message="Quanto vendi ontem?", **fields)
+
+
+def names(tools: list[dict]) -> set[str]:
+    return {tool["function"]["name"] for tool in tools}
+
+
+def test_action_tools_offer_only_what_fits_the_moment():
+    plain = names(action_tools(context()))
+    assert {"reply", "remember", "make_file", "browse", "routine"} <= plain
+    assert not plain & {"forget", "delegate", "use_tool", "develop", "builtin_tool"}
+
+    tools = action_tools(context(
+        memories=[Memory(n=1, text="A loja abre às 9h")],
+        team=[Teammate(name="ZaiZai", focus="guide"), Teammate(name="Tito", focus="sales")],
+        is_primary=True,
+        tools=[ToolSpec(server="Docs", name="buscar", description="Busca")],
+        builtin_tools=["code_interpreter"],
+    ))
+    assert {"forget", "delegate", "use_tool", "builtin_tool", "suggest_bot"} <= names(tools)
+    builtin = next(tool for tool in tools if tool["function"]["name"] == "builtin_tool")
+    parameters = builtin["function"]["parameters"]
+    assert "action" not in parameters["properties"]
+    assert parameters["properties"]["tool"]["enum"] == ["code_interpreter"]
+    reply = next(tool for tool in tools if tool["function"]["name"] == "reply")
+    assert {"text", "suggestions"} <= set(reply["function"]["parameters"]["properties"])
+    assert reply["function"]["parameters"]["required"] == ["text"]
+
+
+def test_native_decision_reads_the_called_function_or_the_text():
+    call = {"tool_calls": [{"function": {"name": "remember", "arguments": '{"fact":"Prefere Pix"}'}}]}
+    assert native_decision(call) == Remember(fact="Prefere Pix")
+    # Campo a mais é consertado como no formato JSON.
+    call = {"tool_calls": [{"function": {
+        "name": "reply", "arguments": json.dumps({"text": "Oi!", "reasoning": "x", "suggestions": ["Ver vendas"]}),
+    }}]}
+    assert native_decision(call) == Reply(text="Oi!", suggestions=["Ver vendas"])
+    assert native_decision({"content": "Tudo certo por aqui."}) == Reply(text="Tudo certo por aqui.")
+    assert native_decision({"content": '{"action":"forget","memory":2}'}) == Forget(memory=2)
+    with pytest.raises(ValueError):
+        native_decision({"content": ""})
+
+
+def test_reply_keeps_suggestions_and_quiet_when_repaired():
+    decision = parse_decision(json.dumps({
+        "action": "reply", "message": "Nada novo hoje.", "quiet": True, "suggestions": ["Ver a semana"],
+        "confidence": 0.9,
+    }))
+    assert decision == Reply(text="Nada novo hoje.", quiet=True, suggestions=["Ver a semana"])
+    assert len(parse_decision(json.dumps({"action": "reply", "text": "a" * 9000})).text) == REPLY_LIMIT
+
+
+def test_native_tools_call_and_fallback(monkeypatch):
+    bodies: list[dict] = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        if "tools" in body:
+            return httpx.Response(200, json={"choices": [{"message": {"content": None, "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "check_missing_leads", "arguments": "{}"}},
+            ]}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"action":"reply","text":"ok"}'}}]})
+
+    mode = {"refuse": False}
+
+    def dispatch(request):
+        if mode["refuse"]:
+            return refuses(request)
+        bodies.append(json.loads(request.content))
+        return handler(request)
+
+    install_transport(monkeypatch, dispatch)
+    provider = ChatCompletionsProvider("https://example.invalid/v1", "m", "k", native_tools=True)
+    assert provider.decide(context()).action == "check_missing_leads"
+    body = bodies[-1]
+    assert body["tool_choice"] == "auto" and body["parallel_tool_calls"] is False
+    assert "chame reply" in body["messages"][0]["content"]
+
+    def refuses(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "tools" in body:
+            return httpx.Response(400, json={"error": {"message": "tools not supported"}})
+        return handler(request)
+
+    mode["refuse"] = True
+    bodies.clear()
+    assert provider.decide(context()) == Reply(text="ok")
+    assert ["tools" in body for body in bodies] == [True, False]
+
+
+def test_alibaba_uses_native_tools_by_default(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("LLM_BASE_URL", QWEN)
+    monkeypatch.setenv("LLM_MODEL", "qwen3.7-plus")
+    monkeypatch.delenv("LLM_NATIVE_TOOLS", raising=False)
+    assert configured_provider().native_tools is True
+    monkeypatch.setenv("LLM_NATIVE_TOOLS", "0")
+    assert configured_provider().native_tools is False
+    monkeypatch.setenv("LLM_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.delenv("LLM_NATIVE_TOOLS")
+    assert configured_provider().native_tools is False
+
+
+def sse(*chunks: dict) -> str:
+    return "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+
+
+def test_stream_chunks_become_one_message():
+    text = sse(
+        {"choices": [{"delta": {"reasoning_content": "pensando"}}]},
+        {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "rep", "arguments": '{"te'}}]}}]},
+        {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"name": "ly", "arguments": 'xt":"Oi"}'}}]}}]},
+        {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
+    )
+    payload = read_stream(text.splitlines())
+    message = payload["choices"][0]["message"]
+    assert message["tool_calls"][0]["function"] == {"name": "reply", "arguments": '{"text":"Oi"}'}
+    assert payload["usage"]["completion_tokens"] == 5
+    assert native_decision(message) == Reply(text="Oi")
+
+
+def test_hard_questions_think_with_streaming(monkeypatch):
+    monkeypatch.delenv("LLM_THINKING", raising=False)
+    monkeypatch.setenv("LLM_BUILTIN_TOOLS", "0")
+    seen: list[dict] = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(body)
+        if body.get("stream"):
+            return httpx.Response(200, text=sse(
+                {"choices": [{"delta": {"content": "Analisei: o funil caiu no topo."}}]},
+                {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
+            ), headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Oi!"}}]})
+
+    install_transport(monkeypatch, handler)
+    provider = ChatCompletionsProvider(QWEN, "qwen3.7-plus", "k", native_tools=True)
+    assert provider.decide(context(think=True)) == Reply(text="Analisei: o funil caiu no topo.")
+    assert seen[-1]["enable_thinking"] is True and seen[-1]["stream"] is True
+    assert seen[-1]["stream_options"] == {"include_usage": True}
+    provider.decide(context())
+    assert seen[-1]["enable_thinking"] is False and "stream" not in seen[-1]
+    # O raciocínio fica fora do prompt.
+    assert "think" not in seen[-1]["messages"][1]["content"]
+
+    monkeypatch.setenv("LLM_THINKING", "0")
+    provider.decide(context(think=True))
+    assert seen[-1]["enable_thinking"] is False and "stream" not in seen[-1]
+
+
+@pytest.mark.parametrize(
+    ("message", "tier", "think"),
+    [
+        ("oi", "rapido", False),
+        ("Valeu, ZaiZai!", "rapido", False),
+        ("Bom dia, tudo bem?", "rapido", False),
+        ("Qual o horário da loja?", None, False),
+        ("Me explica por que as vendas caíram esse mês", None, True),
+        ("Monta um planejamento de conteúdo para dezembro", None, True),
+    ],
+)
+def test_router_picks_tier_and_thinking(message, tier, think):
+    chosen = route(message)
+    assert (chosen.tier, chosen.think) == (tier, think)
+
+
+def test_router_never_skips_files():
+    assert route("oi", files=1).tier is None
+    assert route("ok", images=1).tier is None
+    assert route("resume", files=2).think is True
+
+
+def test_router_only_lowers_the_tier():
+    assert TIER_RANK["rapido"] < TIER_RANK["avancado"]
+
+
+class Looping:
+    """Provedor que sempre roda código: o loop tem que parar e responder."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def decide(self, context):
+        self.calls += 1
+        return Builtin(tool="code_interpreter", task="calcular")
+
+    def run_builtin(self, context):
+        from app.providers import BuiltinResult, CodeRun
+
+        return BuiltinResult(text="Deu 2.", code=[CodeRun(code="print(1+1)", output="2")])
+
+
+@needs_database
+def test_agent_loop_stops_at_the_step_limit(database):  # noqa: F811
+    ana = login(client())
+    assert ana.post("/api/chat", json={"content": "Calcula tudo"}).status_code == 204
+    with database() as conn:
+        row = conn.execute("SELECT id, company_id FROM conversations ORDER BY created_at DESC LIMIT 1").fetchone()
+        provider = Looping()
+        steps: list[str] = []
+        chat.run_turn(conn, row["company_id"], row["id"], context(), [None], lambda: provider,
+                      on_step=lambda bot, text: steps.append(text))
+        messages = conn.execute(
+            "SELECT content, payload FROM messages WHERE conversation_id = %s ORDER BY id DESC LIMIT %s",
+            (row["id"], chat.MAX_STEPS),
+        ).fetchall()
+    assert provider.calls == chat.MAX_STEPS
+    cards = [message for message in messages if (message["payload"] or {}).get("step")]
+    assert len(cards) == chat.MAX_STEPS - 1
+    # A última etapa vira a resposta final, com o código que rodou.
+    assert messages[0]["content"] == "Deu 2." and "step" not in messages[0]["payload"]
+    assert "Rodando código…" in steps
+
+
+@needs_database
+def test_memory_is_saved_used_and_deleted(database):  # noqa: F811
+    ana = login(client())
+    sent = ana.post("/api/chat", json={"content": "Lembra que a loja abre às 9h de segunda a sábado"})
+    assert sent.status_code == 204, sent.text
+    status, answer = ana.get("/api/chat").json()[-2:]
+    assert status["kind"] == "status" and "Guardei na memória" in status["content"]
+    assert "lembrar" in answer["content"]
+    assert answer["payload"]["suggestions"] == ["O que você lembra sobre mim?"]
+
+    items = ana.get("/api/memories").json()
+    assert [item["content"] for item in items] == ["a loja abre às 9h de segunda a sábado"]
+    assert items[0]["saved_by"] == "ZaiZai"
+
+    # Repetido não duplica.
+    ana.post("/api/chat", json={"content": "Lembra que a loja abre às 9h de segunda a sábado"})
+    assert len(ana.get("/api/memories").json()) == 1
+
+    ana.post("/api/chat", json={"content": "O que você lembra sobre mim?"})
+    assert "1. a loja abre às 9h" in ana.get("/api/chat").json()[-1]["content"]
+
+    ana.post("/api/chat", json={"content": "Esquece o item 1"})
+    assert ana.get("/api/memories").json() == []
+
+    ana.post("/api/chat", json={"content": "Lembra que eu prefiro Pix"})
+    item = ana.get("/api/memories").json()[0]
+    assert ana.delete(f"/api/memories/{item['id']}").status_code == 204
+    assert ana.delete(f"/api/memories/{item['id']}").status_code == 404
+    ana.post("/api/chat", json={"content": "Lembra que eu prefiro Pix"})
+    assert ana.delete("/api/memories").status_code == 204
+    assert ana.get("/api/memories").json() == []
+
+
+@needs_database
+def test_trivial_message_is_charged_at_the_fast_tier(database):  # noqa: F811
+    ana = login(client())
+    bot = ana.post("/api/bots", json={
+        "name": "Rafa", "instructions": "Atendimento", "focus": "research", "tone": "friendly",
+        "model_tier": "avancado",
+    })
+    assert bot.status_code in {200, 201}, bot.text
+    bot_id = bot.json()["id"]
+    ana.post("/api/chat", json={"content": "valeu!", "bot_id": bot_id})
+    ana.post("/api/chat", json={"content": "Me ajuda com uma dúvida", "bot_id": bot_id})
+    with database() as conn:
+        tiers = [row["tier"] for row in conn.execute(
+            "SELECT tier FROM credit_ledger WHERE kind = 'reply' ORDER BY id").fetchall()]
+    assert tiers == ["rapido", "avancado"]
