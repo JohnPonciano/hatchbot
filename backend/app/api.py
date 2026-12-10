@@ -5,7 +5,7 @@ import os
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
 from typing import Annotated, Any, Literal
@@ -34,7 +34,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    attachments, browser, computer, credits, jobs, mcp, platform, platform_tools, push, routines, signups,
+    attachments, browser, computer, credits, jobs, mcp, platform, platform_tools, profile, push, routines,
+    signups,
     templates, usage, voice, watch, workstation,
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
@@ -356,6 +357,8 @@ class User:
     allow_external_ai: bool
     platform_admin: bool = False
     impersonated_by: str | None = None
+    # Entrou com senha temporária: precisa criar a própria antes de usar o app.
+    must_change_password: bool = False
 
 
 def db_session() -> Iterator[Connection]:
@@ -367,12 +370,14 @@ DB = Annotated[Connection, Depends(db_session)]
 SessionToken = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
 
 
-def require_user(conn: DB, dot_session: SessionToken = None) -> User:
+def session_user(conn: Connection, dot_session: str | None) -> User:
+    """Dono da sessão, sem a trava da senha temporária. Use require_user."""
     if not dot_session:
         raise HTTPException(401, "Entre para acessar o Dot.")
     row = conn.execute(
         """SELECT u.id, u.company_id, u.email, u.name, u.role, c.name AS company,
                   c.allow_external_ai, u.platform_admin, i.name AS impersonated_by,
+                  u.must_change_password AND s.impersonator_id IS NULL AS must_change_password,
                   u.last_seen_at IS NULL OR u.last_seen_at < now() - interval '5 minutes'
                       AS stale
            FROM sessions s JOIN users u ON u.id = s.user_id
@@ -392,7 +397,27 @@ def require_user(conn: DB, dot_session: SessionToken = None) -> User:
     return User(**row)
 
 
-CurrentUser = Annotated[User, Depends(require_user)]
+# Com senha temporária, só dá para ver o próprio perfil e trocar a senha.
+PASSWORD_CHANGE_PATHS = {"/api/me", "/api/me/password"}
+PASSWORD_REQUIRED = "Crie a sua senha para continuar."
+
+
+def require_user(conn: Connection, dot_session: str | None) -> User:
+    """Dono da sessão, já com a senha definitiva. Toda autenticação passa por aqui (HTTP,
+    WebSocket, eventos); só o perfil e a troca de senha aceitam a senha temporária."""
+    user = session_user(conn, dot_session)
+    if user.must_change_password:
+        raise HTTPException(403, PASSWORD_REQUIRED)
+    return user
+
+
+def require_ready_user(request: Request, conn: DB, dot_session: SessionToken = None) -> User:
+    if request.url.path in PASSWORD_CHANGE_PATHS:
+        return session_user(conn, dot_session)
+    return require_user(conn, dot_session)
+
+
+CurrentUser = Annotated[User, Depends(require_ready_user)]
 
 
 def require_admin(user: CurrentUser) -> User:
@@ -511,6 +536,12 @@ def member_access(
 ) -> Response:
     change_access(conn, user.company_id, user.id, member_id, payload.enabled)
     return Response(status_code=204)
+
+
+@router.post("/workspace/members/{member_id}/temporary-password")
+def member_temporary_password(member_id: UUID, conn: DB, user: WorkspaceAdmin) -> dict:
+    password = profile.reset_password(conn, user.company_id, user.id, member_id)
+    return {"password": password, "expires_in_hours": profile.TEMP_HOURS}
 
 
 @router.post("/workspace/ai-policy", status_code=204)
@@ -906,7 +937,9 @@ def health(conn: DB) -> dict[str, str]:
 def login(payload: Login, response: Response, conn: DB, dot_session: SessionToken = None) -> User:
     row = conn.execute(
         """SELECT u.id, u.company_id, u.email, u.name, u.role, u.password_hash, c.name AS company,
-                  c.allow_external_ai, u.platform_admin, c.suspended_at IS NOT NULL AS suspended
+                  c.allow_external_ai, u.platform_admin, c.suspended_at IS NOT NULL AS suspended,
+                  u.must_change_password,
+                  coalesce(u.password_expires_at <= clock_timestamp(), false) AS password_expired
            FROM users u JOIN companies c ON c.id = u.company_id
            WHERE u.email = %s AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
            FOR UPDATE OF u""",
@@ -914,6 +947,10 @@ def login(payload: Login, response: Response, conn: DB, dot_session: SessionToke
     ).fetchone()
     if not row or not verify_password(payload.password, row.pop("password_hash")):
         raise HTTPException(401, "E-mail ou senha inválidos.")
+    if row.pop("password_expired"):
+        raise HTTPException(
+            401, "Essa senha temporária expirou. Peça uma nova ao administrador do workspace."
+        )
     if row.pop("suspended") and not row["platform_admin"]:
         raise HTTPException(403, "O acesso desta empresa está suspenso. Fale com o suporte do ZaiZai.")
     if dot_session:
@@ -941,6 +978,32 @@ def login(payload: Login, response: Response, conn: DB, dot_session: SessionToke
 @router.get("/me")
 def me(user: CurrentUser) -> User:
     return user
+
+
+def not_impersonating(user: User) -> None:
+    if user.impersonated_by:
+        raise HTTPException(403, "No modo suporte não dá para mudar o perfil de outra pessoa.")
+
+
+@router.post("/me/profile")
+def update_profile(payload: profile.ProfileInput, conn: DB, user: CurrentUser) -> User:
+    not_impersonating(user)
+    with conn.transaction():
+        profile.change_name(conn, user.id, payload.name)
+    return replace(user, name=payload.name)
+
+
+@router.post("/me/password", status_code=204)
+def update_password(
+    payload: profile.PasswordInput, conn: DB, user: CurrentUser, dot_session: SessionToken = None
+) -> Response:
+    not_impersonating(user)
+    assert dot_session
+    with conn.transaction():
+        profile.change_password(
+            conn, user.id, payload.current_password, payload.new_password, token_hash(dot_session)
+        )
+    return Response(status_code=204)
 
 
 @router.post("/logout", status_code=204)

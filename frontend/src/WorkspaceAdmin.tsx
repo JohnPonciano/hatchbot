@@ -1,4 +1,4 @@
-import { Copy, Link2, ShieldCheck, UserPlus } from 'lucide-react'
+import { Copy, KeyRound, Link2, ShieldCheck, UserPlus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
@@ -10,6 +10,7 @@ const actions: Record<string, string> = {
   workspace_created: 'Criou o workspace', invite_created: 'Gerou convite', invite_revoked: 'Cancelou convite',
   invite_accepted: 'Aceitou convite', member_disabled: 'Suspendeu acesso', member_enabled: 'Reativou acesso',
   external_ai_enabled: 'Liberou IA externa', external_ai_disabled: 'Bloqueou IA externa',
+  member_temporary_password: 'Gerou senha temporária',
 }
 const dateTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 const format = (value: string) => dateTime.format(new Date(value))
@@ -69,6 +70,8 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
   const [link, setLink] = useState('')
   const [expires, setExpires] = useState('')
   const [pendingMember, setPendingMember] = useState<string>()
+  const [pendingPassword, setPendingPassword] = useState<string>()
+  const [temporary, setTemporary] = useState<{ member: string; email: string; password: string; hours: number }>()
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -111,15 +114,17 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
     })
   }
 
-  async function copyLink() {
+  async function copyText(text: string, done: string) {
     if (!navigator.clipboard) return
     try {
-      await navigator.clipboard.writeText(link)
-      setMessage('Link copiado.')
+      await navigator.clipboard.writeText(text)
+      setMessage(done)
     } catch {
-      setError('Selecione o link e copie manualmente.')
+      setError('Selecione o texto e copie manualmente.')
     }
   }
+
+  const copyLink = () => copyText(link, 'Link copiado.')
 
   return <section className="list-page admin-page">
     <h1>{workspace?.name ?? user.company}</h1>
@@ -157,8 +162,25 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
       <h2 className="section-title">Membros</h2>
       <ul className="item-list">{workspace.members.map(member => <li key={member.id} className="list-item admin-row">
         <div className="item-body"><h2>{member.name}</h2><p>{member.email} · {roles[member.role]}{member.id === user.id ? ' · Você' : ''}</p>
-          {!member.enabled && <p>Cadastro suspenso</p>}</div>
-        {member.id !== user.id && (pendingMember === member.id ? <div className="admin-actions">
+          {!member.enabled && <p>Cadastro suspenso</p>}
+          {temporary?.member === member.id && <div className="invite-link temporary-password">
+            <label>Senha temporária (aparece só agora)<input value={temporary.password} readOnly onFocus={event => event.target.select()} /></label>
+            <p className="muted">Mande para {temporary.email} por um canal seguro. Vale por {temporary.hours} horas e, no primeiro login, a pessoa cria a própria senha.</p>
+            <div className="admin-actions">
+              <button className="secondary" type="button" disabled={!navigator.clipboard} onClick={() => void copyText(temporary.password, 'Senha copiada.')}><Copy size={16} />Copiar senha</button>
+              <button className="text-button" type="button" onClick={() => setTemporary(undefined)}>Esconder</button>
+            </div>
+          </div>}</div>
+        {member.id !== user.id && member.enabled && pendingMember !== member.id && (pendingPassword === member.id ? <div className="admin-actions">
+          <button className="secondary" disabled={busy} onClick={() => void run(async () => {
+            const result = await api.memberTemporaryPassword(member.id)
+            setTemporary({ member: member.id, email: member.email, password: result.password, hours: result.expires_in_hours })
+            setPendingPassword(undefined)
+          })}>Confirmar nova senha</button>
+          <button className="text-button" disabled={busy} onClick={() => setPendingPassword(undefined)}>Voltar</button>
+        </div> : <button className="secondary" disabled={busy} title="A senha atual para de valer e a pessoa sai de todos os aparelhos"
+          onClick={() => { setPendingPassword(member.id); setPendingMember(undefined) }}><KeyRound size={15} />Senha temporária</button>)}
+        {member.id !== user.id && pendingPassword !== member.id && (pendingMember === member.id ? <div className="admin-actions">
           <button className="secondary" disabled={busy} onClick={() => void run(async () => {
             await api.memberAccess(member.id, !member.enabled)
             setPendingMember(undefined)
