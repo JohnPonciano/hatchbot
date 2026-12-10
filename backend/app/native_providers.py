@@ -10,6 +10,9 @@ from .providers import (
     prompt_json,
     BROWSE_PROMPT,
     DRAFT_PROMPT,
+    FILE_PROMPT,
+    FILE_TIMEOUT,
+    MAX_OUTPUT,
     SYSTEM_PROMPT,
     TRIAGE_PROMPT,
     Alert,
@@ -20,6 +23,8 @@ from .providers import (
     Decision,
     Draft,
     DraftContext,
+    FileContent,
+    FileContext,
     ImageInput,
     LLMProvider,
     ProviderError,
@@ -28,6 +33,7 @@ from .providers import (
     parse_alert,
     parse_decision,
     parse_draft,
+    parse_file,
     parse_step,
     parse_triage,
 )
@@ -57,11 +63,12 @@ def native_request(
     path: str,
     body: dict | None = None,
     model: str | None = None,
+    timeout: float = 15,
 ) -> dict:
     """Chama o provedor. Com `model`, a chamada conta como uso e é medida."""
     timer = Timer()
     try:
-        with httpx.Client(timeout=15, follow_redirects=False, trust_env=False) as client:
+        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
             url = BASE_URLS[provider] + path
             headers = auth_headers(provider, api_key)
             response = (
@@ -123,8 +130,11 @@ class NativeMessagesProvider:
     model: str
     api_key: str = field(repr=False)
 
-    def complete(self, system: str, text: str, images: list[ImageInput] | None = None) -> str:
+    def complete(
+        self, system: str, text: str, images: list[ImageInput] | None = None, kind: str = "decide"
+    ) -> str:
         images = images or []
+        timeout = FILE_TIMEOUT if kind == "file" else 15
         try:
             if self.provider == "gemini":
                 parts: list[dict] = [{"text": text}] + [
@@ -141,6 +151,7 @@ class NativeMessagesProvider:
                         "generationConfig": {"responseMimeType": "application/json"},
                     },
                     model=self.model,
+                    timeout=timeout,
                 )
                 answer = response["candidates"][0]["content"]["parts"]
                 return "".join(
@@ -160,10 +171,11 @@ class NativeMessagesProvider:
                 {
                     "model": self.model,
                     "system": system,
-                    "max_tokens": 1024,
+                    "max_tokens": MAX_OUTPUT["file"] if kind == "file" else 1024,
                     "messages": [{"role": "user", "content": blocks if images else text}],
                 },
                 model=self.model,
+                timeout=timeout,
             )
             return "".join(part["text"] for part in response["content"] if part["type"] == "text")
         except (KeyError, IndexError, TypeError, AttributeError) as exc:
@@ -195,6 +207,13 @@ class NativeMessagesProvider:
 
     def alert(self, context: TriageContext) -> Alert:
         return parse_alert(self.complete(ALERT_PROMPT, prompt_json(context)))
+
+    def write_file(self, context: FileContext) -> FileContent:
+        text = self.complete(FILE_PROMPT, prompt_json(context), kind="file")
+        try:
+            return parse_file(text)
+        except (ValueError, ValidationError) as exc:
+            raise ProviderError("A IA devolveu o conteúdo do arquivo fora do formato.") from exc
 
 
 def native_provider(provider: NativeProviderName, model: str, key: str) -> LLMProvider:

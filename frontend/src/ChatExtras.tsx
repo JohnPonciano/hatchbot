@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  CheckCircle2, FileText, Globe, Hand, ImagePlus, Loader2, MousePointerClick, Paperclip, Plug, Send, Square, X,
+  CheckCircle2, FileSpreadsheet, FileText, Globe, Hand, ImagePlus, Loader2, MousePointerClick, Paperclip, Plug, Presentation, Send, Square, X,
 } from 'lucide-react'
 import { api, attachmentUrl, browserStreamUrl } from './api'
 import type { Attachment, Bot, BrowsePayload, BrowserStatus, UserExtras } from './api'
 import { Creature } from './Egg'
 
 export const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
-export const FILE_ACCEPT = '.pdf,.txt,.csv,.md,.json,.xml,.tsv,.log,.html,application/pdf,text/*'
+export const FILE_ACCEPT = [
+  '.pdf', '.docx', '.xlsx', '.xlsm', '.pptx', '.odt', '.ods', '.odp',
+  '.txt', '.csv', '.md', '.json', '.xml', '.tsv', '.log', '.html', 'application/pdf', 'text/*',
+].join(',')
 export const MAX_FILES = 6
 const MAX_BYTES = 10 * 1024 * 1024
 
@@ -22,6 +25,14 @@ export type Pending = {
 
 export function isImage(mime: string) {
   return mime.startsWith('image/')
+}
+
+/** Ícone do arquivo: planilha, apresentação ou documento. */
+export function FileIcon({ name, mime }: { name: string; mime: string }) {
+  const lower = name.toLowerCase()
+  if (mime.includes('spreadsheet') || mime === 'text/csv' || /\.(xlsx|xlsm|ods|csv|tsv)$/.test(lower)) return <FileSpreadsheet size={18} />
+  if (mime.includes('presentation') || /\.(pptx|odp)$/.test(lower)) return <Presentation size={18} />
+  return <FileText size={18} />
 }
 
 export function fileSize(bytes: number) {
@@ -121,7 +132,7 @@ export function ComposerExtras({ files, plugins, appName, agent, onRemoveFile, o
   if (!files.length && !plugins.length && !agent) return null
   return <div className="composer-extras">
     {files.map(item => <div key={item.key} className={`attach-chip ${item.status}`} title={item.error ?? item.file.name}>
-      {item.preview ? <img src={item.preview} alt="" /> : <span className="attach-icon"><FileText size={18} /></span>}
+      {item.preview ? <img src={item.preview} alt="" /> : <span className="attach-icon"><FileIcon name={item.file.name} mime={item.file.type} /></span>}
       {!item.preview && <span className="attach-text"><strong>{item.file.name}</strong><small>{item.error ?? fileSize(item.file.size)}</small></span>}
       {item.status === 'uploading' && <span className="attach-spinner"><Loader2 size={16} /></span>}
       {item.status === 'error' && item.preview && <span className="attach-failed">!</span>}
@@ -149,7 +160,7 @@ export function MessageExtras({ extras }: { extras: UserExtras }) {
       </a>)}
     </div>}
     {others.map(item => <a key={item.id} className="sent-file" href={attachmentUrl(item.id)} download={item.name}>
-      <span className="attach-icon"><FileText size={18} /></span>
+      <span className="attach-icon"><FileIcon name={item.name} mime={item.mime} /></span>
       <span className="attach-text"><strong>{item.name}</strong><small>{fileSize(item.size)}</small></span>
     </a>)}
     {(extras.agent || extras.plugins?.length) && <div className="sent-tools">

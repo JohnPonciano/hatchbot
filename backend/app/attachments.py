@@ -8,8 +8,9 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from . import office
 from .db import Connection
-from .providers import AttachmentText, ImageInput
+from .providers import AttachmentText, FileContent, ImageInput, MakeFile
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,8 @@ MAX_PER_MESSAGE = 6
 # Quanto texto de cada arquivo vai para a IA: o bastante para ler uma planilha ou um contrato
 # sem estourar a janela de contexto de modelos locais.
 TEXT_LIMIT = 12_000
+# Arquivos de mensagens anteriores entram mais curtos: até três deles vão junto de cada pedido.
+RECENT_LIMIT = 8_000
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 TEXT_TYPES = {
     "text/plain",
@@ -31,6 +34,7 @@ TEXT_TYPES = {
 }
 PDF = "application/pdf"
 TEXT_SUFFIXES = {".txt", ".csv", ".md", ".json", ".xml", ".tsv", ".log", ".html", ".htm"}
+CUT = "\n[… arquivo cortado: só os primeiros {} mil caracteres]"
 
 
 class AttachmentError(Exception):
@@ -55,17 +59,38 @@ def kind_of(name: str, mime: str) -> str:
         return mime
     if mime == PDF or name.lower().endswith(".pdf"):
         return PDF
+    try:
+        office_type = office.office_mime(name, mime)
+    except office.OfficeError as exc:
+        raise AttachmentError(str(exc)) from exc
+    if office_type:
+        return office_type
     if mime in TEXT_TYPES or mime.startswith("text/"):
         return mime
     suffix = "." + name.lower().rsplit(".", 1)[-1] if "." in name else ""
     if suffix in TEXT_SUFFIXES:
         return "text/csv" if suffix == ".csv" else "text/plain"
-    raise AttachmentError("Envie imagens (PNG, JPG, WEBP, GIF), PDF ou arquivos de texto.")
+    raise AttachmentError(
+        "Envie imagens (PNG, JPG, WEBP, GIF), PDF, documentos e planilhas (Word, Excel, "
+        "PowerPoint, LibreOffice, CSV) ou arquivos de texto."
+    )
+
+
+def cut(text: str, limit: int = TEXT_LIMIT) -> str:
+    return text if len(text) <= limit else text[:limit] + CUT.format(limit // 1000)
 
 
 def extract_text(mime: str, data: bytes) -> str | None:
     if mime in IMAGE_TYPES:
         return None
+    if mime in office.OFFICE_TYPES:
+        try:
+            return office.read_text(mime, data, TEXT_LIMIT)
+        except office.OfficeError as exc:
+            raise AttachmentError(str(exc)) from exc
+        except Exception:  # noqa: BLE001 - arquivo quebrado ou protegido por senha.
+            logger.warning("Não consegui ler o arquivo de escritório enviado", exc_info=True)
+            return ""
     if mime == PDF:
         try:
             from pypdf import PdfReader
@@ -79,11 +104,11 @@ def extract_text(mime: str, data: bytes) -> str | None:
                 total += len(text)
                 if total > TEXT_LIMIT:
                     break
-            return "\n".join(pages)[:TEXT_LIMIT]
+            return cut("\n".join(pages))
         except Exception:  # noqa: BLE001 - PDF quebrado ou protegido: segue sem o texto.
             logger.warning("Não consegui ler o PDF enviado", exc_info=True)
             return ""
-    return data.decode("utf-8", errors="replace")[:TEXT_LIMIT]
+    return cut(data.decode("utf-8-sig", errors="replace"))
 
 
 def save(
@@ -142,3 +167,68 @@ def public(rows: Sequence[dict]) -> list[dict]:
         {"id": str(row["id"]), "name": row["name"], "mime": row["mime"], "size": row["size"]}
         for row in rows
     ]
+
+
+def recent_files(
+    conn: Connection, company_id: UUID, user_id: UUID, conversation_id: UUID, limit: int = 3
+) -> list[AttachmentText]:
+    """Os últimos arquivos (não imagens) que passaram pela conversa, para o bot ler ou editar."""
+    rows = conn.execute(
+        """SELECT a.name, a.mime, a.text_content
+           FROM messages m
+           CROSS JOIN LATERAL jsonb_array_elements(
+               CASE WHEN jsonb_typeof(m.payload->'attachments') = 'array'
+                    THEN m.payload->'attachments' ELSE '[]'::jsonb END
+           ) WITH ORDINALITY AS item(value, position)
+           JOIN attachments a ON a.id::text = item.value->>'id'
+               AND a.company_id = %s AND a.user_id = %s
+           WHERE m.conversation_id = %s AND a.text_content IS NOT NULL
+           ORDER BY m.id DESC, item.position DESC LIMIT %s""",
+        (company_id, user_id, conversation_id, limit),
+    ).fetchall()
+    return [
+        AttachmentText(name=row["name"], mime=row["mime"], text=cut(row["text_content"], RECENT_LIMIT))
+        for row in rows
+    ]
+
+
+def deliver(
+    conn: Connection,
+    company_id: UUID,
+    conversation_id: UUID,
+    decision: MakeFile,
+    content: FileContent | str,
+    bot_name: str,
+) -> str:
+    """Monta o arquivo que o bot escreveu, guarda como anexo da dona da conversa e posta no chat.
+
+    content é o texto de erro quando a IA não conseguiu escrever o arquivo.
+    """
+    from .actions import post
+
+    if isinstance(content, str):
+        post(conn, conversation_id, content, bot_name)
+        return content
+    owner = conn.execute(
+        "SELECT user_id FROM conversations WHERE id = %s", (conversation_id,)
+    ).fetchone()
+    assert owner is not None
+    name = office.file_name(decision.name, decision.format)
+    try:
+        data, mime = office.build(
+            decision.format, content.text, [sheet.model_dump() for sheet in content.sheets]
+        )
+        info = save(conn, company_id, owner["user_id"], name, mime, data)
+    except (office.OfficeError, AttachmentError) as exc:
+        text = f"Não consegui gerar {name}: {exc}"
+        post(conn, conversation_id, text, bot_name)
+        return text
+    except Exception:  # noqa: BLE001 - conteúdo que a biblioteca do formato recusou.
+        logger.warning("Não consegui montar o arquivo %s", decision.format, exc_info=True)
+        text = f"Não consegui montar {name}. Tente pedir de novo com menos conteúdo."
+        post(conn, conversation_id, text, bot_name)
+        return text
+    text = content.message.strip() or f"Pronto! Gerei {info.name}."
+    post(conn, conversation_id, text, bot_name, "text",
+         {"attachments": [info.model_dump(mode="json")]})
+    return f"{text} (arquivo {info.name} entregue no chat)"

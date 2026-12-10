@@ -2165,6 +2165,8 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             files = attachments.owned(conn, user.company_id, user.id, payload.attachment_ids)
         except attachments.AttachmentError as exc:
             raise HTTPException(404, str(exc)) from exc
+        # Antes de gravar a mensagem nova: os anexos dela já vão em attachments.
+        recent = attachments.recent_files(conn, user.company_id, user.id, conversation_id)
         extras: dict = {}
         if files:
             extras["attachments"] = attachments.public(files)
@@ -2186,6 +2188,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         is_primary=bots == [None],
         team=[Teammate(name=name, focus=bot.focus if bot else "guide") for name, bot in roster],
         attachments=file_texts,
+        recent_files=recent,
         images=images,
         plugins=plugins,
         agent_mode=payload.agent,

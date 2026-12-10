@@ -7,6 +7,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from . import attachments
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
@@ -28,6 +29,9 @@ from .providers import (
     SuggestBot,
     Delegate,
     Develop,
+    FileContent,
+    FileContext,
+    MakeFile,
     ToolResult,
     ToolSpec,
     UseTool,
@@ -131,6 +135,26 @@ class ToolHooks:
     develop: Callable[[BotProfile | None, Develop, str], str] | None = None
 
 
+def write_file(
+    provider: LLMProvider, decision: Any, context: ChatContext, bot: BotProfile | None
+) -> FileContent | str | None:
+    """A segunda etapa de make_file: o mesmo modelo escreve o conteúdo do arquivo."""
+    if not isinstance(decision, MakeFile):
+        return None
+    try:
+        return provider.write_file(FileContext(
+            name=decision.name,
+            format=decision.format,
+            brief=decision.brief,
+            message=context.message,
+            bot=bot,
+            attachments=context.attachments,
+            recent_files=context.recent_files,
+        ))
+    except ProviderError as exc:
+        return f"Não consegui escrever o arquivo agora. {exc}"
+
+
 def run_turn(
     conn: Connection,
     company_id: UUID,
@@ -172,10 +196,12 @@ def run_turn(
             if billing is not None:
                 with billing.provider(bot) as (active_provider, plan):
                     decision = active_provider.decide(context)
+                    made = write_file(active_provider, decision, context, bot)
             else:
                 if provider is None:
                     provider = (provider_factory or configured_provider)()
                 decision = provider.decide(context)
+                made = write_file(provider, decision, context, bot)
         except LimitReached as exc:
             with conn.transaction():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
@@ -227,6 +253,17 @@ def run_turn(
             # O mesmo bot responde de novo, agora com o resultado no contexto.
             queue.insert(0, bot)
             again = True
+            continue
+
+        if isinstance(decision, MakeFile):
+            assert made is not None
+            with conn.transaction():
+                content = attachments.deliver(
+                    conn, company_id, conversation_id, decision, made, bot_name
+                )
+            context.teammate_replies.append(
+                ChatMessage(role="assistant", content=content, bot_name=bot_name)
+            )
             continue
 
         if isinstance(decision, CampaignFailures):
