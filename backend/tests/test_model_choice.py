@@ -25,7 +25,7 @@ def test_model_is_chosen_in_the_chat_for_bots_and_zaizai(database, monkeypatch):
         assert browser.post("/api/guide/tier", json={"tier": "avancado"}).json() == {"tier": "avancado"}
         assert browser.get("/api/guide/tier").json() == {"tier": "avancado"}
 
-        assert browser.post("/api/chat", json={"content": "Oi"}).status_code == 204
+        assert browser.post("/api/chat", json={"content": "Me ajuda com uma dúvida"}).status_code == 204
         assert tiers == ["avancado"]
 
         bot_id = new_bot(browser)

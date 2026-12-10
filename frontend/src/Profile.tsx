@@ -1,8 +1,8 @@
-import { KeyRound, LogOut, UserRound } from 'lucide-react'
-import { useState } from 'react'
+import { Brain, KeyRound, LogOut, Trash2, UserRound } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
-import type { User } from './api'
+import type { BotMemory, User } from './api'
 
 const MIN_PASSWORD = 12
 
@@ -73,6 +73,59 @@ export function PasswordGate({ user, onDone, onLogout }: {
 }
 
 /** Tela Perfil: nome e senha da pessoa. */
+/** O que os bots lembram da pessoa: dá para apagar um item ou tudo. */
+function MemoryPanel({ readOnly, onExpired }: { readOnly: boolean; onExpired: () => void }) {
+  const [items, setItems] = useState<BotMemory[] | null>(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.memories(controller.signal).then(setItems).catch((failure: unknown) => {
+      if (controller.signal.aborted) return
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setError(errorMessage(failure))
+    })
+    return () => controller.abort()
+  }, [onExpired])
+
+  async function remove(id: string | null) {
+    if (id === null && !window.confirm('Apagar tudo o que os bots lembram de você?')) return
+    setBusy(id ?? 'all')
+    setError('')
+    try {
+      if (id) await api.forgetMemory(id)
+      else await api.forgetAllMemories()
+      setItems(current => id ? current?.filter(item => item.id !== id) ?? null : [])
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setError(errorMessage(failure))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return <div className="bot-editor memory-panel">
+    <h2><Brain size={18} /> O que os bots lembram</h2>
+    <p className="muted">Quando você conta algo que vale para as próximas conversas (horários, preferências,
+      clientes importantes), os bots guardam aqui. Peça no chat “lembra que…” ou “esquece…”.</p>
+    {error && <div className="feedback" role="alert">{error}</div>}
+    {items === null ? !error && <p className="muted loading">Carregando…</p>
+      : items.length === 0 ? <p className="muted">Nada guardado ainda.</p>
+      : <>
+        <ul className="memory-list">
+          {items.map(item => <li key={item.id}>
+            <span>{item.content}<small>{item.saved_by} · {new Date(item.created_at).toLocaleDateString('pt-BR')}</small></span>
+            {!readOnly && <button className="secondary small" aria-label={`Esquecer: ${item.content}`} disabled={!!busy}
+              onClick={() => void remove(item.id)}><Trash2 size={14} /> {busy === item.id ? 'Apagando…' : 'Esquecer'}</button>}
+          </li>)}
+        </ul>
+        {!readOnly && <button className="secondary small" disabled={!!busy} onClick={() => void remove(null)}>
+          {busy === 'all' ? 'Apagando…' : 'Apagar tudo'}</button>}
+      </>}
+  </div>
+}
+
 export function ProfileView({ user, onUser, onExpired }: {
   user: User; onUser: (user: User) => void; onExpired: () => void;
 }) {
@@ -121,5 +174,6 @@ export function ProfileView({ user, onUser, onExpired }: {
             onChanged={() => { setError(''); setMessage('Senha trocada. Os outros aparelhos saíram da conta.') }} />}
       </div>
     </div>
+    <MemoryPanel readOnly={support} onExpired={onExpired} />
   </section>
 }

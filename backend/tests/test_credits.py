@@ -104,7 +104,7 @@ def ledger(conn_factory):
         ).fetchall()
 
 
-def reply(browser, content="oi", bot_id=None):
+def reply(browser, content="Me ajuda com uma dúvida", bot_id=None):
     body = {"content": content} | ({"bot_id": bot_id} if bot_id else {})
     response = browser.post("/api/chat", json=body)
     assert response.status_code == 204, response.text
@@ -198,7 +198,7 @@ def test_each_bot_answers_with_its_own_tier(database, monkeypatch):  # noqa: F81
     assert created.status_code == 201 and created.json()["model_tier"] == "avancado"
     bot_id = created.json()["id"]
     assert ana.get("/api/bots").json()[0]["model_tier"] == "avancado"
-    reply(ana, "oi", bot_id)
+    reply(ana, "Me ajuda com uma dúvida", bot_id)
     assert tiers == ["avancado"]
     assert ledger(database)[-1]["credits"] == Decimal("9.00")
 

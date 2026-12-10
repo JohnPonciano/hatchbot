@@ -147,10 +147,11 @@ def test_new_messages_notify_listeners(database):
             listener.execute("LISTEN dot_events")
             browser.post("/api/chat", json={"content": "oi", "bot_id": bot_id})
             events = [
-                json.loads(note.payload) for note in listener.notifies(timeout=2, stop_after=6)
+                json.loads(note.payload) for note in listener.notifies(timeout=2, stop_after=12)
             ]
     messages = [event for event in events if event["type"] == "message"]
-    busy = [event["busy"] for event in events if event["type"] == "busy"]
+    # As etapas ao vivo (step) também chegam como busy; aqui contam só o começo e o fim.
+    busy = [event["busy"] for event in events if event["type"] == "busy" and "step" not in event]
     assert {event["bot_id"] for event in messages} == {bot_id}
     assert busy == [True, False]
 

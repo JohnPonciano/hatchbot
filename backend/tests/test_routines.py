@@ -100,6 +100,32 @@ def test_bot_proposes_a_news_routine_and_it_runs_after_confirmation(database):  
 
 
 @needs_database
+def test_a_quiet_run_keeps_its_summary_on_the_card(database):  # noqa: F811
+    with client() as browser:
+        login(browser)
+        bot_id = make_bot(browser, "Radar")
+        routine = browser.post("/api/routines", json={
+            "bot_id": bot_id, "action": "run_goal", "interval_minutes": 60, "goal": "Ver o preço do dólar",
+        }).json()
+        browser.post(f"/api/routines/{routine['id']}/run")
+        work(database)
+        first = [m for m in chat(browser, bot_id) if m["kind"] == "routine"][-1]
+        assert first["payload"]["status"] == "done" and not first["payload"].get("quiet")
+        assert first["payload"]["result"].startswith("Rotina feita no modo demonstração")
+        before = len(chat(browser, bot_id))
+
+        browser.post(f"/api/routines/{routine['id']}/run")
+        work(database)
+        messages = chat(browser, bot_id)
+        # Sem novidade: só o card novo, com o resumo dentro; nenhuma mensagem solta depois dele.
+        assert len(messages) == before + 1
+        quiet = messages[-1]
+        assert quiet["kind"] == "routine" and quiet["payload"]["status"] == "done"
+        assert quiet["payload"]["quiet"] is True
+        assert quiet["payload"]["result"] == "Nada novo desde a última execução, no modo demonstração."
+
+
+@needs_database
 def test_tasks_screen_creates_runs_pauses_and_deletes_routines(database):  # noqa: F811
     with client() as browser:
         login(browser)

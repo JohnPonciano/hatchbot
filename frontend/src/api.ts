@@ -55,7 +55,7 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | DevPayload | RoutinePayload | BuiltinPayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
@@ -95,6 +95,8 @@ export interface BrowsePayload {
 export interface BuiltinPayload {
   action?: never
   builtin_tool: 'code_interpreter' | 'web_search_image' | 'image_search'
+  // Etapa do loop de agente: o bot continuou e a resposta vem logo depois.
+  step?: boolean
   found_images?: { title: string; url: string; page: string }[]
   code_runs?: { code: string; output: string }[]
 }
@@ -104,6 +106,21 @@ export interface EconPayload {
   action?: never
   econ: true
   reason: string | null
+  suggestions?: string[]
+}
+
+/** Um fato que os bots guardaram na memória longa da pessoa. */
+export interface BotMemory {
+  id: string
+  content: string
+  saved_by: string
+  created_at: string
+}
+
+/** Resposta com próximos passos sugeridos pelo bot (botões embaixo da última mensagem). */
+export interface ReplyPayload {
+  action?: never
+  suggestions: string[]
 }
 
 export type WatchSource = 'leads' | 'campaign' | 'inbox'
@@ -120,6 +137,10 @@ export interface RoutinePayload {
   at?: string | null
   routine_id?: string
   step?: string | null
+  // Resumo do que a execução entregou (o servidor guarda para comparar com a próxima).
+  result?: string
+  // Sem novidade desde a última execução: nenhuma mensagem nova, o resumo fica só no card.
+  quiet?: boolean
 }
 
 export interface RoutineGoalInput {
@@ -829,6 +850,9 @@ export const api = {
     request<void>(`/workspace/members/${id}/access`, { method: 'POST', body: { enabled } }),
   memberTemporaryPassword: (id: string) =>
     request<{ password: string; expires_in_hours: number }>(`/workspace/members/${id}/temporary-password`, { method: 'POST' }),
+  memories: (signal?: AbortSignal) => request<BotMemory[]>('/memories', { signal }),
+  forgetMemory: (id: string) => request<void>(`/memories/${id}`, { method: 'DELETE' }),
+  forgetAllMemories: () => request<void>('/memories', { method: 'DELETE' }),
   updateProfile: (name: string) => request<User>('/me/profile', { method: 'POST', body: { name } }),
   changePassword: (current: string, next: string) =>
     request<void>('/me/password', { method: 'POST', body: { current_password: current, new_password: next } }),

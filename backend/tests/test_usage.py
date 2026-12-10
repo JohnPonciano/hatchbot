@@ -163,7 +163,7 @@ def test_member_sees_only_own_usage_but_company_credits(database):
         login(admin)
         token = invite_member(admin)
         accept_member(member, token)
-        assert admin.post("/api/chat", json={"content": "oi"}).status_code == 204
+        assert admin.post("/api/chat", json={"content": "Me ajuda com uma dúvida"}).status_code == 204
         mine = member.get("/api/usage").json()
         assert mine["scope"] == "user"
         assert mine["today"]["calls"] == 0

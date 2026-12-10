@@ -409,8 +409,12 @@ class TurnBilling:
     guide_tier: Tier = GUIDE_TIER
 
     @contextmanager
-    def provider(self, bot: Any) -> Iterator[tuple[Any, Plan]]:
-        tier = self.guide_tier if bot is None else bot.model_tier
+    def provider(self, bot: Any, wanted: str | None = None) -> Iterator[tuple[Any, Plan]]:
+        tier: Tier = self.guide_tier if bot is None else bot.model_tier
+        lower = next((option for option in TIERS if option == wanted), None)
+        if lower is not None and TIER_RANK[lower] < TIER_RANK[tier]:
+            # O roteador pode descer de nível numa mensagem simples, nunca subir acima do teto.
+            tier = lower
         with self.meter.reserve(tier) as plan:
             if plan.tier not in self.providers:
                 self.providers[plan.tier] = self.build(plan.tier)

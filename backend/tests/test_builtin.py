@@ -134,19 +134,22 @@ def test_responses_usage_is_counted():
 def test_chat_shows_code_and_image_results(database):  # noqa: F811
     ana = login(client())
     assert ana.post("/api/chat", json={"content": "Calcula 10 + 20,5 pra mim"}).status_code == 204
-    answer = ana.get("/api/chat").json()[-1]
-    assert answer["payload"]["builtin_tool"] == "code_interpreter"
-    assert answer["payload"]["code_runs"][0]["output"] == "30.5"
+    card, answer = ana.get("/api/chat").json()[-2:]
+    # Loop de agente: o card mostra o código que rodou e o bot continua até responder.
+    assert card["payload"]["builtin_tool"] == "code_interpreter"
+    assert card["payload"]["step"] is True
+    assert card["payload"]["code_runs"][0]["output"] == "30.5"
     assert "30.5" in answer["content"]
+    assert answer["payload"]["suggestions"]
 
     assert ana.post("/api/chat", json={"content": "Busca imagens de ipê amarelo"}).status_code == 204
-    answer = ana.get("/api/chat").json()[-1]
-    assert answer["payload"]["builtin_tool"] == "web_search_image"
-    assert len(answer["payload"]["found_images"]) == 4
+    card = ana.get("/api/chat").json()[-2]
+    assert card["payload"]["builtin_tool"] == "web_search_image"
+    assert len(card["payload"]["found_images"]) == 4
 
     photo = upload(ana, png(), "foto.png", "image/png").json()
     sent = ana.post("/api/chat", json={"content": "De onde é essa foto?", "attachment_ids": [photo["id"]]})
     assert sent.status_code == 204, sent.text
-    answer = ana.get("/api/chat").json()[-1]
-    assert answer["payload"]["builtin_tool"] == "image_search"
-    assert answer["payload"]["found_images"][0]["url"].startswith("https://")
+    card = ana.get("/api/chat").json()[-2]
+    assert card["payload"]["builtin_tool"] == "image_search"
+    assert card["payload"]["found_images"][0]["url"].startswith("https://")

@@ -1858,3 +1858,27 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 .routine-form textarea { resize: vertical; min-height: 70px; }
 .routine-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
 @media (max-width: 760px) { .routine-actions { justify-content: flex-start; } }
+
+/* Loop de agente: a etapa em que o bot está, ao lado dos pontinhos. */
+.typing-row { display: flex; align-items: center; gap: 10px; }
+.typing-step { font-size: 0.85rem; color: var(--muted); animation: step-in 0.2s ease-out; }
+@keyframes step-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+
+/* Próximos passos sugeridos pelo bot: tocar manda o texto como mensagem. */
+.suggestion-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 8px; }
+.suggestion-chip {
+  border: 1px solid var(--line-strong); background: transparent; color: var(--text);
+  border-radius: 999px; padding: 6px 12px; font-size: 0.85rem; cursor: pointer; text-align: left;
+}
+.suggestion-chip:hover, .suggestion-chip:focus-visible { border-color: var(--muted); background: var(--hover); }
+
+/* Perfil: memória longa dos bots. */
+.memory-panel { margin-top: 16px; }
+.memory-list { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 8px; }
+.memory-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; }
+.memory-list li span { display: grid; gap: 2px; }
+.memory-list small { color: var(--muted); font-size: 0.75rem; }
+
+/* Rotina sem novidade: o resumo fica no próprio card, sem mensagem nova. */
+.routine-quiet-summary { margin: 6px 0 0; font-size: .85rem; color: var(--text); white-space: pre-wrap; }
