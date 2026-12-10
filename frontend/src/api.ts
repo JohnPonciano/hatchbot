@@ -55,7 +55,7 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | DevPayload | RoutinePayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | DevPayload | RoutinePayload | BuiltinPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
@@ -89,6 +89,14 @@ export interface BrowsePayload {
   status: BrowseStatus
   step: string | null
   steps: string[]
+}
+
+/** Resposta de uma ferramenta embutida do modelo: imagens achadas ou o código que rodou. */
+export interface BuiltinPayload {
+  action?: never
+  builtin_tool: 'code_interpreter' | 'web_search_image' | 'image_search'
+  found_images?: { title: string; url: string; page: string }[]
+  code_runs?: { code: string; output: string }[]
 }
 
 /** Resposta dada no modo econômico (nível Rápido) porque um limite foi atingido. */

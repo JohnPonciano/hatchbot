@@ -28,6 +28,9 @@ from .providers import (
     Schedule,
     SuggestBot,
     Delegate,
+    Builtin,
+    BuiltinContext,
+    BuiltinResult,
     Develop,
     FileContent,
     FileContext,
@@ -137,8 +140,25 @@ class ToolHooks:
 
 def write_file(
     provider: LLMProvider, decision: Any, context: ChatContext, bot: BotProfile | None
-) -> FileContent | str | None:
-    """A segunda etapa de make_file: o mesmo modelo escreve o conteúdo do arquivo."""
+) -> FileContent | BuiltinResult | str | None:
+    """A segunda etapa de make_file e de builtin_tool, com o mesmo modelo e na mesma cobrança:
+    escrever o conteúdo do arquivo ou rodar a ferramenta embutida."""
+    if isinstance(decision, Builtin):
+        # Quem decide se a ferramenta existe é o provedor: run_builtin recusa as que não oferece.
+        if decision.tool == "image_search" and not context.images:
+            return "Me manda a foto junto da mensagem que eu procuro de onde ela vem."
+        try:
+            return provider.run_builtin(BuiltinContext(
+                tool=decision.tool,
+                task=decision.task,
+                message=context.message,
+                bot=bot,
+                attachments=context.attachments,
+                recent_files=context.recent_files,
+                images=context.images,
+            ))
+        except ProviderError as exc:
+            return f"Não consegui usar a ferramenta agora. {exc}"
     if not isinstance(decision, MakeFile):
         return None
     try:
@@ -153,6 +173,32 @@ def write_file(
         ))
     except ProviderError as exc:
         return f"Não consegui escrever o arquivo agora. {exc}"
+
+
+BUILTIN_LABELS = {
+    "code_interpreter": "Rodei código para isso.",
+    "web_search_image": "Separei algumas imagens.",
+    "image_search": "Procurei imagens parecidas com a sua foto.",
+}
+
+
+def builtin_reply(
+    conn: Connection, conversation_id: UUID, decision: Builtin, made: Any, bot_name: str
+) -> str:
+    """Posta a resposta da ferramenta embutida, com a galeria de imagens ou o código que rodou."""
+    if not isinstance(made, BuiltinResult):
+        text = made if isinstance(made, str) else "Não consegui usar a ferramenta agora."
+        post(conn, conversation_id, text, bot_name)
+        return text
+    text = made.text or BUILTIN_LABELS[decision.tool]
+    payload: dict[str, Any] = {"builtin_tool": decision.tool}
+    if made.images:
+        payload["found_images"] = [image.model_dump() for image in made.images]
+    if made.code:
+        payload["code_runs"] = [run.model_dump() for run in made.code]
+    post(conn, conversation_id, text, bot_name, "text", payload)
+    found = f" ({len(made.images)} imagens mostradas no chat)" if made.images else ""
+    return text + found
 
 
 def run_turn(
@@ -255,8 +301,16 @@ def run_turn(
             again = True
             continue
 
+        if isinstance(decision, Builtin):
+            with conn.transaction():
+                content = builtin_reply(conn, conversation_id, decision, made, bot_name)
+            context.teammate_replies.append(
+                ChatMessage(role="assistant", content=content, bot_name=bot_name)
+            )
+            continue
+
         if isinstance(decision, MakeFile):
-            assert made is not None
+            assert made is not None and not isinstance(made, BuiltinResult)
             with conn.transaction():
                 content = attachments.deliver(
                     conn, company_id, conversation_id, decision, made, bot_name

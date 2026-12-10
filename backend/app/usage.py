@@ -130,6 +130,11 @@ def read_tokens(provider: str, body: Mapping[str, Any] | None) -> Tokens:
             cached,
             written,
         )
+    if "input_tokens" in usage and "prompt_tokens" not in usage:
+        # Responses API (OpenAI e Alibaba): input_tokens/output_tokens.
+        details = usage.get("input_tokens_details")
+        cached = _count(details.get("cached_tokens")) if isinstance(details, Mapping) else 0
+        return Tokens(_count(usage.get("input_tokens")), _count(usage.get("output_tokens")), cached)
     details = usage.get("prompt_tokens_details")
     cached = _count(details.get("cached_tokens")) if isinstance(details, Mapping) else 0
     return Tokens(

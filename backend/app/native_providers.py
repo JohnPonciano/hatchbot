@@ -17,6 +17,8 @@ from .providers import (
     TRIAGE_PROMPT,
     Alert,
     BrowseContext,
+    BuiltinContext,
+    BuiltinResult,
     BrowseStep,
     ChatCompletionsProvider,
     ChatContext,
@@ -207,6 +209,9 @@ class NativeMessagesProvider:
 
     def alert(self, context: TriageContext) -> Alert:
         return parse_alert(self.complete(ALERT_PROMPT, prompt_json(context)))
+
+    def run_builtin(self, context: BuiltinContext) -> BuiltinResult:
+        raise ProviderError("As ferramentas embutidas só existem no Qwen do Alibaba.")
 
     def write_file(self, context: FileContext) -> FileContent:
         text = self.complete(FILE_PROMPT, prompt_json(context), kind="file")
