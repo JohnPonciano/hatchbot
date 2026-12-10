@@ -63,6 +63,27 @@ def test_pdf_has_the_text_and_the_table():
     assert "Relatório de março" in text and "acentuação" in text and "Vendas" in text
 
 
+def test_formulas_survive_reading_a_generated_spreadsheet():
+    rows = [["Produto", "Total"], ["A", 10], ["B", 5], ["Soma", "=SUM(B2:B3)"]]
+    data, mime = office.build("xlsx", "", [{"name": "Vendas", "rows": rows}])
+    assert office.read_text(mime, data, 5000).splitlines()[-1] == "Soma,=SUM(B2:B3)"
+
+    # Com o valor calculado guardado (arquivo salvo pelo Excel), vale o valor.
+    workbook = load_workbook(io.BytesIO(data))
+    workbook["Vendas"]["C1"] = "=1+1"
+    saved = io.BytesIO()
+    workbook.save(saved)
+    patched = io.BytesIO()
+    with zipfile.ZipFile(saved) as source, zipfile.ZipFile(patched, "w") as target:
+        for item in source.infolist():
+            content = source.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                # openpyxl grava a fórmula sem resultado; o Excel grava o resultado em <v>.
+                content = content.replace(b"<f>1+1</f><v></v>", b"<f>1+1</f><v>2</v>")
+            target.writestr(item, content)
+    assert office.read_text(mime, patched.getvalue(), 5000).splitlines()[1] == "Produto,Total,2"
+
+
 def test_dangerous_formulas_and_csv_injection_become_text():
     rows = [["a", "b"], ["=SUM(1,2)", "=cmd|' /C calc'!A0"], ["+1+1", "-5"]]
     data, _ = office.build("xlsx", "", [{"name": "x", "rows": rows}])

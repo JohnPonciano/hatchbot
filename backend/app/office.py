@@ -129,18 +129,32 @@ def docx_lines(data: bytes) -> Iterator[str]:
 
 
 def xlsx_lines(data: bytes) -> Iterator[str]:
+    """Cada aba como CSV. Vale o valor calculado que o Excel guardou; sem ele (arquivo gerado aqui
+    ou por outro programa que não calcula), vai a própria fórmula, para não perder totais."""
+    from itertools import zip_longest
+
     from openpyxl import load_workbook  # type: ignore[import-untyped]
 
     safe_zip(data)
-    workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    values = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    formulas = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
     try:
-        for sheet in workbook.worksheets:
+        for sheet, source in zip(values.worksheets, formulas.worksheets):
             yield f"## Planilha: {sheet.title}"
             empty = 0
-            for count, row in enumerate(sheet.iter_rows(values_only=True)):
+            rows = zip_longest(
+                sheet.iter_rows(values_only=True), source.iter_rows(values_only=True), fillvalue=()
+            )
+            for count, (row, raw) in enumerate(rows):
                 if count >= MAX_ROWS:
                     break
-                cells = list(row[:MAX_COLUMNS])
+                cells = [
+                    formula if value is None and isinstance(formula, str)
+                    and formula.startswith("=") else value
+                    for value, formula in zip_longest(
+                        row[:MAX_COLUMNS], raw[:MAX_COLUMNS], fillvalue=None
+                    )
+                ]
                 while cells and cells[-1] in (None, ""):
                     cells.pop()
                 if not cells:
@@ -150,7 +164,8 @@ def xlsx_lines(data: bytes) -> Iterator[str]:
                 empty = 0
                 yield csv_line(cells)
     finally:
-        workbook.close()
+        values.close()
+        formulas.close()
 
 
 def pptx_lines(data: bytes) -> Iterator[str]:
