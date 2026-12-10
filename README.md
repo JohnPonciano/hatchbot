@@ -220,6 +220,8 @@ LLM_API_KEY=chave-do-model-studio
 LLM_TIMEOUT=60
 ```
 
+**A resposta continua mesmo com a janela fechada.** O turno do bot roda em segundo plano no servidor (`CHAT_WORKERS`, padrão 8 turnos ao mesmo tempo): a requisição do chat volta na hora e a tela acompanha pelo `/api/events`. Ao voltar para a janela, ela confere em `/api/chat/state` se o bot ainda trabalha. `CHAT_BACKGROUND=0` volta a responder dentro da requisição.
+
 Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o contexto sem campos vazios e encurta o histórico (20 mensagens, 600 caracteres cada). O prompt de sistema é sempre o mesmo e vai primeiro, então o cache implícito do Model Studio cobra só uma fração dele nas chamadas seguintes.
 
 ### Bot esperto: agente, raciocínio, roteador e memória

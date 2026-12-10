@@ -36,6 +36,8 @@ def database(monkeypatch):
         try:
             monkeypatch.setenv("DATABASE_URL", conninfo)
             monkeypatch.setenv("LLM_PROVIDER", "mock")
+            # Nos testes o chat responde dentro da requisição; test_smart cobre o segundo plano.
+            monkeypatch.setenv("CHAT_BACKGROUND", "0")
             with app_connect() as conn:
                 migrate(conn)
                 migrate(conn)

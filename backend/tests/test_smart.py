@@ -297,3 +297,20 @@ def test_trivial_message_is_charged_at_the_fast_tier(database):  # noqa: F811
         tiers = [row["tier"] for row in conn.execute(
             "SELECT tier FROM credit_ledger WHERE kind = 'reply' ORDER BY id").fetchall()]
     assert tiers == ["rapido", "avancado"]
+
+
+@needs_database
+def test_chat_keeps_answering_after_the_window_closes(database, monkeypatch):  # noqa: F811
+    """A resposta roda em segundo plano: a requisição volta na hora e o bot termina sozinho."""
+    import time
+
+    monkeypatch.setenv("CHAT_BACKGROUND", "1")
+    ana = login(client())
+    sent = ana.post("/api/chat", json={"content": "Calcula 10 + 20,5 pra mim"})
+    assert sent.status_code == 202, sent.text
+    for _ in range(100):
+        if not ana.get("/api/chat/state").json()["busy"]:
+            break
+        time.sleep(0.1)
+    assert ana.get("/api/chat/state").json() == {"busy": False}
+    assert "30.5" in ana.get("/api/chat").json()[-1]["content"]
