@@ -281,10 +281,10 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
   }
 
   const connected = status?.apps.filter(app => app.connected).length ?? 0
-  return <div className="browser-overlay" role="dialog" aria-modal="true" aria-label={`Computador de ${bot.name}`}>
+  return <div className="browser-overlay" role="dialog" aria-modal="true" aria-label={`Navegador de ${bot.name}`}>
     <div className={`browser-window ${driving ? 'agent-driving' : agent ? 'agent-paused' : ''}`}>
       <header className="browser-header">
-        <div className="browser-title"><BotAvatar name={bot.name} color={bot.color} /><div><strong>Computador de {bot.name}</strong><small><LockKeyhole size={12} /> Perfil exclusivo · {connected} {connected === 1 ? 'app conectado' : 'apps conectados'}</small></div></div>
+        <div className="browser-title"><BotAvatar name={bot.name} color={bot.color} /><div><strong>Navegador de {bot.name}</strong><small><LockKeyhole size={12} /> Perfil exclusivo · {connected} {connected === 1 ? 'app conectado' : 'apps conectados'}</small></div></div>
         <div className="browser-nav">
           <button className="icon-button" title="Voltar" aria-label="Voltar" onClick={() => send({ type: 'back' })}><ArrowLeft size={17} /></button>
           <button className="icon-button" title="Avançar" aria-label="Avançar" onClick={() => send({ type: 'forward' })}><ArrowRight size={17} /></button>

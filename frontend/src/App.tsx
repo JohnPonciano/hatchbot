@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, CalendarClock, Check, CircleHelp, Clock3, Crown,
-  Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown, Cpu, Menu, Megaphone, Mic, Monitor, Phone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
+  Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown, Cpu, Menu, Megaphone, Mic, Phone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
   ShieldCheck, Sparkles, Store, Timer, Trash2, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
@@ -197,13 +197,13 @@ function gapSeparator(previous: Message | undefined, current: Message) {
 
 export type BrowseTarget = { id: string; takeOver?: boolean }
 
-function AgentComputer({ botId, onOpen }: { botId: string; onOpen: () => void }) {
+function AgentBrowserButton({ botId, onOpen }: { botId: string; onOpen: () => void }) {
   const { status } = useBrowserStatus(botId)
   const running = status?.running === true
-  const label = running ? 'Computador em uso. Abrir tela' : 'Abrir computador'
-  return <button className="icon-button agent-computer" onClick={onOpen} title={label} aria-label={label}>
-    <Monitor size={18} aria-hidden="true" />
-    {running && <span className="agent-computer-running" aria-hidden="true" />}
+  const label = running ? 'Navegador aberto. Ver tela' : 'Abrir navegador'
+  return <button className="icon-button agent-browser" onClick={onOpen} title={label} aria-label={label}>
+    <Globe size={18} aria-hidden="true" />
+    {running && <span className="agent-browser-running" aria-hidden="true" />}
   </button>
 }
 
@@ -1275,7 +1275,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
           <button className="icon-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}
             aria-pressed={!!bot.pinned} aria-label={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}
             title={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}>{bot.pinned ? <PinOff size={17} /> : <Pin size={17} />}</button>
-          <AgentComputer key={bot.id} botId={bot.id} onOpen={() => setBrowsing({ id: bot.id })} />
+          <AgentBrowserButton key={bot.id} botId={bot.id} onOpen={() => setBrowsing({ id: bot.id })} />
           <button className="icon-button" onClick={event => showBotActions(event, bot)}
             aria-label={`Opções de ${bot.name}`} title="Opções do bot" aria-haspopup="menu"
             aria-expanded={botMenu?.bot.id === bot.id}><Ellipsis size={19} /></button>

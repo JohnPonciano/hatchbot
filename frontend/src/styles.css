@@ -1892,8 +1892,8 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 
 /* Links no texto do bot (fontes de notícias, páginas citadas). */
 .message-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
-.agent-computer { position: relative; }
-.agent-computer-running {
+.agent-browser { position: relative; }
+.agent-browser-running {
   position: absolute; top: 5px; right: 5px; width: 8px; height: 8px;
   border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 2px var(--raised);
 }

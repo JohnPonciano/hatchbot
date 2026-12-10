@@ -599,10 +599,10 @@ conferência é refeita em 2 minutos. A chamada ao navegador roda fora de transa
 tarefas. O tempo para o app carregar é `BROWSER_CHECK_TIMEOUT` (padrão 45 s). O worker
 fica também na rede `browser`.
 
-#### Computador de cada bot: persistência e isolamento
+#### Navegador de cada agente
 
-- O computador é a sessão do navegador. Ele inicia quando o agente precisa navegar
-  ou quando você abre a tela pelo ícone de monitor no chat. O ponto verde indica
+- O navegador inicia quando o agente precisa abrir uma página ou quando você abre
+  a tela pelo ícone de globo no chat. O ponto verde indica
   que a sessão está aberta. As rotinas existentes aparecem em **Tarefas**.
 - Cada bot tem um perfil Chromium próprio no volume `browser-profiles`, numa pasta
   com o ID do bot. Cookies e logins sobrevivem a reinícios e atualizações. Os
