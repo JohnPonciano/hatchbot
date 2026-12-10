@@ -193,6 +193,8 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [draft, setDraft] = useState('')
   const [working, setWorking] = useState('')
+  // O servidor ainda está respondendo (a resposta roda em segundo plano, mesmo com a janela fechada).
+  const [serverBusy, setServerBusy] = useState(false)
   const [clock, setClock] = useState(() => Date.now())
   const [plusOpen, setPlusOpen] = useState(false)
   const [delegating, setDelegating] = useState(false)
@@ -266,10 +268,19 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     if (recent.length === 50) setHasMore(true)
   }, [])
 
-  const refresh = useCallback(async () => { apply(await api.chat(botId)) }, [apply, botId])
+  const refresh = useCallback(async () => {
+    const [recent, state] = await Promise.all([api.chat(botId), api.chatState(botId)])
+    apply(recent)
+    setServerBusy(state.busy)
+  }, [apply, botId])
 
   useEffect(() => {
     const controller = new AbortController()
+    // A cada aviso (ou ao voltar para a janela) confere com o servidor se o bot ainda trabalha:
+    // o aviso de fim pode ter chegado com o app em segundo plano.
+    void api.chatState(botId, controller.signal)
+      .then(state => { if (!controller.signal.aborted) setServerBusy(state.busy) })
+      .catch(() => undefined)
     void api.chat(botId, undefined, controller.signal)
       .then(recent => {
         if (controller.signal.aborted) return
@@ -307,7 +318,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
 
   async function send(content: string, withExtras = false, source?: 'voice') {
     const attachments = withExtras ? readyFiles.flatMap(item => item.attachment ? [item.attachment] : []) : []
-    if ((!content.trim() && !attachments.length) || working || (withExtras && uploading)) return
+    if ((!content.trim() && !attachments.length) || working || serverBusy || (withExtras && uploading)) return
     const chosen = withExtras ? plugins : []
     const agent = withExtras && agentMode
     if (!source) setDraft('')
@@ -502,7 +513,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                           }
                         }} />
                     : message.kind === 'status'
-                    ? <StatusLine text={message.content} live={index === messages.length - 1 && (working === 'send' || !!bot.working)} />
+                    ? <StatusLine text={message.content} live={index === messages.length - 1 && (working === 'send' || serverBusy || !!bot.working)} />
                     : message.payload?.action === 'suggest_bot'
                       ? <BotSuggestion suggestion={message.payload} onOpen={openBot} onCreate={async profile => {
                         try {
@@ -567,11 +578,11 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                   </div>}
                 </article>
               </div>)}
-              {working === 'send' && messages.at(-1)?.kind !== 'status' && <div className="typing-row" role="status">
+              {(working === 'send' || serverBusy) && messages.at(-1)?.kind !== 'status' && <div className="typing-row" role="status">
                 <div className="typing" aria-label={`${bot.name} está escrevendo`}><span /><span /><span /></div>
                 {step && <span className="typing-step">{step}</span>}
               </div>}
-              {!working && suggestionsOf(messages.at(-1)).length > 0 && <div className="suggestion-chips" aria-label="Próximos passos sugeridos">
+              {!working && !serverBusy && suggestionsOf(messages.at(-1)).length > 0 && <div className="suggestion-chips" aria-label="Próximos passos sugeridos">
                 {suggestionsOf(messages.at(-1)).map(text => <button key={text} className="suggestion-chip" onClick={() => void send(text)}>{text}</button>)}
               </div>}
             </div>
@@ -623,7 +634,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
         {voice?.enabled && (recording || !canSend)
           ? <VoiceInput config={voice} botId={botId} disabled={!!working || !ready || uploading} report={report}
             onActive={setRecording} onText={text => void send(text, true, 'voice')} />
-          : <button className="primary send-button" disabled={!canSend || !!working || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>}
+          : <button className="primary send-button" disabled={!canSend || !!working || serverBusy || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>}
       </form>
     </div>
   </section>
@@ -1001,6 +1012,8 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         })
         // Etapa ao vivo: só atualiza o texto, sem recarregar a lista de bots.
         if (typeof step === 'string') return
+        // Começo ou fim da resposta na conversa aberta: recarrega e confere o estado.
+        if (key === activeRef.current) setPulse(value => value + 1)
       }
       if (event.type === 'bot_deleted' && typeof botId === 'string') {
         setBots(items => items?.filter(item => item.id !== botId) ?? null)

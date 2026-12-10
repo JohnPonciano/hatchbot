@@ -4,6 +4,7 @@ import logging
 import os
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -1094,7 +1095,7 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
         """SELECT b.id, b.name, b.instructions, b.focus, b.tone, b.color, b.shape, b.model_tier,
                   b.default_plugins, b.pinned_at IS NOT NULL AS pinned,
                   last.content AS last_message, last.created_at AS last_at,
-                  COALESCE(c.busy_since > clock_timestamp() - interval '2 minutes', false)
+                  COALESCE(c.busy_since > clock_timestamp() - interval '5 minutes', false)
                       AS working,
                   COALESCE(EXISTS (
                       SELECT 1 FROM approvals a
@@ -2203,67 +2204,106 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         think=plan_route.think,
         tier=plan_route.tier,
     )
-    bot_ids = {id(bot): bot_id for bot_id, bot in team.items()}
-    steps = StepNotifier(user, payload.bot_id)
-    with usage.recording() as calls:
-        try:
-            build, byok = workspace_provider(owner, integration, user.allow_external_ai)
-            meter = credits.Meter(conn, user.company_id, user.id, byok)
-            # Dentro de uma transação própria: um SELECT solto abriria uma transação implícita e o
-            # rollback do finally apagaria as respostas que o turno salvou.
-            with conn.transaction():
-                guide = conn.execute("SELECT guide_tier FROM users WHERE id = %s", (user.id,)).fetchone()
-            billing = credits.TurnBilling(meter, build, calls, bot_ids,
-                                          guide_tier=guide["guide_tier"] if guide else credits.GUIDE_TIER)
 
-            def on_browse(bot: BotProfile, decision: Browse, card_id: int) -> None:
-                try:
-                    meter.admit_agent(bot.model_tier, bot_ids[id(bot)])
-                except credits.LimitReached as exc:
-                    refuse_agent(conn, card_id, bot.name, conversation_id, str(exc))
-                    return
-                target = bot_ids[id(bot)]
-                jobs.update_card(conn, card_id, "queued", bot_id=str(target))
-                jobs.enqueue(conn, conversation_id, card_id, target, bot.name, "browse",
-                             decision.goal, decision.url)
+    def turn(conn: Connection) -> str | None:
+        """O turno dos bots. Devolve o erro do provedor de IA, se houver (já postado no chat)."""
+        bot_ids = {id(bot): bot_id for bot_id, bot in team.items()}
+        steps = StepNotifier(user, conversation_id, payload.bot_id)
+        with usage.recording() as calls:
+            try:
+                build, byok = workspace_provider(owner, integration, user.allow_external_ai)
+                meter = credits.Meter(conn, user.company_id, user.id, byok)
+                # Dentro de uma transação própria: um SELECT solto abriria uma transação implícita e o
+                # rollback do finally apagaria as respostas que o turno salvou.
+                with conn.transaction():
+                    guide = conn.execute("SELECT guide_tier FROM users WHERE id = %s", (user.id,)).fetchone()
+                billing = credits.TurnBilling(meter, build, calls, bot_ids,
+                                              guide_tier=guide["guide_tier"] if guide else credits.GUIDE_TIER)
 
-            def on_delegate(sender: BotProfile | None, decision: Delegate) -> bool:
-                target = next(
-                    ((bot_id, bot) for bot_id, bot in team.items()
-                     if bot.name.casefold() == decision.teammate.casefold() and bot is not sender),
+                def on_browse(bot: BotProfile, decision: Browse, card_id: int) -> None:
+                    try:
+                        meter.admit_agent(bot.model_tier, bot_ids[id(bot)])
+                    except credits.LimitReached as exc:
+                        refuse_agent(conn, card_id, bot.name, conversation_id, str(exc))
+                        return
+                    target = bot_ids[id(bot)]
+                    jobs.update_card(conn, card_id, "queued", bot_id=str(target))
+                    jobs.enqueue(conn, conversation_id, card_id, target, bot.name, "browse",
+                                 decision.goal, decision.url)
+
+                def on_delegate(sender: BotProfile | None, decision: Delegate) -> bool:
+                    target = next(
+                        ((bot_id, bot) for bot_id, bot in team.items()
+                         if bot.name.casefold() == decision.teammate.casefold() and bot is not sender),
+                        None,
+                    )
+                    if target is None:
+                        return False
+                    jobs.propose(conn, conversation_id, target[0], target[1].name,
+                                 decision.task, sender.name if sender else HANNI_NAME)
+                    return True
+
+                run_turn(
+                    conn,
+                    user.company_id,
+                    conversation_id,
+                    context,
+                    bots,
                     None,
+                    roster,
+                    on_browse,
+                    billing,
+                    on_delegate,
+                    chat_tools(conn, user, conversation_id, bot_ids),
+                    memory_hooks(conn, user, context),
+                    steps,
                 )
-                if target is None:
-                    return False
-                jobs.propose(conn, conversation_id, target[0], target[1].name,
-                             decision.task, sender.name if sender else HANNI_NAME)
-                return True
+            except ProviderError as exc:
+                return str(exc)
+            finally:
+                steps.close()
+                if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+                    conn.rollback()
+                with conn.transaction():
+                    usage.save(conn, user.company_id, user.id, payload.bot_id, calls)
+                    set_busy(conn, user, conversation_id, payload.bot_id, False)
+        return None
 
-            run_turn(
-                conn,
-                user.company_id,
-                conversation_id,
-                context,
-                bots,
-                None,
-                roster,
-                on_browse,
-                billing,
-                on_delegate,
-                chat_tools(conn, user, conversation_id, bot_ids),
-                memory_hooks(conn, user, context),
-                steps,
-            )
-        except ProviderError as exc:
-            return JSONResponse(status_code=502, content={"detail": str(exc)})
-        finally:
-            steps.close()
-            if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
-                conn.rollback()
-            with conn.transaction():
-                usage.save(conn, user.company_id, user.id, payload.bot_id, calls)
-                set_busy(conn, user, conversation_id, payload.bot_id, False)
+    if chat_background():
+        # Em segundo plano: a resposta continua mesmo se a pessoa fechar a janela ou o celular
+        # derrubar a conexão. O chat acompanha pelo /api/events e por /api/chat/state.
+        CHAT_TURNS.submit(background_turn, turn, user, conversation_id, payload.bot_id)
+        return Response(status_code=202)
+    error = turn(conn)
+    if error is not None:
+        return JSONResponse(status_code=502, content={"detail": error})
     return Response(status_code=204)
+
+
+# Turnos do chat rodando em segundo plano, cada um com a própria conexão ao banco.
+CHAT_TURNS = ThreadPoolExecutor(
+    max_workers=max(1, int(os.getenv("CHAT_WORKERS", "8") or 8)), thread_name_prefix="chat-turn"
+)
+# Sem batimento por este tempo, o bot deixa de aparecer como trabalhando (o processo caiu).
+BUSY_WINDOW = "5 minutes"
+
+
+def chat_background() -> bool:
+    """CHAT_BACKGROUND=0 responde dentro da própria requisição (usado nos testes)."""
+    return os.getenv("CHAT_BACKGROUND", "1").strip().lower() not in {"0", "false", "off"}
+
+
+def background_turn(
+    turn: Callable[[Connection], str | None], user: User, conversation_id: UUID, bot_id: UUID | None
+) -> None:
+    try:
+        with connect() as conn:
+            turn(conn)
+    except Exception:
+        logger.exception("O turno do chat falhou em segundo plano.")
+        # O turno não chegou a desligar o "trabalhando": desliga aqui para a tela não travar.
+        with suppress(Exception), connect() as conn, conn.transaction():
+            set_busy(conn, user, conversation_id, bot_id, False)
 
 
 def memory_hooks(conn: Connection, user: User, context: ChatContext) -> MemoryHooks:
@@ -2292,8 +2332,9 @@ class StepNotifier:
     """Mostra ao vivo a etapa em que o bot está (Pensando…, Rodando código…). Usa uma conexão
     própria em autocommit: as do turno ficam dentro de transações e só avisariam no fim."""
 
-    def __init__(self, user: User, bot_id: UUID | None) -> None:
+    def __init__(self, user: User, conversation_id: UUID, bot_id: UUID | None) -> None:
         self.user = user
+        self.conversation_id = conversation_id
         self.bot_id = bot_id
         self.conn: Connection | None = None
         self.last = ""
@@ -2306,6 +2347,11 @@ class StepNotifier:
             if self.conn is None:
                 self.conn = connect()
                 self.conn.autocommit = True
+            # Batimento: enquanto o bot avança de etapa, ele continua aparecendo como trabalhando.
+            self.conn.execute(
+                "UPDATE conversations SET busy_since = clock_timestamp() WHERE id = %s AND busy_since IS NOT NULL",
+                (self.conversation_id,),
+            )
             self.conn.execute("SELECT pg_notify('dot_events', %s)", (json.dumps({
                 "type": "busy", "user_id": str(self.user.id),
                 "bot_id": str(self.bot_id) if self.bot_id else None, "busy": True,
@@ -2352,6 +2398,21 @@ def set_busy(
             ),
         ),
     )
+
+
+@router.get("/chat/state")
+def chat_state(conn: DB, user: CurrentUser, bot_id: UUID | None = None) -> dict:
+    """Se o bot ainda está respondendo nesta conversa. A tela consulta ao voltar para a janela,
+    porque o aviso de fim pode ter chegado enquanto ela estava em segundo plano."""
+    with conn.transaction():
+        row = conn.execute(
+            """SELECT COALESCE(busy_since > clock_timestamp() - %s::interval, false) AS busy
+               FROM conversations WHERE company_id = %s AND user_id = %s
+                   AND bot_id IS NOT DISTINCT FROM %s::uuid
+               ORDER BY created_at DESC LIMIT 1""",
+            (BUSY_WINDOW, user.company_id, user.id, bot_id),
+        ).fetchone()
+    return {"busy": bool(row and row["busy"])}
 
 
 @router.post("/chat/read", status_code=204)

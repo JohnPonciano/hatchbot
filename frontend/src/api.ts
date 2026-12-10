@@ -873,6 +873,8 @@ export const api = {
     if (before !== undefined) query.set('before', String(before))
     return request<Message[]>(`/chat?${query}`, { signal })
   },
+  chatState: (botId?: string, signal?: AbortSignal) =>
+    request<{ busy: boolean }>(botId ? `/chat/state?bot_id=${encodeURIComponent(botId)}` : '/chat/state', { signal }),
   send: (content: string, botId?: string, options: SendOptions = {}) =>
     request<void>('/chat', {
       method: 'POST',
