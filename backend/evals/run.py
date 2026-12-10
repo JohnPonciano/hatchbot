@@ -79,6 +79,10 @@ def checks(task: Task, trace: Trace) -> list[str]:
         if re.search(pattern, text):
             reasons.append(f"Resposta contém o marcador proibido: {pattern}.")
     links = {url.rstrip(".,;)\x5d") for url in re.findall(r'https?://[^\s<>"\x5d)]+', answer)}
+    for message in trace.db.messages:
+        payload = message.get("payload") or {}
+        links.update(source["url"] for source in payload.get("sources", [])
+                     if isinstance(source.get("url"), str))
     if len(links) < expected.links:
         reasons.append(f"Encontrados {len(links)} de {expected.links} links distintos.")
     if expected.questions is not None and answer.count("?") != expected.questions:

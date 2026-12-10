@@ -55,6 +55,7 @@ ACTIONS = {
     "remember": "guardar_memoria", "forget": "apagar_memoria",
 }
 BUILTINS = {
+    "web_search": "busca_web",
     "code_interpreter": "codigo", "web_search_image": "busca_imagens", "image_search": "busca_reversa",
 }
 ROUTES = {
