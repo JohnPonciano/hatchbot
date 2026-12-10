@@ -136,6 +136,16 @@ def test_libreoffice_text_and_sheets():
     assert sheet == "## Planilha: Aba\na"
 
 
+def test_a_huge_first_paragraph_keeps_what_fits():
+    data, mime = office.build("docx", "a" * 20_000, [])
+    text = office.read_text(mime, data, 12_000)
+    body, notice = text.rsplit("\n", 1)
+    assert body == "a" * 12_000 and "cortado" in notice
+
+    assert office.limited(iter(["abc", "defgh", "ij"]), 6) == "abc\nde\n[… arquivo cortado: só os primeiros 0 mil caracteres]"
+    assert office.limited(iter(["abc", "de"]), 6) == "abc\nde"
+
+
 def test_long_files_say_they_were_cut():
     text = attachments.extract_text("text/plain", b"x" * (attachments.TEXT_LIMIT + 10))
     assert text is not None and text.endswith("só os primeiros 12 mil caracteres]")

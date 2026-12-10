@@ -87,15 +87,21 @@ def csv_line(cells: Sequence[Any]) -> str:
 
 
 def limited(lines: Iterator[str], limit: int) -> str:
-    """Junta as linhas até o limite e avisa quando cortou, para o bot saber que falta coisa."""
+    """Junta as linhas até `limit` caracteres e avisa quando cortou, para o bot saber que falta
+    coisa. Uma linha que não cabe inteira entra até onde couber (um parágrafo ou uma linha de
+    planilha gigante não some do contexto)."""
     parts: list[str] = []
-    total = 0
+    total = 0  # tamanho do texto já juntado, com as quebras de linha
     for line in lines:
-        if total + len(line) + 1 > limit:
+        separator = 1 if parts else 0
+        if total + separator + len(line) > limit:
+            room = limit - total - separator
+            if room > 0:
+                parts.append(line[:room])
             parts.append(f"[… arquivo cortado: só os primeiros {limit // 1000} mil caracteres]")
             break
         parts.append(line)
-        total += len(line) + 1
+        total += separator + len(line)
     return "\n".join(parts)
 
 
