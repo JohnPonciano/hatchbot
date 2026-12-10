@@ -1,6 +1,7 @@
 """Voz: mensagem de voz transcrita pelo realtime (falso, local) e marcada como voz no chat."""
 
 import io
+import json
 import wave
 
 import pytest
@@ -108,3 +109,114 @@ def test_bad_audio_and_policies_are_refused(database, realtime, monkeypatch):  #
     with client() as browser:
         login(browser)
         assert transcribe(browser, wav()).status_code == 503
+
+
+ORIGIN = {"origin": "http://testserver"}
+
+
+def until(ws, kind: str) -> list:
+    """Lê eventos da ligação até chegar um do tipo pedido; devolve todos (bytes inclusive)."""
+    seen = []
+    while True:
+        message = ws.receive()
+        if message.get("bytes") is not None:
+            seen.append(message["bytes"])
+            continue
+        event = json.loads(message["text"])
+        seen.append(event)
+        if event["type"] == kind:
+            return seen
+
+
+@needs_database
+def test_call_bridges_audio_and_saves_the_transcript(database, realtime):  # noqa: F811
+    realtime.transcript = "oi jajá, como foi o dia da lia?"
+    with client() as browser:
+        login(browser)
+        bot_id = new_bot(browser)
+        with browser.websocket_connect(f"/api/voice/call?bot_id={bot_id}", headers=ORIGIN) as ws:
+            ready = until(ws, "ready")[-1]
+            assert ready["max_seconds"] == 15 * 60
+            ws.send_bytes(b"\x01\x00" * 8_000)  # meio segundo de fala
+            events = until(ws, "bot")
+            audio = [item for item in events if isinstance(item, bytes)]
+            assert audio and len(audio[0]) == 4_800
+            states = [item["state"] for item in events if isinstance(item, dict) and item["type"] == "state"]
+            assert {"thinking", "speaking"} <= set(states)
+            assert events[-1]["text"] == "Oi! Aqui é a ZaiZai."
+            heard = [item["text"] for item in events if isinstance(item, dict) and item["type"] == "user"]
+            assert heard == ["oi ZaiZai, como foi o dia da Lia?"]
+            ws.send_text(json.dumps({"type": "hangup"}))
+            assert until(ws, "ended")[-1]["reason"] == "hangup"
+
+        # A sessão realtime recebeu as instruções do bot e a detecção de turno do servidor.
+        session = realtime.received[0]["session"]
+        assert session["turn_detection"]["type"] == "server_vad" and "audio" in session["modalities"]
+        assert "Lia" in session["instructions"] and "ligação" in session["instructions"]
+        assert realtime.headers["authorization"] == "Bearer sk-sp-teste"
+
+        messages = browser.get("/api/chat", params={"bot_id": bot_id}).json()
+        said = [(item["role"], item["content"]) for item in messages if (item.get("payload") or {}).get("call")]
+        # A fala da pessoa fica antes da resposta, mesmo com a transcrição chegando depois.
+        assert said[:2] == [("user", "oi ZaiZai, como foi o dia da Lia?"), ("assistant", "Oi! Aqui é a ZaiZai.")]
+        assert messages[-1]["kind"] == "status" and messages[-1]["content"].startswith("Ligação encerrada")
+
+    with database() as conn:
+        assert conn.execute("SELECT 1 FROM credit_ledger WHERE kind = 'voice'").fetchone() is not None
+        row = conn.execute("SELECT tokens_in FROM llm_usage WHERE provider = 'alibaba_realtime'").fetchone()
+        assert row["tokens_in"] == 300
+
+
+@needs_database
+def test_call_barge_in_drops_the_old_answer(database, realtime):  # noqa: F811
+    realtime.barge_in = True
+    with client() as browser:
+        login(browser)
+        with browser.websocket_connect("/api/voice/call", headers=ORIGIN) as ws:
+            until(ws, "ready")
+            ws.send_bytes(b"\x01\x00" * 8_000)
+            first = until(ws, "bot.delta")
+            assert not any(isinstance(item, bytes) for item in first)
+            while ws.receive().get("bytes") is None:  # espera o primeiro pedaço da voz do bot
+                pass
+            ws.send_bytes(b"\x01\x00" * 1_600)  # a pessoa fala por cima
+            events = until(ws, "bot")
+            assert any(isinstance(item, dict) and item["type"] == "interrupt" for item in events)
+            assert not any(isinstance(item, bytes) for item in events)  # o resto da resposta antiga caiu fora
+            assert events[-1]["interrupted"] is True
+            ws.send_text(json.dumps({"type": "hangup"}))
+            until(ws, "ended")
+
+
+@needs_database
+def test_call_is_refused_without_session_origin_or_policy(database, realtime):  # noqa: F811
+    from app import voice as voice_module
+
+    with client() as browser:
+        login(browser)
+        with browser.websocket_connect("/api/voice/call", headers={"origin": "http://evil.example"}) as ws:
+            assert "Sessão inválida" in ws.receive_json()["message"]
+        # Uma ligação por pessoa.
+        with voice_module.call_slot(browser.get("/api/me").json()["id"]):
+            with browser.websocket_connect("/api/voice/call", headers=ORIGIN) as ws:
+                assert "já está numa ligação" in ws.receive_json()["message"]
+        with database() as conn:
+            conn.execute("UPDATE companies SET allow_external_ai = false")
+        with browser.websocket_connect("/api/voice/call", headers=ORIGIN) as ws:
+            assert "administrador" in ws.receive_json()["message"]
+
+
+@needs_database
+def test_call_ends_at_the_time_limit(database, realtime, monkeypatch):  # noqa: F811
+    real_call = voice.call
+
+    async def short(browser, instructions, names=()):
+        return await real_call(browser, instructions, names, max_seconds=0.5)
+
+    monkeypatch.setattr(voice, "call", short)
+    with client() as browser:
+        login(browser)
+        with browser.websocket_connect("/api/voice/call", headers=ORIGIN) as ws:
+            assert until(ws, "ended")[-1]["reason"] == "limit"
+        status = browser.get("/api/chat").json()[-1]
+        assert status["kind"] == "status" and "limite de tempo" in status["content"]

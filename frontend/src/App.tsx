@@ -2,11 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3, Crown,
-  Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown, Cpu, Menu, Megaphone, Mic, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
+  Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown, Cpu, Menu, Megaphone, Mic, Phone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
   ShieldCheck, Sparkles, Store, Timer, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
-import type { AlertPayload, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, ModelTier, Followup, McpCallPayload, Message, Notice, Routine, RoutineAction, Task, User, WatchProposal } from './api'
+import type { AlertPayload, VoiceConfig, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, ModelTier, Followup, McpCallPayload, Message, Notice, Routine, RoutineAction, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { McpCallCard } from './Mcp'
 import { DevCard } from './Dev'
@@ -20,7 +20,7 @@ import type { BotMenuAnchor } from './BotActions'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
 import { BrowseCard, ComposerExtras, FILE_ACCEPT, IMAGE_ACCEPT, isUserExtras, MessageExtras, PlusMenu, useUploads } from './ChatExtras'
 import { Creature } from './Egg'
-import { useVoiceConfig, VoiceInput } from './Voice'
+import { useVoiceConfig, VoiceCall, VoiceInput } from './Voice'
 import type { Mood } from './Egg'
 import { DelegationCard, DelegationDialog } from './Delegation'
 import { Hatch } from './Hatch'
@@ -170,7 +170,8 @@ function gapSeparator(previous: Message | undefined, current: Message) {
 
 export type BrowseTarget = { id: string; takeOver?: boolean }
 
-function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot, railOpen }: {
+function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot, railOpen, voice }: {
+  voice: VoiceConfig | null;
   user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; pulse: number;
   onBotCreated: (bot: Bot) => void; openBot: (id: string) => void; railOpen: boolean;
 }) {
@@ -239,7 +240,6 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const uploading = uploads.files.some(item => item.status === 'uploading')
   const readyFiles = uploads.files.filter(item => item.status === 'ready' && item.attachment)
   const canSend = (!!draft.trim() || readyFiles.length > 0) && !uploading
-  const voice = useVoiceConfig()
   const [recording, setRecording] = useState(false)
 
   const apply = useCallback((recent: Message[]) => {
@@ -513,7 +513,10 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                               <Leaf size={12} /> Modo econômico
                             </span>
                           </div>
-                          : <div className="bubble">{withMentions(message.content, names)}</div>}
+                          : <div className="bubble">
+                            {message.payload && 'source' in message.payload && message.payload.source === 'voice' && <Mic size={14} className="voice-mark" aria-label="Fala da ligação" />}
+                            {withMentions(message.content, names)}
+                          </div>}
                   {message.proposal_id && message.run_at && <div className="proposal">
                     <div className="proposal-heading"><CalendarClock size={18} /><strong>Rechecar leads do CRM</strong></div>
                     <dl>
@@ -822,6 +825,9 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
   const [syncError, setSyncError] = useState('')
   const [hatching, setHatching] = useState(false)
   const [settings, setSettings] = useState(false)
+  const voice = useVoiceConfig()
+  const [calling, setCalling] = useState(false)
+  const [calls, setCalls] = useState(0)
   const [botMenu, setBotMenu] = useState<BotMenuAnchor | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Bot | null>(null)
   const dismissBotMenu = useCallback(() => setBotMenu(null), [])
@@ -1128,6 +1134,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
           </button>}
         {!page && !isPrimary ? <div className="stage-actions">
           <ModelSwitch tier={bot.model_tier ?? 'equilibrado'} onChange={tier => void chooseTier(tier)} />
+          {voice?.enabled && <button className="icon-button call-button" onClick={() => setCalling(true)} aria-label={`Ligar para ${bot.name}`} title="Ligar por voz"><Phone size={17} /></button>}
           <button className="icon-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}
             aria-pressed={!!bot.pinned} aria-label={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}
             title={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}>{bot.pinned ? <PinOff size={17} /> : <Pin size={17} />}</button>
@@ -1135,7 +1142,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
           <button className="icon-button" onClick={event => showBotActions(event, bot)}
             aria-label={`Opções de ${bot.name}`} title="Opções do bot" aria-haspopup="menu"
             aria-expanded={botMenu?.bot.id === bot.id}><Ellipsis size={19} /></button>
-        </div> : !page ? <div className="stage-actions"><ModelSwitch tier={guideTier} onChange={tier => void chooseTier(tier)} /></div> : <span />}
+        </div> : !page ? <div className="stage-actions"><ModelSwitch tier={guideTier} onChange={tier => void chooseTier(tier)} />{voice?.enabled && <button className="icon-button call-button" onClick={() => setCalling(true)} aria-label={`Ligar para ${HANNI.name}`} title="Ligar por voz"><Phone size={17} /></button>}</div> : <span />}
       </header>
       {(error || syncError) && <div className="global-error"><Feedback>{error || syncError}<button className="text-button" onClick={() => {
         setError('')
@@ -1144,7 +1151,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
       {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
       {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={setBrowsing}
-        onSent={refreshList} pulse={pulse} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen} />}
+        onSent={refreshList} pulse={pulse + calls} voice={voice} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
         cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
         toggle={(id, value) => void act(id, async () => { await api.toggleRoutine(id, value); setRoutines(await api.routines()) })} />}
@@ -1156,6 +1163,9 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user} onExpired={onLogout} />}
       {page === 'platform' && user.platform_admin && <PlatformView user={user} onExpired={onLogout} />}
     </main>
+    {calling && <VoiceCall botId={isPrimary ? undefined : bot.id} botName={isPrimary ? HANNI.name : bot.name}
+      avatar={<Creature shape={bot.shape} color={bot.color} size={96} mood="awake" />}
+      onClose={saved => { setCalling(false); if (saved) { setCalls(value => value + 1); refreshList() } }} />}
     {botMenu && <BotActionsMenu anchor={botMenu} dismiss={dismissBotMenu}
       settings={() => { openBot(botMenu.bot.id); setSettings(true); dismissBotMenu() }}
       remove={() => { setDeleteTarget(botMenu.bot); dismissBotMenu() }} />}

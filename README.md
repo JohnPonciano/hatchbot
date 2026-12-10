@@ -283,6 +283,16 @@ Como funciona:
 - O uso entra em **Uso e limites** como `alibaba_realtime` e os créditos são cobrados com o tipo `voice`.
 - Sem `allow_external_ai` na empresa, a voz fica indisponível.
 
+**Ligação:** o botão de telefone no topo da conversa (ZaiZai ou qualquer bot) abre a tela de ligação, com estado (ouvindo, pensando, falando), tempo, mudo e encerrar.
+
+- O navegador abre `WS /api/voice/call` (com cookie de sessão e checagem de origem, como a tela do navegador do bot), manda o microfone em PCM16 16 kHz e toca a voz do bot em PCM16 24 kHz pelo Web Audio.
+- A API faz a ponte com o realtime usando detecção de turno do servidor (`server_vad`).
+- Se a pessoa fala por cima do bot, o áudio que está tocando para na hora (barge-in).
+- O bot recebe as próprias instruções e um resumo da conversa recente.
+- No fim, as falas das duas partes entram no chat como mensagens, com uma linha "Ligação encerrada · m:ss".
+- Limites: uma ligação por pessoa e `VOICE_CALL_MAX_MINUTES`. O uso e os créditos entram como `voice`.
+- Por enquanto o bot só conversa na ligação: ferramentas e ações (navegar, delegar, criar tarefas) ficam para depois (há um TODO em `call_instructions`, em `backend/app/voice.py`).
+
 | Variável | Padrão | O que faz |
 | --- | --- | --- |
 | `VOICE_ENABLED` | `0` | Liga a voz. |
@@ -291,7 +301,7 @@ Como funciona:
 | `VOICE_MAX_SECONDS` | `120` | Duração máxima de uma mensagem de voz. |
 | `VOICE_CALL_MAX_MINUTES` | `15` | Duração máxima de uma ligação. |
 
-No Coolify, defina `VOICE_ENABLED=1` junto com o `LLM_BASE_URL` e a `LLM_API_KEY` do Token Plan. O nginx do `web` já aceita o upload de áudio em `/api/voice/transcribe`.
+No Coolify, defina `VOICE_ENABLED=1` junto com o `LLM_BASE_URL` e a `LLM_API_KEY` do Token Plan. O nginx do `web` já aceita o upload de áudio em `/api/voice/transcribe` e o WebSocket da ligação em `/api/voice/call`.
 
 Os testes (`backend/tests/test_voice.py`) usam um servidor realtime falso local (`tests/voice_fake.py`); nunca chamam o Alibaba.
 

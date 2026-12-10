@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
-import { ArrowUp, LoaderCircle, Mic, X } from 'lucide-react'
-import { api, ApiError } from './api'
+import { ArrowUp, LoaderCircle, Mic, MicOff, PhoneOff, X } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { api, ApiError, voiceCallUrl } from './api'
 import type { VoiceConfig } from './api'
 
 const RATE = 16_000
@@ -35,7 +36,17 @@ class Recorder {
   private flushed?: () => void
   samples = 0
 
-  constructor(private onLevel: (level: number, seconds: number) => void) {}
+  /** Com onChunk, o áudio sai em blocos de 100 ms (ligação) em vez de ficar guardado. */
+  constructor(
+    private onLevel: (level: number, seconds: number) => void,
+    private onChunk?: (pcm: Int16Array<ArrayBuffer>) => void,
+  ) {}
+
+  get audio() { return this.context }
+
+  set muted(value: boolean) {
+    this.stream?.getAudioTracks().forEach(track => { track.enabled = !value })
+  }
 
   static supported() {
     return !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== 'undefined' && typeof AudioContext !== 'undefined'
@@ -62,9 +73,12 @@ class Recorder {
       await context.audioWorklet.addModule('/voice-recorder.js')
       const source = context.createMediaStreamSource(this.stream)
       const node = new AudioWorkletNode(context, 'voice-recorder', { processorOptions: { targetRate: RATE } })
-      node.port.onmessage = (event: MessageEvent<{ pcm: Int16Array; level: number; final: boolean }>) => {
+      node.port.onmessage = (event: MessageEvent<{ pcm: Int16Array<ArrayBuffer>; level: number; final: boolean }>) => {
         const { pcm, level, final } = event.data
-        if (pcm.length) {
+        if (pcm.length && this.onChunk) {
+          this.samples += pcm.length
+          this.onChunk(pcm)
+        } else if (pcm.length) {
           this.chunks.push(pcm)
           this.samples += pcm.length
         }
@@ -326,4 +340,161 @@ export function VoiceInput({ config, botId, disabled, onText, onActive, report }
         : active && !holding ? <ArrowUp size={19} /> : <Mic size={18} />}
     </button>
   </>
+}
+
+type CallState = 'connecting' | 'listening' | 'thinking' | 'speaking' | 'ended'
+type CallEvent =
+  | { type: 'ready'; max_seconds: number }
+  | { type: 'state'; state: Exclude<CallState, 'connecting' | 'ended'> }
+  | { type: 'user'; text: string }
+  | { type: 'bot.delta'; text: string }
+  | { type: 'bot'; text: string; interrupted?: boolean }
+  | { type: 'interrupt' }
+  | { type: 'ended'; reason: string }
+  | { type: 'error'; message: string }
+
+const callLabels: Record<CallState, string> = {
+  connecting: 'Conectando…', listening: 'Ouvindo', thinking: 'Pensando…', speaking: 'Falando', ended: 'Ligação encerrada',
+}
+
+/**
+ * Ligação por voz: o microfone sobe em PCM16 16 kHz pelo WebSocket da nossa API, a voz do bot
+ * desce em PCM16 24 kHz e toca pelo Web Audio. Se a pessoa fala por cima, o servidor manda
+ * "interrupt" e o que estava tocando para na hora.
+ */
+export function VoiceCall({ botId, botName, avatar, onClose }: {
+  botId?: string
+  botName: string
+  avatar: ReactNode
+  onClose: (saved: boolean) => void
+}) {
+  const [state, setState] = useState<CallState>('connecting')
+  const [muted, setMuted] = useState(false)
+  const [seconds, setSeconds] = useState(0)
+  const [limit, setLimit] = useState(0)
+  const [problem, setProblem] = useState('')
+  const [heard, setHeard] = useState('')
+  const [said, setSaid] = useState('')
+  const [level, setLevel] = useState(0)
+  const socket = useRef<WebSocket | null>(null)
+  const recorder = useRef<Recorder | null>(null)
+  const playing = useRef<AudioBufferSourceNode[]>([])
+  const playhead = useRef(0)
+  const saved = useRef(false)
+  const mutedRef = useRef(false)
+  const closeRef = useRef(onClose)
+  useEffect(() => { closeRef.current = onClose })
+
+  const silence = useCallback(() => {
+    playing.current.forEach(source => { try { source.stop() } catch { /* já parou */ } })
+    playing.current = []
+    playhead.current = 0
+  }, [])
+
+  const play = useCallback((data: ArrayBuffer) => {
+    const context = recorder.current?.audio
+    if (!context || data.byteLength < 2) return
+    const pcm = new Int16Array(data, 0, data.byteLength >> 1)
+    const buffer = context.createBuffer(1, pcm.length, 24_000)
+    const channel = buffer.getChannelData(0)
+    for (let index = 0; index < pcm.length; index++) channel[index] = pcm[index] / 0x8000
+    const source = context.createBufferSource()
+    source.buffer = buffer
+    source.connect(context.destination)
+    const at = Math.max(context.currentTime + 0.03, playhead.current)
+    source.start(at)
+    playhead.current = at + buffer.duration
+    playing.current.push(source)
+    source.onended = () => { playing.current = playing.current.filter(item => item !== source) }
+  }, [])
+
+  const hangUp = useCallback(() => {
+    const ws = socket.current
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'hangup' }))
+    else closeRef.current(saved.current)
+  }, [])
+
+  useEffect(() => {
+    let finished = false
+    const ws = new WebSocket(voiceCallUrl(botId))
+    ws.binaryType = 'arraybuffer'
+    socket.current = ws
+    const next = new Recorder(
+      value => setLevel(Math.min(1, value * 4)),
+      pcm => { if (!mutedRef.current && ws.readyState === WebSocket.OPEN) ws.send(pcm) },
+    )
+    recorder.current = next
+    // O microfone abre já no toque em "Ligar" (o iOS exige), enquanto o servidor conecta.
+    void next.start().catch((error: unknown) => {
+      setProblem(error instanceof VoiceProblem ? error.message : 'Não consegui abrir o microfone.')
+      setState('ended')
+      ws.close()
+    })
+    ws.onmessage = event => {
+      if (event.data instanceof ArrayBuffer) { play(event.data); return }
+      let message: CallEvent
+      try { message = JSON.parse(String(event.data)) as CallEvent } catch { return }
+      if (message.type === 'ready') setLimit(message.max_seconds)
+      else if (message.type === 'state') setState(message.state)
+      else if (message.type === 'interrupt') silence()
+      else if (message.type === 'user') { setHeard(message.text); setSaid('') }
+      else if (message.type === 'bot.delta') setSaid(current => current + message.text)
+      else if (message.type === 'bot') setSaid(message.text)
+      else if (message.type === 'error') setProblem(message.message)
+      else if (message.type === 'ended') { saved.current = true; finished = true; setState('ended') }
+    }
+    ws.onclose = () => {
+      setState('ended')
+      recorder.current?.close()
+      if (finished) window.setTimeout(() => closeRef.current(true), 700)
+    }
+    ws.onerror = () => setProblem(current => current || 'A ligação caiu. Tente de novo.')
+    return () => {
+      ws.onclose = null
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'hangup' }))
+      ws.close()
+      next.close()
+      silence()
+    }
+  }, [botId, play, silence])
+
+  // Conta a partir do "ready" do servidor; trocar de estado (ouvindo/falando) não zera o relógio.
+  const live = state !== 'connecting' && state !== 'ended'
+  useEffect(() => {
+    if (!live) return
+    const started = Date.now() - seconds * 1000
+    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500)
+    return () => window.clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- só reinicia quando a ligação entra ou sai do ar
+  }, [live])
+
+  function toggleMute() {
+    const value = !mutedRef.current
+    mutedRef.current = value
+    if (recorder.current) recorder.current.muted = value
+    setMuted(value)
+  }
+
+  const ended = state === 'ended'
+  return <div className="call-screen" role="dialog" aria-modal="true" aria-label={`Ligação com ${botName}`}>
+    <div className={`call-avatar state-${state}`} style={{ ['--level' as string]: state === 'listening' && !muted ? level : 0 }}>{avatar}</div>
+    <h2>{botName}</h2>
+    <p className="call-state" aria-live="polite">{problem && ended ? problem : muted && !ended ? 'Microfone mudo' : callLabels[state]}</p>
+    <p className="call-timer">{clock(seconds)}{limit ? <small> / {clock(limit)}</small> : null}</p>
+    <div className="call-captions" aria-live="polite">
+      {heard && <p className="call-heard">{heard}</p>}
+      {said && <p className="call-said">{said}</p>}
+      {problem && !ended && <p className="call-problem">{problem}</p>}
+    </div>
+    <div className="call-actions">
+      {ended
+        ? <button className="secondary" onClick={() => onClose(saved.current)}>Fechar</button>
+        : <>
+          <button className={`call-round ${muted ? 'on' : ''}`} onClick={toggleMute} aria-pressed={muted}
+            aria-label={muted ? 'Ligar microfone' : 'Silenciar microfone'}>{muted ? <MicOff size={22} /> : <Mic size={22} />}</button>
+          <button className="call-round end" onClick={hangUp} aria-label="Encerrar ligação"><PhoneOff size={24} /></button>
+        </>}
+    </div>
+    <p className="call-note">A conversa fica salva no chat. Nesta versão o bot só conversa: ações e ferramentas, peça pelo chat.</p>
+  </div>
 }

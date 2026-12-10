@@ -965,6 +965,12 @@ export function attachmentUrl(id: string) {
   return `/api/attachments/${id}`
 }
 
+export function voiceCallUrl(botId?: string) {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+  const query = botId ? `?bot_id=${encodeURIComponent(botId)}` : ''
+  return `${scheme}://${location.host}/api/voice/call${query}`
+}
+
 export function browserStreamUrl(botId: string, appId?: string) {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
   const query = appId ? `?app_id=${encodeURIComponent(appId)}` : ''

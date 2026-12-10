@@ -9,21 +9,25 @@ import asyncio
 import base64
 import io
 import json
+import logging
 import os
 import re
 import time
 import unicodedata
 import wave
-from collections.abc import AsyncIterator, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 from websockets.asyncio.client import ClientConnection, connect
+from starlette.types import Message
 from websockets.exceptions import WebSocketException
 
 from .usage import UsageEvent
+
+logger = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16_000
 OUTPUT_RATE = 24_000
@@ -298,3 +302,218 @@ async def transcribe(pcm: bytes, names: Iterable[str] = ()) -> Transcript:
     if not text:
         raise VoiceError("Não entendi nada no áudio. Tente falar mais perto do microfone.")
     return Transcript(fix_names(text, names), usage)
+
+
+# ---------------------------------------------------------------- ligação
+
+CALL_TURNS = {"type": "server_vad", "threshold": 0.5, "silence_duration_ms": 800}
+MAX_CALL_CHUNK = 64 * 1024
+# Uma ligação por pessoa. A API roda num processo só (um uvicorn), então basta guardar aqui.
+_active_calls: set[str] = set()
+
+
+@contextmanager
+def call_slot(user_key: str) -> Iterator[None]:
+    if user_key in _active_calls:
+        raise VoiceError("Você já está numa ligação. Encerre a outra antes de ligar de novo.")
+    _active_calls.add(user_key)
+    try:
+        yield
+    finally:
+        _active_calls.discard(user_key)
+
+
+def call_instructions(bot_name: str, persona: str, recent: Iterable[tuple[str, str]]) -> str:
+    """Instruções do bot ativo e um resumo curto da conversa recente."""
+    lines = [
+        f"Você é {bot_name}, numa ligação de voz com a pessoa. {persona}".strip(),
+        VOICE_INSTRUCTIONS,
+        "Responda curto e natural, como numa conversa por telefone: frases simples, sem listas, "
+        "sem markdown, sem ler links ou códigos em voz alta.",
+        # TODO(voz): ferramentas e ações (navegar, delegar, criar tarefas) ainda não rodam na
+        # ligação. Por enquanto o bot só conversa e sugere fazer pelo chat.
+        "Nesta ligação você não executa ações nem ferramentas. Se a pessoa pedir algo que exige "
+        "agir (navegar, criar tarefas, mexer em sistemas), diga que dá para pedir pelo chat depois.",
+    ]
+    context = [f"{who}: {text[:300]}" for who, text in recent if text.strip()]
+    if context:
+        lines.append("Conversa recente no chat (mais antiga primeiro):\n" + "\n".join(context[-8:]))
+    return "\n".join(lines)
+
+
+@dataclass
+class CallLine:
+    role: str  # "user" ou "assistant"
+    text: str = ""
+
+
+@dataclass
+class CallResult:
+    lines: list[CallLine] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+    reason: str = "hangup"
+
+    def spoken(self) -> list[CallLine]:
+        return [line for line in self.lines if line.text.strip()]
+
+
+class Browser(Protocol):
+    """O lado do navegador (o WebSocket do Starlette, nos testes um falso)."""
+
+    async def receive(self) -> Message: ...
+    async def send_bytes(self, data: bytes) -> None: ...
+    async def send_json(self, data: Any, mode: str = "text") -> None: ...
+
+
+async def call(browser: Browser, instructions: str, names: Iterable[str] = (),
+               max_seconds: float | None = None) -> CallResult:
+    """Liga o navegador ao realtime: áudio da pessoa sobe, voz do bot desce, com interrupção.
+
+    Navegador -> servidor: frames binários com PCM16 mono 16 kHz; texto {"type": "hangup"}.
+    Servidor -> navegador: frames binários com PCM16 mono 24 kHz e eventos JSON
+    (state, user, bot.delta, bot, interrupt, ended, error).
+    """
+    names = list(names)
+    result = CallResult()
+    started = time.monotonic()
+    limit = max_seconds if max_seconds is not None else call_max_minutes() * 60
+    # Ordem das falas: a vaga da pessoa nasce quando a fala termina (committed), mesmo que o texto
+    # chegue depois da resposta do bot.
+    user_slots: dict[str, CallLine] = {}
+    bot_slots: dict[str, CallLine] = {}
+    silenced: set[str] = set()
+    current: str | None = None
+
+    async def state(value: str) -> None:
+        await browser.send_json({"type": "state", "state": value})
+
+    async def upstream(socket: ClientConnection) -> None:
+        while True:
+            message = await browser.receive()
+            if message.get("type") == "websocket.disconnect":
+                result.reason = "hangup"
+                return
+            data = message.get("bytes")
+            if data:
+                if len(data) > MAX_CALL_CHUNK:
+                    continue
+                if len(data) % 2:
+                    data = data[:-1]
+                await send(socket, {"type": "input_audio_buffer.append", "audio": base64.b64encode(data).decode()})
+                continue
+            try:
+                event = json.loads(message.get("text") or "{}")
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "hangup":
+                result.reason = "hangup"
+                return
+
+    async def downstream(socket: ClientConnection) -> None:
+        nonlocal current
+        async for raw in socket:
+            try:
+                event = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            response_id = str(event.get("response_id") or (event.get("response") or {}).get("id") or current or "")
+            if kind == "error":
+                await browser.send_json({"type": "error", "message": _error_text(event)})
+            elif kind == "input_audio_buffer.speech_started":
+                # Interrupção: a pessoa começou a falar, o navegador corta o que está tocando.
+                if current is not None:
+                    silenced.add(current)
+                await browser.send_json({"type": "interrupt"})
+                await state("listening")
+            elif kind == "input_audio_buffer.committed":
+                line = CallLine("user")
+                result.lines.append(line)
+                user_slots[str(event.get("item_id") or len(result.lines))] = line
+                await state("thinking")
+            elif kind == "conversation.item.input_audio_transcription.completed":
+                text = fix_names(str(event.get("transcript") or "").strip(), names)
+                spoken = user_slots.pop(str(event.get("item_id") or ""), None)
+                if spoken is None:
+                    spoken = next((item for item in result.lines if item.role == "user" and not item.text), None)
+                if spoken is None:
+                    spoken = CallLine("user")
+                    result.lines.append(spoken)
+                spoken.text = text
+                if text:
+                    await browser.send_json({"type": "user", "text": text})
+            elif kind == "response.created":
+                current = response_id
+                bot_slots[current] = CallLine("assistant")
+                result.lines.append(bot_slots[current])
+            elif kind in {"response.audio_transcript.delta", "response.text.delta"}:
+                if response_id not in bot_slots:
+                    current = response_id
+                    bot_slots[current] = CallLine("assistant")
+                    result.lines.append(bot_slots[current])
+                delta = str(event.get("delta") or "")
+                bot_slots[response_id].text += delta
+                if response_id not in silenced:
+                    await browser.send_json({"type": "bot.delta", "text": delta})
+            elif kind == "response.audio.delta":
+                if response_id in silenced:
+                    continue
+                if current is None:
+                    current = response_id
+                try:
+                    audio = base64.b64decode(str(event.get("delta") or ""))
+                except ValueError:
+                    continue
+                if audio:
+                    await state("speaking")
+                    await browser.send_bytes(audio)
+            elif kind == "response.done":
+                response = event.get("response")
+                result.usage.add(response.get("usage") if isinstance(response, dict) else None)
+                answer = bot_slots.get(response_id)
+                if answer is not None:
+                    answer.text = fix_names(answer.text.strip(), names)
+                    if answer.text:
+                        await browser.send_json({"type": "bot", "text": answer.text,
+                                                 "interrupted": response_id in silenced})
+                if current == response_id:
+                    current = None
+                await state("listening")
+        result.reason = "dropped"
+
+    try:
+        async with asyncio.timeout(limit):
+            async with session() as socket:
+                await send(socket, {"type": "session.update", "session": {
+                    "modalities": ["text", "audio"], "instructions": instructions,
+                    "input_audio_format": "pcm16", "output_audio_format": "pcm16",
+                    "turn_detection": CALL_TURNS,
+                }})
+                await browser.send_json({"type": "ready", "max_seconds": int(limit)})
+                await state("listening")
+                tasks = [asyncio.create_task(upstream(socket)), asyncio.create_task(downstream(socket))]
+                try:
+                    done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                for task in done:
+                    error = task.exception()
+                    if error is None:
+                        continue
+                    if isinstance(error, (OSError, WebSocketException)):
+                        result.reason = "dropped"
+                    elif isinstance(error, VoiceError):
+                        raise error
+                    else:
+                        # Em geral o navegador fechou no meio de um envio: conta como desligar.
+                        logger.info("ligação encerrada: %s", type(error).__name__)
+                        result.reason = "hangup"
+    except TimeoutError:
+        result.reason = "limit"
+    finally:
+        result.usage.seconds = time.monotonic() - started
+    return result

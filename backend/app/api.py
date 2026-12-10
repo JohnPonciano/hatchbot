@@ -4,6 +4,7 @@ import logging
 import os
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from ipaddress import ip_address
@@ -1289,6 +1290,120 @@ async def bot_browser_stream(websocket: WebSocket, bot_id: UUID, app_id: str | N
 
     await websocket.accept()
     await browser.proxy(websocket, bot_id, APP_URLS.get(app_id or ""), still_authorized)
+
+
+@dataclass
+class VoiceCallSetup:
+    user: User
+    bot_id: UUID | None
+    bot_name: str
+    conversation_id: UUID
+    plan: credits.Plan
+    instructions: str
+    names: list[str]
+
+
+GUIDE_VOICE = (
+    "Você é a assistente principal do ZaiZai: ajuda a pessoa a organizar o trabalho, "
+    "tirar dúvidas e montar a equipe de bots."
+)
+
+
+def voice_call_setup(
+    token: str | None, origin: str | None, host: str | None, bot_id: UUID | None
+) -> VoiceCallSetup | str:
+    """Confere sessão, origem, política de IA, bot e saldo. Devolve o motivo em texto quando recusa."""
+    if not token or not origin or not host or urlsplit(origin).netloc != host:
+        return "Sessão inválida. Entre de novo."
+    with connect() as conn:
+        try:
+            user = require_user(conn, token)
+        except HTTPException:
+            return "Sessão inválida. Entre de novo."
+        reason = voice.unavailable_reason(user.allow_external_ai)
+        if reason:
+            return reason
+        with conn.transaction():
+            bots = conn.execute(
+                "SELECT id, name, instructions, tone FROM bots WHERE company_id = %s AND user_id = %s",
+                (user.company_id, user.id),
+            ).fetchall()
+            bot = next((row for row in bots if row["id"] == bot_id), None)
+            if bot_id is not None and bot is None:
+                return "Bot não encontrado."
+            conversation_id = conversation_for(conn, user, bot_id)
+            recent = conn.execute(
+                """SELECT role, content, bot_name FROM messages
+                   WHERE conversation_id = %s AND kind = 'text' AND content <> ''
+                   ORDER BY id DESC LIMIT 8""",
+                (conversation_id,),
+            ).fetchall()
+        meter = credits.Meter(conn, user.company_id, user.id, False)
+        try:
+            with conn.transaction():
+                plan = meter.plan("avancado")
+        except credits.LimitReached as exc:
+            return str(exc)
+    bot_name = bot["name"] if bot else HANNI_NAME
+    persona = f"{bot['instructions']} Tom: {bot['tone']}." if bot else GUIDE_VOICE
+    history = [
+        ("Pessoa" if row["role"] == "user" else row["bot_name"] or bot_name, row["content"])
+        for row in reversed(recent)
+    ]
+    return VoiceCallSetup(
+        user, bot_id, bot_name, conversation_id, plan,
+        voice.call_instructions(bot_name, persona, history), [row["name"] for row in bots],
+    )
+
+
+def voice_call_save(setup: VoiceCallSetup, result: voice.CallResult) -> None:
+    """Guarda as falas da ligação como mensagens do chat e cobra o uso."""
+    seconds = int(result.usage.seconds)
+    ended = {"limit": "Ligação encerrada no limite de tempo", "dropped": "Ligação caiu"}.get(
+        result.reason, "Ligação encerrada")
+    with connect() as conn:
+        with conn.transaction():
+            tag = {"source": "voice", "call": True}
+            for line in result.spoken():
+                if line.role == "user":
+                    append_message(conn, setup.conversation_id, "user", line.text, payload=tag)
+                else:
+                    append_message(conn, setup.conversation_id, "assistant", line.text, setup.bot_name, tag)
+            post(conn, setup.conversation_id, f"{ended} · {seconds // 60}:{seconds % 60:02d}",
+                 setup.bot_name, "status", tag)
+            usage.save(conn, setup.user.company_id, setup.user.id, setup.bot_id, [result.usage.event()])
+        spent = credits.credits_for(setup.plan.tier, [result.usage.event()], credits.TYPICAL_VOICE)
+        credits.Meter(conn, setup.user.company_id, setup.user.id, False).charge(
+            setup.plan, spent, setup.bot_id, "voice")
+
+
+@app.websocket("/api/voice/call")
+async def voice_call(websocket: WebSocket, bot_id: UUID | None = None) -> None:
+    """Ligação por voz: ponte entre o navegador e o modelo realtime. A chave fica aqui no servidor."""
+    setup = await asyncio.to_thread(
+        voice_call_setup,
+        websocket.cookies.get(SESSION_COOKIE),
+        websocket.headers.get("origin"),
+        websocket.headers.get("host"),
+        bot_id,
+    )
+    await websocket.accept()
+    if isinstance(setup, str):
+        await websocket.send_json({"type": "error", "message": setup})
+        await websocket.close(code=1008)
+        return
+    try:
+        with voice.call_slot(str(setup.user.id)):
+            result = await voice.call(websocket, setup.instructions, setup.names)
+    except voice.VoiceError as exc:
+        with suppress(Exception):
+            await websocket.send_json({"type": "error", "message": str(exc)})
+            await websocket.close(code=1011)
+        return
+    await asyncio.to_thread(voice_call_save, setup, result)
+    with suppress(Exception):
+        await websocket.send_json({"type": "ended", "reason": result.reason})
+        await websocket.close()
 
 
 @router.post("/bots/{bot_id}/browser/agent")
