@@ -986,6 +986,38 @@ def create_suggested_bot(
         return bot
 
 
+class TierChoice(Payload):
+    tier: ModelTier
+
+
+@router.get("/guide/tier")
+def guide_tier(conn: DB, user: CurrentUser) -> dict:
+    row = conn.execute("SELECT guide_tier FROM users WHERE id = %s", (user.id,)).fetchone()
+    return {"tier": row["guide_tier"] if row else credits.GUIDE_TIER}
+
+
+@router.post("/guide/tier")
+def choose_guide_tier(payload: TierChoice, conn: DB, user: CurrentUser) -> dict:
+    """Modelo da ZaiZai, trocado pela própria conversa."""
+    with conn.transaction():
+        conn.execute("UPDATE users SET guide_tier = %s WHERE id = %s", (payload.tier, user.id))
+    return {"tier": payload.tier}
+
+
+@router.post("/bots/{bot_id}/tier")
+def choose_bot_tier(bot_id: UUID, payload: TierChoice, conn: DB, user: CurrentUser) -> Bot:
+    """Troca só o modelo do bot, sem mexer no resto do perfil."""
+    with conn.transaction():
+        row = conn.execute(
+            f"""UPDATE bots SET model_tier = %s WHERE id = %s AND company_id = %s AND user_id = %s
+               RETURNING {BOT_COLUMNS}""",
+            (payload.tier, bot_id, user.company_id, user.id),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Bot não encontrado.")
+    return Bot(**row)
+
+
 @router.post("/bots/{bot_id}")
 def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> Bot:
     if payload.name.casefold() == HANNI_NAME.casefold():
@@ -1834,7 +1866,9 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         try:
             build, byok = workspace_provider(owner, integration, user.allow_external_ai)
             meter = credits.Meter(conn, user.company_id, user.id, byok)
-            billing = credits.TurnBilling(meter, build, calls, bot_ids)
+            guide = conn.execute("SELECT guide_tier FROM users WHERE id = %s", (user.id,)).fetchone()
+            billing = credits.TurnBilling(meter, build, calls, bot_ids,
+                                          guide_tier=guide["guide_tier"] if guide else credits.GUIDE_TIER)
 
             def on_browse(bot: BotProfile, decision: Browse, card_id: int) -> None:
                 try:

@@ -841,6 +841,9 @@ export const api = {
     request<Bot>(`/templates/${id}/install`, { method: 'POST', body: { name } }),
   unpublishTemplate: (id: string) =>
     request<void>(`/templates/${id}/unpublish`, { method: 'POST' }),
+  guideTier: () => request<{ tier: ModelTier }>('/guide/tier'),
+  setGuideTier: (tier: ModelTier) => request<{ tier: ModelTier }>('/guide/tier', { method: 'POST', body: { tier } }),
+  setBotTier: (id: string, tier: ModelTier) => request<Bot>(`/bots/${id}/tier`, { method: 'POST', body: { tier } }),
   saveBot: (input: BotInput, id?: string) =>
     request<Bot>(id ? `/bots/${id}` : '/bots', { method: 'POST', body: input }),
   createSuggestedBot: (messageId: number, input: BotInput) =>

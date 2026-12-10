@@ -403,10 +403,12 @@ class TurnBilling:
     calls: list[UsageEvent]
     bot_ids: dict[int, UUID]
     providers: dict[Tier, Any] = field(default_factory=dict)
+    # Nível da ZaiZai: a pessoa escolhe na conversa.
+    guide_tier: Tier = GUIDE_TIER
 
     @contextmanager
     def provider(self, bot: Any) -> Iterator[tuple[Any, Plan]]:
-        tier = GUIDE_TIER if bot is None else bot.model_tier
+        tier = self.guide_tier if bot is None else bot.model_tier
         with self.meter.reserve(tier) as plan:
             if plan.tier not in self.providers:
                 self.providers[plan.tier] = self.build(plan.tier)
