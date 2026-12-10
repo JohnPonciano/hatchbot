@@ -601,6 +601,9 @@ fica também na rede `browser`.
 
 #### Computador de cada bot: persistência e isolamento
 
+- O computador é a sessão do navegador. Ele inicia quando o agente precisa navegar
+  ou quando você abre a tela pelo ícone de monitor no chat. O ponto verde indica
+  que a sessão está aberta. As rotinas existentes aparecem em **Tarefas**.
 - Cada bot tem um perfil Chromium próprio no volume `browser-profiles`, numa pasta
   com o ID do bot. Cookies e logins sobrevivem a reinícios e atualizações. Os
   scripts de atualização conferem o volume antes de subir a nova versão e fazem
