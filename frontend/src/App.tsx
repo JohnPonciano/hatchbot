@@ -736,6 +736,8 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
   const [active, setActive] = useState(() => pushDestination(location.search).bot ?? HANNI.id)
   const [page, setPage] = useState<Page | null>(() => pushDestination(location.search).notices ? 'notifications' : initialPage)
   const [railOpen, setRailOpen] = useState(false)
+  // Página que já rolou um pouco: o cabeçalho ganha vidro fosco e o título pequeno aparece.
+  const [scrolledView, setScrolledView] = useState<string | null>(null)
   const now = useNow()
   const stageMenu = useRef<HTMLButtonElement>(null)
   const rail = useRef<HTMLDivElement>(null)
@@ -1004,7 +1006,12 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
         requestAnimationFrame(() => stageMenu.current?.focus())
       }}
       hatch={() => setHatching(true)} logout={() => void act('logout', logoutDevice)} />
-    <main className="stage">
+    <main className={`stage${scrolledView === (page ?? active) ? ' scrolled' : ''}`} onScrollCapture={event => {
+      const target = event.target as HTMLElement
+      if (!target.classList?.contains('list-page') && !target.classList?.contains('chat-scroll')) return
+      const view = page ?? active
+      setScrolledView(target.scrollTop > 24 ? view : current => (current === view ? null : current))
+    }}>
       <SystemBanners user={user} />
       <header className="stage-header">
         <div className="stage-start">

@@ -1475,3 +1475,194 @@ h1, h2, p { margin: 0; }
 .drawer .mcp-pick label { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; }
 .drawer .mcp-pick input[type=checkbox] { width: 18px; height: 18px; flex: none; margin: 0; }
 .dev-intro svg { flex: none; margin-top: 2px; }
+
+/* ===================================================================== */
+/* Acabamento premium: movimento, toque e celular                         */
+/* ===================================================================== */
+:root {
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-sheet: cubic-bezier(.32, .72, 0, 1);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+html { -webkit-tap-highlight-color: transparent; text-size-adjust: 100%; }
+button, a, summary, select { touch-action: manipulation; }
+
+/* Toque: o botão afunda um pouco, como num app nativo. */
+.primary, .secondary, .text-button, .icon-button, .round-button, .composer-plus, .send-button,
+.pinned, .rail-row, .rail-link, .bot-pill, .platform-tabs button, .look-shape, .app-chip, .prompt {
+  transition: background .15s, border-color .15s, color .15s, transform .14s var(--ease-out), opacity .15s;
+}
+:is(.primary, .secondary, .text-button, .icon-button, .round-button, .composer-plus, .send-button,
+  .bot-pill, .platform-tabs button, .look-shape, .app-chip, .prompt):active:not(:disabled) { transform: scale(.96); }
+:is(.pinned, .rail-row, .rail-link):active { transform: scale(.98); }
+
+/* Campos sem classe própria (formulários de páginas e gavetas) ganham o mesmo acabamento. */
+:where(.list-page, .drawer-body) :where(input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file]), select, textarea) {
+  padding: 10px 13px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised);
+  color: var(--text); font: inherit; font-size: .88rem; transition: border-color .15s, box-shadow .15s;
+}
+:where(.list-page, .drawer-body) :where(input, select, textarea):focus { outline: none; border-color: #5a5a5a; box-shadow: 0 0 0 3px #ffffff12; }
+
+/* Entradas suaves: páginas, mensagens, cartões, avisos e diálogos. */
+@keyframes page-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+@keyframes pop-in { from { opacity: 0; transform: scale(.94); } }
+@keyframes sheet-up { from { transform: translateY(100%); } }
+@keyframes banner-in { from { opacity: 0; transform: translateY(-100%); } }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.list-page { animation: page-in .38s var(--ease-out) backwards; }
+.messenger .message { animation: rise-in .28s var(--ease-out) backwards; }
+.messenger .welcome, .stage-empty { animation: page-in .45s var(--ease-out) backwards; }
+.item-list > li, .platform-companies > li, .watch-list > li, .usage-stats > * {
+  animation: rise-in .34s var(--ease-out) backwards;
+}
+:is(.item-list, .platform-companies, .watch-list, .usage-stats) > :nth-child(2) { animation-delay: .03s; }
+:is(.item-list, .platform-companies, .watch-list, .usage-stats) > :nth-child(3) { animation-delay: .06s; }
+:is(.item-list, .platform-companies, .watch-list, .usage-stats) > :nth-child(4) { animation-delay: .09s; }
+:is(.item-list, .platform-companies, .watch-list, .usage-stats) > :nth-child(5) { animation-delay: .12s; }
+:is(.item-list, .platform-companies, .watch-list, .usage-stats) > :nth-child(n+6) { animation-delay: .15s; }
+.drawer-backdrop { animation: fade-in .22s ease-out backwards; backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.drawer { animation: slide-in .32s var(--ease-sheet) backwards; }
+.bot-context-menu { animation: pop-in .16s var(--ease-out) backwards; transform-origin: top right; }
+.bot-delete-dialog[open] { animation: pop-in .22s var(--ease-out) backwards; }
+.bot-delete-dialog::backdrop { animation: fade-in .2s ease-out backwards; backdrop-filter: blur(3px); }
+.system-banner { animation: banner-in .35s var(--ease-out) backwards; }
+.feedback, .integration-success, .platform-approved { animation: rise-in .25s var(--ease-out) backwards; }
+.platform-chart-bar { transform-box: fill-box; transform-origin: bottom; animation: grow-up .6s var(--ease-out) backwards; }
+@keyframes grow-up { from { transform: scaleY(0); } }
+.meter i { transition: width .7s var(--ease-out); }
+
+/* Carregando: texto com brilho passando, em vez de texto parado. */
+.loading {
+  background: linear-gradient(90deg, var(--faint) 0%, var(--faint) 40%, #d4d4d4 50%, var(--faint) 60%, var(--faint) 100%);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shimmer 1.8s linear infinite;
+}
+
+/* Abas: o fundo da aba ativa desliza junto. */
+.platform-tabs button.active { box-shadow: 0 1px 0 #ffffff10 inset, 0 4px 14px #0006; }
+
+/* Cabeçalho do palco: vidro fosco e uma linha fininha quando a página rola. */
+.stage-header { position: relative; z-index: 3; transition: background .2s, box-shadow .2s; }
+.stage.scrolled .stage-header { background: color-mix(in srgb, var(--stage) 82%, transparent); box-shadow: 0 1px 0 #ffffff10; backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); }
+
+/* Avisos e "entrando como" mais discretos. */
+.system-banner { padding: 7px 12px 7px 14px; font-size: .8rem; line-height: 1.35; }
+.system-banner > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Ícone dos cartões de cadastro (antes ficava preto no preto). */
+.registration-card .dot-mark { color: var(--text); background: #1f1f1f; border: 1px solid var(--line-strong); }
+
+@media (max-width: 760px) {
+  /* Menu lateral desliza por cima da conversa (estilo iOS), sem trocar de tela de supetão. */
+  .messenger { position: relative; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .messenger > .rail, .messenger > .stage { grid-area: 1 / 1; }
+  .messenger:not(.rail-open) > .rail, .messenger.rail-open > .stage { display: flex; }
+  .messenger > .rail {
+    z-index: 5; width: 100%; transform: translateX(-102%); visibility: hidden;
+    box-shadow: 18px 0 40px #0009;
+    transition: transform .38s var(--ease-sheet), visibility 0s linear .38s;
+  }
+  .messenger.rail-open > .rail { transform: none; visibility: visible; transition: transform .38s var(--ease-sheet), visibility 0s; }
+  .messenger > .stage { transition: transform .38s var(--ease-sheet), filter .38s, visibility 0s; }
+  .messenger.rail-open > .stage {
+    transform: translateX(18%) scale(.96); filter: brightness(.55); pointer-events: none; visibility: hidden;
+    transition: transform .38s var(--ease-sheet), filter .38s, visibility 0s linear .38s;
+  }
+  .rail { padding-top: calc(12px + var(--safe-top)); }
+  .messenger { padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  .stage { padding-top: var(--safe-top); }
+  .rail-row { padding-block: 10px; }
+  .rail-row strong { font-size: .92rem; }
+  .rail-link { padding-block: 10px; font-size: .9rem; }
+
+  /* Cabeçalho: um botão de menu, título que aparece ao rolar (o título grande fica na página). */
+  .stage-back { display: none !important; }
+  .stage-title { opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .2s var(--ease-out); }
+  .stage.scrolled .stage-title { opacity: 1; transform: none; }
+  .list-page { padding: 4px 16px calc(28px + var(--safe-bottom)); -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
+  .list-page h1 { font-size: 1.85rem; letter-spacing: -.04em; }
+  .page-intro { font-size: .9rem; line-height: 1.45; margin-bottom: 18px; }
+  .list-item { border-radius: 20px; padding: 14px; }
+
+  /* Gavetas viram folhas que sobem de baixo, com alça. */
+  .drawer-backdrop { align-items: flex-end; }
+  .drawer, .platform-drawer {
+    width: 100%; height: auto; max-height: calc(100dvh - var(--safe-top) - 24px);
+    border-left: 0; border-top: 1px solid #2e2e2e; border-radius: 24px 24px 0 0;
+    padding-top: 6px; padding-bottom: var(--safe-bottom); animation: sheet-up .42s var(--ease-sheet) backwards;
+    box-shadow: 0 -20px 50px #000a;
+  }
+  .drawer::before { content: ''; align-self: center; flex: 0 0 auto; width: 38px; height: 5px; margin: 2px 0 4px; border-radius: 99px; background: #444; }
+  .drawer-header { padding: 6px 16px 12px; }
+  .drawer-body { padding: 14px 16px; }
+  .drawer-actions { bottom: -14px; padding-bottom: calc(12px + var(--safe-bottom)); }
+
+  /* Diálogo de excluir e menu do bot como folha de ações. */
+  .bot-delete-dialog { margin: auto 0 0; width: 100%; max-width: none; border-radius: 24px 24px 0 0; padding-bottom: calc(20px + var(--safe-bottom)); }
+  .bot-delete-dialog[open] { animation: sheet-up .38s var(--ease-sheet) backwards; }
+
+  /* Avisos: no celular fica só o mais importante. */
+  .system-banners .system-banner:not(.impersonating) ~ .system-banner:not(.impersonating) { display: none; }
+  .system-banner.impersonating .secondary { margin-left: auto; }
+
+  /* Login de ponta a ponta, sem cartão flutuando. */
+  .login-shell { place-content: start stretch; padding: calc(28px + var(--safe-top)) 0 calc(24px + var(--safe-bottom)); }
+  .login-card { width: 100%; padding: 10px 22px 24px; border: 0; border-radius: 0; background: transparent; animation: page-in .45s var(--ease-out) backwards; }
+  .login-heading { margin: 24px 0 20px; }
+  .login-heading h1 { font-size: 1.9rem; }
+  .full { padding-block: 14px; font-size: .95rem; }
+
+  /* Números: dois por linha. */
+  .usage-stats, .platform-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .usage-stat { padding: 12px 13px; border-radius: 16px; }
+  .usage-stat strong { font-size: 1.3rem; }
+  .usage-stat small { font-size: .72rem; line-height: 1.35; }
+  .usage-stat-label { font-size: .74rem; }
+
+  /* Plataforma no celular. */
+  .platform-tabs {
+    flex-wrap: nowrap; width: auto; margin-inline: -16px; padding: 4px 16px; border: 0; border-radius: 0;
+    overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent);
+  }
+  .platform-tabs::-webkit-scrollbar { display: none; }
+  .platform-tabs button { flex: 0 0 auto; scroll-snap-align: start; border: 1px solid var(--line); }
+  .platform-tabs button.active { border-color: transparent; }
+  .platform-toolbar > * { flex: 1 1 auto; }
+  .platform-toolbar .platform-search { min-width: 100%; }
+  .platform-company-head { flex-direction: column; }
+  .platform-company-buttons { justify-content: flex-start; }
+  .platform-forms form, .platform-forms label { width: 100%; }
+  .platform-forms input[type=number] { width: 100%; }
+  .platform-user, .platform-signup, .platform-announcement { display: grid; grid-template-columns: 1fr; }
+  .platform-user-actions { justify-content: flex-start; margin-left: -10px; }
+  .platform-user-actions select { margin-left: 10px; }
+  .platform-signup-actions { width: 100%; }
+  .platform-signup-actions label { flex: 1 1 100%; }
+  .platform-section { padding: 14px; border-radius: 18px; }
+  .platform-grid { grid-template-columns: 1fr; }
+  .platform-hbars li { grid-template-columns: minmax(70px, 110px) 1fr auto; gap: 8px; }
+  .platform-table { font-size: .78rem; }
+  .platform-announce-row > label { flex: 1 1 40%; }
+  .platform-announce-row button { width: 100%; margin: 0; }
+  .platform-members li { align-items: flex-start; }
+  .platform-member-actions { margin-left: -10px; }
+  .platform-approved-link input { min-width: 100%; }
+
+  /* Vigias: formulário em coluna. */
+  .watch-form { grid-template-columns: 1fr; }
+  .watch-terms div { grid-template-columns: 1fr; gap: 2px; }
+  .watch-item { padding: 14px; }
+
+  /* Conversa. */
+  .messenger .bubble { font-size: .95rem; padding: 10px 14px; border-radius: 20px; }
+  .messenger .composer { box-shadow: 0 -8px 30px #0007; }
+  .messenger .composer-area { padding-bottom: calc(8px + var(--safe-bottom)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .loading { animation: none; color: var(--faint); background: none; }
+}
