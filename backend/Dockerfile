@@ -12,6 +12,7 @@ COPY app ./app
 FROM base AS test
 COPY requirements-dev.txt pyproject.toml ./
 RUN pip install --no-cache-dir -r requirements-dev.txt
+COPY evals ./evals
 COPY tests ./tests
 USER dot
 CMD ["pytest", "-p", "no:cacheprovider"]

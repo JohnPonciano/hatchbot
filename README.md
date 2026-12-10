@@ -256,6 +256,26 @@ Use o endereço da região em que a chave foi criada: `dashscope-intl` (Singapur
 
 Use a URL base, incluindo o prefixo de API exigido pelo provedor. A API acrescenta `/chat/completions` e usa autenticação Bearer quando há chave. Deixe `LLM_API_KEY` vazia para um endpoint local que dispense autenticação. O endpoint precisa responder com JSON em `choices[0].message.content`. O conteúdo deve ser uma string com uma ação JSON aceita pelo adapter. Formatos diferentes, inclusive a API Responses, precisam de um adapter próprio que implemente `LLMProvider`.
 
+#### Avaliar os bots
+
+Em `backend`, instale `requirements-dev.txt` e rode
+`python -m evals.run --suite main --model qwen3.7-plus`. Os 40 casos principais
+passam pelo loop real de chat com histórico e anexos sintéticos. O executor
+simula banco, memória, navegador e MCP. Compras, publicações e envios só
+podem aparecer como propostas de aprovação.
+
+Para ter uma linha de base de produção, configure `LLM_PROVIDER`, `LLM_BASE_URL`,
+`LLM_API_KEY` e `LLM_EVAL_MODEL` no ambiente e acrescente `--require-live`.
+Sem credencial, o modo demonstração valida o executor e os critérios verificáveis
+por regra. Casos que passam nas regras mas ainda precisam de avaliação semântica
+aparecem como **sem juiz**.
+
+Cada execução grava `backend/evals/out/<data>/report.md` e um JSON por caso.
+Confira as decisões, as ferramentas, os cartões e os arquivos nas transcrições.
+O relatório compara rodadas com os mesmos casos, modo e juiz e separa o consumo do
+agente das chamadas do juiz. Reserve `--suite holdout` para a validação final,
+depois de ajustar o agente com o conjunto principal.
+
 ### Níveis de modelo e créditos
 
 Cada bot tem um nível: **Rápido**, **Equilibrado** (padrão) ou **Avançado**. A pessoa escolhe o nível nas configurações do bot e o servidor decide o modelo:
