@@ -23,6 +23,9 @@ class FakeRealtime:
     audio_bytes: int = 0
     port: int = 0
     barge_in: bool = False
+    # Vozes que o modelo aceita; None aceita qualquer uma.
+    voices: set[str] | None = None
+    voice: str | None = None
     speaking: bool = False
 
     def start(self) -> "FakeRealtime":
@@ -62,6 +65,13 @@ class FakeRealtime:
             kind = event.get("type")
             if kind == "session.update":
                 text_mode = event["session"].get("modalities") == ["text"]
+                chosen = event["session"].get("voice")
+                if chosen is not None:
+                    if self.voices is not None and chosen not in self.voices:
+                        await socket.send(json.dumps({"type": "error", "error": {
+                            "code": "InvalidParameter", "message": f"Invalid voice: {chosen}"}}))
+                        continue
+                    self.voice = chosen
             elif kind == "input_audio_buffer.append":
                 size = len(base64.b64decode(event["audio"]))
                 self.audio_bytes += size
@@ -76,6 +86,12 @@ class FakeRealtime:
                     heard = 0
                     self.turns += 1
                     asyncio.ensure_future(self.speak(socket, self.turns))
+            elif kind == "response.create" and not text_mode:
+                # Amostra de voz: lê o texto mandado em conversation.item.create.
+                await socket.send(json.dumps({"type": "response.audio.delta",
+                                              "delta": base64.b64encode(b"\x00\x01" * 4800).decode()}))
+                await socket.send(json.dumps({"type": "response.done", "response": {"usage": {
+                    "input_tokens": 40, "output_tokens": 90}}}))
             elif kind == "response.create" and text_mode:
                 if self.error:
                     await socket.send(json.dumps({"type": "error", "error": {"message": self.error}}))

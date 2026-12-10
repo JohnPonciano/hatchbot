@@ -761,6 +761,76 @@ def voice_config(user: CurrentUser) -> dict:
     return voice.public_config(user.allow_external_ai)
 
 
+VoiceStyle = Literal["natural", "profissional", "calma", "animada"]
+
+
+class VoicePrefs(Payload):
+    bot_id: BotId | None = None
+    voice: Annotated[str, StringConstraints(max_length=64)] = ""
+    style: VoiceStyle = "natural"
+
+
+class VoiceSample(Payload):
+    voice: Annotated[str, StringConstraints(max_length=64)] = ""
+    style: VoiceStyle = "natural"
+
+
+def voice_prefs(conn: Connection, user: User, bot_id: UUID | None) -> dict:
+    row = conn.execute(
+        "SELECT voice, style FROM voice_prefs WHERE user_id = %s AND target = %s",
+        (user.id, str(bot_id) if bot_id else "guide"),
+    ).fetchone()
+    choice = {"voice": row["voice"], "style": row["style"]} if row else {"voice": "", "style": voice.DEFAULT_STYLE}
+    if not voice.valid_voice(choice["voice"]):
+        choice["voice"] = ""  # saiu da lista do servidor: volta para a padrão
+    return choice
+
+
+@router.get("/voice/prefs")
+def get_voice_prefs(conn: DB, user: CurrentUser, bot_id: UUID | None = None) -> dict:
+    with conn.transaction():
+        if bot_id is not None:
+            owned_bot(conn, user, bot_id)
+        return voice_prefs(conn, user, bot_id)
+
+
+@router.post("/voice/prefs")
+def save_voice_prefs(payload: VoicePrefs, conn: DB, user: CurrentUser) -> dict:
+    if not voice.valid_voice(payload.voice):
+        raise HTTPException(422, "Essa voz não está na lista do servidor.")
+    with conn.transaction():
+        if payload.bot_id is not None:
+            owned_bot(conn, user, payload.bot_id)
+        conn.execute(
+            """INSERT INTO voice_prefs (user_id, target, voice, style) VALUES (%s, %s, %s, %s)
+               ON CONFLICT (user_id, target) DO UPDATE
+               SET voice = EXCLUDED.voice, style = EXCLUDED.style, updated_at = now()""",
+            (user.id, str(payload.bot_id) if payload.bot_id else "guide", payload.voice, payload.style),
+        )
+    return {"voice": payload.voice, "style": payload.style}
+
+
+@router.post("/voice/preview")
+async def voice_preview(payload: VoiceSample, user: CurrentUser) -> Response:
+    """Uma frase de amostra na voz escolhida, para a pessoa ouvir antes de ligar."""
+    reason = voice.unavailable_reason(user.allow_external_ai)
+    if reason:
+        raise HTTPException(403 if "administrador" in reason else 503, reason)
+    if not voice.valid_voice(payload.voice):
+        raise HTTPException(422, "Essa voz não está na lista do servidor.")
+    try:
+        plan, _ = await asyncio.to_thread(voice_admission, user, None)
+    except credits.LimitReached as exc:
+        raise HTTPException(402, str(exc)) from exc
+    try:
+        audio, spent = await voice.preview(payload.voice, payload.style)
+    except voice.VoiceError as exc:
+        await asyncio.to_thread(voice_charge, user, None, plan, [voice.Usage().event(599)])
+        raise HTTPException(502, str(exc)) from exc
+    await asyncio.to_thread(voice_charge, user, None, plan, [spent.event()])
+    return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
 def voice_admission(user: User, bot_id: UUID | None) -> tuple[credits.Plan, list[str]]:
     """Confere o bot, o saldo e devolve os nomes que a transcrição deve escrever certo."""
     with connect() as conn:
@@ -1301,6 +1371,7 @@ class VoiceCallSetup:
     plan: credits.Plan
     instructions: str
     names: list[str]
+    voice: str = ""
 
 
 GUIDE_VOICE = (
@@ -1338,6 +1409,7 @@ def voice_call_setup(
                    ORDER BY id DESC LIMIT 8""",
                 (conversation_id,),
             ).fetchall()
+            prefs = voice_prefs(conn, user, bot_id)
         meter = credits.Meter(conn, user.company_id, user.id, False)
         try:
             with conn.transaction():
@@ -1352,7 +1424,8 @@ def voice_call_setup(
     ]
     return VoiceCallSetup(
         user, bot_id, bot_name, conversation_id, plan,
-        voice.call_instructions(bot_name, persona, history), [row["name"] for row in bots],
+        voice.call_instructions(bot_name, persona, history, prefs["style"]), [row["name"] for row in bots],
+        prefs["voice"],
     )
 
 
@@ -1394,7 +1467,7 @@ async def voice_call(websocket: WebSocket, bot_id: UUID | None = None) -> None:
         return
     try:
         with voice.call_slot(str(setup.user.id)):
-            result = await voice.call(websocket, setup.instructions, setup.names)
+            result = await voice.call(websocket, setup.instructions, setup.names, voice=setup.voice)
     except voice.VoiceError as exc:
         with suppress(Exception):
             await websocket.send_json({"type": "error", "message": str(exc)})

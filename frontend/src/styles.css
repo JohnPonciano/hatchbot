@@ -1793,3 +1793,26 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 .call-round.end:hover { background: #dc2626; }
 .call-note { position: absolute; bottom: calc(16px + env(safe-area-inset-bottom)); left: 24px; right: 24px; margin: 0; color: #6b6b6b; font-size: .75rem; }
 @media (max-height: 640px) { .call-avatar { width: 120px; height: 120px; } .call-note { display: none; } }
+
+/* ===== Voz: escolher a voz da ligação ===== */
+.call-voice-button { position: fixed; z-index: 81; top: calc(16px + env(safe-area-inset-top)); right: 16px; display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 14px; border: 1px solid #333; border-radius: 999px; background: #222; color: #e5e5e5; font-size: .85rem; }
+.call-voice-button:hover { background: #2c2c2c; }
+.voice-picker { position: fixed; inset: 0; z-index: 82; display: grid; place-items: end center; background: rgba(0, 0, 0, .55); }
+@media (min-width: 761px) { .voice-picker { place-items: center; } }
+.voice-picker-card { width: min(440px, 100%); max-height: 88dvh; overflow: auto; padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
+  background: #1b1b1b; border: 1px solid #2e2e2e; border-radius: 20px 20px 0 0; }
+@media (min-width: 761px) { .voice-picker-card { border-radius: 18px; } }
+.voice-picker-card h3 { margin: 0 0 6px; font-size: 1.1rem; }
+.voice-picker-label { margin: 16px 0 8px; color: #9a9a9a; font-size: .8rem; }
+.voice-styles { display: flex; flex-wrap: wrap; gap: 8px; }
+.voice-style { padding: 8px 14px; border: 1px solid #333; border-radius: 999px; background: #232323; color: #d4d4d4; font-size: .88rem; }
+.voice-style.on { background: #f5f5f5; color: #111; border-color: #f5f5f5; }
+.voice-options { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.voice-options li { display: flex; align-items: center; gap: 6px; border: 1px solid #2c2c2c; border-radius: 12px; background: #202020; padding-right: 6px; }
+.voice-options li.on { border-color: #6b6b6b; }
+.voice-option { flex: 1; display: flex; align-items: center; gap: 10px; padding: 11px 12px; border: 0; background: transparent; color: #eee; text-align: left; font-size: .92rem; }
+.voice-check { display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid #555; border-radius: 50%; flex-shrink: 0; }
+.voice-options li.on .voice-check { background: #f5f5f5; color: #111; border-color: #f5f5f5; }
+.voice-picker-note { margin: 14px 0 0; color: #777; font-size: .78rem; }
+.voice-picker-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }

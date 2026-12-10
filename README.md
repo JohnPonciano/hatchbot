@@ -291,6 +291,7 @@ Como funciona:
 - O bot recebe as próprias instruções e um resumo da conversa recente.
 - No fim, as falas das duas partes entram no chat como mensagens, com uma linha "Ligação encerrada · m:ss".
 - Limites: uma ligação por pessoa e `VOICE_CALL_MAX_MINUTES`. O uso e os créditos entram como `voice`.
+- **Voz e jeito de falar:** o botão **Voz** na ligação escolhe a voz e o jeito de falar (Natural, Profissional, Calma, Animada), com ▶ para ouvir uma amostra. A escolha fica salva por pessoa, separada para a ZaiZai e para cada bot, e ao aplicar a ligação reconecta. O padrão é Natural, com voz adulta e sem tom de personagem. Se o modelo recusar a voz escolhida, a ligação segue com a voz padrão e avisa na tela.
 - Por enquanto o bot só conversa na ligação: ferramentas e ações (navegar, delegar, criar tarefas) ficam para depois (há um TODO em `call_instructions`, em `backend/app/voice.py`).
 
 | Variável | Padrão | O que faz |
@@ -300,6 +301,7 @@ Como funciona:
 | `VOICE_MODEL` | `qwen-audio-3.0-realtime-plus` | Modelo realtime. |
 | `VOICE_MAX_SECONDS` | `120` | Duração máxima de uma mensagem de voz. |
 | `VOICE_CALL_MAX_MINUTES` | `15` | Duração máxima de uma ligação. |
+| `VOICE_VOICES` | Ethan, Cherry, Serena, Chelsie | Vozes da ligação, `Id:Rótulo,Id:Rótulo`. A voz padrão do modelo sempre aparece. |
 
 No Coolify, defina `VOICE_ENABLED=1` junto com o `LLM_BASE_URL` e a `LLM_API_KEY` do Token Plan. O nginx do `web` já aceita o upload de áudio em `/api/voice/transcribe` e o WebSocket da ligação em `/api/voice/call`.
 

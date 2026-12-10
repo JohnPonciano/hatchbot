@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
-import { ArrowUp, LoaderCircle, Mic, MicOff, PhoneOff, X } from 'lucide-react'
+import { ArrowUp, AudioLines, Check, LoaderCircle, Mic, MicOff, PhoneOff, Play, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { api, ApiError, voiceCallUrl } from './api'
-import type { VoiceConfig } from './api'
+import type { VoiceConfig, VoicePrefs, VoiceStyle } from './api'
 
 const RATE = 16_000
 const TAP_MS = 350
@@ -352,6 +352,7 @@ type CallEvent =
   | { type: 'interrupt' }
   | { type: 'ended'; reason: string }
   | { type: 'error'; message: string }
+  | { type: 'notice'; message: string }
 
 const callLabels: Record<CallState, string> = {
   connecting: 'Conectando…', listening: 'Ouvindo', thinking: 'Pensando…', speaking: 'Falando', ended: 'Ligação encerrada',
@@ -362,7 +363,7 @@ const callLabels: Record<CallState, string> = {
  * desce em PCM16 24 kHz e toca pelo Web Audio. Se a pessoa fala por cima, o servidor manda
  * "interrupt" e o que estava tocando para na hora.
  */
-export function VoiceCall({ botId, botName, avatar, onClose }: {
+function CallSession({ botId, botName, avatar, onClose }: {
   botId?: string
   botName: string
   avatar: ReactNode
@@ -440,7 +441,7 @@ export function VoiceCall({ botId, botName, avatar, onClose }: {
       else if (message.type === 'user') { setHeard(message.text); setSaid('') }
       else if (message.type === 'bot.delta') setSaid(current => current + message.text)
       else if (message.type === 'bot') setSaid(message.text)
-      else if (message.type === 'error') setProblem(message.message)
+      else if (message.type === 'error' || message.type === 'notice') setProblem(message.message)
       else if (message.type === 'ended') { saved.current = true; finished = true; setState('ended') }
     }
     ws.onclose = () => {
@@ -496,5 +497,115 @@ export function VoiceCall({ botId, botName, avatar, onClose }: {
         </>}
     </div>
     <p className="call-note">A conversa fica salva no chat. Nesta versão o bot só conversa: ações e ferramentas, peça pelo chat.</p>
+  </div>
+}
+
+/** Ligação com o botão "Voz": trocar a voz ou o jeito de falar reconecta a ligação. */
+export function VoiceCall({ config, botId, botName, avatar, onClose }: {
+  config: VoiceConfig
+  botId?: string
+  botName: string
+  avatar: ReactNode
+  onClose: (saved: boolean) => void
+}) {
+  const [round, setRound] = useState(0)
+  const [picking, setPicking] = useState(false)
+  const savedAny = useRef(false)
+  return <>
+    <CallSession key={round} botId={botId} botName={botName} avatar={avatar}
+      onClose={saved => onClose(saved || savedAny.current)} />
+    <button className="call-voice-button" onClick={() => setPicking(true)} aria-label="Escolher a voz"><AudioLines size={16} /> Voz</button>
+    {picking && <VoicePicker config={config} botId={botId} botName={botName} onClose={() => setPicking(false)}
+      onApplied={() => { savedAny.current = true; setPicking(false); setRound(value => value + 1) }} />}
+  </>
+}
+
+function VoicePicker({ config, botId, botName, onClose, onApplied }: {
+  config: VoiceConfig
+  botId?: string
+  botName: string
+  onClose: () => void
+  onApplied: () => void
+}) {
+  const [prefs, setPrefs] = useState<VoicePrefs | null>(null)
+  const [initial, setInitial] = useState<VoicePrefs | null>(null)
+  const [playing, setPlaying] = useState<string | null>(null)
+  const [problem, setProblem] = useState('')
+  const [saving, setSaving] = useState(false)
+  const player = useRef<AudioContext | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.voicePrefs(botId, controller.signal).then(value => { setPrefs(value); setInitial(value) })
+      .catch(() => { if (!controller.signal.aborted) setPrefs({ voice: '', style: 'natural' }) })
+    return () => { controller.abort(); void player.current?.close().catch(() => undefined) }
+  }, [botId])
+
+  async function listen(voice: string) {
+    if (!prefs || playing !== null) return
+    setProblem('')
+    setPlaying(voice)
+    // Toca pelo Web Audio: a política de segurança do site não deixa usar URL blob em <audio>.
+    const context = player.current ?? new AudioContext()
+    player.current = context
+    try {
+      await context.resume()
+      const data = await api.voicePreview({ voice, style: prefs.style })
+      const buffer = await context.decodeAudioData(data)
+      const source = context.createBufferSource()
+      source.buffer = buffer
+      source.connect(context.destination)
+      source.onended = () => setPlaying(null)
+      source.start()
+    } catch (error) {
+      setProblem(error instanceof ApiError ? error.message : 'Não consegui tocar a amostra.')
+      setPlaying(null)
+    }
+  }
+
+  async function apply() {
+    if (!prefs) return
+    if (initial && prefs.voice === initial.voice && prefs.style === initial.style) { onClose(); return }
+    setSaving(true)
+    try {
+      await api.saveVoicePrefs(botId, prefs)
+      onApplied()
+    } catch (error) {
+      setProblem(error instanceof ApiError ? error.message : 'Não consegui salvar a voz.')
+      setSaving(false)
+    }
+  }
+
+  return <div className="voice-picker" role="dialog" aria-modal="true" aria-label={`Voz de ${botName}`}>
+    <div className="voice-picker-card">
+      <h3>Voz de {botName}</h3>
+      {!prefs ? <p className="loading">Carregando…</p> : <>
+        <p className="voice-picker-label">Jeito de falar</p>
+        <div className="voice-styles">
+          {config.styles.map(style => <button key={style.id} type="button"
+            className={`voice-style ${prefs.style === style.id ? 'on' : ''}`} aria-pressed={prefs.style === style.id}
+            onClick={() => setPrefs({ ...prefs, style: style.id as VoiceStyle })}>{style.label}</button>)}
+        </div>
+        <p className="voice-picker-label">Voz</p>
+        <ul className="voice-options">
+          {config.voices.map(option => <li key={option.id || 'default'} className={prefs.voice === option.id ? 'on' : ''}>
+            <button type="button" className="voice-option" aria-pressed={prefs.voice === option.id}
+              onClick={() => setPrefs({ ...prefs, voice: option.id })}>
+              <span className="voice-check">{prefs.voice === option.id && <Check size={14} />}</span>{option.label}
+            </button>
+            <button type="button" className="icon-button" aria-label={`Ouvir ${option.label}`} title="Ouvir amostra"
+              disabled={playing !== null} onClick={() => void listen(option.id)}>
+              {playing === option.id ? <LoaderCircle size={15} className="spin" /> : <Play size={15} />}
+            </button>
+          </li>)}
+        </ul>
+        {problem && <p className="call-problem">{problem}</p>}
+        <p className="voice-picker-note">Ao aplicar, a ligação reconecta com a nova voz.</p>
+        <div className="voice-picker-actions">
+          <button type="button" className="secondary" onClick={onClose}>Cancelar</button>
+          <button type="button" className="primary" disabled={saving} onClick={() => void apply()}>{saving ? 'Salvando…' : 'Aplicar'}</button>
+        </div>
+      </>}
+    </div>
   </div>
 }
