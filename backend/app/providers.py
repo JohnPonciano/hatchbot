@@ -537,7 +537,8 @@ class MockProvider:
         )
         if watch:
             return watch_request(context.message, message)
-        if context.agent_mode or context.plugins or (
+        chit_chat = re.fullmatch(SMALL_TALK, " ".join(re.sub(r"[^\w ]", " ", message).split()))
+        if (context.agent_mode and not chit_chat) or context.plugins or (
             context.bot and re.search(BROWSE_WORDS, message)
         ):
             return Browse(
@@ -737,6 +738,12 @@ def watch_request(original: str, message: str) -> WatchRequest:
     )
 
 
+# Conversa à toa: com o modo agente ligado, ainda é só responder, sem abrir o navegador.
+GREETING = (
+    r"(?:oi+|ola|e ai|opa|bom dia|boa tarde|boa noite|tudo (?:bem|certo|bom)|obrigad\w*|valeu|"
+    r"ok|okay|blz|beleza|show|perfeito|tchau|ate (?:mais|logo))"
+)
+SMALL_TALK = rf"{GREETING}(?: {GREETING})*(?: \w+)?"
 BROWSE_WORDS = (
     r"\b(naveg\w*|pesquis\w* na (web|internet)|"
     r"(abr\w*|entr\w*|acess\w*) (o|no|na) (site|navegador|whats\w*|instagram|linkedin))\b"
@@ -811,9 +818,11 @@ depois da quantidade inteira de minutos solicitada, entre 1 e 1440. Peça o praz
 {"action":"reply","text":"..."} para saudações, esclarecimentos ou conversa geral.
 {"action":"browse","goal":"Ler as conversas não respondidas","url":"https://web.whatsapp.com/"}
 para usar o seu próprio navegador sozinho (modo agente): o servidor abre o navegador do bot e
-te deixa navegar, clicar e digitar até cumprir o goal. url é opcional. Use browse quando
-agent_mode for verdadeiro, quando plugins tiver apps (abra o primeiro deles) ou quando o
-trabalho pedido precisar de um site. A pessoa acompanha ao vivo e pode assumir o controle.
+te deixa navegar, clicar e digitar até cumprir o goal. url é opcional. agent_mode verdadeiro
+quer dizer que o navegador está liberado, não que você precise usá-lo: use browse quando plugins
+tiver apps (abra o primeiro deles) ou quando o pedido precisar de um site, de dados da web ou de
+uma conta que a pessoa abriu no navegador. Para conversa, saudação ou o que você já sabe
+responder, use reply. A pessoa acompanha ao vivo e pode assumir o controle.
 {"action":"watch","source":"leads","what":"Leads que não chegam ao CRM",
 "urgent_when":"lead de cliente grande ou parado há mais de um dia","interval_minutes":5}
 quando a pessoa pedir para você ficar de olho, monitorar ou vigiar algo e chamar quando for

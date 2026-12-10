@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from app.providers import (
+    Browse,
     ChatCompletionsProvider,
     ChatContext,
     Check,
@@ -130,3 +131,11 @@ def test_calls_are_lean(monkeypatch, base_url, thinking):
     seen.clear()
     ChatCompletionsProvider(base_url, "qwen-plus", "k").decide(CONTEXT)
     assert "enable_thinking" not in seen
+
+
+@pytest.mark.parametrize(("text", "browses"), [("Oi!", False), ("Bom dia, tudo bem?", False), ("valeu", False),
+                                               ("pesquisa café em Curitiba", True)])
+def test_agent_mode_is_permission_not_obligation(text, browses):
+    """Modo agente ligado por padrão: conversa à toa continua sendo só resposta."""
+    decision = MockProvider().decide(CONTEXT.model_copy(update={"message": text, "agent_mode": True}))
+    assert isinstance(decision, Browse) is browses

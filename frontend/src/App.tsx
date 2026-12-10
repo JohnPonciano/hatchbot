@@ -186,7 +186,14 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [plusOpen, setPlusOpen] = useState(false)
   const [delegating, setDelegating] = useState(false)
   const [plugins, setPlugins] = useState<string[]>(() => bot.default_plugins ?? [])
-  const [agentMode, setAgentMode] = useState(false)
+  // Modo agente fica ligado por padrão em cada bot; desligar fica lembrado só para aquele bot.
+  const agentKey = `zz-agent-off:${bot.id}`
+  const [agentMode, setAgentModeState] = useState(() => bot.id !== HANNI.id && localStorage.getItem(agentKey) !== '1')
+  const setAgentMode = (next: boolean | ((value: boolean) => boolean)) => setAgentModeState(current => {
+    const value = typeof next === 'function' ? next(current) : next
+    if (value) localStorage.removeItem(agentKey); else localStorage.setItem(agentKey, '1')
+    return value
+  })
   const [dragging, setDragging] = useState(false)
   const [credit, setCredit] = useState<CreditStatus | null>(null)
   const [creditHidden, setCreditHidden] = useState('')
@@ -292,7 +299,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     const chosen = withExtras ? plugins : []
     const agent = withExtras && agentMode
     setDraft('')
-    if (withExtras) { uploads.clear(); if (!bot.default_plugins?.length) setPlugins([]); setAgentMode(false) }
+    if (withExtras) { uploads.clear(); if (!bot.default_plugins?.length) setPlugins([]) }
     setWorking('send')
     const extras = attachments.length || chosen.length || agent
       ? { attachments, plugins: chosen.map(appName), agent } : null
@@ -559,7 +566,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           onRemoveFile={uploads.remove} onRemovePlugin={togglePlugin} onAgentOff={() => setAgentMode(false)} />
         <button type="button" className={`composer-plus ${plusOpen ? 'open' : ''}`} title="Adicionar fotos, arquivos e plugins" aria-label="Adicionar fotos, arquivos e plugins"
           aria-haspopup="menu" aria-expanded={plusOpen} onClick={() => setPlusOpen(value => !value)}><Plus size={18} /></button>
-        <textarea ref={input} aria-label="Mensagem" placeholder={agentMode ? `Diga o que ${bot.name} deve fazer no navegador` : `Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} enterKeyHint="send" maxLength={2000} value={draft}
+        <textarea ref={input} aria-label="Mensagem" placeholder={agentMode ? `Mensagem para ${bot.name} · pode usar o navegador` : `Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} enterKeyHint="send" maxLength={2000} value={draft}
           onChange={event => { setDraft(event.target.value); setCaret(event.target.selectionStart); setPicked(0); setMenuClosed(false) }}
           onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); uploads.add(event.clipboardData.files) } }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} />
