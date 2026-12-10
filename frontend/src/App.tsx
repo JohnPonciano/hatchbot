@@ -28,6 +28,7 @@ import { Hatch } from './Hatch'
 import { IntegrationsView } from './Integrations'
 import { BotSuggestion } from './BotSuggestion'
 import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
+import { PasswordGate, ProfileView } from './Profile'
 import { checkTargetLabel, focuses, modelTiers, tierOptions } from './catalog'
 import { AuthModes, ConfirmRegistration, InviteOnlyRegistration, RequestAccess, RequestRegistration } from './CompanyRegistration'
 import { UsageView } from './Usage'
@@ -42,7 +43,7 @@ const timeFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '
 const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
-const pages = { marketplace: 'Marketplace', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace', platform: 'Plataforma' }
+const pages = { profile: 'Perfil', marketplace: 'Marketplace', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace', platform: 'Plataforma' }
 type Page = keyof typeof pages
 const mobileLayout = '(max-width: 760px)'
 const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -781,7 +782,7 @@ function RailMenu({ page, unread, alerts, user, busy, openPage, logout }: {
   const go = (key: Page) => { setMenuOpen(false); openPage(key) }
   const pending = unread + alerts
   const links = [
-    ['marketplace', Store], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['usage', Gauge],
+    ['profile', UserRound], ['marketplace', Store], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['usage', Gauge],
   ] as const
   return <div className="rail-account" ref={box}>
     {menuOpen && <div className="rail-menu" role="menu" aria-label="Menu da conta">
@@ -846,7 +847,7 @@ function BotRail({ bots, active, page, unread, alerts, user, busy, open, openPag
   </aside>
 }
 
-function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () => void; initialPage: Page | null }) {
+function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogout: () => void; onUser: (user: User) => void; initialPage: Page | null }) {
   const [bots, setBots] = useState<Bot[] | null>(null)
   const [guideTier, setGuideTier] = useState<ModelTier>('equilibrado')
   useEffect(() => { api.guideTier().then(result => setGuideTier(result.tier)).catch(() => undefined) }, [])
@@ -1216,6 +1217,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
       {page === 'integrations' && <IntegrationsView onExpired={onLogout} />}
       {page === 'usage' && <UsageView onExpired={onLogout} />}
+      {page === 'profile' && <ProfileView user={user} onUser={onUser} onExpired={onLogout} />}
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user} onExpired={onLogout} />}
       {page === 'platform' && user.platform_admin && <PlatformView user={user} onExpired={onLogout} />}
     </main>
@@ -1296,5 +1298,6 @@ export function App() {
     if (signup === 'invite') return <InviteOnlyRegistration onExit={() => setSignup(null)} />
     return <LoginView onLogin={setUser} onSignup={setSignup} />
   }
-  return <Workspace key={user.id} user={user} onLogout={logout} initialPage={newWorkspace ? 'workspace' : null} />
+  if (user.must_change_password) return <PasswordGate user={user} onDone={setUser} onLogout={logout} />
+  return <Workspace key={user.id} user={user} onLogout={logout} onUser={setUser} initialPage={newWorkspace ? 'workspace' : null} />
 }

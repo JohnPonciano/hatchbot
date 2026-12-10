@@ -8,6 +8,8 @@ export interface User {
   allow_external_ai: boolean
   platform_admin?: boolean
   impersonated_by?: string | null
+  /** Entrou com senha temporária do administrador: precisa criar a própria. */
+  must_change_password?: boolean
 }
 
 export type WorkspaceRole = 'admin' | 'member'
@@ -817,6 +819,11 @@ export const api = {
   revokeInvite: (id: string) => request<void>(`/workspace/invitations/${id}/revoke`, { method: 'POST' }),
   memberAccess: (id: string, enabled: boolean) =>
     request<void>(`/workspace/members/${id}/access`, { method: 'POST', body: { enabled } }),
+  memberTemporaryPassword: (id: string) =>
+    request<{ password: string; expires_in_hours: number }>(`/workspace/members/${id}/temporary-password`, { method: 'POST' }),
+  updateProfile: (name: string) => request<User>('/me/profile', { method: 'POST', body: { name } }),
+  changePassword: (current: string, next: string) =>
+    request<void>('/me/password', { method: 'POST', body: { current_password: current, new_password: next } }),
   aiPolicy: (allowed: boolean) =>
     request<void>('/workspace/ai-policy', { method: 'POST', body: { allow_external_ai: allowed } }),
   login: (email: string, password: string) =>

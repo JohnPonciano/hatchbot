@@ -1,0 +1,125 @@
+import { KeyRound, LogOut, UserRound } from 'lucide-react'
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { api, ApiError, errorMessage } from './api'
+import type { User } from './api'
+
+const MIN_PASSWORD = 12
+
+/** Senha atual, nova e confirmação. Usado no perfil e na troca obrigatória. */
+function PasswordForm({ temporary, onChanged, onExpired }: {
+  temporary: boolean; onChanged: () => void; onExpired: () => void;
+}) {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const mismatch = confirm.length > 0 && confirm !== next
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (next !== confirm) return
+    setBusy(true)
+    setError('')
+    try {
+      await api.changePassword(current, next)
+      setCurrent('')
+      setNext('')
+      setConfirm('')
+      onChanged()
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <form className="login-form" onSubmit={event => void submit(event)}>
+    <label>{temporary ? 'Senha temporária' : 'Senha atual'}
+      <input type="password" autoComplete="current-password" value={current} maxLength={256} required
+        onChange={event => setCurrent(event.target.value)} /></label>
+    <label>Nova senha
+      <input type="password" autoComplete="new-password" value={next} minLength={MIN_PASSWORD} maxLength={256} required
+        onChange={event => setNext(event.target.value)} /></label>
+    <label>Repita a nova senha
+      <input type="password" autoComplete="new-password" value={confirm} minLength={MIN_PASSWORD} maxLength={256} required
+        aria-invalid={mismatch} onChange={event => setConfirm(event.target.value)} /></label>
+    <p className="muted">Use pelo menos {MIN_PASSWORD} caracteres.{!temporary && ' Os outros aparelhos conectados saem da conta.'}</p>
+    {mismatch && <p className="feedback" role="alert">As duas senhas novas não são iguais.</p>}
+    {error && <p className="feedback" role="alert">{error}</p>}
+    <button className="primary" disabled={busy || mismatch || next.length < MIN_PASSWORD}>
+      <KeyRound size={16} /> {busy ? 'Salvando…' : temporary ? 'Criar senha e entrar' : 'Trocar senha'}
+    </button>
+  </form>
+}
+
+/** Entrou com a senha temporária do administrador: cria a própria antes de usar o app. */
+export function PasswordGate({ user, onDone, onLogout }: {
+  user: User; onDone: (user: User) => void; onLogout: () => void;
+}) {
+  return <main className="login-shell"><section className="login-card">
+    <div className="login-heading">
+      <h1>Crie a sua senha</h1>
+      <p>{user.email} · {user.company}. Você entrou com uma senha temporária: escolha uma nova para continuar.</p>
+    </div>
+    <PasswordForm temporary onExpired={onLogout}
+      onChanged={() => onDone({ ...user, must_change_password: false })} />
+    <button className="text-button" type="button" onClick={() => void api.logout().finally(onLogout)}>
+      <LogOut size={15} /> Sair
+    </button>
+  </section></main>
+}
+
+/** Tela Perfil: nome e senha da pessoa. */
+export function ProfileView({ user, onUser, onExpired }: {
+  user: User; onUser: (user: User) => void; onExpired: () => void;
+}) {
+  const [name, setName] = useState(user.name)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const support = !!user.impersonated_by
+
+  async function saveName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      onUser(await api.updateProfile(name.trim()))
+      setMessage('Nome salvo.')
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <section className="list-page admin-page">
+    <h1>Perfil</h1>
+    <p className="page-intro">{user.email} · {user.company}</p>
+    {support && <p className="feedback" role="status">No modo suporte o perfil de {user.name} fica só para leitura.</p>}
+    {message && <p className="integration-success" role="status">{message}</p>}
+    {error && <div className="feedback" role="alert">{error}</div>}
+    <div className="admin-top">
+      <form className="bot-editor login-form" onSubmit={event => void saveName(event)}>
+        <h2><UserRound size={18} /> Seu nome</h2>
+        <label>Nome<input autoComplete="name" value={name} maxLength={80} required disabled={support}
+          onChange={event => setName(event.target.value)} /></label>
+        <p className="muted">É como os bots e a equipe do workspace te chamam. O e-mail de acesso não muda.</p>
+        <button className="primary" disabled={busy || support || !name.trim() || name.trim() === user.name}>
+          {busy ? 'Salvando…' : 'Salvar nome'}
+        </button>
+      </form>
+      <div className="bot-editor">
+        <h2><KeyRound size={18} /> Senha</h2>
+        {support ? <p className="muted">Indisponível no modo suporte.</p>
+          : <PasswordForm temporary={false} onExpired={onExpired}
+            onChanged={() => { setError(''); setMessage('Senha trocada. Os outros aparelhos saíram da conta.') }} />}
+      </div>
+    </div>
+  </section>
+}

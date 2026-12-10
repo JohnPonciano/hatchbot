@@ -147,6 +147,8 @@ O comando mostra o link de convite do primeiro administrador. Use `--url` para d
 
 O administrador pode gerar convites de uso único para membros e outros administradores. O link expira em 72 horas. O destinatário define o nome e a senha ao aceitar. No menu **Workspace**, a administração pode cancelar convites, suspender ou reativar acessos, consultar alterações recentes e liberar APIs externas de IA. Novos workspaces começam em modo mock. Suspender um acesso encerra as sessões, cancela as checagens pendentes e pausa as rotinas daquela pessoa.
 
+Se alguém esquecer a senha, o administrador usa **Senha temporária** na lista de membros. A senha aparece uma vez só, vale por 72 horas e derruba as sessões da pessoa. No primeiro login com ela, a pessoa precisa criar a própria senha antes de usar o app. Cada pessoa troca o nome e a senha em **Perfil**, no menu da conta. Trocar a senha encerra as sessões dos outros aparelhos.
+
 ### HanniBOT
 
 O HanniBOT aparece como o bot principal para todos. Cada pessoa tem sua própria conversa com ele, inclusive quando pertence à mesma empresa que outras pessoas. A área administrativa mostra dados de membros e mudanças de acesso. As conversas de membros permanecem privadas.
