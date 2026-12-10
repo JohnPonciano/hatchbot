@@ -33,7 +33,7 @@ QWEN = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
 
 
 def context(**fields) -> ChatContext:
-    return ChatContext(history=[], recent_checks=[], message="Quanto vendi ontem?", **fields)
+    return ChatContext(**{"history": [], "recent_checks": [], "message": "Quanto vendi ontem?", **fields})
 
 
 def names(tools: list[dict]) -> set[str]:
@@ -338,7 +338,7 @@ def test_news_use_web_search_not_images():
             {"type": "url_citation", "url": "https://g1.globo.com/a", "title": "G1"},
         ]}]},
     ]})
-    assert [source.url for source in result.sources] == ["https://folha.uol.com.br/b", "https://g1.globo.com/a"]
+    assert [source.url for source in result.sources] == ["https://g1.globo.com/a", "https://folha.uol.com.br/b"]
 
 
 @needs_database

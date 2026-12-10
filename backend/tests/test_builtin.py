@@ -63,7 +63,7 @@ def test_empty_responses_output_is_an_error():
 
 def test_builtin_tools_only_on_alibaba_and_can_be_turned_off(monkeypatch):
     assert ChatCompletionsProvider(QWEN, "qwen3.8-max", "k").builtin_tools() == [
-        "code_interpreter", "web_search_image", "image_search",
+        "web_search", "code_interpreter", "web_search_image", "image_search",
     ]
     assert ChatCompletionsProvider("https://api.openai.com/v1", "m", "k").builtin_tools() == []
     monkeypatch.setenv("LLM_BUILTIN_TOOLS", "0")
@@ -105,7 +105,7 @@ def test_decide_tells_the_model_which_tools_exist(monkeypatch):
         ChatContext(history=[], recent_checks=[], message="me mostra fotos de ipê")
     )
     assert isinstance(decision, Builtin) and decision.tool == "web_search_image"
-    assert seen[0]["builtin_tools"] == ["code_interpreter", "web_search_image", "image_search"]
+    assert seen[0]["builtin_tools"] == ["web_search", "code_interpreter", "web_search_image", "image_search"]
     assert isinstance(parse_decision('{"action":"builtin_tool","tool":"code_interpreter","task":"x"}'), Builtin)
 
 
