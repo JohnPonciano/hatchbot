@@ -390,15 +390,31 @@ async def settle(page: Page) -> None:
     await asyncio.sleep(0.6)
 
 
+APP_LOAD_SECONDS = float(os.getenv("BROWSER_APP_LOAD_SECONDS", "25"))
+
+
+async def app_state(page: Page) -> str | None:
+    """Apps lentos (WhatsApp Web) mostram uma tela de carregamento por vários segundos, que o
+    bot confundia com "precisa ler o QR code". Espera o app decidir e diz o estado de verdade."""
+    check = next((item for item in APP_CHECKS.values() if item.probe and on_host(page, item.host)), None)
+    if check is None:
+        return None
+    state = await wait_probe(page, check, APP_LOAD_SECONDS)
+    return {"ready": "logged_in", "login": "login_required"}.get(state or "", "loading")
+
+
 async def snapshot(session: Session) -> dict[str, Any]:
     page = session.page
     if page is None or page.is_closed():
         return {"url": "", "title": "", "text": "", "elements": []}
     await settle(page)
+    state = await app_state(page)
     for _ in range(2):
         with contextlib.suppress(PlaywrightError):
             result = await page.evaluate(SNAPSHOT_JS)
             if isinstance(result, dict):
+                if state:
+                    result["app_state"] = state
                 return result
         await asyncio.sleep(1)
     return {"url": page.url, "title": "", "text": "", "elements": []}
