@@ -107,6 +107,13 @@ services:
       bootstrap:
         condition: service_completed_successfully
     networks: [app, data, browser, workstation]
+    healthcheck:
+      # /api/health também confere o banco.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 20s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     restart: unless-stopped
 
   agent-worker:
@@ -151,6 +158,12 @@ services:
     volumes:
       - integration-secrets:/var/lib/dot-secrets:ro
     command: ["python", "-m", "app.jobs"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.heartbeat"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     depends_on:
       bootstrap:
         condition: service_completed_successfully
@@ -197,6 +210,12 @@ services:
     volumes:
       - integration-secrets:/var/lib/dot-secrets:ro
     command: ["python", "-m", "app.worker"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.heartbeat"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     depends_on:
       bootstrap:
         condition: service_completed_successfully
@@ -207,7 +226,15 @@ services:
     build: ./frontend
     ports:
       - "127.0.0.1:8077:80"
-    depends_on: [api]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 20s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     networks: [app]
     restart: unless-stopped
 
@@ -230,6 +257,12 @@ services:
     # Tempo para fechar cada Chromium e gravar o perfil antes do Docker matar o processo.
     stop_grace_period: 30s
     depends_on: [browser-egress]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     networks: [browser]
     restart: unless-stopped
 
@@ -237,6 +270,11 @@ services:
     build:
       context: ./browser
       target: egress
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9001), 3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     networks: [browser, egress, workstation]
     restart: unless-stopped
 
@@ -259,6 +297,12 @@ services:
     mem_limit: ${WORKSTATION_MEMORY:-4g}
     stop_grace_period: 30s
     depends_on: [browser-egress]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     networks: [workstation]
     restart: unless-stopped
 

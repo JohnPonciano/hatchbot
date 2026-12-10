@@ -4,7 +4,7 @@ import time
 
 from psycopg import Error
 
-from . import computer, platform_tools
+from . import computer, heartbeat, platform_tools
 from .actions import run_routine_action
 from .auth import demo_mode
 from .computer import Checks
@@ -135,6 +135,7 @@ def process_routine(conn: Connection, checks: Checks | None = None) -> bool:
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
     logger.info("Worker do Dot iniciado.")
+    heartbeat.start()
     checks = Checks(int(os.getenv("WORKER_COMPUTER_CHECKS", "2")))
     while True:
         try:

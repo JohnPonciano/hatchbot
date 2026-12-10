@@ -9,7 +9,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, browser, credits, mcp, usage, workstation
+from . import agent, browser, credits, heartbeat, mcp, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .db import Connection, connect
@@ -371,6 +371,7 @@ def process_one(conn: Connection) -> bool:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    heartbeat.start()
     while True:
         try:
             with connect() as conn:
