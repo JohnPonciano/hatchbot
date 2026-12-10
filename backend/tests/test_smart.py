@@ -33,7 +33,7 @@ QWEN = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
 
 
 def context(**fields) -> ChatContext:
-    return ChatContext(history=[], recent_checks=[], message="Quanto vendi ontem?", **fields)
+    return ChatContext(**{"history": [], "recent_checks": [], "message": "Quanto vendi ontem?", **fields})
 
 
 def names(tools: list[dict]) -> set[str]:
@@ -297,3 +297,55 @@ def test_trivial_message_is_charged_at_the_fast_tier(database):  # noqa: F811
         tiers = [row["tier"] for row in conn.execute(
             "SELECT tier FROM credit_ledger WHERE kind = 'reply' ORDER BY id").fetchall()]
     assert tiers == ["rapido", "avancado"]
+
+
+@needs_database
+def test_chat_keeps_answering_after_the_window_closes(database, monkeypatch):  # noqa: F811
+    """A resposta roda em segundo plano: a requisição volta na hora e o bot termina sozinho."""
+    import time
+
+    monkeypatch.setenv("CHAT_BACKGROUND", "1")
+    ana = login(client())
+    sent = ana.post("/api/chat", json={"content": "Calcula 10 + 20,5 pra mim"})
+    assert sent.status_code == 202, sent.text
+    for _ in range(100):
+        if not ana.get("/api/chat/state").json()["busy"]:
+            break
+        time.sleep(0.1)
+    assert ana.get("/api/chat/state").json() == {"busy": False}
+    assert "30.5" in ana.get("/api/chat").json()[-1]["content"]
+
+
+def test_news_use_web_search_not_images():
+    from app.providers import BUILTIN_TOOLS, MockProvider, parse_responses
+
+    ctx = context(message="Me manda as notícias do dia", builtin_tools=list(BUILTIN_TOOLS))
+    assert MockProvider().choose(ctx) == Builtin(tool="web_search", task="Me manda as notícias do dia")
+    tools = action_tools(ctx)
+    builtin = next(tool for tool in tools if tool["function"]["name"] == "builtin_tool")
+    hint = builtin["function"]["parameters"]["properties"]["tool"]["description"]
+    assert "web_search: pesquisa na internet" in hint and "só quando a pessoa pedir imagens" in hint
+    # Pedido explícito de fotos continua indo para a busca de imagens.
+    photos = context(message="Busca imagens de ipê amarelo", builtin_tools=list(BUILTIN_TOOLS))
+    assert MockProvider().choose(photos).tool == "web_search_image"
+
+    result = parse_responses({"output": [
+        {"type": "web_search_call", "status": "completed", "action": {"sources": [
+            {"type": "url", "url": "https://g1.globo.com/a", "title": "G1"},
+        ]}},
+        {"type": "message", "content": [{"type": "output_text", "text": "Manchetes de hoje...", "annotations": [
+            {"type": "url_citation", "url": "https://folha.uol.com.br/b", "title": "Folha"},
+            {"type": "url_citation", "url": "https://g1.globo.com/a", "title": "G1"},
+        ]}]},
+    ]})
+    assert [source.url for source in result.sources] == ["https://g1.globo.com/a", "https://folha.uol.com.br/b"]
+
+
+@needs_database
+def test_news_answer_shows_sources(database):  # noqa: F811
+    ana = login(client())
+    assert ana.post("/api/chat", json={"content": "Quais as notícias do dia?"}).status_code == 204
+    card, answer = ana.get("/api/chat").json()[-2:]
+    assert card["payload"]["builtin_tool"] == "web_search"
+    assert len(card["payload"]["sources"]) == 3 and "found_images" not in card["payload"]
+    assert "principais notícias" in answer["content"]
