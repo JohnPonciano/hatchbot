@@ -291,7 +291,7 @@ Como funciona:
 - O bot recebe as próprias instruções e um resumo da conversa recente.
 - No fim, as falas das duas partes entram no chat como mensagens, com uma linha "Ligação encerrada · m:ss".
 - Limites: uma ligação por pessoa e `VOICE_CALL_MAX_MINUTES`. O uso e os créditos entram como `voice`.
-- **Voz e jeito de falar:** o botão **Voz** na ligação escolhe a voz e o jeito de falar (Natural, Profissional, Calma, Animada), com ▶ para ouvir uma amostra. A escolha fica salva por pessoa, separada para a ZaiZai e para cada bot, e ao aplicar a ligação reconecta. O padrão é Natural, com voz adulta e sem tom de personagem. Se o modelo recusar a voz escolhida, a ligação segue com a voz padrão e avisa na tela.
+- **Voz e jeito de falar:** cada bot tem a seção **Voz nas ligações** nas configurações, e o botão **Voz** na ligação faz o mesmo (inclusive para a ZaiZai). Dá para escolher a voz e o jeito de falar (Natural, Profissional, Calma, Animada); ao escolher, toca uma amostra na hora, e o ▶ toca de novo. Amostras já ouvidas ficam guardadas na aba e não gastam créditos de novo. A escolha fica salva por pessoa, separada para a ZaiZai e para cada bot, e ao aplicar a ligação reconecta. O padrão é Natural, com voz adulta e sem tom de personagem. Se o modelo recusar a voz escolhida, a ligação segue com a voz padrão e avisa na tela.
 - Por enquanto o bot só conversa na ligação: ferramentas e ações (navegar, delegar, criar tarefas) ficam para depois (há um TODO em `call_instructions`, em `backend/app/voice.py`).
 
 | Variável | Padrão | O que faz |

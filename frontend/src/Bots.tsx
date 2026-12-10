@@ -6,6 +6,7 @@ import type { Bot, BotInput, ModelTier, Routine } from './api'
 import { useBrowserStatus } from './BrowserPanel'
 import { checkApps, checkTargetLabel, focusOptions, focuses, modelTiers, tierOptions, toneOptions, tones } from './catalog'
 import { MachineSection } from './Dev'
+import { useVoiceConfig, useVoicePrefs, VoiceChooser } from './Voice'
 import { BotMcpPicker } from './Mcp'
 
 /** Créditos por resposta típica de cada nível, vindos do servidor. */
@@ -53,9 +54,20 @@ export function BotSettings({ bot, saving, save, close, browse }: {
   })
   const { status } = useBrowserStatus(bot.id)
   const connected = status?.apps.filter(app => app.connected) ?? []
+  const voice = useVoiceConfig()
+  const voicePrefs = useVoicePrefs(bot.id, !!voice?.enabled)
+  const [voiceError, setVoiceError] = useState('')
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (voicePrefs.prefs && voicePrefs.changed) {
+      try {
+        await api.saveVoicePrefs(bot.id, voicePrefs.prefs)
+      } catch (error) {
+        setVoiceError(errorMessage(error))
+        return
+      }
+    }
     if (await save(profile, bot.id)) close()
   }
 
@@ -90,6 +102,14 @@ export function BotSettings({ bot, saving, save, close, browse }: {
         <label>Instruções<textarea value={profile.instructions} maxLength={1500} rows={4} required
           onChange={event => setProfile({ ...profile, instructions: event.target.value })} /></label>
         <TierPicker value={profile.model_tier ?? 'equilibrado'} onChange={model_tier => setProfile({ ...profile, model_tier })} />
+        {voice?.enabled && <div className="drawer-section voice-settings">
+          <span className="drawer-label">Voz nas ligações</span>
+          {voicePrefs.prefs
+            ? <VoiceChooser config={voice} value={voicePrefs.prefs} onChange={value => { setVoiceError(''); voicePrefs.setPrefs(value) }} />
+            : <p className="loading">Carregando…</p>}
+          <p className="voice-picker-note">Ao escolher, você ouve uma amostra. Vale para as próximas ligações com {profile.name || bot.name}.</p>
+          {voiceError && <p className="call-problem">{voiceError}</p>}
+        </div>}
         <div className="drawer-section">
           <span className="drawer-label">Computador do bot</span>
           <p className="drawer-apps"><Globe size={14} /> {connected.length ? connected.map(app => app.name).join(', ') : 'Nenhum app conectado ainda'}</p>

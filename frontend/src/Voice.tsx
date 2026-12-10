@@ -520,6 +520,116 @@ export function VoiceCall({ config, botId, botName, avatar, onClose }: {
   </>
 }
 
+/** Amostras já tocadas nesta aba: ouvir de novo não gasta créditos. */
+const samples = new Map<string, Promise<ArrayBuffer>>()
+const sample: { context: AudioContext | null; source: AudioBufferSourceNode | null } = { context: null, source: null }
+
+function stopSample() {
+  try { sample.source?.stop() } catch { /* já parou */ }
+  sample.source = null
+}
+
+/** Toca pelo Web Audio: a política de segurança do site não deixa usar URL blob em <audio>. */
+async function playSample(prefs: VoicePrefs, current: () => boolean, ended: () => void) {
+  stopSample()
+  const context = sample.context ?? new AudioContext()
+  sample.context = context
+  void context.resume()
+  const key = `${prefs.voice}|${prefs.style}`
+  let pending = samples.get(key)
+  if (!pending) {
+    pending = api.voicePreview(prefs)
+    samples.set(key, pending)
+    pending.catch(() => samples.delete(key))
+  }
+  const buffer = await context.decodeAudioData((await pending).slice(0))
+  if (!current()) return
+  stopSample()
+  const source = context.createBufferSource()
+  source.buffer = buffer
+  source.connect(context.destination)
+  source.onended = ended
+  sample.source = source
+  source.start()
+}
+
+/**
+ * Escolha de voz e jeito de falar. Ao escolher, toca uma amostra na hora (escolher outra
+ * corta a anterior). O ▶ de cada voz toca de novo.
+ */
+export function VoiceChooser({ config, value, onChange }: {
+  config: VoiceConfig
+  value: VoicePrefs
+  onChange: (value: VoicePrefs) => void
+}) {
+  const [playing, setPlaying] = useState<string | null>(null)
+  const [problem, setProblem] = useState('')
+  const turn = useRef(0)
+
+  useEffect(() => () => { turn.current++; stopSample() }, [])
+
+  async function listen(prefs: VoicePrefs) {
+    const mine = ++turn.current
+    setProblem('')
+    setPlaying(prefs.voice)
+    try {
+      await playSample(prefs, () => mine === turn.current, () => { if (mine === turn.current) setPlaying(null) })
+    } catch (error) {
+      if (mine !== turn.current) return
+      setProblem(error instanceof ApiError ? error.message : 'Não consegui tocar a amostra.')
+      setPlaying(null)
+    }
+  }
+
+  function choose(next: VoicePrefs) {
+    onChange(next)
+    void listen(next)
+  }
+
+  return <div className="voice-chooser">
+    <p className="voice-picker-label">Jeito de falar</p>
+    <div className="voice-styles">
+      {config.styles.map(style => <button key={style.id} type="button"
+        className={`voice-style ${value.style === style.id ? 'on' : ''}`} aria-pressed={value.style === style.id}
+        onClick={() => choose({ ...value, style: style.id as VoiceStyle })}>{style.label}</button>)}
+    </div>
+    <p className="voice-picker-label">Voz</p>
+    <ul className="voice-options">
+      {config.voices.map(option => <li key={option.id || 'default'} className={value.voice === option.id ? 'on' : ''}>
+        <button type="button" className="voice-option" aria-pressed={value.voice === option.id}
+          onClick={() => choose({ ...value, voice: option.id })}>
+          <span className="voice-check">{value.voice === option.id && <Check size={14} />}</span>{option.label}
+        </button>
+        <button type="button" className="icon-button" aria-label={`Ouvir ${option.label}`} title="Ouvir amostra"
+          onClick={() => void listen({ ...value, voice: option.id })}>
+          {playing === option.id ? <LoaderCircle size={15} className="spin" /> : <Play size={15} />}
+        </button>
+      </li>)}
+    </ul>
+    {problem && <p className="call-problem">{problem}</p>}
+  </div>
+}
+
+/** Carrega a voz salva de um bot (ou da ZaiZai, sem botId). */
+export function useVoicePrefs(botId: string | undefined, enabled: boolean) {
+  const [prefs, setPrefs] = useState<VoicePrefs | null>(null)
+  const [initial, setInitial] = useState<VoicePrefs | null>(null)
+  useEffect(() => {
+    if (!enabled) return
+    const controller = new AbortController()
+    api.voicePrefs(botId, controller.signal).then(value => { setPrefs(value); setInitial(value) })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        const fallback: VoicePrefs = { voice: '', style: 'natural' }
+        setPrefs(fallback)
+        setInitial(fallback)
+      })
+    return () => controller.abort()
+  }, [botId, enabled])
+  const changed = !!prefs && !!initial && (prefs.voice !== initial.voice || prefs.style !== initial.style)
+  return { prefs, setPrefs, changed }
+}
+
 function VoicePicker({ config, botId, botName, onClose, onApplied }: {
   config: VoiceConfig
   botId?: string
@@ -527,45 +637,13 @@ function VoicePicker({ config, botId, botName, onClose, onApplied }: {
   onClose: () => void
   onApplied: () => void
 }) {
-  const [prefs, setPrefs] = useState<VoicePrefs | null>(null)
-  const [initial, setInitial] = useState<VoicePrefs | null>(null)
-  const [playing, setPlaying] = useState<string | null>(null)
+  const { prefs, setPrefs, changed } = useVoicePrefs(botId, true)
   const [problem, setProblem] = useState('')
   const [saving, setSaving] = useState(false)
-  const player = useRef<AudioContext | null>(null)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    api.voicePrefs(botId, controller.signal).then(value => { setPrefs(value); setInitial(value) })
-      .catch(() => { if (!controller.signal.aborted) setPrefs({ voice: '', style: 'natural' }) })
-    return () => { controller.abort(); void player.current?.close().catch(() => undefined) }
-  }, [botId])
-
-  async function listen(voice: string) {
-    if (!prefs || playing !== null) return
-    setProblem('')
-    setPlaying(voice)
-    // Toca pelo Web Audio: a política de segurança do site não deixa usar URL blob em <audio>.
-    const context = player.current ?? new AudioContext()
-    player.current = context
-    try {
-      await context.resume()
-      const data = await api.voicePreview({ voice, style: prefs.style })
-      const buffer = await context.decodeAudioData(data)
-      const source = context.createBufferSource()
-      source.buffer = buffer
-      source.connect(context.destination)
-      source.onended = () => setPlaying(null)
-      source.start()
-    } catch (error) {
-      setProblem(error instanceof ApiError ? error.message : 'Não consegui tocar a amostra.')
-      setPlaying(null)
-    }
-  }
 
   async function apply() {
     if (!prefs) return
-    if (initial && prefs.voice === initial.voice && prefs.style === initial.style) { onClose(); return }
+    if (!changed) { onClose(); return }
     setSaving(true)
     try {
       await api.saveVoicePrefs(botId, prefs)
@@ -580,25 +658,7 @@ function VoicePicker({ config, botId, botName, onClose, onApplied }: {
     <div className="voice-picker-card">
       <h3>Voz de {botName}</h3>
       {!prefs ? <p className="loading">Carregando…</p> : <>
-        <p className="voice-picker-label">Jeito de falar</p>
-        <div className="voice-styles">
-          {config.styles.map(style => <button key={style.id} type="button"
-            className={`voice-style ${prefs.style === style.id ? 'on' : ''}`} aria-pressed={prefs.style === style.id}
-            onClick={() => setPrefs({ ...prefs, style: style.id as VoiceStyle })}>{style.label}</button>)}
-        </div>
-        <p className="voice-picker-label">Voz</p>
-        <ul className="voice-options">
-          {config.voices.map(option => <li key={option.id || 'default'} className={prefs.voice === option.id ? 'on' : ''}>
-            <button type="button" className="voice-option" aria-pressed={prefs.voice === option.id}
-              onClick={() => setPrefs({ ...prefs, voice: option.id })}>
-              <span className="voice-check">{prefs.voice === option.id && <Check size={14} />}</span>{option.label}
-            </button>
-            <button type="button" className="icon-button" aria-label={`Ouvir ${option.label}`} title="Ouvir amostra"
-              disabled={playing !== null} onClick={() => void listen(option.id)}>
-              {playing === option.id ? <LoaderCircle size={15} className="spin" /> : <Play size={15} />}
-            </button>
-          </li>)}
-        </ul>
+        <VoiceChooser config={config} value={prefs} onChange={setPrefs} />
         {problem && <p className="call-problem">{problem}</p>}
         <p className="voice-picker-note">Ao aplicar, a ligação reconecta com a nova voz.</p>
         <div className="voice-picker-actions">

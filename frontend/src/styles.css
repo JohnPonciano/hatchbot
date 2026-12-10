@@ -1816,3 +1816,5 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 .voice-options li.on .voice-check { background: #f5f5f5; color: #111; border-color: #f5f5f5; }
 .voice-picker-note { margin: 14px 0 0; color: #777; font-size: .78rem; }
 .voice-picker-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+.voice-settings .voice-picker-label:first-child { margin-top: 0; }
+.voice-settings .voice-option { padding: 9px 10px; }
