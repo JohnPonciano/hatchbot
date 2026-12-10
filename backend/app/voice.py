@@ -51,6 +51,27 @@ class VoiceError(Exception):
     """Falha com mensagem pronta para a pessoa."""
 
 
+class VoiceRejected(Exception):
+    """O serviço não aceitou a voz escolhida (nome que não existe nesse modelo)."""
+
+
+# Vozes oferecidas na tela. Os nomes dependem do modelo: VOICE_VOICES troca a lista sem mexer no
+# código ("Id:Rótulo,Id:Rótulo"). Vazio ("") é a voz padrão do modelo e sempre funciona.
+DEFAULT_VOICES = "Ethan:Ethan (masculina),Cherry:Cherry (feminina),Serena:Serena (feminina),Chelsie:Chelsie (feminina)"
+STYLES: dict[str, tuple[str, str]] = {
+    "natural": ("Natural", "Fale com voz adulta e natural, num ritmo tranquilo, como uma pessoa de verdade "
+                "ao telefone. Nada de tom infantil, fofinho, agudo ou de personagem de anime ou de jogo."),
+    "profissional": ("Profissional", "Fale com tom sério e profissional, adulto, claro e objetivo, em ritmo "
+                     "moderado. Nada de tom infantil ou de personagem."),
+    "calma": ("Calma", "Fale com voz calma, grave e adulta, devagar e com pausas curtas. Nada de tom "
+              "infantil ou de personagem."),
+    "animada": ("Animada", "Fale com energia e simpatia, mas com voz adulta e natural, sem exagero e sem tom "
+                "infantil ou de personagem."),
+}
+DEFAULT_STYLE = "natural"
+PREVIEW_TEXT = "Oi! Essa é a minha voz. Posso te ajudar com o que você precisar hoje."
+
+
 # ---------------------------------------------------------------- configuração
 
 
@@ -64,6 +85,25 @@ def model() -> str:
 
 def max_seconds() -> int:
     return _bounded("VOICE_MAX_SECONDS", 120, 5, 600)
+
+
+def voices() -> list[dict[str, str]]:
+    raw = os.getenv("VOICE_VOICES", "").strip() or DEFAULT_VOICES
+    options = [{"id": "", "label": "Padrão do modelo"}]
+    for item in raw.split(","):
+        ident, _, label = item.strip().partition(":")
+        ident = ident.strip()
+        if ident and re.fullmatch(r"[\w.-]{1,64}", ident):
+            options.append({"id": ident, "label": label.strip() or ident})
+    return options
+
+
+def valid_voice(voice: str) -> bool:
+    return any(option["id"] == voice for option in voices())
+
+
+def style_text(style: str) -> str:
+    return STYLES.get(style, STYLES[DEFAULT_STYLE])[1]
 
 
 def call_max_minutes() -> int:
@@ -113,6 +153,7 @@ def public_config(allow_external_ai: bool) -> dict[str, Any]:
     return {
         "enabled": reason is None, "reason": reason, "max_seconds": max_seconds(),
         "call_max_minutes": call_max_minutes(), "sample_rate": SAMPLE_RATE, "output_rate": OUTPUT_RATE,
+        "voices": voices(), "styles": [{"id": key, "label": label} for key, (label, _) in STYLES.items()],
     }
 
 
@@ -234,6 +275,12 @@ async def _receive(socket: ClientConnection, timeout: float) -> dict[str, Any]:
     return event if isinstance(event, dict) else {}
 
 
+def _voice_refused(event: dict[str, Any]) -> bool:
+    error = event.get("error")
+    text = json.dumps(error if error is not None else event, ensure_ascii=False).casefold()
+    return "voice" in text or "timbre" in text or "speaker" in text
+
+
 def _error_text(event: dict[str, Any]) -> str:
     error = event.get("error")
     detail = error.get("message") if isinstance(error, dict) else None
@@ -323,11 +370,13 @@ def call_slot(user_key: str) -> Iterator[None]:
         _active_calls.discard(user_key)
 
 
-def call_instructions(bot_name: str, persona: str, recent: Iterable[tuple[str, str]]) -> str:
-    """Instruções do bot ativo e um resumo curto da conversa recente."""
+def call_instructions(bot_name: str, persona: str, recent: Iterable[tuple[str, str]],
+                      style: str = DEFAULT_STYLE) -> str:
+    """Instruções do bot ativo, o jeito de falar e um resumo curto da conversa recente."""
     lines = [
         f"Você é {bot_name}, numa ligação de voz com a pessoa. {persona}".strip(),
         VOICE_INSTRUCTIONS,
+        "Jeito de falar: " + style_text(style),
         "Responda curto e natural, como numa conversa por telefone: frases simples, sem listas, "
         "sem markdown, sem ler links ou códigos em voz alta.",
         # TODO(voz): ferramentas e ações (navegar, delegar, criar tarefas) ainda não rodam na
@@ -366,7 +415,7 @@ class Browser(Protocol):
 
 
 async def call(browser: Browser, instructions: str, names: Iterable[str] = (),
-               max_seconds: float | None = None) -> CallResult:
+               max_seconds: float | None = None, voice: str = "") -> CallResult:
     """Liga o navegador ao realtime: áudio da pessoa sobe, voz do bot desce, com interrupção.
 
     Navegador -> servidor: frames binários com PCM16 mono 16 kHz; texto {"type": "hangup"}.
@@ -421,6 +470,8 @@ async def call(browser: Browser, instructions: str, names: Iterable[str] = (),
             kind = event.get("type")
             response_id = str(event.get("response_id") or (event.get("response") or {}).get("id") or current or "")
             if kind == "error":
+                if chosen and not result.lines and _voice_refused(event):
+                    raise VoiceRejected
                 await browser.send_json({"type": "error", "message": _error_text(event)})
             elif kind == "input_audio_buffer.speech_started":
                 # Interrupção: a pessoa começou a falar, o navegador corta o que está tocando.
@@ -483,37 +534,106 @@ async def call(browser: Browser, instructions: str, names: Iterable[str] = (),
                 await state("listening")
         result.reason = "dropped"
 
+    chosen = voice
+
+    async def run(socket: ClientConnection) -> None:
+        settings: dict[str, Any] = {
+            "modalities": ["text", "audio"], "instructions": instructions,
+            "input_audio_format": "pcm16", "output_audio_format": "pcm16",
+            "turn_detection": CALL_TURNS,
+        }
+        if chosen:
+            settings["voice"] = chosen
+        await send(socket, {"type": "session.update", "session": settings})
+        await browser.send_json({"type": "ready", "max_seconds": int(limit)})
+        await state("listening")
+        tasks = [asyncio.create_task(upstream(socket)), asyncio.create_task(downstream(socket))]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        for task in done:
+            error = task.exception()
+            if error is None:
+                continue
+            if isinstance(error, (OSError, WebSocketException)):
+                result.reason = "dropped"
+            elif isinstance(error, (VoiceError, VoiceRejected)):
+                raise error
+            else:
+                # Em geral o navegador fechou no meio de um envio: conta como desligar.
+                logger.info("ligação encerrada: %s", type(error).__name__)
+                result.reason = "hangup"
+
     try:
         async with asyncio.timeout(limit):
-            async with session() as socket:
-                await send(socket, {"type": "session.update", "session": {
-                    "modalities": ["text", "audio"], "instructions": instructions,
-                    "input_audio_format": "pcm16", "output_audio_format": "pcm16",
-                    "turn_detection": CALL_TURNS,
-                }})
-                await browser.send_json({"type": "ready", "max_seconds": int(limit)})
-                await state("listening")
-                tasks = [asyncio.create_task(upstream(socket)), asyncio.create_task(downstream(socket))]
-                try:
-                    done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                finally:
-                    for task in tasks:
-                        task.cancel()
-                    await asyncio.gather(*tasks, return_exceptions=True)
-                for task in done:
-                    error = task.exception()
-                    if error is None:
-                        continue
-                    if isinstance(error, (OSError, WebSocketException)):
-                        result.reason = "dropped"
-                    elif isinstance(error, VoiceError):
-                        raise error
-                    else:
-                        # Em geral o navegador fechou no meio de um envio: conta como desligar.
-                        logger.info("ligação encerrada: %s", type(error).__name__)
-                        result.reason = "hangup"
+            try:
+                async with session() as socket:
+                    await run(socket)
+            except VoiceRejected:
+                # A voz escolhida não existe nesse modelo: liga de novo com a voz padrão.
+                logger.warning("voz %r recusada pelo realtime; usando a padrão", chosen)
+                chosen = ""
+                await browser.send_json({"type": "notice",
+                                         "message": "Essa voz não existe neste modelo. Usei a voz padrão."})
+                async with session() as socket:
+                    await run(socket)
     except TimeoutError:
         result.reason = "limit"
     finally:
         result.usage.seconds = time.monotonic() - started
     return result
+
+
+async def preview(voice: str, style: str) -> tuple[bytes, Usage]:
+    """Uma frase curta na voz e no estilo escolhidos. Devolve WAV (PCM16 mono 24 kHz)."""
+    started = time.monotonic()
+    usage = Usage()
+    audio = bytearray()
+    settings: dict[str, Any] = {
+        "modalities": ["text", "audio"], "turn_detection": None, "output_audio_format": "pcm16",
+        "instructions": f"{VOICE_INSTRUCTIONS} Jeito de falar: {style_text(style)} "
+                        "Leia em voz alta exatamente o texto que a pessoa mandar, sem acrescentar nada.",
+    }
+    if voice:
+        settings["voice"] = voice
+    try:
+        async with asyncio.timeout(TRANSCRIBE_TIMEOUT):
+            async with session() as socket:
+                await send(socket, {"type": "session.update", "session": settings})
+                await send(socket, {"type": "conversation.item.create", "item": {
+                    "type": "message", "role": "user",
+                    "content": [{"type": "input_text", "text": PREVIEW_TEXT}],
+                }})
+                await send(socket, {"type": "response.create"})
+                while True:
+                    event = await _receive(socket, TRANSCRIBE_TIMEOUT)
+                    kind = event.get("type")
+                    if kind == "error":
+                        if voice and _voice_refused(event):
+                            raise VoiceError("Essa voz não existe neste modelo. Escolha outra.")
+                        raise VoiceError(_error_text(event))
+                    if kind == "response.audio.delta":
+                        try:
+                            audio += base64.b64decode(str(event.get("delta") or ""))
+                        except ValueError:
+                            continue
+                    elif kind == "response.done":
+                        response = event.get("response")
+                        usage.add(response.get("usage") if isinstance(response, dict) else None)
+                        break
+    except TimeoutError as exc:
+        raise VoiceError("A amostra de voz demorou demais. Tente de novo.") from exc
+    finally:
+        usage.seconds = time.monotonic() - started
+    if not audio:
+        raise VoiceError("O serviço de voz não devolveu áudio.")
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(OUTPUT_RATE)
+        writer.writeframes(bytes(audio))
+    return buffer.getvalue(), usage

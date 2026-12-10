@@ -1163,7 +1163,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user} onExpired={onLogout} />}
       {page === 'platform' && user.platform_admin && <PlatformView user={user} onExpired={onLogout} />}
     </main>
-    {calling && <VoiceCall botId={isPrimary ? undefined : bot.id} botName={isPrimary ? HANNI.name : bot.name}
+    {calling && voice && <VoiceCall config={voice} botId={isPrimary ? undefined : bot.id} botName={isPrimary ? HANNI.name : bot.name}
       avatar={<Creature shape={bot.shape} color={bot.color} size={96} mood="awake" />}
       onClose={saved => { setCalling(false); if (saved) { setCalls(value => value + 1); refreshList() } }} />}
     {botMenu && <BotActionsMenu anchor={botMenu} dismiss={dismissBotMenu}

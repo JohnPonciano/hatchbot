@@ -210,8 +210,8 @@ def test_call_is_refused_without_session_origin_or_policy(database, realtime):  
 def test_call_ends_at_the_time_limit(database, realtime, monkeypatch):  # noqa: F811
     real_call = voice.call
 
-    async def short(browser, instructions, names=()):
-        return await real_call(browser, instructions, names, max_seconds=0.5)
+    async def short(browser, instructions, names=(), **options):
+        return await real_call(browser, instructions, names, max_seconds=0.5, **options)
 
     monkeypatch.setattr(voice, "call", short)
     with client() as browser:
@@ -220,3 +220,56 @@ def test_call_ends_at_the_time_limit(database, realtime, monkeypatch):  # noqa: 
             assert until(ws, "ended")[-1]["reason"] == "limit"
         status = browser.get("/api/chat").json()[-1]
         assert status["kind"] == "status" and "limite de tempo" in status["content"]
+
+
+@needs_database
+def test_voice_and_style_are_saved_previewed_and_used_in_the_call(database, realtime):  # noqa: F811
+    realtime.voices = {"Ethan", "Cherry"}
+    with client() as browser:
+        login(browser)
+        bot_id = new_bot(browser)
+        config = browser.get("/api/voice").json()
+        assert {"id": "", "label": "Padrão do modelo"} in config["voices"]
+        assert [style["id"] for style in config["styles"]][0] == "natural"
+        assert browser.get("/api/voice/prefs", params={"bot_id": bot_id}).json() == {"voice": "", "style": "natural"}
+
+        sample = browser.post("/api/voice/preview", json={"voice": "Ethan", "style": "calma"})
+        assert sample.status_code == 200, sample.text
+        assert sample.headers["content-type"] == "audio/wav"
+        with wave.open(io.BytesIO(sample.content)) as reader:
+            assert reader.getframerate() == 24_000 and reader.getnframes() == 4_800
+        assert realtime.voice == "Ethan" and "devagar" in realtime.received[0]["session"]["instructions"]
+        assert browser.post("/api/voice/preview", json={"voice": "Nope"}).status_code == 422
+
+        saved = browser.post("/api/voice/prefs", json={"bot_id": bot_id, "voice": "Ethan", "style": "profissional"})
+        assert saved.status_code == 200
+        assert browser.post("/api/voice/prefs", json={"voice": "Nope"}).status_code == 422
+        # Cada conversa tem a sua: a ZaiZai continua na padrão.
+        assert browser.get("/api/voice/prefs").json() == {"voice": "", "style": "natural"}
+
+        realtime.received.clear()
+        with browser.websocket_connect(f"/api/voice/call?bot_id={bot_id}", headers=ORIGIN) as ws:
+            until(ws, "ready")
+            ws.send_text(json.dumps({"type": "hangup"}))
+            until(ws, "ended")
+        session = realtime.received[0]["session"]
+        assert session["voice"] == "Ethan" and "profissional" in session["instructions"]
+
+
+@needs_database
+def test_call_falls_back_to_the_default_voice_when_refused(database, realtime, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("VOICE_VOICES", "Ghost:Fantasma")
+    realtime.voices = {"Cherry"}
+    with client() as browser:
+        login(browser)
+        assert browser.post("/api/voice/prefs", json={"voice": "Ghost", "style": "natural"}).status_code == 200
+        with browser.websocket_connect("/api/voice/call", headers=ORIGIN) as ws:
+            events = until(ws, "notice")
+            assert "voz padrão" in events[-1]["message"]
+            until(ws, "ready")
+            ws.send_bytes(b"\x01\x00" * 8_000)
+            until(ws, "bot")  # a ligação segue normal na voz padrão
+            ws.send_text(json.dumps({"type": "hangup"}))
+            assert until(ws, "ended")[-1]["reason"] == "hangup"
+    updates = [event["session"] for event in realtime.received if event["type"] == "session.update"]
+    assert updates[0]["voice"] == "Ghost" and "voice" not in updates[-1]

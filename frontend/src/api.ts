@@ -180,7 +180,12 @@ export interface VoiceConfig {
   call_max_minutes: number
   sample_rate: number
   output_rate: number
+  voices: { id: string; label: string }[]
+  styles: { id: VoiceStyle; label: string }[]
 }
+
+export type VoiceStyle = 'natural' | 'profissional' | 'calma' | 'animada'
+export interface VoicePrefs { voice: string; style: VoiceStyle }
 export interface DelegationPayload {
   action: 'delegate'
   bot_id: string
@@ -810,6 +815,22 @@ export const api = {
       },
     }),
   voiceConfig: (signal?: AbortSignal) => request<VoiceConfig>('/voice', { signal }),
+  voicePrefs: (botId?: string, signal?: AbortSignal) =>
+    request<VoicePrefs>(`/voice/prefs${botId ? `?bot_id=${encodeURIComponent(botId)}` : ''}`, { signal }),
+  saveVoicePrefs: (botId: string | undefined, prefs: VoicePrefs) =>
+    request<VoicePrefs>('/voice/prefs', { method: 'POST', body: { bot_id: botId, ...prefs } }),
+  voicePreview: async (prefs: VoicePrefs) => {
+    const response = await fetch('/api/voice/preview', {
+      method: 'POST',
+      body: JSON.stringify(prefs),
+      headers: { 'X-Dot-Request': '1', 'Content-Type': 'application/json' },
+    })
+    if (!response.ok) {
+      const error: { detail?: unknown } = await response.json().catch(() => ({}))
+      throw new ApiError(response.status, typeof error.detail === 'string' ? error.detail : 'Não consegui tocar a amostra.')
+    }
+    return response.arrayBuffer()
+  },
   transcribe: async (pcm: Int16Array<ArrayBuffer>, botId?: string, signal?: AbortSignal) => {
     const query = botId ? `?bot_id=${encodeURIComponent(botId)}` : ''
     const response = await fetch('/api/voice/transcribe' + query, {
