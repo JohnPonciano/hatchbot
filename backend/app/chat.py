@@ -130,6 +130,7 @@ MAX_TOOL_CALLS = MAX_STEPS
 
 # O que aparece no chat enquanto o bot trabalha numa etapa.
 STEP_LABELS = {
+    "web_search": "Pesquisando na internet…",
     "code_interpreter": "Rodando código…",
     "web_search_image": "Buscando imagens…",
     "image_search": "Procurando imagens parecidas…",
@@ -206,6 +207,7 @@ def write_file(
 
 
 BUILTIN_LABELS = {
+    "web_search": "Pesquisei na internet.",
     "code_interpreter": "Rodei código para isso.",
     "web_search_image": "Separei algumas imagens.",
     "image_search": "Procurei imagens parecidas com a sua foto.",
@@ -226,6 +228,8 @@ def builtin_reply(
         payload["found_images"] = [image.model_dump() for image in made.images]
     if made.code:
         payload["code_runs"] = [run.model_dump() for run in made.code]
+    if made.sources:
+        payload["sources"] = [source.model_dump() for source in made.sources]
     post(conn, conversation_id, text, bot_name, "text", payload)
     found = f" ({len(made.images)} imagens mostradas no chat)" if made.images else ""
     return text + found
@@ -245,13 +249,18 @@ def builtin_card(
         payload["found_images"] = [image.model_dump() for image in made.images]
     if made.code:
         payload["code_runs"] = [run.model_dump() for run in made.code]
-    if made.images or made.code:
+    if made.sources:
+        payload["sources"] = [source.model_dump() for source in made.sources]
+    if made.images or made.code or made.sources:
         post(conn, conversation_id, BUILTIN_LABELS[decision.tool], bot_name, "text", payload)
     details = [made.text] if made.text else []
     for run in made.code:
         details.append(f"Código:\n{run.code[:1500]}\nSaída:\n{run.output[:1500]}")
     if made.images:
         details.append(f"{len(made.images)} imagens já aparecem no chat para a pessoa.")
+    if made.sources:
+        details.append("Fontes (já aparecem no chat): " + "; ".join(
+            f"{source.title or source.url} ({source.url})" for source in made.sources))
     return ToolResult(server="ZaiZai", tool=decision.tool, arguments={"task": decision.task},
                       result="\n\n".join(details)[:6000] or "A ferramenta rodou sem saída.")
 

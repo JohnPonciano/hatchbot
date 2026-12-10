@@ -1882,3 +1882,10 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 
 /* Rotina sem novidade: o resumo fica no próprio card, sem mensagem nova. */
 .routine-quiet-summary { margin: 6px 0 0; font-size: .85rem; color: var(--text); white-space: pre-wrap; }
+
+/* Fontes da pesquisa na internet: links curtos embaixo do card. */
+.found-sources { display: flex; flex-wrap: wrap; gap: 6px; }
+.found-sources a { display: inline-flex; align-items: center; gap: 4px; max-width: 240px; padding: 4px 10px;
+  border: 1px solid var(--line-strong); border-radius: 999px; color: var(--muted); font-size: .78rem;
+  text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.found-sources a:hover { color: var(--text); }

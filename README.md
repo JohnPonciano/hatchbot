@@ -236,9 +236,11 @@ Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o context
 
 No Model Studio, as conversas também **pesquisam na internet** sozinhas (`enable_search`): preço, notícia, endereço ou cotação vêm na resposta, sem abrir o navegador. `LLM_WEB_SEARCH=0` desliga.
 
-Também no Model Studio, os bots usam três **ferramentas embutidas do Qwen**, pela Responses API
+Também no Model Studio, os bots usam quatro **ferramentas embutidas do Qwen**, pela Responses API
 (`/responses` no mesmo `LLM_BASE_URL`):
 
+- **Pesquisa na internet** (`web_search`): notícias do dia, preços, cotações e fatos recentes. O
+  bot resume o que achou e as fontes aparecem como links embaixo do card.
 - **Code Interpreter** (`code_interpreter`): o bot escreve e roda Python para cálculos, análise de
   dados e perguntas sobre planilhas anexadas. A resposta mostra o código e a saída num bloco que
   abre e fecha.
@@ -248,7 +250,7 @@ Também no Model Studio, os bots usam três **ferramentas embutidas do Qwen**, p
   parecidas e as páginas de origem.
 
 `LLM_TOOLS_MODEL` escolhe o modelo dessas chamadas (por exemplo `qwen3.8-max`; sem ele, vale o
-modelo do nível do bot) e `LLM_BUILTIN_TOOLS=0` desliga as três. Em outros provedores elas não
+modelo do nível do bot) e `LLM_BUILTIN_TOOLS=0` desliga as quatro. Em outros provedores elas não
 aparecem para o bot. A galeria carrega as imagens direto dos sites de origem, por isso o
 Content-Security-Policy do `frontend/nginx.conf` libera imagens `https:`.
 
