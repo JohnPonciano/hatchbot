@@ -67,11 +67,18 @@ def reset_password(conn: Connection, company_id: UUID, actor_id: UUID, user_id: 
         if actor_id == user_id:
             raise WorkspaceError(409, "Para trocar a sua própria senha, use o seu perfil.")
         target = conn.execute(
-            "SELECT email, disabled_at FROM users WHERE id = %s AND company_id = %s FOR UPDATE",
+            """SELECT email, disabled_at, platform_admin FROM users
+               WHERE id = %s AND company_id = %s FOR UPDATE""",
             (user_id, company_id),
         ).fetchone()
         if target is None:
             raise WorkspaceError(404, "Membro não encontrado.")
+        # Um super admin administra todas as empresas: o admin de um workspace não pode
+        # assumir essa conta trocando a senha dela (como em platform_tools.impersonate).
+        if target["platform_admin"]:
+            raise WorkspaceError(
+                403, "A senha de um administrador da plataforma só é trocada por ele mesmo."
+            )
         if target["disabled_at"] is not None:
             raise WorkspaceError(409, "Reative o acesso antes de gerar uma senha.")
         password = temporary_password()

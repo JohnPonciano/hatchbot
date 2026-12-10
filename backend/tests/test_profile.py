@@ -114,3 +114,71 @@ def test_suspended_member_gets_no_temporary_password(database):  # noqa: F811
         admin.post(f"/api/workspace/members/{person['id']}/access", json={"enabled": False})
         refused = admin.post(f"/api/workspace/members/{person['id']}/temporary-password")
         assert refused.status_code == 409
+
+
+def temporary_session(admin, member):
+    """Membro que acabou de entrar com a senha temporária. Devolve o token da sessão."""
+    person = accept_member(member, invite_member(admin))
+    temporary = admin.post(
+        f"/api/workspace/members/{person['id']}/temporary-password"
+    ).json()["password"]
+    assert sign_in(member, "colega@empresa.local", temporary).json()["must_change_password"]
+    return person, temporary, member.cookies.get("dot_session")
+
+
+def test_workspace_admin_cannot_reset_a_platform_admin(database):  # noqa: F811
+    with client() as admin, client() as member:
+        login(admin)
+        person = accept_member(member, invite_member(admin))
+        with database() as conn:
+            conn.execute("UPDATE users SET platform_admin = true WHERE id = %s", (person["id"],))
+        refused = admin.post(f"/api/workspace/members/{person['id']}/temporary-password")
+        assert refused.status_code == 403
+        # Nada mudou: a senha dele continua valendo e a sessão segue aberta.
+        assert member.get("/api/me").status_code == 200
+        assert sign_in(member, "colega@empresa.local", WORK_PASSWORD).status_code == 200
+        with database() as conn:
+            row = conn.execute(
+                "SELECT must_change_password FROM users WHERE id = %s", (person["id"],)
+            ).fetchone()
+        assert row["must_change_password"] is False
+        assert not any(
+            event["action"] == "member_temporary_password"
+            for event in admin.get("/api/workspace").json()["audit"]
+        )
+
+
+def test_temporary_password_also_blocks_streams_calls_and_uploads(database):  # noqa: F811
+    from app import api
+
+    with client() as admin, client() as member:
+        login(admin)
+        person, temporary, token = temporary_session(admin, member)
+        assert token
+        with database() as conn:
+            bot_id = conn.execute(
+                """INSERT INTO bots (company_id, user_id, name, instructions, focus)
+                   SELECT company_id, id, 'Meu bot', 'x', 'research' FROM users WHERE id = %s
+                   RETURNING id""",
+                (person["id"],),
+            ).fetchone()["id"]
+            conn.execute("UPDATE companies SET allow_external_ai = true")
+
+        origin, host = "http://testserver", "testserver"
+        assert api.user_from_token(token) is None
+        assert api.websocket_owner(token, origin, host, bot_id) is False
+        assert isinstance(api.voice_call_setup(token, origin, host, None), str)
+        upload = member.post("/api/attachments", content=b"a,b\n1,2\n",
+                             headers={"Content-Type": "text/csv", "X-File-Name": "a.csv"})
+        assert upload.status_code == 401
+        assert member.get("/api/events").status_code == 401
+        # O perfil e a troca de senha continuam abertos.
+        assert member.get("/api/me").status_code == 200
+
+        changed = member.post("/api/me/password", json={
+            "current_password": temporary, "new_password": NEW_PASSWORD,
+        })
+        assert changed.status_code == 204
+        # Com a senha definitiva, os mesmos caminhos voltam a funcionar.
+        assert api.user_from_token(token) is not None
+        assert api.websocket_owner(token, origin, host, bot_id) is True

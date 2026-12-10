@@ -370,7 +370,8 @@ DB = Annotated[Connection, Depends(db_session)]
 SessionToken = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
 
 
-def require_user(conn: DB, dot_session: SessionToken = None) -> User:
+def session_user(conn: Connection, dot_session: str | None) -> User:
+    """Dono da sessão, sem a trava da senha temporária. Use require_user."""
     if not dot_session:
         raise HTTPException(401, "Entre para acessar o Dot.")
     row = conn.execute(
@@ -398,12 +399,22 @@ def require_user(conn: DB, dot_session: SessionToken = None) -> User:
 
 # Com senha temporária, só dá para ver o próprio perfil e trocar a senha.
 PASSWORD_CHANGE_PATHS = {"/api/me", "/api/me/password"}
+PASSWORD_REQUIRED = "Crie a sua senha para continuar."
 
 
-def require_ready_user(request: Request, user: Annotated[User, Depends(require_user)]) -> User:
-    if user.must_change_password and request.url.path not in PASSWORD_CHANGE_PATHS:
-        raise HTTPException(403, "Crie a sua senha para continuar.")
+def require_user(conn: Connection, dot_session: str | None) -> User:
+    """Dono da sessão, já com a senha definitiva. Toda autenticação passa por aqui (HTTP,
+    WebSocket, eventos); só o perfil e a troca de senha aceitam a senha temporária."""
+    user = session_user(conn, dot_session)
+    if user.must_change_password:
+        raise HTTPException(403, PASSWORD_REQUIRED)
     return user
+
+
+def require_ready_user(request: Request, conn: DB, dot_session: SessionToken = None) -> User:
+    if request.url.path in PASSWORD_CHANGE_PATHS:
+        return session_user(conn, dot_session)
+    return require_user(conn, dot_session)
 
 
 CurrentUser = Annotated[User, Depends(require_ready_user)]
