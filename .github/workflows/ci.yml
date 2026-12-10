@@ -1,0 +1,109 @@
+# Testes em toda PR e push. Na main, se tudo passar, pede o deploy ao Coolify.
+#
+# Para o deploy funcionar, crie em Settings > Secrets and variables > Actions:
+#   COOLIFY_WEBHOOK  URL de "Deploy Webhook" do recurso no Coolify (aba Webhooks)
+#   COOLIFY_TOKEN    token de API do Coolify (Keys & Tokens > API tokens, permissão deploy)
+# e desligue o Auto Deploy do recurso no Coolify, para só subir o que passou nos testes.
+name: CI e deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dot
+          POSTGRES_PASSWORD: dot
+          POSTGRES_DB: dot
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U dot -d dot"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      TEST_DATABASE_URL: postgresql://dot:dot@localhost:5432/dot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m ruff check app tests
+      - run: python -m pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: browser
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: browser/requirements.txt
+      - run: pip install -r requirements.txt pytest==8.4.1
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m pytest -q tests
+
+  deploy:
+    needs: [backend, frontend, browser]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - name: Pedir o deploy ao Coolify
+        env:
+          COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+        run: |
+          if [ -z "$COOLIFY_WEBHOOK" ] || [ -z "$COOLIFY_TOKEN" ]; then
+            echo "::error::Crie os secrets COOLIFY_WEBHOOK e COOLIFY_TOKEN no GitHub."
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error --max-time 60 \
+            -H "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_WEBHOOK"
+          echo
+          echo "Deploy pedido. Acompanhe o build no Coolify."
