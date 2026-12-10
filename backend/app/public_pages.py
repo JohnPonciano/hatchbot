@@ -6,6 +6,7 @@ import re
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from threading import BoundedSemaphore
@@ -110,11 +111,14 @@ def fetch(client: httpx.Client, url: httpx.URL, deadline: float) -> tuple[httpx.
         for address in resolve_public(url, deadline):
             try:
                 # A conexão usa o IP já validado. Host e SNI mantêm o nome e a validação TLS.
-                with client.stream(
+                request = client.build_request(
                     "GET", url.copy_with(host=address), headers=headers,
                     extensions={"sni_hostname": url.raw_host.decode("ascii")},
                     timeout=httpx.Timeout(budget(deadline), connect=min(budget(deadline), 3.0)),
-                ) as response:
+                )
+                for name in ("Cookie", "Authorization", "Proxy-Authorization"):
+                    request.headers.pop(name, None)
+                with closing(client.send(request, stream=True, auth=None, follow_redirects=False)) as response:
                     if response.status_code in REDIRECTS and (location := response.headers.get("location")):
                         redirect = url_for_read(str(url.join(location)))
                         if url.scheme == "https" and redirect.scheme != "https":

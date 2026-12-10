@@ -118,6 +118,24 @@ def test_leitura_revalida_redirecionamento_e_tamanho(addresses):
     assert seen == ["/redireciona", "/grande"]
 
 
+def test_redirecionamento_publico_nao_copia_cookie(addresses):
+    def response(request):
+        assert not {"cookie", "authorization"} & set(request.headers)
+        if request.url.path == "/inicio":
+            return httpx.Response(302, headers={
+                "location": "https://example.net/fim", "set-cookie": "sessao=exemplo; Path=/",
+            })
+        return streamed("text/plain", "Página pública.")
+
+    with httpx.Client(
+        transport=httpx.MockTransport(response), follow_redirects=True,
+        headers={"Authorization": "Bearer valor-de-teste"},
+    ) as client:
+        result = public_pages.read_public_page("https://example.org/inicio", client=client)
+    assert addresses == ["example.org", "example.net"]
+    assert result.url == "https://example.net/fim"
+
+
 @pytest.mark.parametrize("with_captions", [True, False])
 def test_youtube_distingue_descricao_de_legenda(addresses, with_captions):
     def response(request):
