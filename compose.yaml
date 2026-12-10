@@ -73,6 +73,7 @@ services:
       LLM_MODEL_AVANCADO: ${LLM_MODEL_AVANCADO:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-15}
+      LLM_THINKING: ${LLM_THINKING:-0}
       # Créditos: custo de 1 crédito em US$ e preço por milhão de tokens de cada nível ("entrada/saída").
       CREDIT_UNIT_USD: ${CREDIT_UNIT_USD:-0.003}
       CREDIT_PRICE_RAPIDO: ${CREDIT_PRICE_RAPIDO:-}
@@ -122,6 +123,7 @@ services:
       LLM_MODEL_AVANCADO: ${LLM_MODEL_AVANCADO:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-15}
+      LLM_THINKING: ${LLM_THINKING:-0}
       CREDIT_UNIT_USD: ${CREDIT_UNIT_USD:-0.003}
       CREDIT_PRICE_RAPIDO: ${CREDIT_PRICE_RAPIDO:-}
       CREDIT_PRICE_EQUILIBRADO: ${CREDIT_PRICE_EQUILIBRADO:-}
@@ -169,6 +171,7 @@ services:
       LLM_MODEL_AVANCADO: ${LLM_MODEL_AVANCADO:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-15}
+      LLM_THINKING: ${LLM_THINKING:-0}
       CREDIT_UNIT_USD: ${CREDIT_UNIT_USD:-0.003}
       CREDIT_PRICE_RAPIDO: ${CREDIT_PRICE_RAPIDO:-}
       CREDIT_PRICE_EQUILIBRADO: ${CREDIT_PRICE_EQUILIBRADO:-}
@@ -210,9 +213,13 @@ services:
       BROWSER_MAX_TABS: ${BROWSER_MAX_TABS:-6}
       BROWSER_IDLE_SECONDS: ${BROWSER_IDLE_SECONDS:-120}
       BROWSER_CHECK_TIMEOUT: ${BROWSER_CHECK_TIMEOUT:-45}
+      # Processos de renderização e memória de JavaScript por navegador (Chromium enxuto).
+      BROWSER_RENDERERS: ${BROWSER_RENDERERS:-2}
+      BROWSER_JS_HEAP_MB: ${BROWSER_JS_HEAP_MB:-512}
     volumes:
       - browser-profiles:/profiles
-    shm_size: 1gb
+    # O Chromium roda com --disable-dev-shm-usage: não precisa de 1 GB de memória compartilhada.
+    shm_size: 256mb
     # Tempo para fechar cada Chromium e gravar o perfil antes do Docker matar o processo.
     stop_grace_period: 30s
     depends_on: [browser-egress]

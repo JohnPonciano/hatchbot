@@ -101,3 +101,32 @@ def test_provider_rejects_invalid_decisions_and_http_errors(monkeypatch, status,
     )
     with pytest.raises(ProviderError, match=message):
         real_provider().decide(CONTEXT)
+
+
+@pytest.mark.parametrize(
+    ("base_url", "thinking"),
+    [
+        ("https://dashscope-intl.aliyuncs.com/compatible-mode/v1", False),
+        ("https://example.invalid/v1", None),
+    ],
+)
+def test_calls_are_lean(monkeypatch, base_url, thinking):
+    """Teto de saída, raciocínio desligado no Alibaba e contexto sem campos vazios."""
+    monkeypatch.delenv("LLM_THINKING", raising=False)
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"action":"check_missing_leads"}'}}]})
+
+    install_transport(monkeypatch, handler)
+    ChatCompletionsProvider(base_url, "qwen-plus", "k").decide(CONTEXT)
+    assert seen["max_tokens"] == 900
+    assert seen.get("enable_thinking") is thinking
+    sent = json.loads(seen["messages"][1]["content"])
+    assert "plugins" not in sent and "agent_mode" not in sent and "tool_results" not in sent
+
+    monkeypatch.setenv("LLM_THINKING", "1")
+    seen.clear()
+    ChatCompletionsProvider(base_url, "qwen-plus", "k").decide(CONTEXT)
+    assert "enable_thinking" not in seen

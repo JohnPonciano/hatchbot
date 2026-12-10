@@ -218,6 +218,8 @@ LLM_API_KEY=chave-do-model-studio
 LLM_TIMEOUT=60
 ```
 
+Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o contexto sem campos vazios, encurta o histórico (8 mensagens, 600 caracteres cada) e, no Model Studio, desliga o raciocínio (*thinking*) dos modelos Qwen, que é cobrado como saída e não ajuda nessas respostas curtas em JSON. `LLM_THINKING=1` deixa o raciocínio como o modelo decidir. O prompt de sistema é sempre o mesmo e vai primeiro, então o cache implícito do Model Studio cobra só uma fração dele nas chamadas seguintes.
+
 Use o endereço da região em que a chave foi criada: `dashscope-intl` (Singapura), `dashscope-us` (Virgínia) ou `dashscope` (Pequim). Com a região errada, o provedor responde HTTP 401. Os modelos citados leem só texto: para anexos com imagem, aponte um nível para um modelo com visão, como `qwen-vl-plus`.
 
 Use a URL base, incluindo o prefixo de API exigido pelo provedor. A API acrescenta `/chat/completions` e usa autenticação Bearer quando há chave. Deixe `LLM_API_KEY` vazia para um endpoint local que dispense autenticação. O endpoint precisa responder com JSON em `choices[0].message.content`. O conteúdo deve ser uma string com uma ação JSON aceita pelo adapter. Formatos diferentes, inclusive a API Responses, precisam de um adapter próprio que implemente `LLMProvider`.

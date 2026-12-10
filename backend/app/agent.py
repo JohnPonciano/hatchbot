@@ -213,7 +213,7 @@ class Run:
                             goal=job.goal,
                             bot=job.profile,
                             page=page,
-                            done_steps=self.card["steps"][-12:],
+                            done_steps=self.card["steps"][-8:],
                             step=thought,
                             max_steps=MAX_STEPS,
                         )

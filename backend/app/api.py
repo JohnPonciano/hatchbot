@@ -119,6 +119,18 @@ ADMIN_SESSION_COOKIE = "dot_admin_session"
 SESSION_SECONDS = 12 * 60 * 60
 
 
+# Histórico que vai para a IA: as últimas mensagens, cada uma encurtada. O começo de uma resposta
+# longa basta para dar contexto, e cada caractere a mais é pago em toda mensagem seguinte.
+HISTORY_CHARS = 600
+
+
+def short_message(row: dict) -> ChatMessage:
+    content = row["content"]
+    if len(content) > HISTORY_CHARS:
+        content = content[:HISTORY_CHARS].rstrip() + "…"
+    return ChatMessage(role=row["role"], content=content, bot_name=row["bot_name"])
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     if request.url.path.startswith("/api/templates"):
@@ -1778,7 +1790,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         conversation_id = conversation_for(conn, user, payload.bot_id)
         history = conn.execute(
             """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s
-               ORDER BY id DESC LIMIT 12""",
+               ORDER BY id DESC LIMIT 8""",
             (conversation_id,),
         ).fetchall()
         checks = conn.execute(
@@ -1802,7 +1814,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     file_texts, images = attachments.for_context(files)
 
     context = ChatContext(
-        history=[ChatMessage(**row) for row in reversed(history)],
+        history=[short_message(row) for row in reversed(history)],
         recent_checks=[saved_check(**row) for row in checks],
         message=payload.content or "Veja os anexos.",
         team_focuses=[bot.focus for bot in bots if bot],

@@ -4,11 +4,18 @@ COPY egress.py .
 USER 65534
 CMD ["python", "/code/egress.py"]
 
-FROM mcr.microsoft.com/playwright/python:v1.52.0-noble AS runtime
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PROFILE_DIR=/profiles
+# Só o Chromium "headless shell" (o mesmo que o modo headless já usava), sem Firefox, WebKit
+# nem o Chrome completo da imagem oficial do Playwright: imagem bem menor e menos memória.
+FROM python:3.12-slim-bookworm AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PROFILE_DIR=/profiles \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /code
 COPY requirements.txt .
-RUN pip install --no-cache-dir --break-system-packages -r requirements.txt \
+RUN pip install --no-cache-dir -r requirements.txt \
+    && playwright install --with-deps --only-shell chromium \
+    && apt-get install -y --no-install-recommends fonts-noto-color-emoji \
+    && rm -rf /var/lib/apt/lists/* /root/.cache \
+    && groupadd --gid 1001 pwuser && useradd --create-home --uid 1001 --gid 1001 pwuser \
     && mkdir -p /profiles && chown pwuser:pwuser /profiles
 COPY service.py egress.py .
 USER pwuser

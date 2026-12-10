@@ -587,8 +587,8 @@ def tools_for_bot(
         for tool in row["tools"][:MAX_TOOLS]:
             specs.append(ToolSpec(
                 server=row["name"], name=tool["name"],
-                description=tool.get("title") and f"{tool['title']}. {tool['description']}"
-                or tool.get("description", ""),
+                description=(tool.get("title") and f"{tool['title']}. {tool['description']}"
+                             or tool.get("description", ""))[:400],
                 input_schema=tool.get("input_schema") or {}, read_only=bool(tool.get("read_only")),
             ))
     return BotTools(specs, servers)
