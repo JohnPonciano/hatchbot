@@ -13,7 +13,9 @@ from app.providers import (
     ChatCompletionsProvider,
     ChatContext,
     ImageInput,
+    MockProvider,
     ProviderError,
+    Reply,
     daily_news_request,
     parse_decision,
     parse_responses,
@@ -72,12 +74,26 @@ def test_builtin_tools_only_on_alibaba_and_can_be_turned_off(monkeypatch):
     assert ChatCompletionsProvider(QWEN, "qwen3.8-max", "k").builtin_tools() == []
 
 
+def test_responses_catalog_matches_model_and_model_override(monkeypatch):
+    omni = ChatCompletionsProvider(QWEN, "qwen3.8-omni-flash", "k")
+    assert omni.builtin_tools() == ["web_search"]
+    older = ChatCompletionsProvider(QWEN, "qwen3.6-27b", "k")
+    assert older.builtin_tools() == []
+    monkeypatch.setenv("LLM_TOOLS_MODEL", "qwen3.7-plus-2026-05-26")
+    assert "image_search" in older.builtin_tools()
+    plan = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+    assert ChatCompletionsProvider(plan, "qwen3.8-max", "k").builtin_tools() == []
+
+
 def test_run_builtin_calls_the_responses_api(monkeypatch):
     sent = []
 
     def fake(self, path, body, timeout):
         sent.append((path, body, timeout))
-        return {"output": [{"type": "message", "content": [{"type": "output_text", "text": "ok"}]}]}
+        return {"output": [
+            {"type": "code_interpreter_call", "code": "print(2)", "status": "completed"},
+            {"type": "message", "content": [{"type": "output_text", "text": "ok"}]},
+        ]}
 
     monkeypatch.setattr(ChatCompletionsProvider, "request", fake)
     monkeypatch.setenv("LLM_TOOLS_MODEL", "qwen3.8-max")
@@ -88,11 +104,29 @@ def test_run_builtin_calls_the_responses_api(monkeypatch):
     path, body, timeout = sent[-1]
     assert path == "/responses" and timeout >= 180
     assert body["model"] == "qwen3.8-max" and body["tools"] == [{"type": "image_search"}]
+    assert body["tool_choice"] == "required" and body["store"] is False
     assert body["input"][0]["content"][1] == {"type": "input_image", "image_url": "data:image/png;base64,AAAA"}
+    assert json.loads(body["input"][0]["content"][0]["text"]) == {"task": "origem"}
 
     provider.run_builtin(BuiltinContext(tool="code_interpreter", task="soma", message="m", images=[photo]))
     content = sent[-1][1]["input"][0]["content"]
     assert len(content) == 1 and "soma" in content[0]["text"]
+    assert sent[-1][1]["enable_thinking"] is True
+
+
+def test_rejects_code_without_execution_and_reverse_search_without_image(monkeypatch):
+    def fake(self, path, body, timeout):
+        assert body["tools"] == [{"type": "code_interpreter"}]
+        return {"output_text": "Eu rodei o código.", "output": [
+            {"type": "code_interpreter_call", "status": "in_progress", "code": "print(2)"},
+        ]}
+
+    monkeypatch.setattr(ChatCompletionsProvider, "request", fake)
+    provider = ChatCompletionsProvider(QWEN, "qwen3.7-plus", "k")
+    with pytest.raises(ProviderError, match="não confirmou"):
+        provider.run_builtin(BuiltinContext(tool="code_interpreter", task="soma", message="soma"))
+    with pytest.raises(ProviderError, match="Envie uma foto"):
+        provider.run_builtin(BuiltinContext(tool="image_search", task="origem", message="origem"))
 
 
 def test_decide_tells_the_model_which_tools_exist(monkeypatch):
@@ -103,12 +137,34 @@ def test_decide_tells_the_model_which_tools_exist(monkeypatch):
         return '{"action":"builtin_tool","tool":"web_search_image","task":"Fotos de ipês"}'
 
     monkeypatch.setattr(ChatCompletionsProvider, "complete", fake)
-    decision = ChatCompletionsProvider(QWEN, "m", "k").decide(
+    decision = ChatCompletionsProvider(QWEN, "qwen3.7-plus", "k").decide(
         ChatContext(history=[], recent_checks=[], message="me mostra fotos de ipê")
     )
     assert isinstance(decision, Builtin) and decision.tool == "web_search_image"
     assert seen[0]["builtin_tools"] == ["web_search", "code_interpreter", "web_search_image"]
     assert isinstance(parse_decision('{"action":"builtin_tool","tool":"code_interpreter","task":"x"}'), Builtin)
+
+
+def test_native_catalog_delivers_guidance_for_model_and_context(monkeypatch):
+    calls = []
+
+    def request(self, path, body, timeout):
+        assert path == "/chat/completions"
+        calls.append({tool["function"]["name"]: tool["function"]["description"] for tool in body["tools"]})
+        return {"choices": [{"message": {"content": "Ok"}}]}
+
+    monkeypatch.setattr(ChatCompletionsProvider, "request", request)
+    omni = ChatCompletionsProvider(QWEN, "qwen3.8-omni-flash", "k", native_tools=True)
+    visual = ChatContext(history=[], recent_checks=[], message="Mostre fotos de ipês.")
+    omni.decide(visual)
+    assert "web_pesquisar" in calls[-1] and "imagens_buscar" not in calls[-1]
+    monkeypatch.setenv("LLM_TOOLS_MODEL", "qwen3.7-plus")
+    omni.decide(visual)
+    assert "referências visuais" in calls[-1]["imagens_buscar"]
+    assert "imagens_origem_da_foto" not in calls[-1]
+    photo = ImageInput(name="a.png", mime="image/png", data="AAAA")
+    omni.decide(visual.model_copy(update={"message": "De onde é essa foto?", "images": [photo]}))
+    assert "foto anexada" in calls[-1]["imagens_origem_da_foto"]
 
 
 def test_tool_not_offered_or_missing_photo_answers_without_a_result(monkeypatch):
@@ -215,8 +271,6 @@ def test_busca_textual_preserva_fontes_no_modelo_com_compatibilidade_legada(monk
 
     def request(self, path, payload, timeout):
         paths.append(path)
-        if path == "/responses":
-            raise ProviderError("O provedor de IA retornou HTTP 400.")
         assert payload["model"] == "qwen-plus" and payload["enable_search"] is True
         assert payload["search_options"]["enable_source"] is True
         return {
@@ -226,12 +280,12 @@ def test_busca_textual_preserva_fontes_no_modelo_com_compatibilidade_legada(monk
 
     monkeypatch.setattr(ChatCompletionsProvider, "request", request)
     result = provider.run_builtin(BuiltinContext(tool="web_search", task="Notícias", message="Notícias"))
-    assert paths == ["/responses", "/chat/completions"]
+    assert paths == ["/chat/completions"]
     assert [source.url for source in result.sources] == ["https://example.org/manchete"]
 
 
 def test_busca_sem_fontes_confirmadas_recusa_resultado(monkeypatch):
-    provider = ChatCompletionsProvider(QWEN, "qwen-plus", "")
+    provider = ChatCompletionsProvider(QWEN, "qwen3.7-plus", "")
 
     def request(self, path, payload, timeout):
         if path == "/responses":
@@ -241,3 +295,23 @@ def test_busca_sem_fontes_confirmadas_recusa_resultado(monkeypatch):
     monkeypatch.setattr(ChatCompletionsProvider, "request", request)
     with pytest.raises(ProviderError, match="links de fontes"):
         provider.run_builtin(BuiltinContext(tool="web_search", task="Notícias", message="Notícias"))
+
+
+@needs_database
+def test_chat_search_web_and_thinking_apply_only_to_selected_turn(database, monkeypatch):
+    seen = []
+
+    def decide(self, context):
+        seen.append((context.think_requested, context.think, context.tier, len(context.tool_results)))
+        return Reply(text="Resposta de teste com os resultados disponíveis.")
+
+    monkeypatch.setattr(MockProvider, "decide", decide)
+    ana = login(client())
+    assert ana.post("/api/chat", json={
+        "content": "Preço do café", "search_web": True, "thinking": True,
+    }).status_code == 204
+    messages = ana.get("/api/chat").json()
+    assert messages[-2]["payload"]["sources"]
+    assert seen == [(True, True, None, 1)]
+    assert ana.post("/api/chat", json={"content": "oi"}).status_code == 204
+    assert seen[-1] == (False, False, "rapido", 0)

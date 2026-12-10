@@ -562,7 +562,7 @@ h1, h2, p { margin: 0; }
 .messenger .welcome p { max-width: 460px; }
 .messenger .welcome h1 { margin-top: 16px; }
 .messenger .composer-area { width: min(100%, 860px); padding: 8px 28px 22px; }
-.messenger .composer { align-items: center; padding: 6px 6px 6px 6px; background: #262626; border-color: #333; border-radius: 999px; }
+.messenger .composer { align-items: center; padding: 6px; background: #262626; border-color: #333; border-radius: 22px; row-gap: 4px; }
 .messenger .composer textarea { min-height: 0; padding: 9px 4px; max-height: 160px; field-sizing: content; }
 .composer-plus { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; padding: 0; border: 0; border-radius: 50%; background: #333; color: #d4d4d4; }
 .composer-plus:hover { background: #3d3d3d; color: #fff; }
@@ -847,10 +847,18 @@ h1, h2, p { margin: 0; }
 
 /* Anexos e ferramentas escolhidas, dentro do compositor */
 .composer { flex-wrap: wrap; }
-.messenger .composer.has-extras { border-radius: 22px; padding-top: 8px; }
 .composer.agent-on { border-color: #facc1566; box-shadow: 0 0 0 1px #facc1522; }
 .composer.dragging { border-color: #fff; border-style: dashed; }
 .composer-extras { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 4px 6px 2px; }
+.composer-modes { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 6px; padding: 0 4px 2px; }
+.composer-modes button {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; min-height: 34px;
+  border: 1px solid var(--line-strong); border-radius: 999px; background: transparent;
+  color: var(--muted); font: inherit; font-size: .81rem;
+}
+.composer-modes button:hover { color: var(--text); background: var(--hover); }
+.composer-modes button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+@media (pointer: coarse) { .composer-modes button { min-height: 44px; } }
 .attach-chip {
   position: relative; display: flex; align-items: center; gap: 10px; height: 56px; min-width: 56px; max-width: 240px;
   border: 1px solid #3a3a3a; border-radius: 14px; background: #1d1d1d;

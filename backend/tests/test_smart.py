@@ -10,6 +10,7 @@ from app.credits import TIER_RANK
 from app.providers import (
     REPLY_LIMIT,
     Builtin,
+    BuiltinContext,
     ChatCompletionsProvider,
     ChatContext,
     Forget,
@@ -154,6 +155,26 @@ def test_stream_chunks_become_one_message():
     assert native_decision(message) == Reply(text="Oi")
 
 
+def test_chat_completions_web_search_keeps_sources_from_stream(monkeypatch):
+    def handler(request):
+        body = json.loads(request.content)
+        assert request.url.path.endswith("/chat/completions")
+        assert body["stream"] and body["enable_search"] and body["search_options"]["enable_source"]
+        source = {"title": "Fonte", "url": "https://example.org/fonte"}
+        data = sse(
+            {"search_info": {"search_results": [source]}, "choices": []},
+            {"choices": [{"delta": {"content": "Resumo com fonte."}}]},
+        )
+        return httpx.Response(200, text=data, headers={"content-type": "text/event-stream"})
+
+    install_transport(monkeypatch, handler)
+    monkeypatch.setenv("LLM_BUILTIN_TOOLS", "0")
+    provider = ChatCompletionsProvider(QWEN, "qwen3.7-plus", "k")
+    result = provider.run_builtin(BuiltinContext(tool="web_search", task="Preço", message="Preço"))
+    assert result.text == "Resumo com fonte."
+    assert [source.url for source in result.sources] == ["https://example.org/fonte"]
+
+
 def test_hard_questions_think_with_streaming(monkeypatch):
     monkeypatch.delenv("LLM_THINKING", raising=False)
     monkeypatch.setenv("LLM_BUILTIN_TOOLS", "0")
@@ -182,6 +203,16 @@ def test_hard_questions_think_with_streaming(monkeypatch):
     monkeypatch.setenv("LLM_THINKING", "0")
     provider.decide(context(think=True))
     assert seen[-1]["enable_thinking"] is False and "stream" not in seen[-1]
+
+    monkeypatch.setenv("LLM_THINKING", "manual")
+    provider.decide(context(think=True))
+    assert seen[-1]["enable_thinking"] is False and "stream" not in seen[-1]
+    provider.decide(context(think_requested=True))
+    assert seen[-1]["enable_thinking"] is True and seen[-1]["stream"] is True
+
+    json_provider = ChatCompletionsProvider(QWEN, "qwen3.7-plus", "k")
+    json_provider.decide(context(think_requested=True))
+    assert seen[-1]["enable_thinking"] is True and seen[-1]["stream"] is True
 
 
 @pytest.mark.parametrize(

@@ -20,6 +20,7 @@ from .providers import (
     ChatContext,
     ChatMessage,
     Check,
+    Decision,
     LLMProvider,
     ProviderError,
     Recall,
@@ -46,6 +47,7 @@ from .providers import (
     WatchRequest,
     configured_provider,
     daily_news_request,
+    daily_news_search,
     page_result,
 )
 from .routines import proposal as routine_proposal
@@ -330,6 +332,13 @@ def run_turn(
         queue.insert(0, bot)
         again = True
 
+    def decide(provider: LLMProvider) -> Decision:
+        if context.search_requested and not context.tool_results:
+            if daily_news_request(context):
+                return daily_news_search(context)
+            return Builtin(tool="web_search", task=context.message)
+        return provider.decide(context)
+
     while queue and len(answered) < MAX_BOT_REPLIES:
         bot = queue.pop(0)
         if not again:
@@ -351,7 +360,7 @@ def run_turn(
         try:
             if billing is not None:
                 with billing.provider(bot, context.tier) as (active_provider, plan):
-                    decision = active_provider.decide(context)
+                    decision = decide(active_provider)
                     label = step_label(decision)
                     if label:
                         step(bot, label)
@@ -359,7 +368,7 @@ def run_turn(
             else:
                 if provider is None:
                     provider = (provider_factory or configured_provider)()
-                decision = provider.decide(context)
+                decision = decide(provider)
                 label = step_label(decision)
                 if label:
                     step(bot, label)

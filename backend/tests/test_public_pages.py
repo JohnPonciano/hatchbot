@@ -158,7 +158,7 @@ def test_youtube_distingue_descricao_de_legenda(addresses, with_captions):
 
 def test_qwen_pede_extrator_e_recai_na_leitura_direta(monkeypatch, addresses):
     provider = ChatCompletionsProvider(
-        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "qwen", "",
+        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "qwen3.7-plus", "",
     )
     received = []
 

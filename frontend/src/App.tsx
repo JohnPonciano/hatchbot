@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
-  ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3, Crown,
+  ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, CalendarClock, Check, CircleHelp, Clock3, Crown,
   Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown, Cpu, Menu, Megaphone, Mic, Phone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
   ShieldCheck, Sparkles, Store, Timer, Trash2, UserRound, X,
 } from 'lucide-react'
@@ -210,6 +210,8 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [hasMore, setHasMore] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [draft, setDraft] = useState('')
+  const [thinking, setThinking] = useState(false)
+  const [searchWeb, setSearchWeb] = useState(false)
   const [working, setWorking] = useState('')
   // O servidor ainda está respondendo (a resposta roda em segundo plano, mesmo com a janela fechada).
   const [serverBusy, setServerBusy] = useState(false)
@@ -268,7 +270,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const appName = (id: string) => browserStatus?.apps.find(app => app.id === id)?.name ?? id
   const uploading = uploads.files.some(item => item.status === 'uploading')
   const readyFiles = uploads.files.filter(item => item.status === 'ready' && item.attachment)
-  const canSend = (!!draft.trim() || readyFiles.length > 0) && !uploading
+  const canSend = (!!draft.trim() || (!searchWeb && readyFiles.length > 0)) && !uploading
   const [recording, setRecording] = useState(false)
 
   const apply = useCallback((recent: Message[]) => {
@@ -337,6 +339,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   async function send(content: string, withExtras = false, source?: 'voice') {
     const attachments = withExtras ? readyFiles.flatMap(item => item.attachment ? [item.attachment] : []) : []
     if ((!content.trim() && !attachments.length) || working || serverBusy || (withExtras && uploading)) return
+    if (withExtras && searchWeb && !content.trim()) return
     const chosen = withExtras ? plugins : []
     const agent = withExtras && agentMode
     if (!source) setDraft('')
@@ -350,7 +353,14 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     }
     setMessages(current => [...current, optimistic])
     try {
-      await api.send(content.trim(), botId, { attachmentIds: attachments.map(item => item.id), plugins: chosen, agent, source })
+      await api.send(content.trim(), botId, {
+        attachmentIds: attachments.map(item => item.id), plugins: chosen, agent, source,
+        thinking: withExtras && thinking, searchWeb: withExtras && searchWeb,
+      })
+      if (withExtras) {
+        setThinking(false)
+        setSearchWeb(false)
+      }
     } catch (error) {
       report(error)
     } finally {
@@ -637,7 +647,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
         }} />}
       <input ref={imagePicker} type="file" hidden multiple accept={IMAGE_ACCEPT} onChange={event => { if (event.target.files) uploads.add(event.target.files); event.target.value = '' }} />
       <input ref={filePicker} type="file" hidden multiple accept={FILE_ACCEPT} onChange={event => { if (event.target.files) uploads.add(event.target.files); event.target.value = '' }} />
-      <form className={`composer ${uploads.files.length || plugins.length || agentMode ? 'has-extras' : ''} ${dragging ? 'dragging' : ''} ${agentMode ? 'agent-on' : ''} ${recording ? 'voice-on' : ''}`} onSubmit={submit}
+      <form className={`composer ${dragging ? 'dragging' : ''} ${agentMode ? 'agent-on' : ''} ${recording ? 'voice-on' : ''}`} onSubmit={submit}
         onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true) } }}
         onDragLeave={() => setDragging(false)}
         onDrop={event => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) uploads.add(event.dataTransfer.files) }}>
@@ -653,6 +663,16 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           ? <VoiceInput config={voice} botId={botId} disabled={!!working || !ready || uploading} report={report}
             onActive={setRecording} onText={text => void send(text, true, 'voice')} />
           : <button className="primary send-button" disabled={!canSend || !!working || serverBusy || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>}
+        <div className="composer-modes" role="group" aria-label="Opções desta mensagem">
+          <button type="button" aria-pressed={thinking} disabled={working === 'send'}
+            title="Pedir raciocínio ao modelo nesta mensagem" onClick={() => setThinking(value => !value)}>
+            <Brain size={16} aria-hidden="true" /> Pensar
+          </button>
+          <button type="button" aria-pressed={searchWeb} disabled={working === 'send'}
+            title="Pesquisar na web antes de responder" onClick={() => setSearchWeb(value => !value)}>
+            <Globe size={16} aria-hidden="true" /> Buscar na web
+          </button>
+        </div>
       </form>
     </div>
   </section>

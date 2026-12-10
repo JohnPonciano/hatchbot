@@ -229,6 +229,8 @@ export interface SendOptions {
   attachmentIds?: string[]
   plugins?: string[]
   agent?: boolean
+  thinking?: boolean
+  searchWeb?: boolean
   source?: 'voice'
 }
 
@@ -885,6 +887,8 @@ export const api = {
         attachment_ids: options.attachmentIds ?? [],
         plugins: options.plugins ?? [],
         agent: options.agent ?? false,
+        ...(options.thinking ? { thinking: true } : {}),
+        ...(options.searchWeb ? { search_web: true } : {}),
         ...(options.source ? { source: options.source } : {}),
       },
     }),
