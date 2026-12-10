@@ -96,7 +96,8 @@ DESCRIPTIONS = {
         "Roda Python para cálculos, conferência de números, estatística e análise de tabelas e planilhas "
         "anexadas. Em task, inclua a operação e indique a coluna ou a entrada relevante, por exemplo "
         "'calcular a média dos valores da coluna Prazo'. A ferramenta devolve o código e sua saída. "
-        "Para entregar um arquivo, use arquivo_gerar com os resultados depois. Para mudar um projeto de "
+        "Com sandbox_python ativo, peça na tarefa também o arquivo de saída quando necessário. "
+        "Use arquivo_gerar para formatos de escritório ou quando o sandbox não estiver ativo. Para mudar um projeto de "
         "software configurado, use dev_programar."
     ),
     "arquivo_gerar": (

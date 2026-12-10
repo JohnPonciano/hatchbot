@@ -225,6 +225,7 @@ def write_file(
                 attachments=context.attachments,
                 recent_files=context.recent_files,
                 images=context.images,
+                sandbox_files=context.sandbox_files,
             ))
         except ProviderError as exc:
             if decision.tool == "web_search":
@@ -459,6 +460,11 @@ def run_turn(
 
         if isinstance(decision, (Builtin, ReadPage)):
             with conn.transaction():
+                artifact_text = ""
+                if isinstance(made, BuiltinResult) and made.artifacts:
+                    artifact_text = attachments.deliver_artifacts(
+                        conn, company_id, conversation_id, made.artifacts, bot_name,
+                    )
                 direct_news = (
                     isinstance(decision, Builtin) and decision.tool == "web_search"
                     and daily_news_request(context)
@@ -471,6 +477,8 @@ def run_turn(
                     )
                     continue
                 result = builtin_card(conn, conversation_id, decision, made, bot_name)
+                if artifact_text:
+                    result.result = f"{artifact_text}\n\n{result.result}"
             keep_going(bot, result)
             continue
 
@@ -494,7 +502,7 @@ def run_turn(
             continue
 
         if isinstance(decision, MakeFile):
-            assert made is not None and not isinstance(made, BuiltinResult)
+            assert isinstance(made, (FileContent, str))
             with conn.transaction():
                 content = attachments.deliver(
                     conn, company_id, conversation_id, decision, made, bot_name

@@ -3,6 +3,7 @@ import hashlib
 import os
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
@@ -13,7 +14,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator
 
-from . import alibaba_tools, public_pages, tool_catalog
+from . import alibaba_tools, public_pages, python_sandbox, tool_catalog
 from .usage import TIMEZONE, Timer, UsageEvent, rate_limits, read_tokens, record
 
 HANNI_NAME = "ZaiZai"
@@ -308,6 +309,7 @@ class ChatContext(BaseModel):
     recent_files: list[AttachmentText] = Field(default_factory=list)
     # As imagens seguem como partes de imagem da mensagem, fora do JSON do contexto.
     images: list[ImageInput] = Field(default_factory=list, exclude=True)
+    sandbox_files: list[python_sandbox.SandboxFile] = Field(default_factory=list, exclude=True)
     plugins: list[Plugin] = Field(default_factory=list)
     agent_mode: bool = False
     delegated: bool = False
@@ -324,6 +326,7 @@ class ChatContext(BaseModel):
     search_requested: bool = Field(default=False, exclude=True)
     # Ferramentas embutidas do modelo que o provedor oferece (hoje, as do Qwen no Alibaba).
     builtin_tools: list[BuiltinTool] = Field(default_factory=list)
+    sandbox_python: bool = False
     # O que os bots já sabem da pessoa e do negócio dela (memória longa).
     memories: list[Memory] = Field(default_factory=list)
     # Resultado da execução anterior da rotina, para saber se há novidade.
@@ -369,6 +372,7 @@ class BuiltinContext(BaseModel):
     attachments: list[AttachmentText] = Field(default_factory=list)
     recent_files: list[AttachmentText] = Field(default_factory=list)
     images: list[ImageInput] = Field(default_factory=list, exclude=True)
+    sandbox_files: list[python_sandbox.SandboxFile] = Field(default_factory=list, exclude=True)
 
 
 class FoundImage(BaseModel):
@@ -394,6 +398,7 @@ class BuiltinResult(BaseModel):
     images: list[FoundImage] = Field(default_factory=list)
     code: list[CodeRun] = Field(default_factory=list)
     sources: list[Source] = Field(default_factory=list)
+    artifacts: list[python_sandbox.SandboxFile] = Field(default_factory=list, exclude=True)
 
 
 class FileContent(BaseModel):
@@ -1620,6 +1625,27 @@ def builtin_instruction(tool: BuiltinTool) -> str:
     return f"{tool_catalog.BUILTIN_SYSTEM}\n\n{tool_catalog.BUILTIN_INSTRUCTIONS[tool]}"
 
 
+def local_python(context: BuiltinContext, generate: Callable[[str, str], str]) -> BuiltinResult:
+    import json
+
+    try:
+        files = python_sandbox.input_files(context.sandbox_files)
+        arguments: dict[str, Any] = {"task": context.task, "message": context.message, "files": list(files)}
+        if not files and context.recent_files:
+            arguments["excerpts"] = [file.model_dump() for file in context.recent_files]
+        request = json.dumps(arguments, ensure_ascii=False)
+        answer = loose_json(generate(python_sandbox.PROMPT, request))
+        code = answer.get("code") if isinstance(answer, dict) else None
+        if not isinstance(code, str):
+            raise ValueError("sem campo code")
+        output, artifacts = python_sandbox.execute(code, files)
+    except python_sandbox.SandboxError as exc:
+        raise ProviderError(str(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise ProviderError("Não consegui preparar ou executar o código Python no sandbox.") from exc
+    return BuiltinResult(text=output, code=[CodeRun(code=code, output=output)], artifacts=artifacts)
+
+
 def builtin_input(context: BuiltinContext) -> str:
     import json
 
@@ -1716,7 +1742,7 @@ FIX_FORMAT = (
 # caracteres), e o teto impede que um modelo se estenda ou "pense" sem fim por nossa conta.
 MAX_OUTPUT = {
     "decide": 3000, "browse": 600, "draft": 900, "triage": 200, "alert": 900, "file": 8000,
-    "builtin": 3000,
+    "builtin": 3000, "sandbox_code": 3500,
 }
 # Escrever um arquivo leva bem mais que uma resposta curta: o prazo da chamada é maior.
 FILE_TIMEOUT = 180.0
@@ -2093,6 +2119,10 @@ class ChatCompletionsProvider:
 
     def run_builtin(self, context: BuiltinContext) -> BuiltinResult:
         """Uma chamada à Responses API com a ferramenta embutida pedida."""
+        if context.tool == "code_interpreter" and python_sandbox.runtime():
+            return local_python(
+                context, lambda system, text: self.complete(system, text, kind="sandbox_code"),
+            )
         use_chat_search = context.tool == "web_search" and web_search_on(self.base_url, self.model)
         if context.tool not in self.builtin_tools():
             if use_chat_search:
@@ -2241,10 +2271,15 @@ class ChatCompletionsProvider:
 
     def decide(self, context: ChatContext) -> Decision:
         builtins = self.builtin_tools()
+        local = python_sandbox.runtime() is not None
+        if local and "code_interpreter" not in builtins:
+            builtins.append("code_interpreter")
         chat_search = web_search_on(self.base_url, self.model)
         if chat_search and "web_search" not in builtins:
             builtins.insert(0, "web_search")
-        context = context.model_copy(update={"builtin_tools": builtins, "web_search": chat_search})
+        context = context.model_copy(update={
+            "builtin_tools": builtins, "web_search": chat_search, "sandbox_python": local,
+        })
         context = context.model_copy(update={"builtin_tools": visible_builtins(context)})
         if alibaba_tools.model_studio(self.base_url) and daily_news_request(context):
             if "web_search" in context.builtin_tools:

@@ -2202,6 +2202,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         attachments=file_texts,
         recent_files=recent,
         images=images,
+        sandbox_files=attachments.for_sandbox(files),
         plugins=plugins,
         agent_mode=payload.agent,
         memories=memories,

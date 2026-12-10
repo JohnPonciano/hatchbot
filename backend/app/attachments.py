@@ -4,11 +4,12 @@ import base64
 import io
 import logging
 from collections.abc import Sequence
+from pathlib import Path
 from uuid import UUID
 
 from pydantic import BaseModel
 
-from . import office
+from . import office, python_sandbox
 from .db import Connection
 from .providers import AttachmentText, FileContent, ImageInput, MakeFile
 
@@ -160,6 +161,31 @@ def for_context(rows: Sequence[dict]) -> tuple[list[AttachmentText], list[ImageI
                 )
             )
     return texts, images
+
+
+def for_sandbox(rows: Sequence[dict]) -> list[python_sandbox.SandboxFile]:
+    return [python_sandbox.SandboxFile(name=row["name"], data=bytes(row["data"])) for row in rows]
+
+
+def deliver_artifacts(
+    conn: Connection, company_id: UUID, conversation_id: UUID,
+    artifacts: list[python_sandbox.SandboxFile], bot_name: str,
+) -> str:
+    from .actions import post
+
+    owner = conn.execute(
+        "SELECT user_id FROM conversations WHERE id = %s AND company_id = %s",
+        (conversation_id, company_id),
+    ).fetchone()
+    assert owner is not None
+    items = []
+    for artifact in artifacts:
+        mime = python_sandbox.MIME_TYPES[Path(artifact.name).suffix.lower()]
+        info = save(conn, company_id, owner["user_id"], artifact.name, mime, artifact.data)
+        items.append(info.model_dump(mode="json"))
+    text = f"Arquivo pronto: {items[0]['name']}." if len(items) == 1 else "Arquivos prontos para baixar."
+    post(conn, conversation_id, text, bot_name, "text", {"attachments": items})
+    return text
 
 
 def public(rows: Sequence[dict]) -> list[dict]:

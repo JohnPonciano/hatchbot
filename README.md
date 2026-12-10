@@ -232,6 +232,12 @@ Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o context
 
 ### Bot esperto: agente, raciocínio, roteador e memória
 
+- **Sandbox Python.** O agente pode executar Python com os anexos da mensagem e entregar
+  CSV, TSV, TXT, JSON, Markdown ou PNG no chat. O ambiente WASI nasce por execução, recebe
+  os anexos em modo de leitura e termina ao devolver o resultado. Usa a biblioteca padrão
+  de Python, com limites de memória, tempo e tamanho dos arquivos. A execução fica no
+  servidor ZaiZai e o modelo configurado escreve o código. A imagem Docker do backend
+  já inclui o runtime.
 - **Function calling nativo.** No Model Studio (e em OpenAI/xAI), o modelo escolhe funções separadas para pesquisar, ler páginas, buscar imagens e calcular. Cada ferramenta MCP disponível tem uma função com seus próprios parâmetros. Só as ações que fazem sentido no momento são oferecidas (por exemplo, `forget` só quando há memória). Se o provedor recusar `tools` (HTTP 400), a chamada volta para o formato JSON. `LLM_NATIVE_TOOLS=1` liga em outros endpoints compatíveis e `LLM_NATIVE_TOOLS=0` desliga.
 - **Loop de agente.** Numa mesma mensagem o bot encadeia até 8 etapas: roda código, busca imagens, consulta uma ferramenta MCP de leitura, guarda na memória e só então responde. Cada etapa aparece no chat (o card com o código ou a galeria) e o que o bot está fazendo aparece ao vivo ao lado dos pontinhos ("Pensando…", "Rodando código…"). Na última etapa ele tem que responder.
 - **Pensar e Buscar na web.** Os dois botões ficam na caixa de mensagem e valem para o próximo envio. Podem ser usados juntos. **Pensar** pede raciocínio ao Qwen no modelo do nível do bot. **Buscar na web** começa com uma consulta textual, usando as fontes para responder ou continuar a tarefa.
@@ -263,7 +269,8 @@ Também no Model Studio, os bots usam quatro **ferramentas embutidas do Qwen**, 
 
 - **Pesquisa na internet** (`web_search`): notícias do dia, preços, cotações e fatos recentes. O
   bot resume o que achou e as fontes aparecem como links embaixo do card.
-- **Code Interpreter** (`code_interpreter`): o bot escreve e roda Python para cálculos, análise de
+- **Code Interpreter** (`code_interpreter`): é usado nas instalações sem sandbox local. O bot
+  escreve e roda Python para cálculos, análise de
   dados e perguntas sobre planilhas anexadas. A resposta mostra o código e a saída num bloco que
   abre e fecha.
 - **Busca de imagens por texto** (`web_search_image`): "me mostra fotos de ipê amarelo" traz uma
