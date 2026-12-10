@@ -9,12 +9,14 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, browser, credits, heartbeat, mcp, usage, workstation
+from . import agent, browser, credits, heartbeat, mcp, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .db import Connection, connect
 from .integrations import IntegrationOwner, load_integration, workspace_provider
-from .providers import BotProfile, ChatContext, ChatMessage, LLMProvider, ProviderError, Reply
+from .providers import (
+    BotProfile, Browse, ChatContext, ChatMessage, LLMProvider, ProviderError, Reply,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +90,11 @@ def execute(conn: Connection, job: dict) -> None:
         )
         return
 
+    if job["state"] == "running" and job["kind"] == "routine":
+        conclude(conn, job, "error", "Esta execução da rotina foi interrompida por um reinício. "
+                 "Ela roda de novo no próximo horário, ou use Rodar agora em Tarefas.")
+        return
+
     owner = IntegrationOwner(job["company_id"], job["user_id"])
     with conn.transaction():
         profile = conn.execute(
@@ -113,6 +120,9 @@ def execute(conn: Connection, job: dict) -> None:
         ), conn).run(job["id"])
         return
 
+    if job["kind"] == "routine":
+        run_routine(conn, job, owner, bot, build, byok)
+        return
     if job["kind"] == "mcp":
         run_tool(conn, job, owner, bot, build, byok)
         return
@@ -137,6 +147,62 @@ def execute(conn: Connection, job: dict) -> None:
             conclude(conn, job, "done", decision.text)
     except (credits.LimitReached, ProviderError) as exc:
         conclude(conn, job, "error", str(exc))
+
+
+def run_routine(
+    conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
+    build: Callable[[str], LLMProvider], byok: bool,
+) -> None:
+    """Uma execução da rotina: o bot pesquisa e responde, ou usa o navegador se precisar."""
+    with conn.transaction():
+        update_card(conn, job["card_id"], "running", step="Trabalhando…")
+    meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
+    try:
+        with conn.transaction(), usage.recording() as calls:
+            with meter.reserve(bot.model_tier) as plan:
+                decision = build(plan.tier).decide(ChatContext(
+                    history=[], recent_checks=[], message=routines.run_message(job["goal"]),
+                    bot=bot, routine=True, agent_mode=True,
+                ))
+                meter.charge(plan, credits.credits_for(plan.tier, calls), job["bot_id"], "reply")
+            usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
+    except (credits.LimitReached, ProviderError) as exc:
+        conclude(conn, job, "error", f"Não consegui rodar a rotina: {exc}")
+        return
+    if isinstance(decision, Reply):
+        conclude(conn, job, "done", decision.text)
+        return
+    if not isinstance(decision, Browse):
+        conclude(conn, job, "error", "Não consegui entregar o resultado desta rotina. "
+                 "Tento de novo no próximo horário.")
+        return
+    # Precisa de um site: o card do navegador mostra os passos ao vivo, como no chat.
+    with conn.transaction():
+        update_card(conn, job["card_id"], "running", step="Usando o navegador…")
+        browse_card = post(conn, job["conversation_id"], f"Vou usar meu navegador para: {decision.goal}",
+                           job["bot_name"], "browse", {
+                               "bot_id": str(job["bot_id"]), "bot_name": job["bot_name"],
+                               "goal": decision.goal, "status": "queued",
+                               "step": "Abrindo o navegador…", "steps": [],
+                           })
+    run = agent.Run(agent.AgentJob(
+        company_id=owner.company_id, user_id=owner.user_id,
+        conversation_id=job["conversation_id"], conversation_bot_id=job["conversation_bot_id"],
+        bot_id=job["bot_id"], profile=bot, goal=decision.goal, start_url=decision.url,
+        card_id=browse_card, byok=byok, tier=credits.agent_tier(bot.model_tier),
+        provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
+    ), conn)
+    run.run(job["id"])
+    # O card da rotina mostra como o navegador terminou: feito, pediu ação, limite, parado ou erro.
+    with conn.transaction():
+        update_card(conn, job["card_id"], routine_outcome(run.card.get("status")), step=None)
+
+
+BROWSE_OUTCOMES = {"done", "ask", "limit", "stopped"}
+
+
+def routine_outcome(status: object) -> str:
+    return status if isinstance(status, str) and status in BROWSE_OUTCOMES else "error"
 
 
 def run_tool(

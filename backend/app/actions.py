@@ -14,13 +14,15 @@ from .db import Connection
 from .leads import check_leads, check_summary
 
 MessageKind = Literal[
-    "text", "status", "result", "approval", "bot_suggestion", "browse", "alert", "watch", "mcp", "dev"
+    "text", "status", "result", "approval", "bot_suggestion", "browse", "alert", "watch", "mcp", "dev",
+    "routine",
 ]
-RoutineAction = Literal["check_campaign_failures", "check_missing_leads", "check_computer"]
+RoutineAction = Literal["check_campaign_failures", "check_missing_leads", "check_computer", "run_goal"]
 ROUTINE_TITLES: dict[str, str] = {
     "check_campaign_failures": "Disparos que falharam",
     "check_missing_leads": "Leads fora do CRM",
     "check_computer": "Novidades no WhatsApp do computador",
+    "run_goal": "Rotina do bot",
 }
 
 

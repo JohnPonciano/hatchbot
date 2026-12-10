@@ -144,3 +144,51 @@ def test_app_without_reader_sends_screen_text_when_there_is_news():
     except Exception as exc:  # noqa: BLE001
         pytest.skip(f"Chromium indisponível: {exc}")
     assert result == {"status": "ok", "unread": 2, "text": "Carla: oi, tem horário amanhã?"}
+
+
+SLOW_WHATSAPP = """<title>WhatsApp</title><body><div id="app">WhatsApp · Carregando suas conversas</div>
+<script>setTimeout(() => { document.body.innerHTML = '<div id="pane-side"><div role="listitem">Ana</div></div>' }, 1500)</script>
+</body>"""
+
+
+def agent_view(html: str, seconds: float = 6) -> dict:
+    """O que o bot recebe ao olhar a página (snapshot), num WhatsApp falso servido localmente."""
+    async def scenario() -> dict:
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as playwright:
+            options = {"executable_path": CHROMIUM} if Path(CHROMIUM).exists() else {}
+            browser = await playwright.chromium.launch(**options)
+            context = await browser.new_context()
+            await context.route("https://web.whatsapp.com/**", lambda route: route.fulfill(
+                status=200, content_type="text/html", body=html))
+            session = service.Session("teste", context)
+            page = await context.new_page()
+            session.page = page
+            await page.goto("https://web.whatsapp.com/")
+            service.APP_LOAD_SECONDS = seconds
+            result = await service.snapshot(session)
+            await browser.close()
+            return result
+
+    return asyncio.run(scenario())
+
+
+def test_agent_waits_for_whatsapp_to_load_and_knows_it_is_connected():
+    # Antes, o bot via a tela de carregamento e pedia para ler o QR code de novo.
+    try:
+        view = agent_view(SLOW_WHATSAPP)
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"Chromium indisponível: {exc}")
+    assert view["app_state"] == "logged_in"
+    assert "Carregando" not in view["text"]
+
+
+def test_agent_sees_when_whatsapp_really_needs_the_qr_code():
+    try:
+        assert agent_view(QR_CODE)["app_state"] == "login_required"
+        assert agent_view("<title>WhatsApp</title><p>Carregando</p>", seconds=1)["app_state"] == "loading"
+    except AssertionError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"Chromium indisponível: {exc}")

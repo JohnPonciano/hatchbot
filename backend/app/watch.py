@@ -187,8 +187,25 @@ def confirm(conn: Connection, company_id: UUID, user_id: UUID, message_id: int) 
         return {"watch": watch_row(conn, UUID(payload["watch_id"])), "key": None}
     if payload.get("status") != "proposed":
         raise WatchError(409, "Essa proposta foi cancelada. Peça de novo no chat.")
+    created = create(
+        conn, message["conversation_id"], message["bot_name"], payload["source"], payload["what"],
+        payload["urgent_when"], payload["interval_minutes"],
+    )
+    conn.execute(
+        """UPDATE messages SET payload = payload || jsonb_build_object(
+               'status', 'active', 'watch_id', %s::text) WHERE id = %s""",
+        (created["watch"]["id"], message_id),
+    )
+    return created
+
+
+def create(
+    conn: Connection, conversation_id: UUID, bot_name: str | None, source: str, what: str,
+    urgent_when: str, interval_minutes: int,
+) -> dict:
+    """Liga (ou religa) um vigia e avisa na conversa do bot."""
     key, token_hash = (None, None)
-    if payload["source"] == "inbox":
+    if source == "inbox":
         key, token_hash = new_key()
     row = conn.execute(
         """INSERT INTO watches (conversation_id, source, what, urgent_when, interval_minutes,
@@ -199,29 +216,17 @@ def confirm(conn: Connection, company_id: UUID, user_id: UUID, message_id: int) 
                active = true, next_run_at = clock_timestamp(), last_error = NULL,
                hold_until = NULL, token_hash = coalesce(excluded.token_hash, watches.token_hash)
            RETURNING id""",
-        (
-            message["conversation_id"],
-            payload["source"],
-            payload["what"],
-            payload["urgent_when"],
-            payload["interval_minutes"],
-            token_hash,
-        ),
+        (conversation_id, source, what, urgent_when, interval_minutes, token_hash),
     ).fetchone()
     assert row is not None
-    conn.execute(
-        """UPDATE messages SET payload = payload || jsonb_build_object(
-               'status', 'active', 'watch_id', %s::text) WHERE id = %s""",
-        (row["id"], message_id),
-    )
     text = (
-        f"Vigia ligado: estou de olho em “{payload['what']}” "
-        f"{every(payload['interval_minutes'])}. Se aparecer algo urgente, te chamo aqui e no "
+        f"Vigia ligado: estou de olho em “{what}” "
+        f"{every(interval_minutes)}. Se aparecer algo urgente, te chamo aqui e no "
         "celular. O resto vai no resumo do fim do dia. Você pausa ou ajusta em Vigias."
     )
-    if payload["source"] == "inbox":
+    if source == "inbox":
         text += " Em Vigias está o endereço de entrada para o seu sistema mandar os avisos."
-    post(conn, message["conversation_id"], text, message["bot_name"])
+    post(conn, conversation_id, text, bot_name)
     return {"watch": watch_row(conn, row["id"]), "key": key}
 
 

@@ -1,5 +1,6 @@
 """Voz: mensagem de voz transcrita pelo realtime (falso, local) e marcada como voz no chat."""
 
+import asyncio
 import io
 import json
 import wave
@@ -189,14 +190,15 @@ def test_call_barge_in_drops_the_old_answer(database, realtime):  # noqa: F811
 
 
 @needs_database
-def test_call_is_refused_without_session_origin_or_policy(database, realtime):  # noqa: F811
+def test_call_is_refused_without_session_origin_or_policy(database, realtime, monkeypatch):  # noqa: F811
     from app import voice as voice_module
 
     with client() as browser:
         login(browser)
         with browser.websocket_connect("/api/voice/call", headers={"origin": "http://evil.example"}) as ws:
             assert "Sessão inválida" in ws.receive_json()["message"]
-        # Uma ligação por pessoa.
+        # Uma ligação por pessoa (depois de esperar a anterior fechar).
+        monkeypatch.setattr(voice_module, "wait_for_slot", lambda *args, **kwargs: asyncio.sleep(0))
         with voice_module.call_slot(browser.get("/api/me").json()["id"]):
             with browser.websocket_connect("/api/voice/call", headers=ORIGIN) as ws:
                 assert "já está numa ligação" in ws.receive_json()["message"]
@@ -273,3 +275,12 @@ def test_call_falls_back_to_the_default_voice_when_refused(database, realtime, m
             assert until(ws, "ended")[-1]["reason"] == "hangup"
     updates = [event["session"] for event in realtime.received if event["type"] == "session.update"]
     assert updates[0]["voice"] == "Ghost" and "voice" not in updates[-1]
+
+
+def test_a_new_call_waits_for_the_previous_one_to_close():
+    async def scenario():
+        with voice.call_slot("ana"):
+            asyncio.get_running_loop().call_later(0.3, voice._active_calls.discard, "ana")
+            await voice.wait_for_slot("ana", 2)
+            return "ana" not in voice._active_calls
+    assert asyncio.run(scenario())

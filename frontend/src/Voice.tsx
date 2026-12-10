@@ -44,7 +44,11 @@ class Recorder {
 
   get audio() { return this.context }
 
+  private silenced = false
+
+  /** Mudo vale também antes do microfone abrir: a faixa já nasce desligada. */
   set muted(value: boolean) {
+    this.silenced = value
     this.stream?.getAudioTracks().forEach(track => { track.enabled = !value })
   }
 
@@ -67,6 +71,7 @@ class Recorder {
       this.close()
       throw micProblem(error)
     }
+    this.muted = this.silenced
     try {
       await resumed
       if (context.state !== 'running') await context.resume()
@@ -363,14 +368,19 @@ const callLabels: Record<CallState, string> = {
  * desce em PCM16 24 kHz e toca pelo Web Audio. Se a pessoa fala por cima, o servidor manda
  * "interrupt" e o que estava tocando para na hora.
  */
-function CallSession({ botId, botName, avatar, onClose }: {
+function CallSession({ botId, botName, avatar, onClose, muted, onMute, stopping, onStopped }: {
   botId?: string
   botName: string
   avatar: ReactNode
   onClose: (saved: boolean) => void
+  /** Fica com o pai: trocar a voz recria a sessão e o mudo tem que continuar valendo. */
+  muted: boolean
+  onMute: (muted: boolean) => void
+  /** O pai pediu para encerrar (troca de voz): desliga e avisa em onStopped quando o servidor fechar. */
+  stopping: boolean
+  onStopped: () => void
 }) {
   const [state, setState] = useState<CallState>('connecting')
-  const [muted, setMuted] = useState(false)
   const [seconds, setSeconds] = useState(0)
   const [limit, setLimit] = useState(0)
   const [problem, setProblem] = useState('')
@@ -382,9 +392,15 @@ function CallSession({ botId, botName, avatar, onClose }: {
   const playing = useRef<AudioBufferSourceNode[]>([])
   const playhead = useRef(0)
   const saved = useRef(false)
-  const mutedRef = useRef(false)
+  const mutedRef = useRef(muted)
+  const stoppingRef = useRef(stopping)
   const closeRef = useRef(onClose)
-  useEffect(() => { closeRef.current = onClose })
+  const stoppedRef = useRef(onStopped)
+  useEffect(() => { closeRef.current = onClose; stoppedRef.current = onStopped })
+  useEffect(() => {
+    mutedRef.current = muted
+    if (recorder.current) recorder.current.muted = muted
+  }, [muted])
 
   const silence = useCallback(() => {
     playing.current.forEach(source => { try { source.stop() } catch { /* já parou */ } })
@@ -422,8 +438,10 @@ function CallSession({ botId, botName, avatar, onClose }: {
     socket.current = ws
     const next = new Recorder(
       value => setLevel(Math.min(1, value * 4)),
-      pcm => { if (!mutedRef.current && ws.readyState === WebSocket.OPEN) ws.send(pcm) },
+      pcm => { if (!mutedRef.current && !stoppingRef.current && ws.readyState === WebSocket.OPEN) ws.send(pcm) },
     )
+    // Antes de abrir o microfone: se a ligação anterior estava muda, esta já começa muda.
+    next.muted = mutedRef.current
     recorder.current = next
     // O microfone abre já no toque em "Ligar" (o iOS exige), enquanto o servidor conecta.
     void next.start().catch((error: unknown) => {
@@ -447,7 +465,8 @@ function CallSession({ botId, botName, avatar, onClose }: {
     ws.onclose = () => {
       setState('ended')
       recorder.current?.close()
-      if (finished) window.setTimeout(() => closeRef.current(true), 700)
+      if (stoppingRef.current) stoppedRef.current()
+      else if (finished) window.setTimeout(() => closeRef.current(true), 700)
     }
     ws.onerror = () => setProblem(current => current || 'A ligação caiu. Tente de novo.')
     return () => {
@@ -458,6 +477,19 @@ function CallSession({ botId, botName, avatar, onClose }: {
       silence()
     }
   }, [botId, play, silence])
+
+  // Troca de voz: desliga esta e só libera a próxima quando o servidor fechar (ele solta a vaga
+  // de "uma ligação por pessoa" ao terminar). Se demorar, segue mesmo assim depois de 8 s.
+  useEffect(() => {
+    if (!stopping) return
+    stoppingRef.current = true
+    silence()
+    const ws = socket.current
+    if (!ws || ws.readyState === WebSocket.CLOSED) { stoppedRef.current(); return }
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'hangup' }))
+    const fallback = window.setTimeout(() => { ws.onclose = null; ws.close(); stoppedRef.current() }, 8000)
+    return () => window.clearTimeout(fallback)
+  }, [stopping, silence])
 
   // Conta a partir do "ready" do servidor; trocar de estado (ouvindo/falando) não zera o relógio.
   const live = state !== 'connecting' && state !== 'ended'
@@ -473,14 +505,14 @@ function CallSession({ botId, botName, avatar, onClose }: {
     const value = !mutedRef.current
     mutedRef.current = value
     if (recorder.current) recorder.current.muted = value
-    setMuted(value)
+    onMute(value)
   }
 
   const ended = state === 'ended'
   return <div className="call-screen" role="dialog" aria-modal="true" aria-label={`Ligação com ${botName}`}>
     <div className={`call-avatar state-${state}`} style={{ ['--level' as string]: state === 'listening' && !muted ? level : 0 }}>{avatar}</div>
     <h2>{botName}</h2>
-    <p className="call-state" aria-live="polite">{problem && ended ? problem : muted && !ended ? 'Microfone mudo' : callLabels[state]}</p>
+    <p className="call-state" aria-live="polite">{stopping ? 'Trocando a voz…' : problem && ended ? problem : muted && !ended ? 'Microfone mudo' : callLabels[state]}</p>
     <p className="call-timer">{clock(seconds)}{limit ? <small> / {clock(limit)}</small> : null}</p>
     <div className="call-captions" aria-live="polite">
       {heard && <p className="call-heard">{heard}</p>}
@@ -510,13 +542,17 @@ export function VoiceCall({ config, botId, botName, avatar, onClose }: {
 }) {
   const [round, setRound] = useState(0)
   const [picking, setPicking] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const savedAny = useRef(false)
   return <>
     <CallSession key={round} botId={botId} botName={botName} avatar={avatar}
+      muted={muted} onMute={setMuted} stopping={stopping}
+      onStopped={() => { setStopping(false); setRound(value => value + 1) }}
       onClose={saved => onClose(saved || savedAny.current)} />
-    <button className="call-voice-button" onClick={() => setPicking(true)} aria-label="Escolher a voz"><AudioLines size={16} /> Voz</button>
+    <button className="call-voice-button" disabled={stopping} onClick={() => setPicking(true)} aria-label="Escolher a voz"><AudioLines size={16} /> Voz</button>
     {picking && <VoicePicker config={config} botId={botId} botName={botName} onClose={() => setPicking(false)}
-      onApplied={() => { savedAny.current = true; setPicking(false); setRound(value => value + 1) }} />}
+      onApplied={() => { savedAny.current = true; setPicking(false); setStopping(true) }} />}
   </>
 }
 

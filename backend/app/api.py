@@ -34,8 +34,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    attachments, browser, computer, credits, jobs, mcp, platform, platform_tools, push, signups, templates, usage,
-    voice, watch, workstation,
+    attachments, browser, computer, credits, jobs, mcp, platform, platform_tools, push, routines, signups,
+    templates, usage, voice, watch, workstation,
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
@@ -299,6 +299,17 @@ class RoutineInput(Payload):
     interval_minutes: Annotated[int, Field(ge=1, le=10080)]
     # Conferência do computador: um app (whatsapp, gmail...) ou o endereço HTTPS de um site.
     target: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
+    # Rotina do bot (run_goal): o que fazer em cada execução e, se diária, o horário "HH:MM".
+    goal: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
+    at: Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")] | None = None
+
+
+class WatchInput(Payload):
+    bot_id: BotId
+    source: Literal["leads", "campaign", "inbox"]
+    what: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+    urgent_when: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""
+    interval_minutes: Annotated[int, Field(ge=1, le=1440)] = 5
 
 
 class RoutineToggle(Payload):
@@ -1466,6 +1477,7 @@ async def voice_call(websocket: WebSocket, bot_id: UUID | None = None) -> None:
         await websocket.close(code=1008)
         return
     try:
+        await voice.wait_for_slot(str(setup.user.id))
         with voice.call_slot(str(setup.user.id)):
             result = await voice.call(websocket, setup.instructions, setup.names, voice=setup.voice)
     except voice.VoiceError as exc:
@@ -2344,12 +2356,11 @@ def followups(conn: DB, user: CurrentUser) -> list[dict]:
     ).fetchall()
 
 
-ROUTINE_COLUMNS = """r.id, r.action, r.target, r.interval_minutes, r.next_run_at, r.last_run_at,
-    r.last_error, r.active, c.bot_id, b.name AS bot_name"""
+ROUTINE_COLUMNS = routines.ROUTINE_COLUMNS
 
 
 @router.get("/routines")
-def routines(conn: DB, user: CurrentUser, bot_id: UUID | None = None) -> list[dict]:
+def list_routines(conn: DB, user: CurrentUser, bot_id: UUID | None = None) -> list[dict]:
     return conn.execute(
         f"""SELECT {ROUTINE_COLUMNS} FROM routines r
             JOIN conversations c ON c.id = r.conversation_id LEFT JOIN bots b ON b.id = c.bot_id
@@ -2360,14 +2371,14 @@ def routines(conn: DB, user: CurrentUser, bot_id: UUID | None = None) -> list[di
     ).fetchall()
 
 
-def every(minutes: int) -> str:
-    if minutes % 1440 == 0:
-        days = minutes // 1440
-        return "todo dia" if days == 1 else f"a cada {days} dias"
-    if minutes % 60 == 0:
-        hours = minutes // 60
-        return "a cada hora" if hours == 1 else f"a cada {hours} horas"
-    return "a cada minuto" if minutes == 1 else f"a cada {minutes} minutos"
+every = routines.every
+
+
+def routine_call(action: Callable[[], Any]) -> Any:
+    try:
+        return action()
+    except routines.RoutineError as exc:
+        raise HTTPException(exc.status, exc.detail) from None
 
 
 @router.post("/routines", status_code=201)
@@ -2382,6 +2393,21 @@ def create_routine(payload: RoutineInput, conn: DB, user: CurrentUser) -> dict:
             if bot is None:
                 raise HTTPException(404, "Bot não encontrado.")
             bot_name = bot["name"]
+        if payload.action == "run_goal":
+            if payload.bot_id is None:
+                raise HTTPException(422, "Rotinas ficam com um bot da equipe. Escolha um bot.")
+            if payload.target:
+                raise HTTPException(422, "Essa rotina não confere nada no computador.")
+            goal = payload.goal or ""
+            conversation_id = conversation_for(conn, user, payload.bot_id)
+            routine_id = routine_call(lambda: routines.create(
+                conn, conversation_id, goal, payload.interval_minutes, payload.at,
+            ))
+            post(conn, conversation_id,
+                 routines.created_text(goal, payload.interval_minutes, payload.at), bot_name)
+            return routines.routine_row(conn, routine_id)
+        if payload.goal or payload.at:
+            raise HTTPException(422, "Objetivo e horário só valem para a rotina do bot.")
         computer_check = payload.action == "check_computer"
         target = ""
         if computer_check:
@@ -2417,7 +2443,7 @@ def create_routine(payload: RoutineInput, conn: DB, user: CurrentUser) -> dict:
         conn.execute(
             """INSERT INTO routines (conversation_id, action, target, interval_minutes, next_run_at)
                VALUES (%s, %s, %s, %s, clock_timestamp() + %s * interval '1 minute')
-               ON CONFLICT (conversation_id, action, target) DO UPDATE SET
+               ON CONFLICT (conversation_id, action, target) WHERE action <> 'run_goal' DO UPDATE SET
                    interval_minutes = excluded.interval_minutes,
                    next_run_at = excluded.next_run_at, active = true, last_error = NULL""",
             (conversation_id, payload.action, target, payload.interval_minutes, first_run),
@@ -2467,6 +2493,53 @@ def toggle_routine(routine_id: UUID, payload: RoutineToggle, conn: DB, user: Cur
     return row
 
 
+@router.delete("/routines/{routine_id}", status_code=204)
+def delete_routine(routine_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        row = conn.execute(
+            """DELETE FROM routines r USING conversations c
+               WHERE c.id = r.conversation_id AND r.id = %s AND c.company_id = %s AND c.user_id = %s
+               RETURNING r.id""",
+            (routine_id, user.company_id, user.id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Rotina não encontrada.")
+    return Response(status_code=204)
+
+
+@router.post("/routines/{routine_id}/run", status_code=202)
+def run_routine_now(routine_id: UUID, conn: DB, user: CurrentUser) -> dict:
+    """Roda já: o worker pega a rotina no próximo segundo. Uma rotina pausada volta a valer."""
+    with conn.transaction():
+        row = conn.execute(
+            """UPDATE routines r SET next_run_at = clock_timestamp(), active = true
+               FROM conversations c
+               WHERE c.id = r.conversation_id AND r.id = %s AND c.company_id = %s AND c.user_id = %s
+               RETURNING r.id""",
+            (routine_id, user.company_id, user.id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Rotina não encontrada.")
+        return routines.routine_row(conn, routine_id)
+
+
+@router.post("/routine-proposals/{message_id}/confirm", status_code=201)
+def confirm_routine(
+    message_id: Annotated[int, Path(gt=0, lt=2**63)], conn: DB, user: CurrentUser
+) -> dict:
+    with conn.transaction():
+        return routine_call(lambda: routines.confirm(conn, user.company_id, user.id, message_id))
+
+
+@router.post("/routine-proposals/{message_id}/cancel", status_code=204)
+def cancel_routine(
+    message_id: Annotated[int, Path(gt=0, lt=2**63)], conn: DB, user: CurrentUser
+) -> Response:
+    with conn.transaction():
+        routine_call(lambda: routines.cancel(conn, user.company_id, user.id, message_id))
+    return Response(status_code=204)
+
+
 def watch_call(action: Callable[[], Any]) -> Any:
     try:
         return action()
@@ -2478,6 +2551,25 @@ def watch_call(action: Callable[[], Any]) -> Any:
 def watches(conn: DB, user: CurrentUser) -> dict:
     with conn.transaction():
         return watch.listing(conn, user.company_id, user.id)
+
+
+@router.post("/watches", status_code=201)
+def create_watch(payload: WatchInput, conn: DB, user: CurrentUser) -> dict:
+    """Vigia criado direto na tela Vigias, sem passar pelo chat."""
+    with conn.transaction():
+        bot = conn.execute(
+            "SELECT name FROM bots WHERE id = %s AND company_id = %s AND user_id = %s",
+            (payload.bot_id, user.company_id, user.id),
+        ).fetchone()
+        if bot is None:
+            raise HTTPException(404, "Bot não encontrado.")
+        conversation_id = conversation_for(conn, user, payload.bot_id)
+        result = watch_call(lambda: watch.create(
+            conn, conversation_id, bot["name"], payload.source, payload.what, payload.urgent_when,
+            payload.interval_minutes,
+        ))
+    assert isinstance(result, dict)
+    return result
 
 
 @router.post("/watch-proposals/{message_id}/confirm", status_code=201)

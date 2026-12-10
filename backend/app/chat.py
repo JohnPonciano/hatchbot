@@ -23,6 +23,7 @@ from .providers import (
     ProviderError,
     Recall,
     Review,
+    RoutineRequest,
     Schedule,
     SuggestBot,
     Delegate,
@@ -33,6 +34,7 @@ from .providers import (
     WatchRequest,
     configured_provider,
 )
+from .routines import proposal as routine_proposal
 from .watch import proposal as watch_proposal
 
 
@@ -74,6 +76,15 @@ def review_check(context: ChatContext) -> str:
 
 
 MAX_BOT_REPLIES = 4
+
+
+def web_watch(decision: WatchRequest) -> RoutineRequest:
+    """Vigia de algo da internet vira rotina de pesquisa: o bot busca e manda o que importa."""
+    goal = f"Pesquisar novidades sobre {decision.what} e mandar um resumo curto do que for importante"
+    if decision.urgent_when:
+        goal += f", destacando: {decision.urgent_when}"
+    interval = decision.interval_minutes if decision.interval_minutes >= 60 else 1440
+    return RoutineRequest(goal=goal[:1000], interval_minutes=interval)
 
 Roster = Sequence[tuple[str, BotProfile | None]]
 # Chamado quando um bot decide usar o navegador: recebe o bot, a decisão e o id do card.
@@ -231,7 +242,7 @@ def run_turn(
             continue
 
         with conn.transaction():
-            kind: Literal["text", "result", "bot_suggestion", "browse", "watch"] = "text"
+            kind: Literal["text", "result", "bot_suggestion", "browse", "watch", "routine"] = "text"
             browse = (
                 isinstance(decision, Browse) and context.agent_mode
                 and bot is not None and on_browse is not None
@@ -278,9 +289,18 @@ def run_turn(
                     if schedule
                     else "A equipe já apresentou a proposta para essa checagem."
                 )
+            elif isinstance(decision, WatchRequest) and decision.source == "outro" and bot:
+                # Notícias, sites e assuntos da internet: o bot pesquisa sozinho numa rotina.
+                content, routine_kind, payload = routine_proposal(
+                    web_watch(decision), has_bot=True
+                )
+                kind = "routine" if routine_kind == "routine" else "text"
             elif isinstance(decision, WatchRequest):
                 content, watch_kind, payload = watch_proposal(decision)
                 kind = "watch" if watch_kind == "watch" else "text"
+            elif isinstance(decision, RoutineRequest):
+                content, routine_kind, payload = routine_proposal(decision, has_bot=bot is not None)
+                kind = "routine" if routine_kind == "routine" else "text"
             elif isinstance(decision, Browse):
                 content = NO_BROWSER
                 if bot is not None and not context.agent_mode:

@@ -319,7 +319,7 @@ Peça para um bot "ficar de olho" em algo, por exemplo: *"Fica de olho nos leads
 
 O bot nunca responde nem envia nada sozinho. Quando você pede algo que ele ainda não consegue ler (e-mail, WhatsApp, Instagram, agenda), ele diz isso em vez de prometer.
 
-A página **Vigias** lista os alertas abertos e os vigias, onde dá para pausar, mudar a frequência e o critério de urgência, testar o alerta e apagar.
+A página **Vigias** lista os alertas abertos e os vigias, onde dá para criar um vigia direto (**Novo vigia**), pausar, mudar a frequência e o critério de urgência, testar o alerta e apagar. Notícias, preços e sites não são fontes de vigia: um pedido como *"fica de olho nas notícias do Banco Central"* vira uma proposta de rotina.
 
 Fontes de hoje: `leads` (formulários x CRM), `campaign` (disparos que falharam) e `inbox`, um endereço de entrada para qualquer sistema mandar avisos. Gere a chave em Vigias e envie:
 
@@ -330,6 +330,12 @@ curl -X POST "$DOT_PUBLIC_URL/api/hooks/watches/<id-do-vigia>/events" \
 ```
 
 `id` é opcional e evita duplicados. O limite é de 120 avisos por hora por vigia. Uma integração nova (o e-mail nativo, por exemplo) entra como uma função em `SOURCES`, em `backend/app/watch.py`, ou entregando os eventos nesse mesmo endereço.
+
+### Rotinas do bot: trabalho que se repete sozinho
+
+Peça para um bot algo que se repete, por exemplo: *"Me manda as principais notícias de IA todo dia às 8h."* O bot mostra um card com o que vai fazer e quando, e a rotina só é criada depois de **Criar rotina**. Na hora marcada, mesmo com o app fechado, o worker põe o trabalho na fila do bot; ele pesquisa na internet (ou usa o navegador, se precisar entrar num site) e manda o resultado na conversa dele, com aviso no celular.
+
+A tela **Tarefas** lista as rotinas de todos os bots e tem **Nova rotina** para criar sem passar pelo chat (bot, o que fazer, frequência e horário). Cada rotina tem **Rodar agora**, **Pausar** e apagar. Rotinas diárias seguem o relógio local (`CREDIT_TIMEZONE`, padrão `America/Sao_Paulo`). O intervalo mínimo é 15 minutos, cada bot tem até 10 rotinas ativas e uma execução que ainda não terminou não é repetida. Cada execução gasta créditos como uma resposta do bot.
 
 ### Plataforma (super admin)
 
