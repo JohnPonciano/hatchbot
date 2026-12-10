@@ -137,6 +137,10 @@ export interface RoutinePayload {
   at?: string | null
   routine_id?: string
   step?: string | null
+  // Resumo do que a execução entregou (o servidor guarda para comparar com a próxima).
+  result?: string
+  // Sem novidade desde a última execução: nenhuma mensagem nova, o resumo fica só no card.
+  quiet?: boolean
 }
 
 export interface RoutineGoalInput {

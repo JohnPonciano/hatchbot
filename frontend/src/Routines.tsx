@@ -59,9 +59,11 @@ export function RoutineCard({ routine, text, onConfirm, onCancel }: {
       <p className="card-summary">{routine.goal}</p>
       <p className={`routine-run-state ${routine.status}`}>
         {live ? <><span className="status-spinner" aria-hidden="true" /> {routine.step || 'Trabalhando…'}</>
+          : routine.status === 'done' && routine.quiet ? <><CircleCheck size={14} /> Feito. Nada novo desde a última vez.</>
           : routine.status === 'done' ? <><CircleCheck size={14} /> Feito. O resultado está logo abaixo.</>
           : <><TriangleAlert size={14} /> {runProblems[routine.status] ?? runProblems.error}</>}
       </p>
+      {routine.status === 'done' && routine.quiet && routine.result && <p className="routine-quiet-summary">{routine.result}</p>}
     </div>
   }
 

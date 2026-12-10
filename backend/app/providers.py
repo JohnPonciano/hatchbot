@@ -897,6 +897,9 @@ class MockProvider:
 
     def choose(self, context: ChatContext) -> Decision:
         if context.routine:
+            if context.last_result:
+                # Segunda execução no simulado: nada novo, a pessoa não é incomodada.
+                return Reply(text="Nada novo desde a última execução, no modo demonstração.", quiet=True)
             return Reply(text="Rotina feita no modo demonstração: " + context.message[:1100])
         if context.delegated:
             return Reply(text="Recebi a tarefa no modo demonstração: " + context.message[:1100])

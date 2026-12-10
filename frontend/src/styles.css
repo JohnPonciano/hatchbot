@@ -1879,3 +1879,6 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
   padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; }
 .memory-list li span { display: grid; gap: 2px; }
 .memory-list small { color: var(--muted); font-size: 0.75rem; }
+
+/* Rotina sem novidade: o resumo fica no próprio card, sem mensagem nova. */
+.routine-quiet-summary { margin: 6px 0 0; font-size: .85rem; color: var(--text); white-space: pre-wrap; }
