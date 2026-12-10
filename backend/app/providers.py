@@ -537,6 +537,10 @@ class ProviderError(Exception):
     pass
 
 
+class PageNeedsBrowser(ProviderError):
+    pass
+
+
 FENCE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
 
 
@@ -686,6 +690,8 @@ MAX_FOUND_IMAGES = 12
 def page_result(url: str) -> BuiltinResult:
     try:
         page = public_pages.read_public_page(url)
+    except public_pages.PageNeedsBrowser as exc:
+        raise PageNeedsBrowser(str(exc)) from exc
     except public_pages.PageError as exc:
         raise ProviderError(str(exc)) from exc
     return BuiltinResult(text=page.text, sources=[Source(title=page.title, url=page.url)])

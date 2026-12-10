@@ -23,6 +23,7 @@ from .providers import (
     Decision,
     LLMProvider,
     ProviderError,
+    PageNeedsBrowser,
     Recall,
     ReadPage,
     Review,
@@ -175,15 +176,40 @@ class ToolHooks:
     develop: Callable[[BotProfile | None, Develop, str], str] | None = None
 
 
+class BrowserFallback(Browse):
+    """Ação interna, produzida pelo chat após uma leitura pública falhar."""
+
+
+def browser_fallback(context: ChatContext, bot: BotProfile | None, url: str | None = None) -> BrowserFallback | None:
+    if bot is None or not context.agent_mode or context.last_step:
+        return None
+    links = set()
+    for match in re.finditer(r"""https?://[^\s<>"'`]+""", context.message, re.IGNORECASE):
+        try:
+            links.add(str(public_pages.url_for_read(match.group().rstrip(".,;!?)]}"))))
+        except public_pages.PageError:
+            return None
+    if len(links) != 1:
+        return None
+    (link,) = links
+    if url is not None and url != link:
+        return None
+    goal = ("Leia esta página e cite o endereço como fonte. Se exigir interação, peça "
+            "que a pessoa assuma o controle. Pedido: ")
+    return BrowserFallback(url=link, goal=goal + context.message[:500 - len(goal)])
+
+
 def write_file(
     provider: LLMProvider, decision: Any, context: ChatContext, bot: BotProfile | None
-) -> FileContent | BuiltinResult | str | None:
+) -> FileContent | BuiltinResult | BrowserFallback | str | None:
     """A segunda etapa de make_file e de builtin_tool, com o mesmo modelo e na mesma cobrança:
     escrever o conteúdo do arquivo ou rodar a ferramenta embutida."""
     if isinstance(decision, ReadPage):
         try:
             read = getattr(provider, "read_page", page_result)
             return read(decision.url)
+        except PageNeedsBrowser as exc:
+            return browser_fallback(context, bot, decision.url) or str(exc)
         except ProviderError as exc:
             return str(exc)
     if isinstance(decision, Builtin):
@@ -201,6 +227,10 @@ def write_file(
                 images=context.images,
             ))
         except ProviderError as exc:
+            if decision.tool == "web_search":
+                fallback = browser_fallback(context, bot)
+                if fallback:
+                    return fallback
             return f"Não consegui usar a ferramenta agora. {exc}"
     if not isinstance(decision, MakeFile):
         return None
@@ -424,6 +454,9 @@ def run_turn(
             keep_going(bot, result)
             continue
 
+        if isinstance(made, BrowserFallback):
+            decision = made
+
         if isinstance(decision, (Builtin, ReadPage)):
             with conn.transaction():
                 direct_news = (
@@ -548,7 +581,11 @@ def run_turn(
                 if bot is not None and not context.agent_mode:
                     content = "Para eu usar o navegador, ative o modo agente nesta conversa."
                 if browse:
-                    content = f"Vou usar meu navegador para: {decision.goal}"
+                    content = (
+                        "A consulta direta falhou. Vou tentar ler o link no navegador."
+                        if isinstance(decision, BrowserFallback)
+                        else f"Vou usar meu navegador para: {decision.goal}"
+                    )
                     kind = "browse"
                     payload = {
                         "bot_name": bot_name,

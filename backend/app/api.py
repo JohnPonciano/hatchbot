@@ -41,7 +41,7 @@ from . import (
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
-from .chat import MemoryHooks, ToolHooks, append_message, mentioned, run_turn
+from .chat import BrowserFallback, MemoryHooks, ToolHooks, append_message, mentioned, run_turn
 from .router import route
 from .db import Connection, connect
 from .enterprise import (
@@ -2235,7 +2235,8 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                     target = bot_ids[id(bot)]
                     jobs.update_card(conn, card_id, "queued", bot_id=str(target))
                     jobs.enqueue(conn, conversation_id, card_id, target, bot.name, "browse",
-                                 decision.goal, decision.url)
+                                 decision.goal, decision.url,
+                                 payload={"read_only": True} if isinstance(decision, BrowserFallback) else None)
 
                 def on_delegate(sender: BotProfile | None, decision: Delegate) -> bool:
                     target = next(

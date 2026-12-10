@@ -252,6 +252,12 @@ o extrator não está disponível. No YouTube, o bot indica se recebeu legenda p
 ou apenas os metadados disponíveis. Páginas que exigem login devem ser abertas no
 navegador com a participação da pessoa.
 
+Nos agentes criados pelo usuário ou pela ZaiZai, o modo agente vem ligado por padrão.
+Se a busca falhar ou a leitura direta for bloqueada e o pedido indicar um único link
+público, o agente pode abrir esse endereço no navegador para leitura. O fallback
+pede que a pessoa assuma o controle quando precisar clicar, navegar para outra
+página ou fazer login. Vale a preferência de modo agente da conversa.
+
 Também no Model Studio, os bots usam quatro **ferramentas embutidas do Qwen**, pela Responses API
 (`/responses` no mesmo `LLM_BASE_URL`):
 

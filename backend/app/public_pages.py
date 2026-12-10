@@ -28,6 +28,10 @@ class PageError(ValueError):
     pass
 
 
+class PageNeedsBrowser(PageError):
+    """O navegador pode ler a página se a extração direta foi bloqueada ou retornou vazia."""
+
+
 @dataclass(frozen=True)
 class Page:
     url: str
@@ -125,7 +129,7 @@ def fetch(client: httpx.Client, url: httpx.URL, deadline: float) -> tuple[httpx.
                             raise PageError("O site redirecionou para uma conexão sem HTTPS.")
                         break
                     if response.status_code in {401, 403}:
-                        raise PageError(
+                        raise PageNeedsBrowser(
                             "A página exige login ou bloqueia leitura direta. Abra no navegador do bot."
                         )
                     if response.is_error:
@@ -340,5 +344,5 @@ def read_page(client: httpx.Client, url: httpx.URL, deadline: float) -> Page:
     else:
         title, body = "", raw.strip()
     if not body:
-        raise PageError("A página não mostrou texto. Se exigir interação, abra no navegador do bot.")
+        raise PageNeedsBrowser("A página não mostrou texto. Se exigir interação, abra no navegador do bot.")
     return Page(str(final), shorten(title, 200), shorten(body))
