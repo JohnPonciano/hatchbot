@@ -359,6 +359,13 @@ MAX_CALL_CHUNK = 64 * 1024
 _active_calls: set[str] = set()
 
 
+async def wait_for_slot(user_key: str, seconds: float = 3.0) -> None:
+    """Uma reconexão (troca de voz) pode chegar antes de a ligação anterior terminar de fechar."""
+    deadline = time.monotonic() + seconds
+    while user_key in _active_calls and time.monotonic() < deadline:
+        await asyncio.sleep(0.1)
+
+
 @contextmanager
 def call_slot(user_key: str) -> Iterator[None]:
     if user_key in _active_calls:

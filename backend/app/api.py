@@ -1466,6 +1466,7 @@ async def voice_call(websocket: WebSocket, bot_id: UUID | None = None) -> None:
         await websocket.close(code=1008)
         return
     try:
+        await voice.wait_for_slot(str(setup.user.id))
         with voice.call_slot(str(setup.user.id)):
             result = await voice.call(websocket, setup.instructions, setup.names, voice=setup.voice)
     except voice.VoiceError as exc:
