@@ -298,7 +298,7 @@ def test_busca_sem_fontes_confirmadas_recusa_resultado(monkeypatch):
 
 
 @needs_database
-def test_chat_search_web_and_thinking_apply_only_to_selected_turn(database, monkeypatch):
+def test_chat_search_web_and_thinking_apply_only_to_selected_turn(database, monkeypatch):  # noqa: F811
     seen = []
 
     def decide(self, context):
