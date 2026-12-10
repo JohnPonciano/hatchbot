@@ -11,9 +11,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PROFILE_DIR=/profiles \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /code
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
+# O Node que vem com o Playwright precisa da libatomic, que a imagem slim não traz.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 fonts-noto-color-emoji \
+    && pip install --no-cache-dir -r requirements.txt \
     && playwright install --with-deps --only-shell chromium \
-    && apt-get install -y --no-install-recommends fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/* /root/.cache \
     && groupadd --gid 1001 pwuser && useradd --create-home --uid 1001 --gid 1001 pwuser \
     && mkdir -p /profiles && chown pwuser:pwuser /profiles
