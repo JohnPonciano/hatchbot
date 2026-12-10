@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  CheckCircle2, FileSpreadsheet, FileText, Globe, Hand, ImagePlus, Loader2, MousePointerClick, Paperclip, Plug, Presentation, Send, Square, X,
+  CheckCircle2, Code2, ExternalLink, FileSpreadsheet, FileText, Globe, Hand, ImagePlus, Loader2, MousePointerClick, Paperclip, Plug, Presentation, Send, Square, X,
 } from 'lucide-react'
 import { api, attachmentUrl, browserStreamUrl } from './api'
-import type { Attachment, Bot, BrowsePayload, BrowserStatus, UserExtras } from './api'
+import type { Attachment, Bot, BrowsePayload, BrowserStatus, BuiltinPayload, UserExtras } from './api'
 import { Creature } from './Egg'
 
 export const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
@@ -168,6 +168,34 @@ export function MessageExtras({ extras }: { extras: UserExtras }) {
       {extras.plugins?.map(name => <span key={name} className="tool-chip"><Plug size={12} /> {name}</span>)}
     </div>}
   </div>
+}
+
+export function isBuiltin(payload: unknown): payload is BuiltinPayload {
+  return typeof payload === 'object' && payload !== null && 'builtin_tool' in payload
+}
+
+/** O que a ferramenta embutida devolveu: galeria de imagens e o código que rodou. */
+export function BuiltinOutput({ payload }: { payload: BuiltinPayload }) {
+  const images = payload.found_images ?? []
+  const runs = payload.code_runs ?? []
+  return <>
+    {images.length > 0 && <div className="found-images">
+      {images.map(image => <a key={image.url} href={image.page || image.url} target="_blank" rel="noreferrer noopener" title={image.title || image.url}>
+        <img src={image.url} alt={image.title} loading="lazy" referrerPolicy="no-referrer"
+          onError={event => { event.currentTarget.parentElement?.classList.add('broken') }} />
+        <span>{image.title || hostOf(image.page || image.url)} <ExternalLink size={11} /></span>
+      </a>)}
+    </div>}
+    {runs.map((run, index) => <details key={index} className="code-run">
+      <summary><Code2 size={14} /> Código que rodei{runs.length > 1 ? ` (${index + 1})` : ''}</summary>
+      <pre><code>{run.code}</code></pre>
+      {run.output && <pre className="code-output"><code>{run.output}</code></pre>}
+    </details>)}
+  </>
+}
+
+function hostOf(url: string) {
+  try { return new URL(url).hostname.replace(/^www\./, '') } catch { return url }
 }
 
 /** Tela do navegador do bot, só para assistir, atualizada ao vivo pela transmissão. */

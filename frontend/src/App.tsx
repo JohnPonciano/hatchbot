@@ -19,7 +19,7 @@ import { BotSettings } from './Bots'
 import { BotActionsMenu, DeleteBotDialog } from './BotActions'
 import type { BotMenuAnchor } from './BotActions'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
-import { BrowseCard, ComposerExtras, FILE_ACCEPT, IMAGE_ACCEPT, isUserExtras, MessageExtras, PlusMenu, useUploads } from './ChatExtras'
+import { BrowseCard, BuiltinOutput, ComposerExtras, FILE_ACCEPT, IMAGE_ACCEPT, isBuiltin, isUserExtras, MessageExtras, PlusMenu, useUploads } from './ChatExtras'
 import { Creature } from './Egg'
 import { useVoiceConfig, VoiceCall, VoiceInput } from './Voice'
 import type { Mood } from './Egg'
@@ -529,6 +529,11 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                               report(error)
                             }
                           }} />
+                        : isBuiltin(message.payload)
+                          ? <div className="bubble-stack builtin-stack">
+                            <div className="bubble">{withMentions(message.content, names)}</div>
+                            <BuiltinOutput payload={message.payload} />
+                          </div>
                         : message.payload && 'econ' in message.payload
                           ? <div className="bubble-stack econ-stack">
                             <div className="bubble">{withMentions(message.content, names)}</div>

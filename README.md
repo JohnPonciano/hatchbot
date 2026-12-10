@@ -224,6 +224,22 @@ Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o context
 
 No Model Studio, as conversas também **pesquisam na internet** sozinhas (`enable_search`): preço, notícia, endereço ou cotação vêm na resposta, sem abrir o navegador. `LLM_WEB_SEARCH=0` desliga.
 
+Também no Model Studio, os bots usam três **ferramentas embutidas do Qwen**, pela Responses API
+(`/responses` no mesmo `LLM_BASE_URL`):
+
+- **Code Interpreter** (`code_interpreter`): o bot escreve e roda Python para cálculos, análise de
+  dados e perguntas sobre planilhas anexadas. A resposta mostra o código e a saída num bloco que
+  abre e fecha.
+- **Busca de imagens por texto** (`web_search_image`): "me mostra fotos de ipê amarelo" traz uma
+  galeria com as imagens e o link de cada uma.
+- **Busca reversa** (`image_search`): mande uma foto e pergunte de onde ela é; o bot mostra imagens
+  parecidas e as páginas de origem.
+
+`LLM_TOOLS_MODEL` escolhe o modelo dessas chamadas (por exemplo `qwen3.8-max`; sem ele, vale o
+modelo do nível do bot) e `LLM_BUILTIN_TOOLS=0` desliga as três. Em outros provedores elas não
+aparecem para o bot. A galeria carrega as imagens direto dos sites de origem, por isso o
+Content-Security-Policy do `frontend/nginx.conf` libera imagens `https:`.
+
 **Máquina de desenvolvimento padrão.** Com a IA do servidor configurada, todo bot já tem uma máquina: a pasta de trabalho da empresa (um git local, sem GitHub), onde o **Qwen Code** cria e altera arquivos com a mesma chave do servidor (`LLM_MODEL_CODE`, padrão `qwen3-coder-plus`). Para programar num repositório do GitHub, configure a máquina do bot. Em produção, troque `WORKSTATION_TOKEN` por um segredo longo.
 
 Use o endereço da região em que a chave foi criada: `dashscope-intl` (Singapura), `dashscope-us` (Virgínia) ou `dashscope` (Pequim). Com a região errada, o provedor responde HTTP 401. Os modelos citados leem só texto: para anexos com imagem, aponte um nível para um modelo com visão, como `qwen-vl-plus`.
