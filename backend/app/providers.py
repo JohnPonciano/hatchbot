@@ -2048,12 +2048,13 @@ class ChatCompletionsProvider:
                 ),
                 "input": str(target),
                 "tools": [{"type": "web_search"}, {"type": "web_extractor"}],
+                "enable_thinking": True,
                 "max_output_tokens": 1800,
-            }, 15.0)
+            }, max(self.timeout, 60.0))
             extracted = any(
                 item.get("type") == "web_extractor_call"
                 and item.get("status") in {None, "completed"}
-                for item in response.get("output", []) if isinstance(item, dict)
+                for item in (response.get("output") or []) if isinstance(item, dict)
             )
             if extracted:
                 result = parse_responses(response)

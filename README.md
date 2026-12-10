@@ -213,14 +213,20 @@ Exemplo com o **Alibaba Cloud Model Studio** (Qwen), que tem endpoint OpenAI-com
 ```dotenv
 LLM_PROVIDER=openai_compatible
 LLM_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
-LLM_MODEL=qwen-plus
-LLM_MODEL_RAPIDO=qwen-flash
-LLM_MODEL_AVANCADO=qwen3-max
+LLM_MODEL=qwen3.7-plus
+LLM_MODEL_RAPIDO=qwen3.7-flash
+LLM_MODEL_AVANCADO=qwen3.7-max
+LLM_TOOLS_MODEL=qwen3.7-plus
 LLM_API_KEY=chave-do-model-studio
 LLM_TIMEOUT=60
 ```
 
 **A resposta continua mesmo com a janela fechada.** O turno do bot roda em segundo plano no servidor (`CHAT_WORKERS`, padrão 8 turnos ao mesmo tempo): a requisição do chat volta na hora e a tela acompanha pelo `/api/events`. Ao voltar para a janela, ela confere em `/api/chat/state` se o bot ainda trabalha. `CHAT_BACKGROUND=0` volta a responder dentro da requisição.
+
+Use a chave da API do Model Studio por consumo e a URL da região ou do workspace
+mostrada no console da Alibaba. O endpoint de Coding Plan tem outro escopo e a
+documentação do Alibaba restringe seu uso em scripts automatizados e backends.
+[Documentação do Coding Plan](https://www.alibabacloud.com/help/en/model-studio/coding-plan)
 
 Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o contexto sem campos vazios e encurta o histórico (20 mensagens, 600 caracteres cada). O prompt de sistema é sempre o mesmo e vai primeiro, então o cache implícito do Model Studio cobra só uma fração dele nas chamadas seguintes.
 
@@ -236,7 +242,7 @@ Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o context
 
 A busca textual `web_pesquisar` consulta fatos recentes e devolve fontes clicáveis.
 `web_ler_pagina` lê o endereço público enviado no chat. No Qwen, tenta o extrator
-da Responses API com busca habilitada. A leitura direta do servidor é usada quando
+da Responses API com busca e raciocínio habilitados. A leitura direta do servidor é usada quando
 o extrator não está disponível. No YouTube, o bot indica se recebeu legenda pública
 ou apenas os metadados disponíveis. Páginas que exigem login devem ser abertas no
 navegador com a participação da pessoa.
@@ -362,7 +368,7 @@ Como funciona:
 | `VOICE_CALL_MAX_MINUTES` | `15` | Duração máxima de uma ligação. |
 | `VOICE_VOICES` | Ethan, Cherry, Serena, Chelsie | Vozes da ligação, `Id:Rótulo,Id:Rótulo`. A voz padrão do modelo sempre aparece. |
 
-No Coolify, defina `VOICE_ENABLED=1` junto com o `LLM_BASE_URL` e a `LLM_API_KEY` do Token Plan. O nginx do `web` já aceita o upload de áudio em `/api/voice/transcribe` e o WebSocket da ligação em `/api/voice/call`.
+No Coolify, defina `VOICE_ENABLED=1` e use a `LLM_BASE_URL` e a `LLM_API_KEY` do Model Studio com acesso à API de voz em tempo real. O nginx do `web` já aceita o upload de áudio em `/api/voice/transcribe` e o WebSocket da ligação em `/api/voice/call`.
 
 Os testes (`backend/tests/test_voice.py`) usam um servidor realtime falso local (`tests/voice_fake.py`); nunca chamam o Alibaba.
 

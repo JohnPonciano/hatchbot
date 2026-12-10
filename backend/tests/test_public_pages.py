@@ -173,3 +173,32 @@ def test_qwen_pede_extrator_e_recai_na_leitura_direta(monkeypatch, addresses):
     assert provider.read_page("https://example.org/aviso").text == "Texto verificado pela leitura direta."
     assert received[0][0] == "/responses"
     assert received[0][1]["tools"] == [{"type": "web_search"}, {"type": "web_extractor"}]
+
+
+def test_qwen_aceita_resultado_documentado_do_extrator(monkeypatch, addresses):
+    monkeypatch.setenv("LLM_TOOLS_MODEL", "qwen3.7-plus")
+    monkeypatch.setenv("LLM_THINKING", "0")  # A opção do chat não desliga o extrator.
+    provider = ChatCompletionsProvider(
+        "https://workspace.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", "qwen3.7-flash", "",
+    )
+
+    def request(self, path, body, timeout):
+        assert path == "/responses"
+        assert body["model"] == "qwen3.7-plus"
+        assert body["input"] == "https://example.org/aviso"
+        assert body["enable_thinking"] is True
+        assert body["tools"] == [{"type": "web_search"}, {"type": "web_extractor"}]
+        return {"output": [
+            {"type": "web_extractor_call", "status": "completed", "goal": "Ler o aviso"},
+            {"type": "message", "content": [{"type": "output_text", "text": "A biblioteca reabre às 9h."}]},
+        ]}
+
+    def reject_fallback(url):
+        raise AssertionError("O extrator respondeu com sucesso e deve ser usado.")
+
+    monkeypatch.setattr(ChatCompletionsProvider, "request", request)
+    monkeypatch.setattr(public_pages, "read_public_page", reject_fallback)
+    result = provider.read_page("https://example.org/aviso")
+    assert addresses == ["example.org"]
+    assert result.text == "A biblioteca reabre às 9h."
+    assert [source.url for source in result.sources] == ["https://example.org/aviso"]
