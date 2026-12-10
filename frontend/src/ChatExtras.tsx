@@ -136,7 +136,7 @@ export function ComposerExtras({ files, plugins, appName, agent, onRemoveFile, o
 
 export function isUserExtras(payload: unknown): payload is UserExtras {
   return typeof payload === 'object' && payload !== null
-    && ('attachments' in payload || 'plugins' in payload || 'agent' in payload)
+    && ('attachments' in payload || 'plugins' in payload || 'agent' in payload || 'source' in payload)
 }
 
 export function MessageExtras({ extras }: { extras: UserExtras }) {

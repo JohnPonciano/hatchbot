@@ -265,6 +265,36 @@ curl -X POST "$DOT_PUBLIC_URL/api/billing/packs/<id-do-pacote>/paid" -H "X-Billi
 
 Os preços dos pacotes ficam em `PACKS`, em `backend/app/credits.py`.
 
+### Voz
+
+Com `VOICE_ENABLED=1`, o chat ganha um microfone no lugar do botão de enviar enquanto o campo está vazio:
+
+- **No celular:** segure para gravar e solte para enviar; deslize para o lado para cancelar.
+- **No computador (ou num toque rápido):** clique para começar e use os botões de cancelar e enviar.
+- **Durante a gravação:** aparecem o tempo e o nível do som, e ela para sozinha em `VOICE_MAX_SECONDS`.
+- **Na conversa:** o áudio vira texto ("Transcrevendo…") e entra como uma mensagem normal, com um 🎤 discreto.
+
+Como funciona:
+
+- O navegador grava em PCM16 mono 16 kHz com um AudioWorklet (`frontend/public/voice-recorder.js`) e manda o áudio para `POST /api/voice/transcribe`.
+- A API abre uma sessão no modelo realtime do Alibaba (`VOICE_MODEL`, por WebSocket, com a `LLM_API_KEY`), só para transcrever, e devolve o texto.
+- **A chave nunca vai para o navegador**, e o áudio não é guardado.
+- Nomes que a IA costuma errar ("Jajá" → ZaiZai, nomes dos bots) são corrigidos na transcrição.
+- O uso entra em **Uso e limites** como `alibaba_realtime` e os créditos são cobrados com o tipo `voice`.
+- Sem `allow_external_ai` na empresa, a voz fica indisponível.
+
+| Variável | Padrão | O que faz |
+| --- | --- | --- |
+| `VOICE_ENABLED` | `0` | Liga a voz. |
+| `VOICE_REALTIME_URL` | derivado do `LLM_BASE_URL` | Endereço `wss://…/api-ws/v1/realtime`. Vazio: usa o host do `LLM_BASE_URL` quando é Alibaba. |
+| `VOICE_MODEL` | `qwen-audio-3.0-realtime-plus` | Modelo realtime. |
+| `VOICE_MAX_SECONDS` | `120` | Duração máxima de uma mensagem de voz. |
+| `VOICE_CALL_MAX_MINUTES` | `15` | Duração máxima de uma ligação. |
+
+No Coolify, defina `VOICE_ENABLED=1` junto com o `LLM_BASE_URL` e a `LLM_API_KEY` do Token Plan. O nginx do `web` já aceita o upload de áudio em `/api/voice/transcribe`.
+
+Os testes (`backend/tests/test_voice.py`) usam um servidor realtime falso local (`tests/voice_fake.py`); nunca chamam o Alibaba.
+
 ### Vigias: o bot fica de olho e te chama quando é urgente
 
 Peça para um bot "ficar de olho" em algo, por exemplo: *"Fica de olho nos leads do CRM e me chama se aparecer pedido de demonstração."* O bot mostra um card com o que vai vigiar, o que conta como urgente e a frequência, e o vigia só começa depois de **Ligar vigia**. A partir daí:

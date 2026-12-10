@@ -73,6 +73,7 @@ export interface UserExtras {
   attachments?: Attachment[]
   plugins?: string[]
   agent?: boolean
+  source?: 'voice'
 }
 
 export type BrowseStatus = 'queued' | 'running' | 'paused' | 'done' | 'ask' | 'stopped' | 'limit' | 'error'
@@ -168,6 +169,17 @@ export interface SendOptions {
   attachmentIds?: string[]
   plugins?: string[]
   agent?: boolean
+  source?: 'voice'
+}
+
+/** Voz: o que o servidor libera. A chave da IA fica no servidor; o navegador só fala com a nossa API. */
+export interface VoiceConfig {
+  enabled: boolean
+  reason: string | null
+  max_seconds: number
+  call_max_minutes: number
+  sample_rate: number
+  output_rate: number
 }
 export interface DelegationPayload {
   action: 'delegate'
@@ -794,8 +806,24 @@ export const api = {
         attachment_ids: options.attachmentIds ?? [],
         plugins: options.plugins ?? [],
         agent: options.agent ?? false,
+        ...(options.source ? { source: options.source } : {}),
       },
     }),
+  voiceConfig: (signal?: AbortSignal) => request<VoiceConfig>('/voice', { signal }),
+  transcribe: async (pcm: Int16Array<ArrayBuffer>, botId?: string, signal?: AbortSignal) => {
+    const query = botId ? `?bot_id=${encodeURIComponent(botId)}` : ''
+    const response = await fetch('/api/voice/transcribe' + query, {
+      method: 'POST',
+      body: pcm,
+      headers: { 'X-Dot-Request': '1', 'Content-Type': 'audio/pcm', Accept: 'application/json' },
+      signal,
+    })
+    if (!response.ok) {
+      const error: { detail?: unknown } = await response.json().catch(() => ({}))
+      throw new ApiError(response.status, typeof error.detail === 'string' ? error.detail : 'Não consegui transcrever o áudio. Tente de novo.')
+    }
+    return response.json() as Promise<{ text: string; seconds: number }>
+  },
   proposeDelegation: (botId: string | undefined, targetId: string, task: string) =>
     request<{ id: number }>('/chat/delegate', {
       method: 'POST', body: { bot_id: botId, target_id: targetId, task },

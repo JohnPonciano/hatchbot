@@ -1736,3 +1736,29 @@ button, a, summary, select { touch-action: manipulation; }
   .stage-actions:has(.icon-button) .model-chip span { display: none; }
   .stage-actions:has(.icon-button) .model-chip { width: 32px; justify-content: center; padding: 0; }
 }
+
+/* ===== Voz: gravar mensagem ===== */
+.composer.voice-on > :not(.voice-bar):not(.voice-button) { display: none; }
+.composer.voice-on { align-items: center; }
+.voice-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 38px; padding-left: 2px; }
+.voice-cancel { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; padding: 0; border: 0; border-radius: 50%; background: #333; color: #d4d4d4; }
+.voice-cancel:hover { background: #3d3d3d; color: #fff; }
+.voice-dot { width: 9px; height: 9px; flex-shrink: 0; border-radius: 50%; background: #777; }
+.voice-dot.live { background: #ef4444; animation: voice-pulse 1.2s ease-in-out infinite; }
+@keyframes voice-pulse { 50% { opacity: .35; } }
+.voice-time { font-variant-numeric: tabular-nums; font-size: .9rem; color: #e5e5e5; min-width: 34px; }
+.voice-wave { flex: 1; min-width: 40px; height: 26px; display: flex; align-items: center; gap: 2px; overflow: hidden; }
+.voice-wave i { flex: 1; max-width: 4px; height: 100%; border-radius: 2px; background: #a3a3a3; transform-origin: center; transition: transform .1s linear; }
+.voice-bar.phase-paused .voice-wave i { background: #555; }
+.voice-hint { flex-shrink: 0; color: var(--faint); font-size: .78rem; white-space: nowrap; }
+.voice-bar.sliding .voice-hint { color: #f87171; }
+.voice-sending { flex: 1; display: inline-flex; align-items: center; gap: 8px; color: #cfcfcf; font-size: .88rem; }
+.voice-button { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+button.primary.voice-button.holding, .messenger .composer .voice-button.holding { background: #ef4444; color: #fff; transform: scale(1.18); box-shadow: 0 0 0 6px rgba(239, 68, 68, .18); }
+.voice-button { transition: transform .15s, background .15s; }
+.voice-mark { display: inline-block; vertical-align: -2px; margin-right: 6px; opacity: .7; }
+@media (max-width: 760px) {
+  .voice-hint { display: none; }
+  .voice-bar.holding .voice-hint { display: inline; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
+  .voice-bar.holding .voice-wave { min-width: 24px; }
+}

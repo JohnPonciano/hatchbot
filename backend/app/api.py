@@ -34,7 +34,7 @@ from starlette.requests import Request
 
 from . import (
     attachments, browser, computer, credits, jobs, mcp, platform, platform_tools, push, signups, templates, usage,
-    watch, workstation,
+    voice, watch, workstation,
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
@@ -252,6 +252,8 @@ class Message(Payload):
     plugins: Annotated[list[str], Field(max_length=3)] = Field(default_factory=list)
     # Modo agente: o bot pode usar o próprio navegador sozinho. Ligado por padrão: todo bot é agente.
     agent: bool = True
+    # De onde veio o texto: "voice" quando a pessoa gravou uma mensagem de voz.
+    source: Literal["voice"] | None = None
 
 
 class AgentCommand(Payload):
@@ -748,6 +750,68 @@ def delete_bot_machine(bot_id: UUID, conn: DB, user: CurrentUser) -> Response:
         raise HTTPException(503, str(exc)) from exc
     workstation.forget(conn, IntegrationOwner(user.company_id, user.id), bot_id)
     return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- voz
+
+
+@router.get("/voice")
+def voice_config(user: CurrentUser) -> dict:
+    return voice.public_config(user.allow_external_ai)
+
+
+def voice_admission(user: User, bot_id: UUID | None) -> tuple[credits.Plan, list[str]]:
+    """Confere o bot, o saldo e devolve os nomes que a transcrição deve escrever certo."""
+    with connect() as conn:
+        if bot_id is not None:
+            with conn.transaction():
+                owned_bot(conn, user, bot_id)
+        meter = credits.Meter(conn, user.company_id, user.id, False)
+        with conn.transaction():
+            plan = meter.plan("avancado")
+            names = [row["name"] for row in conn.execute(
+                "SELECT name FROM bots WHERE company_id = %s AND user_id = %s", (user.company_id, user.id),
+            ).fetchall()]
+    return plan, names
+
+
+def voice_charge(user: User, bot_id: UUID | None, plan: credits.Plan, events: list[usage.UsageEvent]) -> None:
+    with connect() as conn:
+        with conn.transaction():
+            usage.save(conn, user.company_id, user.id, bot_id, events)
+        spent = credits.credits_for(plan.tier, events, credits.TYPICAL_VOICE)
+        credits.Meter(conn, user.company_id, user.id, False).charge(plan, spent, bot_id, "voice")
+
+
+@router.post("/voice/transcribe")
+async def voice_transcribe(request: Request, user: CurrentUser, bot_id: UUID | None = None) -> dict:
+    """Mensagem de voz: recebe PCM16 mono 16 kHz (cru ou WAV) e devolve o texto. O áudio não fica salvo."""
+    reason = voice.unavailable_reason(user.allow_external_ai)
+    if reason:
+        raise HTTPException(403 if "administrador" in reason else 503, reason)
+    limit = voice.max_upload_bytes()
+    if int(request.headers.get("content-length") or 0) > limit:
+        raise HTTPException(413, f"O áudio passou de {voice.max_seconds()} segundos.")
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > limit:
+            raise HTTPException(413, f"O áudio passou de {voice.max_seconds()} segundos.")
+    try:
+        pcm = voice.read_audio(bytes(body), request.headers.get("content-type") or "")
+    except voice.VoiceError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    try:
+        plan, names = await asyncio.to_thread(voice_admission, user, bot_id)
+    except credits.LimitReached as exc:
+        raise HTTPException(402, str(exc)) from exc
+    try:
+        transcript = await voice.transcribe(pcm, names)
+    except voice.VoiceError as exc:
+        await asyncio.to_thread(voice_charge, user, bot_id, plan, [voice.Usage().event(599)])
+        raise HTTPException(502, str(exc)) from exc
+    await asyncio.to_thread(voice_charge, user, bot_id, plan, [transcript.usage.event()])
+    return {"text": transcript.text, "seconds": round(len(pcm) / voice.BYTES_PER_SECOND, 1)}
 
 
 @router.get("/health")
@@ -1845,6 +1909,8 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             extras["plugins"] = [plugin.name for plugin in plugins]
         if payload.agent:
             extras["agent"] = True
+        if payload.source == "voice":
+            extras["source"] = "voice"
         append_message(conn, conversation_id, "user", payload.content, payload=extras or None)
         set_busy(conn, user, conversation_id, payload.bot_id, True)
     file_texts, images = attachments.for_context(files)

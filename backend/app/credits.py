@@ -39,7 +39,9 @@ AGENT_MIN_TIER: Tier = "equilibrado"
 # A ZaiZai orienta e encaminha; o nível do meio basta.
 GUIDE_TIER: Tier = "equilibrado"
 
-Kind = Literal["reply", "agent", "agent_task", "suggest", "watch"]
+Kind = Literal["reply", "agent", "agent_task", "suggest", "watch", "voice"]
+# Uma transcrição sem contagem de tokens: uns segundos de áudio e quase nada de texto.
+TYPICAL_VOICE = (800, 20)
 Source = Literal["pool", "pack", "econ", "byok"]
 
 # Preço por milhão de tokens (entrada, saída) em US$ de cada nível. Ajuste com

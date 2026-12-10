@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3, Crown,
-  Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown, Cpu, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
+  Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown, Cpu, Menu, Megaphone, Mic, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
   ShieldCheck, Sparkles, Store, Timer, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
@@ -20,6 +20,7 @@ import type { BotMenuAnchor } from './BotActions'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
 import { BrowseCard, ComposerExtras, FILE_ACCEPT, IMAGE_ACCEPT, isUserExtras, MessageExtras, PlusMenu, useUploads } from './ChatExtras'
 import { Creature } from './Egg'
+import { useVoiceConfig, VoiceInput } from './Voice'
 import type { Mood } from './Egg'
 import { DelegationCard, DelegationDialog } from './Delegation'
 import { Hatch } from './Hatch'
@@ -238,6 +239,8 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const uploading = uploads.files.some(item => item.status === 'uploading')
   const readyFiles = uploads.files.filter(item => item.status === 'ready' && item.attachment)
   const canSend = (!!draft.trim() || readyFiles.length > 0) && !uploading
+  const voice = useVoiceConfig()
+  const [recording, setRecording] = useState(false)
 
   const apply = useCallback((recent: Message[]) => {
     setMessages(current => {
@@ -293,23 +296,23 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       : modeText(credit)
     : ''
 
-  async function send(content: string, withExtras = false) {
+  async function send(content: string, withExtras = false, source?: 'voice') {
     const attachments = withExtras ? readyFiles.flatMap(item => item.attachment ? [item.attachment] : []) : []
     if ((!content.trim() && !attachments.length) || working || (withExtras && uploading)) return
     const chosen = withExtras ? plugins : []
     const agent = withExtras && agentMode
-    setDraft('')
+    if (!source) setDraft('')
     if (withExtras) { uploads.clear(); if (!bot.default_plugins?.length) setPlugins([]) }
     setWorking('send')
-    const extras = attachments.length || chosen.length || agent
-      ? { attachments, plugins: chosen.map(appName), agent } : null
+    const extras = attachments.length || chosen.length || agent || source
+      ? { attachments, plugins: chosen.map(appName), agent, ...(source ? { source } : {}) } : null
     const optimistic: Message = {
       id: Number.MAX_SAFE_INTEGER, role: 'user', bot_name: null, content: content.trim(),
       created_at: new Date().toISOString(), proposal_id: null, run_at: null, task_id: null, payload: extras,
     }
     setMessages(current => [...current, optimistic])
     try {
-      await api.send(content.trim(), botId, { attachmentIds: attachments.map(item => item.id), plugins: chosen, agent })
+      await api.send(content.trim(), botId, { attachmentIds: attachments.map(item => item.id), plugins: chosen, agent, source })
     } catch (error) {
       report(error)
     } finally {
@@ -433,7 +436,10 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                     : message.role === 'user' && isUserExtras(message.payload)
                       ? <div className="bubble-stack">
                         <MessageExtras extras={message.payload} />
-                        {message.content && <div className="bubble">{withMentions(message.content, names)}</div>}
+                        {message.content && <div className="bubble">
+                          {message.payload.source === 'voice' && <Mic size={14} className="voice-mark" aria-label="Mensagem de voz" />}
+                          {withMentions(message.content, names)}
+                        </div>}
                       </div>
                     : message.kind === 'watch' && message.payload && 'what' in message.payload && !('event_id' in message.payload)
                       ? <WatchProposalCard proposal={message.payload as WatchProposal} text={message.content}
@@ -558,7 +564,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
         }} />}
       <input ref={imagePicker} type="file" hidden multiple accept={IMAGE_ACCEPT} onChange={event => { if (event.target.files) uploads.add(event.target.files); event.target.value = '' }} />
       <input ref={filePicker} type="file" hidden multiple accept={FILE_ACCEPT} onChange={event => { if (event.target.files) uploads.add(event.target.files); event.target.value = '' }} />
-      <form className={`composer ${uploads.files.length || plugins.length || agentMode ? 'has-extras' : ''} ${dragging ? 'dragging' : ''} ${agentMode ? 'agent-on' : ''}`} onSubmit={submit}
+      <form className={`composer ${uploads.files.length || plugins.length || agentMode ? 'has-extras' : ''} ${dragging ? 'dragging' : ''} ${agentMode ? 'agent-on' : ''} ${recording ? 'voice-on' : ''}`} onSubmit={submit}
         onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true) } }}
         onDragLeave={() => setDragging(false)}
         onDrop={event => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) uploads.add(event.dataTransfer.files) }}>
@@ -570,7 +576,10 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           onChange={event => { setDraft(event.target.value); setCaret(event.target.selectionStart); setPicked(0); setMenuClosed(false) }}
           onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); uploads.add(event.clipboardData.files) } }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} />
-        <button className="primary send-button" disabled={!canSend || !!working || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>
+        {voice?.enabled && (recording || !canSend)
+          ? <VoiceInput config={voice} botId={botId} disabled={!!working || !ready || uploading} report={report}
+            onActive={setRecording} onText={text => void send(text, true, 'voice')} />
+          : <button className="primary send-button" disabled={!canSend || !!working || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>}
       </form>
     </div>
   </section>
