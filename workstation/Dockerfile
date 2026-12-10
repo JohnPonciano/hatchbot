@@ -5,7 +5,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates python3 python3-pip python3-venv \
         build-essential ripgrep curl util-linux procps \
     && rm -rf /var/lib/apt/lists/*
-RUN npm install -g @anthropic-ai/claude-code @openai/codex && npm cache clean --force
+RUN npm install -g @anthropic-ai/claude-code @openai/codex @qwen-code/qwen-code && npm cache clean --force
 WORKDIR /code
 COPY requirements.txt .
 RUN pip install --no-cache-dir --break-system-packages -r requirements.txt

@@ -122,7 +122,7 @@ def test_calls_are_lean(monkeypatch, base_url, thinking):
 
     install_transport(monkeypatch, handler)
     ChatCompletionsProvider(base_url, "qwen-plus", "k").decide(CONTEXT)
-    assert seen["max_tokens"] == 900
+    assert seen["max_tokens"] == 1200
     assert seen.get("enable_thinking") is thinking
     sent = json.loads(seen["messages"][1]["content"])
     assert "plugins" not in sent and "agent_mode" not in sent and "tool_results" not in sent
@@ -139,3 +139,44 @@ def test_agent_mode_is_permission_not_obligation(text, browses):
     """Modo agente ligado por padrão: conversa à toa continua sendo só resposta."""
     decision = MockProvider().decide(CONTEXT.model_copy(update={"message": text, "agent_mode": True}))
     assert isinstance(decision, Browse) is browses
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ('{"action":"click","index":"3","reason":"abrir"}', {"do": "click", "index": 3}),
+    ('```json\n{"do":"finish","result":"Achei o preço: R$ 10"}\n```', {"do": "done", "summary": "Achei o preço: R$ 10"}),
+    ('Vou abrir: [{"do":"goto","url":"https://exemplo.com"}]', {"do": "navigate", "url": "https://exemplo.com"}),
+    ('{"step":"scroll_up"}', {"do": "scroll", "direction": "up"}),
+])
+def test_browse_steps_tolerate_common_variations(raw, expected):
+    from app.providers import parse_step
+
+    assert parse_step(raw).model_dump(exclude_defaults=False) == parse_step(json.dumps(expected)).model_dump()
+
+
+@pytest.mark.parametrize("raw", [
+    '{"action":"respond","message":"Oi! Tudo certo."}',
+    '{"text":"Oi! Tudo certo."}',
+    '{"action":"reply","text":"Oi! Tudo certo.","reason":"saudação"}',
+    'Oi! Tudo certo.',
+])
+def test_decisions_tolerate_common_variations(monkeypatch, raw):
+    install_transport(monkeypatch, lambda request: httpx.Response(
+        200, json={"choices": [{"message": {"content": raw}}]}))
+    assert real_provider().decide(CONTEXT) == Reply(text="Oi! Tudo certo.")
+
+
+def test_broken_answer_gets_one_retry_with_web_search_on_alibaba(monkeypatch):
+    monkeypatch.delenv("LLM_WEB_SEARCH", raising=False)
+    answers = iter(['{"action": "reply", "text": ', '{"action":"reply","text":"Dólar a R$ 5,40 (fonte: BCB)."}'])
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": next(answers)}}]})
+
+    install_transport(monkeypatch, handler)
+    provider = ChatCompletionsProvider("https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "qwen-plus", "k")
+    assert provider.decide(CONTEXT) == Reply(text="Dólar a R$ 5,40 (fonte: BCB).")
+    assert len(sent) == 2 and all(body["enable_search"] for body in sent)
+    assert json.loads(sent[0]["messages"][1]["content"])["web_search"] is True
+    assert "não era um objeto JSON válido" in sent[1]["messages"][1]["content"]

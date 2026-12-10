@@ -218,13 +218,16 @@ export interface McpCallPayload {
   status: 'review' | 'queued' | 'running' | 'done' | 'rejected' | 'error'
 }
 
-export type DevAgent = 'claude' | 'codex' | 'demo'
+export type DevAgent = 'claude' | 'codex' | 'qwen' | 'demo'
 
 export interface MachineConfig {
   repo: string
   base_branch: string
   agent: DevAgent
   agent_label: string
+  /** Máquina padrão: a pasta de trabalho da empresa, sem nada salvo para o bot. */
+  default?: boolean
+  label?: string
   has_github_token: boolean
   has_agent_key: boolean
   uses_workspace_key: boolean
@@ -252,6 +255,7 @@ export interface DevPayload {
   bot_name: string
   goal: string
   repo: string
+  label?: string
   base: string
   branch: string
   agent: DevAgent
@@ -259,7 +263,7 @@ export interface DevPayload {
   step: string | null
   log?: string[]
   target?: string
-  result?: { changed: boolean; commit: string; files: string[]; stat: string; summary: string; workflows: boolean }
+  result?: { changed: boolean; commit: string; files: string[]; stat: string; summary: string; workflows: boolean; local?: boolean }
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'

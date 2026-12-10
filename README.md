@@ -220,6 +220,10 @@ LLM_TIMEOUT=60
 
 Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o contexto sem campos vazios, encurta o histórico (8 mensagens, 600 caracteres cada) e, no Model Studio, desliga o raciocínio (*thinking*) dos modelos Qwen, que é cobrado como saída e não ajuda nessas respostas curtas em JSON. `LLM_THINKING=1` deixa o raciocínio como o modelo decidir. O prompt de sistema é sempre o mesmo e vai primeiro, então o cache implícito do Model Studio cobra só uma fração dele nas chamadas seguintes.
 
+No Model Studio, as conversas também **pesquisam na internet** sozinhas (`enable_search`): preço, notícia, endereço ou cotação vêm na resposta, sem abrir o navegador. `LLM_WEB_SEARCH=0` desliga.
+
+**Máquina de desenvolvimento padrão.** Com a IA do servidor configurada, todo bot já tem uma máquina: a pasta de trabalho da empresa (um git local, sem GitHub), onde o **Qwen Code** cria e altera arquivos com a mesma chave do servidor (`LLM_MODEL_CODE`, padrão `qwen3-coder-plus`). Para programar num repositório do GitHub, configure a máquina do bot. Em produção, troque `WORKSTATION_TOKEN` por um segredo longo.
+
 Use o endereço da região em que a chave foi criada: `dashscope-intl` (Singapura), `dashscope-us` (Virgínia) ou `dashscope` (Pequim). Com a região errada, o provedor responde HTTP 401. Os modelos citados leem só texto: para anexos com imagem, aponte um nível para um modelo com visão, como `qwen-vl-plus`.
 
 Use a URL base, incluindo o prefixo de API exigido pelo provedor. A API acrescenta `/chat/completions` e usa autenticação Bearer quando há chave. Deixe `LLM_API_KEY` vazia para um endpoint local que dispense autenticação. O endpoint precisa responder com JSON em `choices[0].message.content`. O conteúdo deve ser uma string com uma ação JSON aceita pelo adapter. Formatos diferentes, inclusive a API Responses, precisam de um adapter próprio que implemente `LLMProvider`.
@@ -314,11 +318,9 @@ A pessoa precisa ter conta antes. Ninguém consegue suspender a própria empresa
 
 Um bot pode ter um computador de desenvolvimento: um ambiente Linux com git, Node 22,
 Python 3, ripgrep e os agentes [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
-e [Codex](https://github.com/openai/codex). Ligue o serviço com o perfil `workstation`:
-
-```sh
-WORKSTATION_URL=http://workstation:9100 docker compose --profile workstation up --build -d
-```
+e [Codex](https://github.com/openai/codex), além do [Qwen Code](https://github.com/QwenLM/qwen-code).
+O serviço `workstation` sobe junto com o resto (`docker compose up --build -d`). Para desligar,
+deixe `WORKSTATION_URL=` vazio.
 
 Defina também `WORKSTATION_TOKEN` com um valor aleatório. Nas configurações do bot,
 em **Máquina de desenvolvimento**, preencha:

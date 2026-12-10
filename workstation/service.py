@@ -49,7 +49,11 @@ AGENTS = {
     "claude": ["claude", "-p", "{prompt}", "--dangerously-skip-permissions", "--output-format", "text"],
     "codex": ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
               "{prompt}"],
+    # Qwen Code: fala com qualquer API compatível com OpenAI (o Alibaba Model Studio do servidor).
+    "qwen": ["qwen", "-p", "{prompt}", "--yolo"],
 }
+# Espaço de trabalho sem GitHub: um repositório git local na pasta da máquina, que fica guardado.
+LOCAL = "workspace"
 # git do gerenciador: sem config global/do sistema, sem hooks e sem ajudantes de credencial.
 ROOT_GIT = [
     "git", "-c", "core.hooksPath=/dev/null", "-c", "credential.helper=", "-c", "core.fsmonitor=false",
@@ -252,7 +256,22 @@ def sync_mirror(key: str, uid: int, repo: str, token: str, log: "deque[str]") ->
 
 
 def workdir(key: str, repo: str) -> Path:
-    return home(key) / repo.split("/")[1]
+    return home(key) / (repo.split("/")[1] if repo else LOCAL)
+
+
+def qwen_settings(folder: Path, uid: int) -> None:
+    """Qwen Code sem perguntas: autenticação pela API compatível com OpenAI das variáveis."""
+    config = folder / ".qwen"
+    config.mkdir(exist_ok=True)
+    path = config / "settings.json"
+    path.write_text(json.dumps({
+        "selectedAuthType": "openai",
+        "security": {"auth": {"selectedType": "openai"}},
+        "usageStatisticsEnabled": False,
+        "privacy": {"usageStatisticsEnabled": False},
+    }))
+    for item in (config, path):
+        os.chown(item, uid, uid)
 
 
 def bot_git(uid: int, folder: Path, args: list[str], *, cwd: Path, log: "deque[str] | None" = None) -> str:
@@ -268,8 +287,11 @@ class JobInput(BaseModel):
     base: str = Field(max_length=100)
     branch: str = Field(max_length=100)
     goal: str = Field(min_length=1, max_length=4000)
-    agent: Literal["claude", "codex", "demo"]
+    agent: Literal["claude", "codex", "qwen", "demo"]
     agent_key: str = Field(default="", max_length=4096, repr=False)
+    # Qwen Code: endereço e modelo da API compatível com OpenAI.
+    agent_base_url: str = Field(default="", max_length=300)
+    agent_model: str = Field(default="", max_length=120)
     github_token: str = Field(default="", max_length=4096, repr=False)
     author: str = Field(default="ZaiZai", max_length=60)
 
@@ -302,6 +324,9 @@ class Job:
 
 
 def check_inputs(repo: str, *branches: str) -> None:
+    if repo == "":
+        # Espaço de trabalho local: só os nomes de branch importam.
+        repo = "local/workspace"
     if not REPO.fullmatch(repo) or any(part.startswith(".") for part in repo.split("/")):
         raise Problem("Repositório inválido. Use dono/nome.")
     if any(not valid_branch(branch) for branch in branches):
@@ -309,6 +334,13 @@ def check_inputs(repo: str, *branches: str) -> None:
 
 
 def prompt_for(payload: JobInput) -> str:
+    if not payload.repo:
+        return (
+            f"Você trabalha na pasta de trabalho da empresa (um repositório git local). Tarefa: {payload.goal}\n\n"
+            "Crie ou altere os arquivos necessários com cuidado e organize-os em pastas claras. Se "
+            "houver testes leves, rode-os. Não use git push. No fim, escreva um resumo curto do que "
+            "fez, de quais arquivos criou ou mudou e do que testou."
+        )
     return (
         f"Você trabalha no repositório {payload.repo}, na branch {payload.branch} (criada a partir "
         f"de {payload.base}). Tarefa: {payload.goal}\n\n"
@@ -344,21 +376,38 @@ def execute(job: Job) -> None:
             folder = prepare_dirs(job.key, uid)
             if disk_mb(folder) > MAX_MB:
                 raise Problem(f"A máquina passou de {MAX_MB} MB. Limpe arquivos ou apague a máquina.")
-            job.step = "Baixando o repositório"
-            source = sync_mirror(job.key, uid, payload.repo, payload.github_token, job.log)
+            author = re.sub(r"[^\w .-]", "", payload.author)[:60] or "ZaiZai"
+            identity = ["-c", f"user.name={author}", "-c", "user.email=bot@zaizai.local"]
             code = workdir(job.key, payload.repo)
-            if not (code / ".git").exists():
-                bot_git(uid, folder, ["clone", "--quiet", f"file://{source}", str(code)], cwd=folder, log=job.log)
-            bot_git(uid, folder, ["remote", "set-url", "origin", f"file://{source}"], cwd=code)
-            bot_git(uid, folder, ["fetch", "--quiet", "--prune", "origin"], cwd=code, log=job.log)
-            # Sobras de uma tarefa anterior ficam guardadas num stash, nunca apagadas.
-            if bot_git(uid, folder, ["status", "--porcelain"], cwd=code).strip():
-                bot_git(uid, folder, ["stash", "push", "--include-untracked", "--quiet", "-m", "zaizai: sobras"], cwd=code)
-                job.log.append("Guardei alterações soltas num stash antes de começar.")
-            exists = bot_git(uid, folder, ["ls-remote", "--heads", "origin", payload.branch], cwd=code).strip()
-            start = f"origin/{payload.branch}" if exists else f"origin/{payload.base}"
-            bot_git(uid, folder, ["checkout", "--quiet", "-B", payload.branch, start], cwd=code, log=job.log)
-            head_before = bot_git(uid, folder, ["rev-parse", "HEAD"], cwd=code).strip()
+            if not payload.repo:
+                # Pasta de trabalho da empresa: um git local que guarda o histórico de cada tarefa.
+                job.step = "Abrindo a pasta de trabalho"
+                if not (code / ".git").exists():
+                    bot_git(uid, folder, ["init", "--quiet", "-b", payload.base, str(code)], cwd=folder, log=job.log)
+                    bot_git(uid, folder, [*identity, "commit", "--quiet", "--allow-empty", "-m",
+                                          "Pasta de trabalho do ZaiZai"], cwd=code)
+                if bot_git(uid, folder, ["status", "--porcelain"], cwd=code).strip():
+                    bot_git(uid, folder, ["add", "-A"], cwd=code)
+                    bot_git(uid, folder, [*identity, "commit", "--quiet", "--no-verify", "-m",
+                                          "ZaiZai: alterações soltas"], cwd=code)
+                head_before = bot_git(uid, folder, ["rev-parse", "HEAD"], cwd=code).strip()
+                base_ref = head_before
+            else:
+                job.step = "Baixando o repositório"
+                source = sync_mirror(job.key, uid, payload.repo, payload.github_token, job.log)
+                if not (code / ".git").exists():
+                    bot_git(uid, folder, ["clone", "--quiet", f"file://{source}", str(code)], cwd=folder, log=job.log)
+                bot_git(uid, folder, ["remote", "set-url", "origin", f"file://{source}"], cwd=code)
+                bot_git(uid, folder, ["fetch", "--quiet", "--prune", "origin"], cwd=code, log=job.log)
+                # Sobras de uma tarefa anterior ficam guardadas num stash, nunca apagadas.
+                if bot_git(uid, folder, ["status", "--porcelain"], cwd=code).strip():
+                    bot_git(uid, folder, ["stash", "push", "--include-untracked", "--quiet", "-m", "zaizai: sobras"], cwd=code)
+                    job.log.append("Guardei alterações soltas num stash antes de começar.")
+                exists = bot_git(uid, folder, ["ls-remote", "--heads", "origin", payload.branch], cwd=code).strip()
+                start = f"origin/{payload.branch}" if exists else f"origin/{payload.base}"
+                bot_git(uid, folder, ["checkout", "--quiet", "-B", payload.branch, start], cwd=code, log=job.log)
+                head_before = bot_git(uid, folder, ["rev-parse", "HEAD"], cwd=code).strip()
+                base_ref = f"origin/{payload.base}"
 
             job.step = "Programando"
             if payload.agent == "demo":
@@ -367,27 +416,32 @@ def execute(job: Job) -> None:
             else:
                 command = [part.replace("{prompt}", prompt_for(payload)) for part in AGENTS[payload.agent]]
                 key = payload.agent_key
-                extra = {"ANTHROPIC_API_KEY": key} if payload.agent == "claude" else {
-                    "OPENAI_API_KEY": key, "CODEX_API_KEY": key}
+                if payload.agent == "claude":
+                    extra = {"ANTHROPIC_API_KEY": key}
+                elif payload.agent == "qwen":
+                    qwen_settings(folder, uid)
+                    extra = {"OPENAI_API_KEY": key, "OPENAI_BASE_URL": payload.agent_base_url,
+                             "OPENAI_MODEL": payload.agent_model, "NO_UPDATE_NOTIFIER": "1",
+                             "NO_BROWSER": "1"}
+                else:
+                    extra = {"OPENAI_API_KEY": key, "CODEX_API_KEY": key}
             job.log.append(f"$ {payload.agent} …")
             output = run(as_bot(uid, command), env=sandbox_env(folder, extra), cwd=code,
                          timeout=JOB_TIMEOUT, log=job.log, check=False)
 
             job.step = "Salvando o trabalho"
-            author = re.sub(r"[^\w .-]", "", payload.author)[:60] or "ZaiZai"
-            identity = ["-c", f"user.name={author}", "-c", "user.email=bot@zaizai.local"]
             bot_git(uid, folder, ["add", "-A"], cwd=code)
             if bot_git(uid, folder, ["status", "--porcelain"], cwd=code).strip():
                 message = f"ZaiZai: {payload.goal.splitlines()[0][:70]}"
                 bot_git(uid, folder, [*identity, "commit", "--quiet", "--no-verify", "-m", message], cwd=code)
             head = bot_git(uid, folder, ["rev-parse", "HEAD"], cwd=code).strip()
-            base_ref = f"origin/{payload.base}"
             files = bot_git(uid, folder, ["diff", "--stat=120", f"{base_ref}...HEAD"], cwd=code).strip()
             names = bot_git(uid, folder, ["diff", "--name-only", f"{base_ref}...HEAD"], cwd=code).split()
             job.result = {
                 "changed": head != head_before,
                 "commit": head,
-                "branch": payload.branch,
+                "branch": payload.branch if payload.repo else payload.base,
+                "local": not payload.repo,
                 "files": names[:200],
                 "stat": files[-3000:],
                 "summary": "\n".join(output.strip().splitlines()[-30:])[-3000:],

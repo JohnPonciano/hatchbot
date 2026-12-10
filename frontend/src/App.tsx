@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3, Crown,
-  Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
+  Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, Menu, Megaphone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
   ShieldCheck, Sparkles, Store, Timer, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
@@ -685,6 +685,51 @@ function StatusBadge({ bot }: { bot: Bot }) {
   return null
 }
 
+/** Menu da conta: escondido no rodapé do menu lateral, abre por cima com os atalhos e o Sair. */
+function RailMenu({ page, unread, alerts, user, busy, openPage, logout }: {
+  page: Page | null; unread: number; alerts: number; user: User; busy: boolean;
+  openPage: (page: Page) => void; logout: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menuOpen) return
+    const away = (event: PointerEvent) => { if (!box.current?.contains(event.target as Node)) setMenuOpen(false) }
+    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === 'Escape') setMenuOpen(false) }
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape) }
+  }, [menuOpen])
+  const go = (key: Page) => { setMenuOpen(false); openPage(key) }
+  const pending = unread + alerts
+  const links = [
+    ['marketplace', Store], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['usage', Gauge],
+  ] as const
+  return <div className="rail-account" ref={box}>
+    {menuOpen && <div className="rail-menu" role="menu" aria-label="Menu da conta">
+      <span className="rail-menu-email">{user.email}</span>
+      {links.map(([key, Icon]) =>
+        <button key={key} role="menuitem" className={`rail-link ${page === key ? 'active' : ''}`} onClick={() => go(key)}>
+          <Icon size={16} /><span>{pages[key]}</span>{key === 'notifications' && unread > 0 && <span className="count">{unread}</span>}
+          {key === 'watches' && alerts > 0 && <span className="count alert-count" aria-label={`${alerts} alertas urgentes`}>{alerts}</span>}
+        </button>)}
+      {(user.role === 'admin' || user.platform_admin) && <hr />}
+      {user.role === 'admin' && <button role="menuitem" className={`rail-link ${page === 'workspace' ? 'active' : ''}`}
+        onClick={() => go('workspace')}><ShieldCheck size={16} /><span>Workspace</span></button>}
+      {user.platform_admin && <button role="menuitem" className={`rail-link ${page === 'platform' ? 'active' : ''}`}
+        onClick={() => go('platform')}><Crown size={16} /><span>Plataforma</span></button>}
+      <hr />
+      <button role="menuitem" className="rail-link" disabled={busy} onClick={() => { setMenuOpen(false); logout() }}>
+        <LogOut size={16} /><span>Sair</span></button>
+    </div>}
+    <button className={`rail-user ${menuOpen ? 'open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(value => !value)}>
+      <span className="avatar">{user.name.slice(0, 2).toUpperCase()}{pending > 0 && <span className="rail-user-dot" aria-label={`${pending} avisos`} />}</span>
+      <span className="rail-user-name" title={user.company}>{user.name}<small>{user.company}</small></span>
+      <ChevronUp size={16} className="rail-user-chevron" />
+    </button>
+  </div>
+}
+
 function BotRail({ bots, active, page, unread, alerts, user, busy, open, openPage, hatch, logout, close, openActions }: {
   bots: Bot[]; active: string | null; page: Page | null; unread: number; alerts: number; user: User; busy: boolean;
   open: (id: string) => void; openPage: (page: Page) => void; hatch: () => void; logout: () => void; close: () => void;
@@ -719,22 +764,7 @@ function BotRail({ bots, active, page, unread, alerts, user, busy, open, openPag
       </button></li>)}
       {searching && filtered.length === 0 && <li className="rail-empty">Nenhum bot com esse nome.</li>}
     </ul>
-    <nav className="rail-nav" aria-label="Atalhos">
-      {([['marketplace', Store], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['usage', Gauge]] as const).map(([key, Icon]) =>
-        <button key={key} className={`rail-link ${page === key ? 'active' : ''}`} onClick={() => openPage(key)}>
-          <Icon size={16} /><span>{pages[key]}</span>{key === 'notifications' && unread > 0 && <span className="count">{unread}</span>}
-          {key === 'watches' && alerts > 0 && <span className="count alert-count" aria-label={`${alerts} alertas urgentes`}>{alerts}</span>}
-        </button>)}
-      {user.role === 'admin' && <button className={`rail-link ${page === 'workspace' ? 'active' : ''}`}
-        onClick={() => openPage('workspace')}><ShieldCheck size={16} /><span>Workspace</span></button>}
-      {user.platform_admin && <button className={`rail-link ${page === 'platform' ? 'active' : ''}`}
-        onClick={() => openPage('platform')}><Crown size={16} /><span>Plataforma</span></button>}
-    </nav>
-    <div className="rail-user">
-      <span className="avatar">{user.name.slice(0, 2).toUpperCase()}</span>
-      <span className="rail-user-name" title={user.company}>{user.name}<small>{user.company}</small></span>
-      <button className="icon-button" aria-label="Sair" title="Sair" disabled={busy} onClick={logout}><LogOut size={16} /></button>
-    </div>
+    <RailMenu page={page} unread={unread} alerts={alerts} user={user} busy={busy} openPage={openPage} logout={logout} />
   </aside>
 }
 

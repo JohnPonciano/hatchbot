@@ -122,3 +122,18 @@ def test_demo_agent_is_refused_outside_demo(service, monkeypatch):
     service.execute(job)
     assert job.state == "error" and "demonstração" in job.error
     time.sleep(0)
+
+
+def test_company_workspace_needs_no_github(service):
+    """Pasta de trabalho padrão: git local, guarda o histórico e não tem o que subir."""
+    company = str(uuid4())
+    first = finish(service, service.Job(company, service.JobInput(
+        repo="", base="main", branch="main", goal="Criar uma página de contato", agent="demo")))
+    assert first["changed"] and first["files"] == ["ZAIZAI.md"] and first["local"]
+    second = finish(service, service.Job(company, service.JobInput(
+        repo="", base="main", branch="main", goal="Ajustar o título", agent="demo")))
+    assert second["files"] == ["ZAIZAI.md"]
+    text = (service.home(company) / "workspace" / "ZAIZAI.md").read_text()
+    assert "Criar uma página de contato" in text and "Ajustar o título" in text
+    with pytest.raises(service.Problem):
+        service.push(company, service.PushInput(repo="", branch="main", target="main"))
