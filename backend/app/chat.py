@@ -45,6 +45,7 @@ from .providers import (
     UseTool,
     WatchRequest,
     configured_provider,
+    daily_news_request,
     page_result,
 )
 from .routines import proposal as routine_proposal
@@ -416,8 +417,12 @@ def run_turn(
 
         if isinstance(decision, (Builtin, ReadPage)):
             with conn.transaction():
-                if context.last_step:
-                    # Sem etapas sobrando: a resposta da ferramenta já é a resposta final.
+                direct_news = (
+                    isinstance(decision, Builtin) and decision.tool == "web_search"
+                    and daily_news_request(context)
+                )
+                if context.last_step or direct_news:
+                    # A busca de manchetes já devolve o resumo e as fontes.
                     content = builtin_reply(conn, conversation_id, decision, made, bot_name)
                     context.teammate_replies.append(
                         ChatMessage(role="assistant", content=content, bot_name=bot_name)

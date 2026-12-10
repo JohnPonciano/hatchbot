@@ -3,6 +3,7 @@
 import io
 import json
 
+import pytest
 from PIL import Image
 
 from app.chat import write_file
@@ -13,6 +14,7 @@ from app.providers import (
     ChatContext,
     ImageInput,
     ProviderError,
+    daily_news_request,
     parse_decision,
     parse_responses,
 )
@@ -153,3 +155,89 @@ def test_chat_shows_code_and_image_results(database):  # noqa: F811
     card = ana.get("/api/chat").json()[-2]
     assert card["payload"]["builtin_tool"] == "image_search"
     assert card["payload"]["found_images"][0]["url"].startswith("https://")
+
+
+@pytest.mark.parametrize("message", [
+    "Me traz as notícias do dia",
+    "Quais foram as principais notícias do Brasil hoje?",
+    "Me traga as manchetes de hoje sem fotos",
+])
+def test_pedido_claro_de_noticias_pula_a_escolha_do_modelo(monkeypatch, message):
+    provider = ChatCompletionsProvider(QWEN, "qwen3.7-plus", "", native_tools=True)
+
+    def unexpected(*args):
+        raise AssertionError("O pedido explícito já define a ferramenta de texto.")
+
+    monkeypatch.setattr(ChatCompletionsProvider, "decide_native", unexpected)
+    context = ChatContext(history=[], recent_checks=[], message=message, agent_mode=True)
+    decision = provider.decide(context)
+    assert isinstance(decision, Builtin) and decision.tool == "web_search"
+    assert context.message in decision.task and "link direto" in decision.task
+
+
+@pytest.mark.parametrize("message", [
+    "Me mostra fotos das notícias do dia",
+    "Me mande as notícias todo dia às 8h",
+    "Traga as notícias de hoje e gere um arquivo PDF",
+    "Me traz as notícias de hoje pelo WhatsApp",
+    "Resume as notícias de hoje desta matéria https://example.org/mercado",
+])
+def test_regras_de_noticias_preservam_outros_tipos_de_pedido(message):
+    context = ChatContext(history=[], recent_checks=[], message=message)
+    assert not daily_news_request(context)
+
+
+def test_busca_textual_usa_responses_e_descarta_imagens(monkeypatch):
+    provider = ChatCompletionsProvider(QWEN, "qwen3.7-plus", "")
+
+    def request(self, path, payload, timeout):
+        assert path == "/responses" and payload["tools"] == [{"type": "web_search"}]
+        return {"output": [
+            {"type": "web_search_call", "action": {"sources": [
+                {"title": "Jornal de exemplo", "url": "https://example.org/manchete"},
+            ]}},
+            {"type": "web_search_image_call", "output": [{"url": "https://example.org/imagem.png"}]},
+            {"type": "message", "content": [
+                {"type": "output_text", "text": "Manchete de exemplo. Resumo em texto."},
+            ]},
+        ]}
+
+    monkeypatch.setattr(ChatCompletionsProvider, "request", request)
+    result = provider.run_builtin(BuiltinContext(tool="web_search", task="Notícias", message="Notícias"))
+    assert result.text == "Manchete de exemplo. Resumo em texto."
+    assert [source.url for source in result.sources] == ["https://example.org/manchete"]
+    assert not result.images
+
+
+def test_busca_textual_preserva_fontes_no_modelo_com_compatibilidade_legada(monkeypatch):
+    provider = ChatCompletionsProvider(QWEN, "qwen-plus", "")
+    paths = []
+
+    def request(self, path, payload, timeout):
+        paths.append(path)
+        if path == "/responses":
+            raise ProviderError("O provedor de IA retornou HTTP 400.")
+        assert payload["model"] == "qwen-plus" and payload["enable_search"] is True
+        assert payload["search_options"]["enable_source"] is True
+        return {
+            "choices": [{"message": {"content": "Manchete de exemplo. Resumo."}}],
+            "search_info": {"search_results": [{"title": "Jornal", "url": "https://example.org/manchete"}]},
+        }
+
+    monkeypatch.setattr(ChatCompletionsProvider, "request", request)
+    result = provider.run_builtin(BuiltinContext(tool="web_search", task="Notícias", message="Notícias"))
+    assert paths == ["/responses", "/chat/completions"]
+    assert [source.url for source in result.sources] == ["https://example.org/manchete"]
+
+
+def test_busca_sem_fontes_confirmadas_recusa_resultado(monkeypatch):
+    provider = ChatCompletionsProvider(QWEN, "qwen-plus", "")
+
+    def request(self, path, payload, timeout):
+        if path == "/responses":
+            return {"output_text": "Texto sem evidência de pesquisa."}
+        return {"choices": [{"message": {"content": "Texto com link sem origem https://example.org"}}]}
+
+    monkeypatch.setattr(ChatCompletionsProvider, "request", request)
+    with pytest.raises(ProviderError, match="links de fontes"):
+        provider.run_builtin(BuiltinContext(tool="web_search", task="Notícias", message="Notícias"))

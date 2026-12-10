@@ -241,6 +241,10 @@ Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o context
 - **Rotina quieta.** Cada execução vê o que entregou na anterior; se não houver nada novo, o card da rotina registra um resumo e nenhuma mensagem nova te incomoda.
 
 A busca textual `web_pesquisar` consulta fatos recentes e devolve fontes clicáveis.
+Pedidos avulsos como “traz as notícias do dia” usam esse caminho direto no Qwen,
+com as manchetes, o resumo e os links na própria resposta. Se a Responses API
+não devolver fontes, o app tenta a busca textual de Chat Completions nos modelos
+que a oferecem. Sem fontes confirmadas, o bot informa a limitação.
 `web_ler_pagina` lê o endereço público enviado no chat. No Qwen, tenta o extrator
 da Responses API com busca e raciocínio habilitados. A leitura direta do servidor é usada quando
 o extrator não está disponível. No YouTube, o bot indica se recebeu legenda pública

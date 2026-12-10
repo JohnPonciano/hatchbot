@@ -4,14 +4,16 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Annotated, Any, Literal, Protocol
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator
 
 from . import public_pages, tool_catalog
-from .usage import Timer, UsageEvent, rate_limits, read_tokens, record
+from .usage import TIMEZONE, Timer, UsageEvent, rate_limits, read_tokens, record
 
 HANNI_NAME = "ZaiZai"
 BotFocus = Literal[
@@ -1001,6 +1003,8 @@ class MockProvider:
             verdict = "deu erro" if last.error else "respondeu"
             return Reply(text=f"A ferramenta {last.tool} ({last.server}) {verdict}: {last.result[:900]}",
                          suggestions=["Gerar uma planilha com isso"])
+        if daily_news_request(context) and "web_search" in context.builtin_tools:
+            return daily_news_search(context)
         if not context.last_step and (target := explicit_page(context.message)):
             return target
         remember = re.match(r"^(?:lembra|lembre|guarda|anota|grava)(?:-se)? (?:que|isso:?)\s+(.{3,300})$",
@@ -1273,6 +1277,53 @@ ROUTINE_WORDS = (
     r"\b(todo dia|todos os dias|toda (manha|tarde|noite|semana|segunda|hora)|diariamente|"
     r"semanalmente|de hora em hora|a cada (\d{1,4}|uma|duas|tres) (minutos?|horas?|dias?))\b"
 )
+
+
+def daily_news_request(context: ChatContext) -> bool:
+    """Identifica pedidos avulsos de manchetes que só precisam de uma pesquisa em texto."""
+    if (context.routine or context.delegated or context.last_step or context.tool_results
+            or context.attachments or context.images):
+        return False
+    text = normalize(context.message)
+    headline = r"\b(manchetes?|noticias?)\b"
+    period = r"\b(hoje|do dia|desta manha|ultimas (\d+|vinte e quatro|quarenta e oito) horas)\b"
+    if not (re.search(headline, text) and re.search(period, text)):
+        return False
+    if not re.search(r"^(?:@[^ ]+\s+)?(?:(?:oi|ola|bom dia|boa tarde|boa noite)[ ,!]+)?"
+                     r"(?:me\s+)?(?:por favor[ ,]+)?"
+                     r"(quais|o que|noticias?|manchetes?|resum\w*|traz\w*|trag\w*|"
+                     r"mand\w*|mostr\w*|pesquis\w*|busc\w*|atualiz\w*|passa\w*|quero)\b", text.strip()):
+        return False
+    complex_request = (
+        r"\b(navegador|browser|deleg\w*|especialista|planilha|xlsx|pdf|docx|pptx|"
+        r"calcule|calcula|calcular|gere um arquivo|faca um arquivo|pelo whatsapp|"
+        r"por (email|e-mail)|postar|publicar|sem (pesquisa|pesquisar|internet)|"
+        r"nao (pesquise|busque)|e depois)\b"
+    )
+    # A preferência por texto não transforma o pedido em uma busca de imagens.
+    visual = r"(fotos?|imagens?|galerias?)"
+    text_without_exclusions = re.sub(
+        rf"\b(sem|nao (mande|traga|inclua|quero|mostre))\s+{visual}\b", "", text,
+    )
+    return not (
+        re.search(ROUTINE_WORDS, text) or re.search(WATCH_WORDS, text)
+        or re.search(complex_request, text)
+        or re.search(rf"\b{visual}\b", text_without_exclusions)
+        or re.search(r"https?://", text)
+    )
+
+
+def daily_news_search(context: ChatContext) -> Builtin:
+    today = datetime.now(ZoneInfo(TIMEZONE)).strftime("%d/%m/%Y")
+    return Builtin(
+        tool="web_search",
+        task=(
+            "Resuma as principais notícias do período pedido. Para cada item, traga uma manchete, "
+            "uma ou duas frases e o link direto da matéria que a pesquisa encontrou. Respeite a "
+            "região, o tema e a quantidade pedidos. Use somente fontes consultadas. "
+            f"Hoje é {today} no fuso {TIMEZONE}. Pedido: {context.message[:1500]}"
+        ),
+    )
 
 
 def routine_request(original: str, message: str) -> RoutineRequest:
@@ -2017,18 +2068,59 @@ class ChatCompletionsProvider:
     def run_builtin(self, context: BuiltinContext) -> BuiltinResult:
         """Uma chamada à Responses API com a ferramenta embutida pedida."""
         if context.tool not in self.builtin_tools():
+            if context.tool == "web_search" and web_search_on(self.base_url):
+                return self.search_with_chat_completions(context)
             raise ProviderError("Essa ferramenta não está disponível neste provedor de IA.")
         content: list[dict[str, Any]] = [{"type": "input_text", "text": prompt_json(context)}]
         if context.tool == "image_search":
             content += [{"type": "input_image", "image_url": image.data_url()} for image in context.images]
-        body = self.request("/responses", {
+        payload = {
             "model": os.getenv("LLM_TOOLS_MODEL", "").strip() or self.model,
             "instructions": BUILTIN_PROMPT,
             "input": [{"role": "user", "content": content}],
             "tools": [{"type": context.tool}],
             "max_output_tokens": MAX_OUTPUT["builtin"],
-        }, max(self.timeout, FILE_TIMEOUT))
-        return parse_responses(body)
+        }
+        timeout = max(self.timeout, 60.0 if context.tool == "web_search" else FILE_TIMEOUT)
+        try:
+            result = parse_responses(self.request("/responses", payload, timeout))
+        except ProviderError:
+            if context.tool == "web_search" and web_search_on(self.base_url):
+                return self.search_with_chat_completions(context)
+            raise
+        if context.tool == "web_search" and (not result.sources or not result.text):
+            if web_search_on(self.base_url):
+                return self.search_with_chat_completions(context)
+            raise ProviderError("A busca não devolveu um resumo com links de fontes.")
+        if context.tool == "web_search":
+            return BuiltinResult(text=result.text, sources=result.sources)
+        return result
+
+    def search_with_chat_completions(self, context: BuiltinContext) -> BuiltinResult:
+        """Mantém pesquisa em texto para modelos que não entregam fontes pela Responses API."""
+        payload = self.request("/chat/completions", {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": BUILTIN_PROMPT},
+                {"role": "user", "content": prompt_json(context)},
+            ],
+            "enable_search": True,
+            "search_options": {"enable_source": True},
+            "max_tokens": 2500,
+            **thinking_off(self.base_url),
+        }, max(self.timeout, 60.0))
+        sources: list[Source] = []
+        found_sources(payload.get("search_info") or [], sources)
+        try:
+            message = payload["choices"][0]["message"]
+            found_sources(message.get("annotations") or [], sources)
+            text = message["content"]
+        except (KeyError, IndexError, TypeError, AttributeError):
+            text = ""
+        if not (isinstance(text, str) and text.strip() and sources):
+            raise ProviderError("A busca não devolveu um resumo com links de fontes.")
+        return BuiltinResult(text=text[:6000], sources=sources)
+
 
     def read_page(self, url: str) -> BuiltinResult:
         target = public_pages.url_for_read(url)
@@ -2111,6 +2203,10 @@ class ChatCompletionsProvider:
         context = context.model_copy(update={"builtin_tools": visible_builtins(context)})
         if web_search_on(self.base_url) and not context.web_search:
             context = context.model_copy(update={"web_search": True})
+        if alibaba(self.base_url) and daily_news_request(context):
+            if "web_search" in context.builtin_tools or context.web_search:
+                return daily_news_search(context)
+            return Reply(text="A busca em texto está desativada. Sem consultar fontes, não consigo resumir as notícias atuais.")
         if self.native_tools:
             try:
                 return self.decide_native(context)

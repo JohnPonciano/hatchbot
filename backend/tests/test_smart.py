@@ -319,7 +319,9 @@ def test_news_use_web_search_not_images():
     from app.providers import BUILTIN_TOOLS, MockProvider, parse_responses
 
     ctx = context(message="Me manda as notícias do dia", builtin_tools=list(BUILTIN_TOOLS))
-    assert MockProvider().choose(ctx) == Builtin(tool="web_search", task="Me manda as notícias do dia")
+    decision = MockProvider().choose(ctx)
+    assert isinstance(decision, Builtin) and decision.tool == "web_search"
+    assert "link direto" in decision.task and ctx.message in decision.task
     tools = action_tools(ctx)
     assert "web_pesquisar" in names(tools) and "imagens_buscar" not in names(tools)
     search = next(tool for tool in tools if tool["function"]["name"] == "web_pesquisar")
@@ -346,7 +348,9 @@ def test_news_use_web_search_not_images():
 def test_news_answer_shows_sources(database):  # noqa: F811
     ana = login(client())
     assert ana.post("/api/chat", json={"content": "Quais as notícias do dia?"}).status_code == 204
-    card, answer = ana.get("/api/chat").json()[-2:]
-    assert card["payload"]["builtin_tool"] == "web_search"
-    assert len(card["payload"]["sources"]) == 3 and "found_images" not in card["payload"]
+    messages = ana.get("/api/chat").json()
+    assert len(messages) == 2
+    answer = messages[-1]
+    assert answer["payload"]["builtin_tool"] == "web_search"
+    assert len(answer["payload"]["sources"]) == 3 and "found_images" not in answer["payload"]
     assert "principais notícias" in answer["content"]
