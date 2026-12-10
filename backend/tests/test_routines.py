@@ -2,6 +2,8 @@
 
 from datetime import datetime, time, timezone
 
+import pytest
+
 from tests.test_events import chat, make_bot
 from tests.test_flow import client, database, login  # noqa: F401
 from tests.test_flow import pytestmark as needs_database
@@ -186,8 +188,43 @@ def test_watch_can_be_created_from_the_watches_screen(database):  # noqa: F811
         }).status_code == 422
 
 
+def ask_for_login(monkeypatch, fake):
+    from app.providers import AskUser, MockProvider
+
+    monkeypatch.setattr(MockProvider, "browse_step",
+                        lambda self, context: AskUser(do="ask", question="Entre na sua conta."))
+
+
+def run_out_of_steps(monkeypatch, fake):
+    from app import agent
+
+    monkeypatch.setattr(agent, "MAX_STEPS", 0)
+
+
+def browser_breaks(monkeypatch, fake):
+    from app import browser
+
+    def gone(bot_id):
+        raise browser.BrowserUnavailable("O navegador dos bots está indisponível.")
+
+    monkeypatch.setattr("app.browser.agent_snapshot", gone)
+
+
+def person_stops(monkeypatch, fake):
+    fake.states = [{"stopped": True}]
+
+
 @needs_database
-def test_a_routine_that_needs_a_site_uses_the_browser(database, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("setup, outcome", [
+    (None, "done"),
+    (ask_for_login, "ask"),
+    (run_out_of_steps, "limit"),
+    (browser_breaks, "error"),
+    (person_stops, "stopped"),
+])
+def test_a_routine_that_needs_a_site_reports_how_the_browser_ended(
+    database, monkeypatch, setup, outcome,  # noqa: F811
+):
     from app.providers import Browse, MockProvider
     from tests.test_agent import FakeBrowser
 
@@ -201,6 +238,8 @@ def test_a_routine_that_needs_a_site_uses_the_browser(database, monkeypatch):  #
     monkeypatch.setattr(MockProvider, "choose", choose)
     fake = FakeBrowser()
     fake.install(monkeypatch)
+    if setup:
+        setup(monkeypatch, fake)
     with client() as browser:
         login(browser)
         bot_id = make_bot(browser, "Manchete")
@@ -214,7 +253,10 @@ def test_a_routine_that_needs_a_site_uses_the_browser(database, monkeypatch):  #
         messages = chat(browser, bot_id)
         run = next(m for m in messages if m["kind"] == "routine")
         page = next(m for m in messages if m["kind"] == "browse")
-        assert run["payload"]["status"] == "done"
-        assert page["payload"]["status"] == "done"
-        assert fake.acts[0] == "Abrindo example.com" and fake.finished
+        assert page["payload"]["status"] == outcome
+        # O card da rotina não diz "Feito" quando o navegador não entregou o resultado.
+        assert run["payload"]["status"] == outcome
+        assert run["payload"]["step"] is None
         assert messages[-1]["bot_name"] == "Manchete"
+        if outcome == "done":
+            assert fake.acts[0] == "Abrindo example.com" and fake.finished

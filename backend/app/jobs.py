@@ -185,15 +185,24 @@ def run_routine(
                                "goal": decision.goal, "status": "queued",
                                "step": "Abrindo o navegador…", "steps": [],
                            })
-    agent.Run(agent.AgentJob(
+    run = agent.Run(agent.AgentJob(
         company_id=owner.company_id, user_id=owner.user_id,
         conversation_id=job["conversation_id"], conversation_bot_id=job["conversation_bot_id"],
         bot_id=job["bot_id"], profile=bot, goal=decision.goal, start_url=decision.url,
         card_id=browse_card, byok=byok, tier=credits.agent_tier(bot.model_tier),
         provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
-    ), conn).run(job["id"])
+    ), conn)
+    run.run(job["id"])
+    # O card da rotina mostra como o navegador terminou: feito, pediu ação, limite, parado ou erro.
     with conn.transaction():
-        update_card(conn, job["card_id"], "done", step=None)
+        update_card(conn, job["card_id"], routine_outcome(run.card.get("status")), step=None)
+
+
+BROWSE_OUTCOMES = {"done", "ask", "limit", "stopped"}
+
+
+def routine_outcome(status: object) -> str:
+    return status if isinstance(status, str) and status in BROWSE_OUTCOMES else "error"
 
 
 def run_tool(

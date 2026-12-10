@@ -103,7 +103,7 @@ export type WatchSource = 'leads' | 'campaign' | 'inbox'
 export interface RoutinePayload {
   action?: never
   stage: 'proposal' | 'run'
-  status: 'proposed' | 'active' | 'cancelled' | 'queued' | 'running' | 'done' | 'error'
+  status: 'proposed' | 'active' | 'cancelled' | 'queued' | 'running' | 'done' | 'error' | 'ask' | 'limit' | 'stopped'
   goal: string
   schedule: string
   interval_minutes?: number

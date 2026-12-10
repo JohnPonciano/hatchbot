@@ -1823,9 +1823,11 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 .routine-card { border-color: #2e2a52; }
 .routine-card.active, .routine-card.run.done { border-color: #1d4a2c; }
 .routine-card.cancelled { opacity: .75; }
-.routine-card.run.error { border-color: #7f1d1d; }
+.routine-card.run.error, .routine-card.run.stopped { border-color: #7f1d1d; }
+.routine-card.run.ask, .routine-card.run.limit { border-color: #78350f; }
 .routine-run-state { display: flex; align-items: center; gap: 8px; margin: 0; font-size: .82rem; color: var(--muted); }
-.routine-run-state.error { color: #fca5a5; }
+.routine-run-state.error, .routine-run-state.stopped { color: #fca5a5; }
+.routine-run-state.ask, .routine-run-state.limit { color: #fcd34d; }
 .routine-run-state.done { color: #4ade80; }
 .new-routine { margin: 4px 0 12px; }
 .routine-form {

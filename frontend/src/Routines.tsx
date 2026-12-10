@@ -26,6 +26,13 @@ export function scheduleLabel(minutes: number, at: string | null | undefined) {
   return at ? `${base} às ${at}` : base
 }
 
+const runProblems: Record<string, string> = {
+  ask: 'Precisei da sua ação no navegador. Veja abaixo.',
+  limit: 'Parei no limite desta execução. Veja abaixo onde parei.',
+  stopped: 'O navegador foi parado antes de terminar.',
+  error: 'Não deu certo desta vez.',
+}
+
 /** No chat: a proposta de rotina do bot (confirmar ou não) ou uma execução dela. */
 export function RoutineCard({ routine, text, onConfirm, onCancel }: {
   routine: RoutinePayload; text: string;
@@ -52,8 +59,8 @@ export function RoutineCard({ routine, text, onConfirm, onCancel }: {
       <p className="card-summary">{routine.goal}</p>
       <p className={`routine-run-state ${routine.status}`}>
         {live ? <><span className="status-spinner" aria-hidden="true" /> {routine.step || 'Trabalhando…'}</>
-          : routine.status === 'error' ? <><TriangleAlert size={14} /> Não deu certo desta vez</>
-          : <><CircleCheck size={14} /> Feito. O resultado está logo abaixo.</>}
+          : routine.status === 'done' ? <><CircleCheck size={14} /> Feito. O resultado está logo abaixo.</>
+          : <><TriangleAlert size={14} /> {runProblems[routine.status] ?? runProblems.error}</>}
       </p>
     </div>
   }
