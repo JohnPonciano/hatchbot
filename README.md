@@ -339,6 +339,22 @@ Peça para um bot algo que se repete, por exemplo: *"Me manda as principais not�
 
 A tela **Tarefas** lista as rotinas de todos os bots e tem **Nova rotina** para criar sem passar pelo chat (bot, o que fazer, frequência e horário). Cada rotina tem **Rodar agora**, **Pausar** e apagar. Rotinas diárias seguem o relógio local (`CREDIT_TIMEZONE`, padrão `America/Sao_Paulo`). O intervalo mínimo é 15 minutos, cada bot tem até 10 rotinas ativas e uma execução que ainda não terminou não é repetida. Cada execução gasta créditos como uma resposta do bot.
 
+### Arquivos de escritório: ler, editar e gerar
+
+No chat dá para anexar PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), LibreOffice
+(`.odt`, `.ods`, `.odp`), CSV e arquivos de texto, até 10 MB. O texto entra no contexto do bot:
+documentos como markdown, planilhas como CSV com uma seção por aba e apresentações com uma seção
+por slide. Formatos antigos (`.doc`, `.xls`, `.ppt`) são recusados com o pedido de salvar no
+formato novo.
+
+Peça para o bot gerar ou editar um arquivo ("monta uma planilha com esses clientes", "converte em
+PDF") e ele entrega um `.docx`, `.xlsx`, `.csv`, `.pdf`, `.pptx`, `.md` ou `.txt` no chat, pronto
+para baixar. O bot também vê os três últimos arquivos da conversa, inclusive os que ele mesmo gerou,
+então dá para pedir ajustes sem anexar de novo. Editar quer dizer entregar uma versão nova: o
+arquivo original não muda. O conteúdo é escrito numa segunda chamada à IA, com até 8 mil tokens de
+resposta e 3 minutos de prazo. Fórmulas do Excel que chamam programas externos e textos de CSV que
+começam com `=`, `+`, `-` ou `@` entram como texto, para não virar fórmula ao abrir o arquivo.
+
 ### Plataforma (super admin)
 
 Quem administra o ZaiZai vê a página **Plataforma** no menu, com estas abas:

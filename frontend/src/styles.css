@@ -884,6 +884,8 @@ h1, h2, p { margin: 0; }
 
 /* Anexos já enviados, na bolha da pessoa */
 .bubble-stack { display: grid; justify-items: end; gap: 6px; min-width: 0; }
+.message.assistant .bubble-stack { justify-items: start; }
+.message.assistant .message-extras { justify-items: start; }
 .message-extras { display: grid; justify-items: end; gap: 6px; }
 .sent-images { display: grid; gap: 4px; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); width: min(320px, 70vw); }
 .sent-images.count-2 { --cols: 2; }

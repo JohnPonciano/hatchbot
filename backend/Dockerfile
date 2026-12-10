@@ -1,6 +1,9 @@
 FROM python:3.12-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /code
+# Fontes DejaVu: os PDFs que os bots geram saem com acentos e símbolos.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home dot && install -d -m 0700 -o dot -g dot /var/lib/dot-secrets
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

@@ -435,7 +435,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                     : message.payload?.action === 'delegate' && message.approval_id
                       ? <DelegationCard payload={message.payload} approvalId={message.approval_id}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
-                    : message.role === 'user' && isUserExtras(message.payload)
+                    : isUserExtras(message.payload) && (message.role === 'user' || Boolean(message.payload.attachments?.length))
                       ? <div className="bubble-stack">
                         <MessageExtras extras={message.payload} />
                         {message.content && <div className="bubble">
