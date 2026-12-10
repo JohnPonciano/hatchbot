@@ -1,8 +1,8 @@
-import { Check, CheckCheck, Copy, FlaskConical, KeyRound, MessageSquare, Pause, Play, Radar, Siren, Trash2, X } from 'lucide-react'
+import { Check, CheckCheck, Copy, FlaskConical, KeyRound, MessageSquare, Pause, Play, Plus, Radar, Siren, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
-import type { AlertPayload, Watch, WatchAlert, WatchProposal } from './api'
+import type { AlertPayload, Bot, Watch, WatchAlert, WatchInput, WatchProposal } from './api'
 
 const when = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 
@@ -186,8 +186,74 @@ function WatchRow({ watch, run, openBot }: {
   </li>
 }
 
-export function WatchesView({ onExpired, openBot, onChange }: {
-  onExpired: () => void; openBot: (id: string) => void; onChange: (openAlerts: number) => void;
+const sourceHints: Record<WatchInput['source'], string> = {
+  leads: 'Leads dos formulários que não chegaram ao CRM.',
+  campaign: 'E-mails da campanha que voltaram ou falharam.',
+  inbox: 'Avisos que um sistema seu (loja, ERP, Zapier, Make) manda para o endereço de entrada do bot.',
+}
+
+/** Criar um vigia direto aqui, sem passar pelo chat. */
+function WatchForm({ bots, onCreate }: { bots: Bot[]; onCreate: (input: WatchInput) => Promise<void> }) {
+  const [open, setOpen] = useState(false)
+  const [botId, setBotId] = useState('')
+  const [source, setSource] = useState<WatchInput['source']>('inbox')
+  const [what, setWhat] = useState('')
+  const [urgent, setUrgent] = useState('')
+  const [minutes, setMinutes] = useState(5)
+  const [saving, setSaving] = useState(false)
+  const chosen = botId || bots[0]?.id || ''
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!chosen || !what.trim()) return
+    setSaving(true)
+    try {
+      await onCreate({ bot_id: chosen, source, what: what.trim(), urgent_when: urgent.trim(), interval_minutes: minutes })
+      setWhat('')
+      setUrgent('')
+      setOpen(false)
+    } catch {
+      // O erro já aparece no topo da página.
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (bots.length === 0) return null
+  if (!open) return <button className="secondary small new-routine" onClick={() => setOpen(true)}><Plus size={14} /> Novo vigia</button>
+  return <form className="routine-form" onSubmit={event => void submit(event)}>
+    <label>Bot
+      <select value={chosen} onChange={event => setBotId(event.target.value)}>
+        {bots.map(bot => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+      </select>
+    </label>
+    <label>Fonte
+      <select value={source} onChange={event => setSource(event.target.value as WatchInput['source'])}>
+        {(Object.keys(sourceHints) as WatchInput['source'][]).map(name => <option key={name} value={name}>{sourceLabels[name]}</option>)}
+      </select>
+    </label>
+    <small className="routine-note wide">{sourceHints[source]}</small>
+    <label className="wide">O que vigiar
+      <input value={what} maxLength={300} required placeholder="Ex.: Pedidos parados na loja" onChange={event => setWhat(event.target.value)} />
+    </label>
+    <label className="wide">Me chama quando
+      <input value={urgent} maxLength={600} placeholder="Ex.: cliente reclamar, pedido parado, prazo vencendo hoje" onChange={event => setUrgent(event.target.value)} />
+    </label>
+    <label>Frequência
+      <select value={minutes} onChange={event => setMinutes(Number(event.target.value))}>
+        {intervals.map(option => <option key={option.minutes} value={option.minutes}>{option.label}</option>)}
+      </select>
+    </label>
+    <div className="card-actions wide">
+      <button className="primary small" disabled={saving || !what.trim()}><Check size={14} /> {saving ? 'Ligando…' : 'Ligar vigia'}</button>
+      <button type="button" className="secondary small" disabled={saving} onClick={() => setOpen(false)}>Cancelar</button>
+    </div>
+    <small className="routine-note wide">Notícias, preços e sites não são fontes de vigia: para isso, crie uma rotina em Tarefas ou peça ao bot no chat.</small>
+  </form>
+}
+
+export function WatchesView({ bots, onExpired, openBot, onChange }: {
+  bots: Bot[]; onExpired: () => void; openBot: (id: string) => void; onChange: (openAlerts: number) => void;
 }) {
   const [data, setData] = useState<{ watches: Watch[]; alerts: WatchAlert[] } | null>(null)
   const [error, setError] = useState('')
@@ -248,9 +314,23 @@ export function WatchesView({ onExpired, openBot, onChange }: {
         </li>)}</ul>
       </>}
       <h2 className="watch-section"><Radar size={16} /> De olho</h2>
+      <WatchForm bots={bots} onCreate={async input => {
+        setError('')
+        setNotice('')
+        try {
+          await api.createWatch(input)
+          setNotice(input.source === 'inbox'
+            ? 'Vigia ligado. Gere a chave no vigia abaixo para o seu sistema mandar os avisos.'
+            : 'Vigia ligado.')
+          setVersion(value => value + 1)
+        } catch (failure) {
+          fail(failure)
+          throw failure
+        }
+      }} />
       {data.watches.length === 0
         ? <div className="usage-empty watch-empty">
-          <p>Nenhum vigia ainda. Abra um bot e peça, por exemplo:</p>
+          <p>Nenhum vigia ainda. Crie um aqui ou abra um bot e peça, por exemplo:</p>
           <p><em>“Fica de olho nos leads do CRM e me chama se aparecer pedido de demonstração.”</em></p>
           <p>O bot propõe o vigia e ele começa depois do seu OK.</p>
         </div>

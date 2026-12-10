@@ -3,11 +3,12 @@ import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3, Crown,
   Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown, Cpu, Menu, Megaphone, Mic, Phone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
-  ShieldCheck, Sparkles, Store, Timer, UserRound, X,
+  ShieldCheck, Sparkles, Store, Timer, Trash2, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
-import type { AlertPayload, VoiceConfig, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, ModelTier, Followup, McpCallPayload, Message, Notice, Routine, RoutineAction, Task, User, WatchProposal } from './api'
+import type { AlertPayload, VoiceConfig, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, ModelTier, Followup, McpCallPayload, Message, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
+import { RoutineCard, RoutineForm, scheduleLabel } from './Routines'
 import { McpCallCard } from './Mcp'
 import { DevCard } from './Dev'
 import { modeText } from './Credits'
@@ -460,6 +461,27 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                             report(error)
                           }
                         }} />
+                    : message.kind === 'routine' && message.payload && 'stage' in message.payload
+                      ? <RoutineCard routine={message.payload as RoutinePayload} text={message.content}
+                        onConfirm={async () => {
+                          try {
+                            await api.confirmRoutine(message.id)
+                            await refresh()
+                            onSent()
+                          } catch (error) {
+                            report(error)
+                            throw error
+                          }
+                        }}
+                        onCancel={async () => {
+                          try {
+                            await api.cancelRoutine(message.id)
+                            await refresh()
+                          } catch (error) {
+                            report(error)
+                            throw error
+                          }
+                        }} />
                     : message.kind === 'alert' && message.payload && 'event_id' in message.payload
                       ? <AlertCard alert={message.payload as AlertPayload} botName={message.bot_name ?? bot.name}
                         onDecide={async status => {
@@ -594,15 +616,24 @@ const routineTitles: Record<RoutineAction, string> = {
   check_campaign_failures: 'Disparos que falharam',
   check_missing_leads: 'Leads fora do CRM',
   check_computer: 'Conferência do computador',
+  run_goal: 'Rotina do bot',
 }
 
 function every(minutes: number) {
   return intervals.find(option => option.minutes === minutes)?.label ?? `A cada ${minutes} min`
 }
 
-function TasksView({ tasks, ready, busy, cancel, followups, routines, toggle }: {
+function routineTitle(routine: Routine) {
+  if (routine.action === 'run_goal') return routine.goal
+  if (routine.action === 'check_computer') return `Conferir ${checkTargetLabel(routine.target)} no computador`
+  return routineTitles[routine.action]
+}
+
+function TasksView({ tasks, ready, busy, cancel, followups, routines, toggle, bots, createRoutine, runRoutine, deleteRoutine }: {
   tasks: Task[]; ready: boolean; busy: string; cancel: (id: string) => void;
   followups: Followup[]; routines: Routine[]; toggle: (id: string, active: boolean) => void;
+  bots: Bot[]; createRoutine: (input: RoutineGoalInput) => Promise<void>;
+  runRoutine: (id: string) => void; deleteRoutine: (routine: Routine) => void;
 }) {
   return <div className="list-page">
     <h1>Tarefas</h1><p className="page-intro">O que seus bots fizeram depois do seu OK, as rotinas e as checagens agendadas.</p>
@@ -613,17 +644,27 @@ function TasksView({ tasks, ready, busy, cancel, followups, routines, toggle }: 
         <div className="item-body"><h2>{item.title}</h2><p>{item.lead_name} · {item.lead_id}{item.bot_name ? ` · preparada por ${item.bot_name}` : ''} · {formatDate(item.created_at)}</p></div>
       </li>)}</ul>}
     <h2 className="section-title">Rotinas</h2>
-    {routines.length === 0 ? <p className="muted section-empty">Nenhuma rotina. Use “Transformar em rotina” num resultado do chat.</p>
+    <p className="muted section-empty">Trabalhos que os bots repetem sozinhos, mesmo com o app fechado: notícias, pesquisas, resumos. Peça no chat do bot (“me manda as notícias de IA todo dia às 8h”) ou crie aqui.</p>
+    <RoutineForm bots={bots} onCreate={createRoutine} />
+    {routines.length === 0 ? <p className="muted section-empty">Nenhuma rotina ainda.</p>
       : <ul className="item-list">{routines.map(routine => <li key={routine.id} className="list-item">
         <span className="item-icon"><Repeat size={19} /></span>
         <div className="item-body">
-          <h2>{routine.action === 'check_computer' ? `Conferir ${checkTargetLabel(routine.target)} no computador` : routineTitles[routine.action]}{routine.bot_name ? ` · ${routine.bot_name}` : ''}</h2>
-          <p>{every(routine.interval_minutes)} · {routine.active ? `próxima ${formatDate(routine.next_run_at)}` : 'pausada'}{routine.last_run_at ? ` · última ${formatDate(routine.last_run_at)}` : ''}</p>
+          <h2>{routineTitle(routine)}{routine.bot_name ? ` · ${routine.bot_name}` : ''}</h2>
+          <p>{routine.action === 'run_goal' ? scheduleLabel(routine.interval_minutes, routine.at) : every(routine.interval_minutes)} · {routine.active ? `próxima ${formatDate(routine.next_run_at)}` : 'pausada'}{routine.last_run_at ? ` · última ${formatDate(routine.last_run_at)}` : ''}</p>
           {routine.last_error && <p className="task-error">{routine.last_error}</p>}
         </div>
-        <button className="secondary" disabled={!!busy} onClick={() => toggle(routine.id, !routine.active)}>
-          {routine.active ? <><Pause size={14} /> Pausar</> : <><Play size={14} /> Retomar</>}
-        </button>
+        <div className="item-actions routine-actions">
+          {routine.action === 'run_goal' && <button className="secondary" disabled={!!busy} onClick={() => runRoutine(routine.id)}>
+            <Play size={14} /> Rodar agora
+          </button>}
+          <button className="secondary" disabled={!!busy} onClick={() => toggle(routine.id, !routine.active)}>
+            {routine.active ? <><Pause size={14} /> Pausar</> : <><Play size={14} /> Retomar</>}
+          </button>
+          <button className="text-button danger-text" disabled={!!busy} aria-label="Apagar rotina" title="Apagar rotina" onClick={() => deleteRoutine(routine)}>
+            <Trash2 size={14} />
+          </button>
+        </div>
       </li>)}</ul>}
     <h2 className="section-title">Checagens agendadas</h2>
     {!ready ? <p className="loading">Carregando tarefas…</p> : tasks.length === 0
@@ -1154,9 +1195,24 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
         onSent={refreshList} pulse={pulse + calls} voice={voice} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
         cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
-        toggle={(id, value) => void act(id, async () => { await api.toggleRoutine(id, value); setRoutines(await api.routines()) })} />}
+        toggle={(id, value) => void act(id, async () => { await api.toggleRoutine(id, value); setRoutines(await api.routines()) })}
+        bots={bots ?? []}
+        createRoutine={async input => {
+          try {
+            await api.createGoalRoutine(input)
+            setRoutines(await api.routines())
+            refreshList()
+          } catch (error) {
+            report(error)
+            throw error
+          }
+        }}
+        runRoutine={id => void act(id, async () => { await api.runRoutine(id); setRoutines(await api.routines()) })}
+        deleteRoutine={routine => {
+          if (confirm(`Apagar a rotina “${routineTitle(routine)}”?`)) void act(routine.id, async () => { await api.deleteRoutine(routine.id); setRoutines(await api.routines()) })
+        }} />}
       {page === 'notifications' && <NoticesView notices={notices ?? []} ready={notices !== null} busy={busy} read={id => void act(id, async () => { await api.read(id); setNotices(await api.notifications()) })} />}
-      {page === 'watches' && <WatchesView onExpired={onLogout} openBot={openBot} onChange={setAlerts} />}
+      {page === 'watches' && <WatchesView bots={bots ?? []} onExpired={onLogout} openBot={openBot} onChange={setAlerts} />}
       {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
       {page === 'integrations' && <IntegrationsView onExpired={onLogout} />}
       {page === 'usage' && <UsageView onExpired={onLogout} />}

@@ -1818,3 +1818,27 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 .voice-picker-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
 .voice-settings .voice-picker-label:first-child { margin-top: 0; }
 .voice-settings .voice-option { padding: 9px 10px; }
+
+/* Rotinas do bot: proposta e execução no chat, formulário em Tarefas e em Vigias. */
+.routine-card { border-color: #2e2a52; }
+.routine-card.active, .routine-card.run.done { border-color: #1d4a2c; }
+.routine-card.cancelled { opacity: .75; }
+.routine-card.run.error { border-color: #7f1d1d; }
+.routine-run-state { display: flex; align-items: center; gap: 8px; margin: 0; font-size: .82rem; color: var(--muted); }
+.routine-run-state.error { color: #fca5a5; }
+.routine-run-state.done { color: #4ade80; }
+.new-routine { margin: 4px 0 12px; }
+.routine-form {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 14px;
+  margin: 4px 0 16px; padding: 14px; border: 1px solid var(--line-strong); border-radius: 14px;
+  background: var(--surface);
+}
+.routine-form label { display: grid; gap: 6px; font-size: .8rem; color: var(--muted); }
+.routine-form .wide { grid-column: 1 / -1; }
+.routine-form input, .routine-form select, .routine-form textarea {
+  width: 100%; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 10px;
+  color: var(--text); background: var(--bg, #0b0b0b); font: inherit; font-size: .88rem;
+}
+.routine-form textarea { resize: vertical; min-height: 70px; }
+.routine-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+@media (max-width: 760px) { .routine-actions { justify-content: flex-start; } }

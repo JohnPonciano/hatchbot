@@ -53,12 +53,12 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | DevPayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | DevPayload | RoutinePayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
 
-export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion' | 'browse' | 'watch' | 'alert' | 'mcp' | 'dev'
+export type MessageKind = 'text' | 'status' | 'result' | 'approval' | 'bot_suggestion' | 'browse' | 'watch' | 'alert' | 'mcp' | 'dev' | 'routine'
 
 export interface Attachment {
   id: string
@@ -99,6 +99,34 @@ export interface EconPayload {
 export type WatchSource = 'leads' | 'campaign' | 'inbox'
 
 /** Card em que o bot propõe ficar de olho em algo; só roda depois do OK. */
+/** Card da rotina do bot no chat: a proposta (stage proposal) ou uma execução (stage run). */
+export interface RoutinePayload {
+  action?: never
+  stage: 'proposal' | 'run'
+  status: 'proposed' | 'active' | 'cancelled' | 'queued' | 'running' | 'done' | 'error'
+  goal: string
+  schedule: string
+  interval_minutes?: number
+  at?: string | null
+  routine_id?: string
+  step?: string | null
+}
+
+export interface RoutineGoalInput {
+  bot_id: string
+  goal: string
+  interval_minutes: number
+  at?: string | null
+}
+
+export interface WatchInput {
+  bot_id: string
+  source: 'leads' | 'campaign' | 'inbox'
+  what: string
+  urgent_when: string
+  interval_minutes: number
+}
+
 export interface WatchProposal {
   action?: never
   status: 'proposed' | 'active' | 'cancelled'
@@ -284,7 +312,7 @@ export interface DevPayload {
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
-export type RoutineAction = 'check_campaign_failures' | 'check_missing_leads' | 'check_computer'
+export type RoutineAction = 'check_campaign_failures' | 'check_missing_leads' | 'check_computer' | 'run_goal'
 
 export interface ResultRow {
   lead_id: string
@@ -322,6 +350,10 @@ export interface Routine {
   action: RoutineAction
   /** Conferência do computador: app (whatsapp, gmail…) ou endereço https do site. */
   target: string
+  /** Rotina do bot (run_goal): o que ele faz em cada execução. */
+  goal: string
+  /** Horário local "HH:MM" das rotinas diárias. */
+  at: string | null
   interval_minutes: number
   next_run_at: string
   last_run_at: string | null
@@ -953,6 +985,15 @@ export const api = {
     request<Routine>('/routines', { method: 'POST', body: { bot_id: botId, action, interval_minutes: intervalMinutes, ...(target ? { target } : {}) } }),
   toggleRoutine: (id: string, active: boolean) =>
     request<{ id: string; active: boolean }>(`/routines/${id}`, { method: 'POST', body: { active } }),
+  createGoalRoutine: (input: RoutineGoalInput) =>
+    request<Routine>('/routines', { method: 'POST', body: { ...input, action: 'run_goal', at: input.at || undefined } }),
+  runRoutine: (id: string) => request<void>(`/routines/${id}/run`, { method: 'POST' }),
+  deleteRoutine: (id: string) => request<void>(`/routines/${id}`, { method: 'DELETE' }),
+  confirmRoutine: (messageId: number) =>
+    request<Routine>(`/routine-proposals/${messageId}/confirm`, { method: 'POST' }),
+  cancelRoutine: (messageId: number) => request<void>(`/routine-proposals/${messageId}/cancel`, { method: 'POST' }),
+  createWatch: (input: WatchInput) =>
+    request<{ watch: Watch; key: string | null }>('/watches', { method: 'POST', body: input }),
   confirm: (id: string) => request<{ id: string }>(`/proposals/${id}/confirm`, { method: 'POST' }),
   watches: (signal?: AbortSignal) => request<{ watches: Watch[]; alerts: WatchAlert[] }>('/watches', { signal }),
   confirmWatch: (messageId: number) =>

@@ -85,6 +85,16 @@ class WatchRequest(Action):
     interval_minutes: Annotated[int, Field(ge=1, le=1440)] = 5
 
 
+class RoutineRequest(Action):
+    """Trabalho que o bot repete sozinho no horário combinado (notícias, pesquisa, resumo)."""
+
+    action: Literal["routine"] = "routine"
+    goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    interval_minutes: Annotated[int, Field(ge=1, le=10080)] = 1440
+    # Horário local "HH:MM" para rotinas diárias; vazio = a cada interval_minutes a partir de agora.
+    at: Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")] | None = None
+
+
 class UseTool(Action):
     """Chama uma ferramenta de um servidor MCP ligado ao bot."""
 
@@ -131,13 +141,14 @@ Decision = Annotated[
     | Browse
     | Delegate
     | WatchRequest
+    | RoutineRequest
     | UseTool
     | Develop,
     Field(discriminator="action"),
 ]
 decision_adapter: TypeAdapter[Decision] = TypeAdapter(Decision)
 DECISION_MODELS = (Check, Recall, Review, CampaignFailures, Schedule, Reply, SuggestBot, Browse,
-                   Delegate, WatchRequest, UseTool, Develop)
+                   Delegate, WatchRequest, RoutineRequest, UseTool, Develop)
 
 
 class ChatMessage(BaseModel):
@@ -216,6 +227,8 @@ class ChatContext(BaseModel):
     plugins: list[Plugin] = Field(default_factory=list)
     agent_mode: bool = False
     delegated: bool = False
+    # O bot está rodando sozinho uma rotina que a pessoa confirmou (message traz o objetivo).
+    routine: bool = False
     # Ferramentas MCP que o bot pode chamar e o que elas já devolveram neste turno.
     tools: list[ToolSpec] = Field(default_factory=list)
     tool_results: list[ToolResult] = Field(default_factory=list)
@@ -607,6 +620,8 @@ class MockProvider:
         return Alert(summary=summary[:600], why=why[:400], draft=draft[:2000])
 
     def choose(self, context: ChatContext) -> Decision:
+        if context.routine:
+            return Reply(text="Rotina feita no modo demonstração: " + context.message[:1100])
         if context.delegated:
             return Reply(text="Recebi a tarefa no modo demonstração: " + context.message[:1100])
         message = normalize(context.message)
@@ -627,6 +642,8 @@ class MockProvider:
         )
         if watch:
             return watch_request(context.message, message)
+        if not context.attachments and re.search(ROUTINE_WORDS, message):
+            return routine_request(context.message, message)
         # Modo agente é permissão: no simulado, só navega quem pediu algo da web.
         web_task = context.agent_mode and not context.attachments and re.search(
             AGENT_WORDS, message) and not re.fullmatch(
@@ -804,6 +821,33 @@ WATCH_SOURCES: list[tuple[str, str]] = [
 ]
 
 
+ROUTINE_WORDS = (
+    r"\b(todo dia|todos os dias|toda (manha|tarde|noite|semana|segunda|hora)|diariamente|"
+    r"semanalmente|de hora em hora|a cada (\d{1,4}|uma|duas|tres) (minutos?|horas?|dias?))\b"
+)
+
+
+def routine_request(original: str, message: str) -> RoutineRequest:
+    """No simulado: "me manda as notícias de IA todo dia às 8h" vira uma rotina diária às 08:00."""
+    named = {"uma": 1, "duas": 2, "tres": 3}
+    interval = 1440
+    every = re.search(r"\ba cada (\d{1,4}|uma|duas|tres) (minuto|hora|dia)s?\b", message)
+    if every:
+        count = int(every.group(1)) if every.group(1).isdecimal() else named[every.group(1)]
+        interval = count * {"minuto": 1, "hora": 60, "dia": 1440}[every.group(2)]
+    elif re.search(r"\b(toda (semana|segunda)|semanalmente)\b", message):
+        interval = 10080
+    elif re.search(r"\b(toda hora|de hora em hora)\b", message):
+        interval = 60
+    at = None
+    clock = re.search(r"\bas (\d{1,2})(?:[:h](\d{2}))?\s*h?\b", message)
+    if clock and interval % 1440 == 0 and int(clock.group(1)) < 24:
+        at = f"{int(clock.group(1)):02d}:{clock.group(2) or '00'}"
+    return RoutineRequest(
+        goal=" ".join(original.split())[:1000], interval_minutes=min(max(interval, 1), 10080), at=at
+    )
+
+
 def watch_request(original: str, message: str) -> WatchRequest:
     source = next((name for pattern, name in WATCH_SOURCES if re.search(pattern, message)), "outro")
     urgent = re.search(r"\b(?:se|quando|caso)\b(.+)", original, re.IGNORECASE)
@@ -900,6 +944,10 @@ SUGGESTIONS: dict[BotFocus, tuple[str, str, str]] = {
 SYSTEM_PROMPT = """Você faz parte de uma equipe de bots do ZaiZai e escreve em português brasileiro.
 Quando delegated for verdadeiro, entregue o resultado solicitado como action reply. O trabalho
 é textual, sem uso de ferramentas, navegador ou nova delegação. Informe quaisquer limitações.
+Quando routine for verdadeiro, você está rodando sozinho uma rotina que a pessoa já confirmou e
+message traz o objetivo. Faça o trabalho agora e entregue o resultado pronto com reply, sem
+perguntas, sem propor outra rotina e sem repetir o pedido. Para notícias e dados recentes, use a
+pesquisa na internet; use browse só se precisar entrar num site específico ou numa conta.
 Para passar uma etapa de trabalho a outro bot, use {"action":"delegate","teammate":"Nome","task":"Descrição da entrega"}.
 Escolha um colega da equipe diferente de você. Uma pessoa vai revisar a tarefa antes de executá-la.
 Responda somente com um objeto JSON de uma das formas:
@@ -932,7 +980,19 @@ com o app fechado. Fontes que você consegue vigiar: leads (formulários x CRM),
 entrada do bot). Para e-mail, WhatsApp, Instagram ou agenda use source email, whatsapp,
 instagram ou agenda, e para qualquer outra coisa use outro: o servidor explica que essa
 integração ainda não existe. Você não tem outra forma de acompanhar nada entre uma mensagem e
-outra: nunca diga que vai ficar de olho, monitorar ou avisar depois sem usar watch.
+outra: nunca diga que vai ficar de olho, monitorar ou avisar depois sem usar watch ou routine.
+Notícias, preços, sites e pesquisas na internet não são fontes de watch: use routine.
+{"action":"routine","goal":"Pesquisar as principais notícias de IA do dia e mandar um resumo com
+os links","interval_minutes":1440,"at":"08:00"} quando a pessoa pedir um trabalho que se repete
+sozinho: trazer notícias ou novidades de um assunto, pesquisar algo todo dia, conferir um site de
+tempos em tempos, mandar um resumo toda manhã ou toda semana. goal: o trabalho completo de uma
+execução, em uma ou duas frases, com assunto, fontes e formato da entrega. interval_minutes: 60
+(a cada hora), 1440 (todo dia), 10080 (toda semana) ou o intervalo pedido, no mínimo 15. at:
+horário "HH:MM" quando a pessoa disser um (só para intervalos de dias); sem horário, deixe de
+fora. O servidor mostra a rotina para a pessoa confirmar e depois ela roda sozinha, mesmo com o
+app fechado, e você manda o resultado nesta conversa. Se faltar o assunto, pergunte com reply;
+se faltar só a frequência, use todo dia. Nunca diga que agendou ou que vai mandar algo
+periodicamente sem usar routine. Só bots têm rotina: a ZaiZai sugere um bot para isso.
 {"action":"use_tool","server":"Nome do servidor","tool":"nome_da_ferramenta",
 "arguments":{"campo":"valor"},"why":"Para que você vai usar"} quando tools tiver uma ferramenta
 que resolve o pedido. Use exatamente server e name de tools e siga o input_schema. Ferramentas

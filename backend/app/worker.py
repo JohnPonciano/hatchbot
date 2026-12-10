@@ -4,7 +4,7 @@ import time
 
 from psycopg import Error
 
-from . import computer, heartbeat, platform_tools
+from . import computer, heartbeat, platform_tools, routines
 from .actions import run_routine_action
 from .auth import demo_mode
 from .computer import Checks
@@ -83,7 +83,9 @@ def process_routine(conn: Connection, checks: Checks | None = None) -> bool:
     busy_bots = [] if checks is None else checks.busy_bots()
     with conn.transaction():
         routine = conn.execute(
-            """SELECT r.id, r.action, r.target, r.conversation_id, c.company_id, c.user_id, c.bot_id,
+            """SELECT r.id, r.action, r.target, r.goal, r.interval_minutes, r.run_at_time,
+                      to_char(r.run_at_time, 'HH24:MI') AS at,
+                      r.conversation_id, c.company_id, c.user_id, c.bot_id,
                       b.name AS bot_name, b.instructions, b.focus, b.tone, b.model_tier,
                       company.allow_external_ai
                FROM routines r JOIN conversations c ON c.id = r.conversation_id
@@ -101,7 +103,24 @@ def process_routine(conn: Connection, checks: Checks | None = None) -> bool:
         if routine is None:
             return False
         error = None
-        if routine["action"] != "check_computer":
+        anchored = None
+        if routine["action"] == "run_goal":
+            # O bot trabalha na fila de agentes; aqui só entra o pedido da execução.
+            try:
+                with conn.transaction():
+                    error = routines.start(conn, routine)
+            except Exception as exc:
+                logger.exception("Falha ao iniciar rotina %s", routine["id"])
+                platform_tools.record_error(
+                    "worker", exc, company_id=routine["company_id"], path="rotina run_goal"
+                )
+                error = "A rotina falhou. Consulte o log do worker."
+            if routine["run_at_time"] is not None:
+                anchored = routines.next_run(
+                    routine["interval_minutes"], routine["run_at_time"], routines.now_utc(),
+                    after_run=True,
+                )
+        elif routine["action"] != "check_computer":
             try:
                 with conn.transaction():
                     run_routine_action(
@@ -120,9 +139,10 @@ def process_routine(conn: Connection, checks: Checks | None = None) -> bool:
                 error = "A rotina falhou. Consulte o log do worker."
         conn.execute(
             """UPDATE routines SET last_run_at = clock_timestamp(), last_error = %s,
-                   next_run_at = clock_timestamp() + interval_minutes * interval '1 minute'
+                   next_run_at = coalesce(%s,
+                       clock_timestamp() + interval_minutes * interval '1 minute')
                WHERE id = %s""",
-            (error, routine["id"]),
+            (error, anchored, routine["id"]),
         )
     if routine["action"] == "check_computer":
         if checks is None:

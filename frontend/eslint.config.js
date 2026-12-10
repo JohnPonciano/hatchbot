@@ -8,6 +8,9 @@ export default [
   { files: ['public/sw.js'], languageOptions: { globals: {
     self: 'readonly', URL: 'readonly', caches: 'readonly', fetch: 'readonly',
   } } },
+  { files: ['public/voice-recorder.js'], languageOptions: { globals: {
+    AudioWorkletProcessor: 'readonly', registerProcessor: 'readonly', sampleRate: 'readonly',
+  } } },
   ...tseslint.configs.recommended,
   { files: ['src/**/*.{ts,tsx}'], ...hooks.configs.flat.recommended },
 ]
