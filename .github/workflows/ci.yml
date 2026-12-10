@@ -103,7 +103,7 @@ jobs:
             echo "::error::Crie os secrets COOLIFY_WEBHOOK e COOLIFY_TOKEN no GitHub."
             exit 1
           fi
-          curl --fail-with-body --silent --show-error --max-time 60 \
+          curl --fail-with-body --silent --show-error --max-time 60 -X POST \
             -H "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_WEBHOOK"
           echo
           echo "Deploy pedido. Acompanhe o build no Coolify."
