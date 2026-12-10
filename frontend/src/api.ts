@@ -94,7 +94,8 @@ export interface BrowsePayload {
 /** Resposta de uma ferramenta embutida do modelo: imagens achadas ou o código que rodou. */
 export interface BuiltinPayload {
   action?: never
-  builtin_tool: 'code_interpreter' | 'web_search_image' | 'image_search'
+  builtin_tool: 'web_search' | 'code_interpreter' | 'web_search_image' | 'image_search'
+  sources?: { title: string; url: string }[]
   // Etapa do loop de agente: o bot continuou e a resposta vem logo depois.
   step?: boolean
   found_images?: { title: string; url: string; page: string }[]

@@ -178,7 +178,13 @@ export function isBuiltin(payload: unknown): payload is BuiltinPayload {
 export function BuiltinOutput({ payload }: { payload: BuiltinPayload }) {
   const images = payload.found_images ?? []
   const runs = payload.code_runs ?? []
+  const sources = payload.sources ?? []
   return <>
+    {sources.length > 0 && <div className="found-sources" aria-label="Fontes da pesquisa">
+      {sources.map(source => <a key={source.url} href={source.url} target="_blank" rel="noreferrer noopener" title={source.url}>
+        {source.title || hostOf(source.url)} <ExternalLink size={11} />
+      </a>)}
+    </div>}
     {images.length > 0 && <div className="found-images">
       {images.map(image => <a key={image.url} href={image.page || image.url} target="_blank" rel="noreferrer noopener" title={image.title || image.url}>
         <img src={image.url} alt={image.title} loading="lazy" referrerPolicy="no-referrer"

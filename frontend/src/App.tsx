@@ -67,7 +67,25 @@ const zaiPrompts = [
 ]
 
 /** Destaca @Nome dos bots da equipe no texto. */
+const LINK = /https?:\/\/[^\s<>"'`]+/g
+
+/** Texto da mensagem com links clicáveis (só http e https) e as menções @Nome destacadas. */
 function withMentions(text: string, names: string[]): ReactNode {
+  if (!text.includes('http')) return mentionsOnly(text, names)
+  const parts: ReactNode[] = []
+  let last = 0
+  for (const match of text.matchAll(LINK)) {
+    // Pontuação no fim ("…matéria.") não faz parte do link.
+    const url = match[0].replace(/[.,;:!?)\]]+$/, '')
+    parts.push(mentionsOnly(text.slice(last, match.index), names))
+    parts.push(<a key={`link-${match.index}`} className="message-link" href={url} target="_blank" rel="noreferrer noopener">{url}</a>)
+    last = match.index + url.length
+  }
+  parts.push(mentionsOnly(text.slice(last), names))
+  return parts
+}
+
+function mentionsOnly(text: string, names: string[]): ReactNode {
   if (!names.length || !text.includes('@')) return text
   const escaped = [...names].sort((a, b) => b.length - a.length).map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   const pattern = new RegExp(`(?<![\\p{L}\\p{N}_@])@(${escaped.join('|')})(?![\\p{L}\\p{N}_])`, 'giu')
