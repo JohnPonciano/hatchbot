@@ -4,6 +4,8 @@ MVP local com um chat privado, uma ferramenta somente leitura que compara formul
 
 Crie perfis de bots com nome, foco e instruções e reúna até quatro deles na mesma conversa. Cada bot pode se apoiar nas respostas dos anteriores na rodada.
 
+Com um provedor real, a resposta sai **ao vivo, token a token**: o texto do reply é transmitido pelo SSE enquanto o modelo escreve, e as respostas renderizam **markdown** (listas, tabelas, código). No modo mock e nos provedores sem streaming, a resposta chega inteira como sempre.
+
 ## Instalação rápida
 
 Os instaladores verificam o Docker, geram o `.env` com senhas aleatórias, sobem tudo e mostram como entrar. Podem ser rodados de novo para atualizar ou mudar a configuração.

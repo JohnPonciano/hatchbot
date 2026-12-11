@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import secrets
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -2257,6 +2258,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                     chat_tools(conn, user, conversation_id, bot_ids),
                     memory_hooks(conn, user, context),
                     steps,
+                    steps.delta,
                 )
             except ProviderError as exc:
                 return str(exc)
@@ -2338,21 +2340,47 @@ class StepNotifier:
         self.bot_id = bot_id
         self.conn: Connection | None = None
         self.last = ""
+        self.last_beat = 0.0
+
+    def _connection(self) -> Connection:
+        if self.conn is None:
+            self.conn = connect()
+            self.conn.autocommit = True
+        return self.conn
+
+    def delta(self, text: str) -> None:
+        """Trecho do reply escrito ao vivo: vai para a bolha de streaming no chat."""
+        if not text:
+            return
+        try:
+            conn = self._connection()
+            now = time.monotonic()
+            if now - self.last_beat > 5:
+                self.last_beat = now
+                conn.execute(
+                    "UPDATE conversations SET busy_since = clock_timestamp()"
+                    " WHERE id = %s AND busy_since IS NOT NULL",
+                    (self.conversation_id,),
+                )
+            conn.execute("SELECT pg_notify('dot_events', %s)", (json.dumps({
+                "type": "delta", "user_id": str(self.user.id),
+                "bot_id": str(self.bot_id) if self.bot_id else None, "text": text,
+            }),))
+        except psycopg.Error:
+            logger.warning("Não consegui transmitir o trecho da resposta.", exc_info=True)
 
     def __call__(self, bot: BotProfile | None, text: str) -> None:
         if text == self.last:
             return
         self.last = text
         try:
-            if self.conn is None:
-                self.conn = connect()
-                self.conn.autocommit = True
+            conn = self._connection()
             # Batimento: enquanto o bot avança de etapa, ele continua aparecendo como trabalhando.
-            self.conn.execute(
+            conn.execute(
                 "UPDATE conversations SET busy_since = clock_timestamp() WHERE id = %s AND busy_since IS NOT NULL",
                 (self.conversation_id,),
             )
-            self.conn.execute("SELECT pg_notify('dot_events', %s)", (json.dumps({
+            conn.execute("SELECT pg_notify('dot_events', %s)", (json.dumps({
                 "type": "busy", "user_id": str(self.user.id),
                 "bot_id": str(self.bot_id) if self.bot_id else None, "busy": True,
                 "step": text,
@@ -2920,6 +2948,8 @@ async def events(dot_session: SessionToken = None) -> StreamingResponse:
                     if str(event.get("user_id")) != me:
                         continue
                     data = {key: event.get(key) for key in ("bot_id", "kind", "busy", "step")}
+                    if event.get("type") == "delta":
+                        data["text"] = event.get("text", "")
                     yield f"event: {event.get('type', 'message')}\ndata: {json.dumps(data)}\n\n"
                 yield ": ping\n\n"
 
