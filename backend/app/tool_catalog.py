@@ -19,6 +19,10 @@ BUILTIN_NAMES = {
     "web_search_image": ("imagens_buscar", "query"),
     "image_search": ("imagens_origem_da_foto", "task"),
     "code_interpreter": ("codigo_rodar", "task"),
+    "deep_research": ("pesquisa_aprofundar", "task"),
+    "x_search": ("x_pesquisar_posts", "query"),
+    "generate_image": ("imagem_gerar", "task"),
+    "generate_video": ("video_gerar", "task"),
 }
 
 BUILTIN_INSTRUCTIONS = {
@@ -57,6 +61,23 @@ LEAD_MODES = {
 }
 
 DESCRIPTIONS = {
+    "pesquisa_aprofundar": (
+        "Monta um relatório com múltiplas buscas e fontes. Use quando pedirem explicitamente "
+        "pesquisa aprofundada ou um relatório de pesquisa. Para uma pergunta atual simples, "
+        "use web_pesquisar. Informe tema, objetivo e recorte em task."
+    ),
+    "x_pesquisar_posts": (
+        "Usa a busca web do Qwen para achar posts públicos indexados no X. Use quando pedirem "
+        "posts ou reações no X. Diferencie relatos de fatos confirmados e cite os links dos posts."
+    ),
+    "imagem_gerar": (
+        "Cria uma nova imagem a partir de task. Use quando a pessoa pedir para criar, gerar ou "
+        "desenhar uma imagem. Para encontrar imagens existentes, use imagens_buscar."
+    ),
+    "video_gerar": (
+        "Gera um clipe de vídeo curto a partir da descrição em task. Use somente quando a pessoa "
+        "pedir explicitamente a criação de um vídeo. A geração devolve um link temporário."
+    ),
     "reply": (
         "Entrega a resposta final que a pessoa vê no chat. Use para cumprimentos, perguntas de "
         "esclarecimento e para apresentar resultados depois de uma consulta. Para fatos atuais, "

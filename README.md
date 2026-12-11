@@ -232,12 +232,17 @@ Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o context
 
 ### Bot esperto: agente, raciocínio, roteador e memória
 
-- **Sandbox Python.** O agente pode executar Python com os anexos da mensagem e entregar
-  CSV, TSV, TXT, JSON, Markdown ou PNG no chat. O ambiente WASI nasce por execução, recebe
-  os anexos em modo de leitura e termina ao devolver o resultado. Usa a biblioteca padrão
-  de Python, com limites de memória, tempo e tamanho dos arquivos. A execução fica no
-  servidor ZaiZai e o modelo configurado escreve o código. A imagem Docker do backend
-  já inclui o runtime.
+- **Sandbox Python.** O agente executa Python, lê Excel e PDF com as bibliotecas incluídas
+  e entrega arquivos no chat. Pode reutilizar anexos e resultados recentes da própria
+  conversa. O processo WASI é novo a cada execução e recebe os arquivos em modo de leitura,
+  sem rede, com limites de memória, tempo e tamanho. A imagem Docker inclui o runtime.
+- **Pesquisa profunda.** Selecione essa opção na caixa de mensagem ou peça um relatório
+  aprofundado. O agente faz até três buscas com recortes distintos, resume o que encontrou
+  e entrega um Markdown com as fontes. A busca web do Qwen também pode procurar posts públicos
+  indexados no X. [Busca web do Model Studio](https://www.alibabacloud.com/help/en/model-studio/web-search)
+- **Imagem e vídeo.** Quando a pessoa pede a criação de mídia, a instalação com Model Studio
+  usa Qwen Image para gerar uma imagem anexada à conversa e Wan para gerar um vídeo curto.
+  O vídeo é entregue como link temporário. [Qwen Image](https://www.alibabacloud.com/help/en/model-studio/qwen-image-api) · [Wan](https://www.alibabacloud.com/help/en/model-studio/video-generation)
 - **Function calling nativo.** No Model Studio (e em OpenAI/xAI), o modelo escolhe funções separadas para pesquisar, ler páginas, buscar imagens e calcular. Cada ferramenta MCP disponível tem uma função com seus próprios parâmetros. Só as ações que fazem sentido no momento são oferecidas (por exemplo, `forget` só quando há memória). Se o provedor recusar `tools` (HTTP 400), a chamada volta para o formato JSON. `LLM_NATIVE_TOOLS=1` liga em outros endpoints compatíveis e `LLM_NATIVE_TOOLS=0` desliga.
 - **Loop de agente.** Numa mesma mensagem o bot encadeia até 8 etapas: roda código, busca imagens, consulta uma ferramenta MCP de leitura, guarda na memória e só então responde. Cada etapa aparece no chat (o card com o código ou a galeria) e o que o bot está fazendo aparece ao vivo ao lado dos pontinhos ("Pensando…", "Rodando código…"). Na última etapa ele tem que responder.
 - **Pensar e Buscar na web.** Os dois botões ficam na caixa de mensagem e valem para o próximo envio. Podem ser usados juntos. **Pensar** pede raciocínio ao Qwen no modelo do nível do bot. **Buscar na web** começa com uma consulta textual, usando as fontes para responder ou continuar a tarefa.
@@ -384,7 +389,7 @@ Como funciona:
 - No fim, as falas das duas partes entram no chat como mensagens, com uma linha "Ligação encerrada · m:ss".
 - Limites: uma ligação por pessoa e `VOICE_CALL_MAX_MINUTES`. O uso e os créditos entram como `voice`.
 - **Voz e jeito de falar:** cada bot tem a seção **Voz nas ligações** nas configurações, e o botão **Voz** na ligação faz o mesmo (inclusive para a ZaiZai). Dá para escolher a voz e o jeito de falar (Natural, Profissional, Calma, Animada); ao escolher, toca uma amostra na hora, e o ▶ toca de novo. Amostras já ouvidas ficam guardadas na aba e não gastam créditos de novo. A escolha fica salva por pessoa, separada para a ZaiZai e para cada bot, e ao aplicar a ligação reconecta. O padrão é Natural, com voz adulta e sem tom de personagem. Se o modelo recusar a voz escolhida, a ligação segue com a voz padrão e avisa na tela.
-- Por enquanto o bot só conversa na ligação: ferramentas e ações (navegar, delegar, criar tarefas) ficam para depois (há um TODO em `call_instructions`, em `backend/app/voice.py`).
+- **Leitura durante a ligação.** Nos modelos Qwen Omni Realtime que oferecem function calling, o bot pode ler até três páginas públicas na ligação e resumir o resultado em voz alta. Para ações como delegar ou criar tarefas, use o chat. [Qwen Omni Realtime](https://www.alibabacloud.com/help/en/model-studio/realtime)
 
 | Variável | Padrão | O que faz |
 | --- | --- | --- |

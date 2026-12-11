@@ -7,7 +7,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import attachments, public_pages
+from . import attachments, public_pages, python_sandbox
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
@@ -139,6 +139,10 @@ STEP_LABELS = {
     "web_search": "Pesquisando na internet…",
     "web_ler_pagina": "Lendo a página…",
     "code_interpreter": "Rodando código…",
+    "deep_research": "Investigando e montando o relatório…",
+    "x_search": "Buscando publicações no X…",
+    "generate_image": "Gerando imagem…",
+    "generate_video": "Gerando vídeo…",
     "web_search_image": "Buscando imagens…",
     "image_search": "Procurando imagens parecidas…",
     "make_file": "Montando o arquivo…",
@@ -255,6 +259,10 @@ BUILTIN_LABELS = {
     "code_interpreter": "Rodei código para isso.",
     "web_search_image": "Separei algumas imagens.",
     "image_search": "Procurei imagens parecidas com a sua foto.",
+    "deep_research": "Concluí a pesquisa.",
+    "x_search": "Pesquisei publicações no X.",
+    "generate_image": "Gerei a imagem.",
+    "generate_video": "Gerei o vídeo.",
 }
 
 
@@ -351,6 +359,7 @@ def run_turn(
     tool_calls = 0
     steps = 0
     again = False
+    initial_sandbox_files = list(context.sandbox_files)
 
     def step(bot: BotProfile | None, text: str) -> None:
         if on_step is not None:
@@ -364,11 +373,28 @@ def run_turn(
         again = True
 
     def decide(provider: LLMProvider) -> Decision:
+        if context.research_requested and not context.tool_results:
+            return Builtin(tool="deep_research", task=context.message)
         if context.search_requested and not context.tool_results:
             if daily_news_request(context):
                 return daily_news_search(context)
             return Builtin(tool="web_search", task=context.message)
         return provider.decide(context)
+
+    def execute_decision(
+        provider: LLMProvider, bot: BotProfile | None,
+    ) -> tuple[Decision, FileContent | BuiltinResult | BrowserFallback | str | None]:
+        decision = decide(provider)
+        label = step_label(decision)
+        if label:
+            step(bot, label)
+        if (isinstance(decision, Builtin) and decision.tool == "code_interpreter"
+                and not context.sandbox_files and python_sandbox.runtime()):
+            with conn.transaction():
+                context.sandbox_files = attachments.recent_for_sandbox(
+                    conn, company_id, conversation_id, context.recent_files,
+                )
+        return decision, write_file(provider, decision, context, bot)
 
     while queue and len(answered) < MAX_BOT_REPLIES:
         bot = queue.pop(0)
@@ -378,6 +404,7 @@ def run_turn(
             tool_calls = 0
             steps = 0
             context.tool_results = []
+            context.sandbox_files = list(initial_sandbox_files)
         again = False
         context.bot = bot
         context.is_primary = bot is None
@@ -391,19 +418,11 @@ def run_turn(
         try:
             if billing is not None:
                 with billing.provider(bot, context.tier) as (active_provider, plan):
-                    decision = decide(active_provider)
-                    label = step_label(decision)
-                    if label:
-                        step(bot, label)
-                    made = write_file(active_provider, decision, context, bot)
+                    decision, made = execute_decision(active_provider, bot)
             else:
                 if provider is None:
                     provider = (provider_factory or configured_provider)()
-                decision = decide(provider)
-                label = step_label(decision)
-                if label:
-                    step(bot, label)
-                made = write_file(provider, decision, context, bot)
+                decision, made = execute_decision(provider, bot)
         except LimitReached as exc:
             with conn.transaction():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
@@ -465,11 +484,20 @@ def run_turn(
                     artifact_text = attachments.deliver_artifacts(
                         conn, company_id, conversation_id, made.artifacts, bot_name,
                     )
+                    if isinstance(decision, Builtin) and decision.tool == "code_interpreter":
+                        inputs = {item.name: item for item in context.sandbox_files}
+                        inputs.update({item.name: item for item in made.artifacts})
+                        if sum(len(item.data) for item in inputs.values()) <= python_sandbox.MAX_INPUT:
+                            context.sandbox_files = list(inputs.values())
                 direct_news = (
                     isinstance(decision, Builtin) and decision.tool == "web_search"
                     and daily_news_request(context)
                 )
-                if context.last_step or direct_news:
+                if context.last_step or direct_news or (
+                    isinstance(decision, Builtin) and decision.tool in {
+                        "deep_research", "generate_image", "generate_video",
+                    }
+                ):
                     # A busca de manchetes já devolve o resumo e as fontes.
                     content = builtin_reply(conn, conversation_id, decision, made, bot_name)
                     context.teammate_replies.append(

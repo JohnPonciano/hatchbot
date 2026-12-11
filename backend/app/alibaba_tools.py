@@ -32,6 +32,21 @@ def model_family(model: str) -> str:
     return re.sub(r"-(?:\d{4}-\d{2}-\d{2}|\d{4}|latest|preview)$", "", model)
 
 
+def media_url(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    try:
+        url = urlsplit(value)
+        host = url.hostname or ""
+        if (url.scheme == "https" and not url.username and not url.password
+                and url.port in {None, 443}
+                and re.fullmatch(r"dashscope-result-[a-z0-9-]+\.oss-[a-z0-9-]+\.aliyuncs\.com", host)):
+            return value
+    except ValueError:
+        pass
+    return ""
+
+
 def chat_search_supported(model: str) -> bool:
     # https://www.alibabacloud.com/help/en/model-studio/web-search
     family = model_family(model)

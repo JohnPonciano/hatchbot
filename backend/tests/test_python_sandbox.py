@@ -1,6 +1,8 @@
 import json
+from io import BytesIO
 
 import pytest
+from openpyxl import Workbook
 
 from app import python_sandbox
 from app.providers import ChatCompletionsProvider
@@ -47,6 +49,22 @@ def test_runtime_stops_an_unbounded_program():
         python_sandbox.execute("while True:\n    pass", {})
 
 
+@requires_runtime
+@pytest.mark.skipif(not python_sandbox.available_packages(), reason="Instale os pacotes WASI.")
+def test_runtime_reads_an_excel_workbook():
+    workbook = Workbook()
+    workbook.active.append(["Resumo", 16])
+    content = BytesIO()
+    workbook.save(content)
+    code = """
+from openpyxl import load_workbook
+workbook = load_workbook('/input/resumo.xlsx', read_only=True)
+print(workbook.active['B1'].value)
+"""
+    output, _ = python_sandbox.execute(code, {"resumo.xlsx": content.getvalue()})
+    assert output == "16"
+
+
 @needs_database
 @requires_runtime
 @pytest.mark.usefixtures("database")
@@ -55,7 +73,7 @@ def test_chat_executes_python_and_delivers_artifact_to_owner(monkeypatch):
         def complete(self, system, text, images=None, kind="decide", **kwargs):
             data = json.loads(text)
             if kind == "sandbox_code":
-                assert data["files"] == ["dados.csv"]
+                assert "dados.csv" in data["files"]
                 assert "valor" not in data
                 return json.dumps({"code": (
                     "import csv\n"
@@ -89,3 +107,10 @@ def test_chat_executes_python_and_delivers_artifact_to_owner(monkeypatch):
     path = f"/api/attachments/{artifact['id']}"
     assert ana.get(path).content == b"total\n16"
     assert login(client(), "bruno@demo.local").get(path).status_code == 404
+    follow_up = ana.post("/api/chat", json={"content": "Repita a soma com a planilha anterior."})
+    assert follow_up.status_code == 204, follow_up.text
+    history = ana.get("/api/chat").json()
+    assert sum(
+        item["name"] == "total.csv"
+        for message in history for item in (message["payload"] or {}).get("attachments", [])
+    ) == 2

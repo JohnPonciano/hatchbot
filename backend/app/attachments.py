@@ -200,7 +200,7 @@ def recent_files(
 ) -> list[AttachmentText]:
     """Os últimos arquivos (não imagens) que passaram pela conversa, para o bot ler ou editar."""
     rows = conn.execute(
-        """SELECT a.name, a.mime, a.text_content
+        """SELECT a.id, a.name, a.mime, a.text_content
            FROM messages m
            CROSS JOIN LATERAL jsonb_array_elements(
                CASE WHEN jsonb_typeof(m.payload->'attachments') = 'array'
@@ -213,9 +213,32 @@ def recent_files(
         (company_id, user_id, conversation_id, limit),
     ).fetchall()
     return [
-        AttachmentText(name=row["name"], mime=row["mime"], text=cut(row["text_content"], RECENT_LIMIT))
+        AttachmentText(name=row["name"], mime=row["mime"], attachment_id=row["id"],
+                       text=cut(row["text_content"], RECENT_LIMIT))
         for row in rows
     ]
+
+
+def recent_for_sandbox(
+    conn: Connection, company_id: UUID, conversation_id: UUID, recent: list[AttachmentText],
+) -> list[python_sandbox.SandboxFile]:
+    ids = list(dict.fromkeys(item.attachment_id for item in recent if item.attachment_id))
+    if not ids:
+        return []
+    rows = conn.execute(
+        """SELECT a.name, a.data FROM attachments a
+           JOIN conversations c ON a.company_id = c.company_id AND a.user_id = c.user_id
+           WHERE c.id = %s AND c.company_id = %s AND a.id = ANY(%s)
+           ORDER BY array_position(%s::uuid[], a.id)""",
+        (conversation_id, company_id, ids, ids),
+    ).fetchall()
+    available = python_sandbox.MAX_INPUT
+    files = []
+    for row in rows:
+        if len(row["data"]) <= available:
+            files.append(row)
+            available -= len(row["data"])
+    return for_sandbox(files)
 
 
 def deliver(

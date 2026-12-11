@@ -231,6 +231,7 @@ export interface SendOptions {
   agent?: boolean
   thinking?: boolean
   searchWeb?: boolean
+  deepResearch?: boolean
   source?: 'voice'
 }
 
@@ -889,6 +890,7 @@ export const api = {
         agent: options.agent ?? false,
         ...(options.thinking ? { thinking: true } : {}),
         ...(options.searchWeb ? { search_web: true } : {}),
+        ...(options.deepResearch ? { deep_research: true } : {}),
         ...(options.source ? { source: options.source } : {}),
       },
     }),

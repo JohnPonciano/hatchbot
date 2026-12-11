@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import wave
+from contextlib import asynccontextmanager
 
 import pytest
 
@@ -42,6 +43,50 @@ def test_names_are_fixed_in_the_transcript():
     assert voice.fix_names("Oi Jajá, chama a lia e o Zai Zai") == "Oi ZaiZai, chama a lia e o ZaiZai"
     assert voice.fix_names("oi jajá, chama a lia", ["Lia"]) == "oi ZaiZai, chama a Lia"
     assert voice.fix_names("aliado", ["Lia"]) == "aliado"
+
+
+def test_compatible_voice_call_executes_public_read_and_resumes(monkeypatch):
+    instructions = []
+    tool_calls = []
+
+    class Socket:
+        async def send(self, payload):
+            instructions.append(json.loads(payload))
+
+        async def __aiter__(self):
+            for event in (
+                {"type": "response.created", "response": {"id": "voice-1"}},
+                {"type": "response.function_call_arguments.done", "response_id": "voice-1",
+                 "call_id": "page-1", "name": "ler_pagina_publica",
+                 "arguments": '{"url":"https://example.org/guia"}'},
+                {"type": "response.done", "response": {"id": "voice-1"}},
+            ):
+                yield json.dumps(event)
+
+    @asynccontextmanager
+    async def session():
+        yield Socket()
+
+    class Browser:
+        async def receive(self):
+            await asyncio.Event().wait()
+
+        async def send_json(self, value):
+            pass
+
+    def read(url):
+        tool_calls.append(url)
+        return voice.public_pages.Page(url, "Guia", "Uma consulta somente leitura.")
+
+    monkeypatch.setenv("VOICE_MODEL", "qwen3.8-omni-flash-realtime")
+    monkeypatch.setattr(voice, "session", session)
+    monkeypatch.setattr(voice.public_pages, "read_public_page", read)
+    asyncio.run(voice.call(Browser(), voice.call_instructions("ZaiZai", "", []), max_seconds=5))
+    assert instructions[0]["session"]["tools"] == [voice.READ_PAGE_TOOL]
+    assert tool_calls == ["https://example.org/guia"]
+    returned = instructions[-2]["item"]
+    assert returned["call_id"] == "page-1" and "somente leitura" in returned["output"]
+    assert instructions[-1]["type"] == "response.create"
 
 
 def test_realtime_url_comes_from_the_alibaba_host(monkeypatch):

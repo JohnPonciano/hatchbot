@@ -261,6 +261,7 @@ class Message(Payload):
     agent: bool = True
     thinking: bool = False
     search_web: bool = False
+    deep_research: bool = False
     # De onde veio o texto: "voice" quando a pessoa gravou uma mensagem de voz.
     source: Literal["voice"] | None = None
 
@@ -2123,7 +2124,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         raise HTTPException(422, "Selecione cada bot apenas uma vez.")
     if not payload.content and not payload.attachment_ids:
         raise HTTPException(422, "Escreva uma mensagem ou anexe um arquivo.")
-    if payload.search_web and not payload.content:
+    if (payload.search_web or payload.deep_research) and not payload.content:
         raise HTTPException(422, "Escreva o que quer pesquisar na web.")
     if any(plugin not in APP_URLS for plugin in payload.plugins):
         raise HTTPException(422, "Plugin desconhecido.")
@@ -2209,7 +2210,8 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         think=payload.thinking or plan_route.think,
         think_requested=payload.thinking,
         search_requested=payload.search_web,
-        tier=None if payload.thinking or payload.search_web else plan_route.tier,
+        research_requested=payload.deep_research,
+        tier=None if payload.thinking or payload.search_web or payload.deep_research else plan_route.tier,
     )
 
     def turn(conn: Connection) -> str | None:

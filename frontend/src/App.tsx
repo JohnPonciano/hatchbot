@@ -221,7 +221,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [draft, setDraft] = useState('')
   const [thinking, setThinking] = useState(false)
-  const [searchWeb, setSearchWeb] = useState(false)
+  const [searchMode, setSearchMode] = useState<'web' | 'research'>()
   const [working, setWorking] = useState('')
   // O servidor ainda está respondendo (a resposta roda em segundo plano, mesmo com a janela fechada).
   const [serverBusy, setServerBusy] = useState(false)
@@ -280,7 +280,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const appName = (id: string) => browserStatus?.apps.find(app => app.id === id)?.name ?? id
   const uploading = uploads.files.some(item => item.status === 'uploading')
   const readyFiles = uploads.files.filter(item => item.status === 'ready' && item.attachment)
-  const canSend = (!!draft.trim() || (!searchWeb && readyFiles.length > 0)) && !uploading
+  const canSend = (!!draft.trim() || (!searchMode && readyFiles.length > 0)) && !uploading
   const [recording, setRecording] = useState(false)
 
   const apply = useCallback((recent: Message[]) => {
@@ -349,7 +349,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   async function send(content: string, withExtras = false, source?: 'voice') {
     const attachments = withExtras ? readyFiles.flatMap(item => item.attachment ? [item.attachment] : []) : []
     if ((!content.trim() && !attachments.length) || working || serverBusy || (withExtras && uploading)) return
-    if (withExtras && searchWeb && !content.trim()) return
+    if (withExtras && searchMode && !content.trim()) return
     const chosen = withExtras ? plugins : []
     const agent = withExtras && agentMode
     if (!source) setDraft('')
@@ -365,11 +365,13 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     try {
       await api.send(content.trim(), botId, {
         attachmentIds: attachments.map(item => item.id), plugins: chosen, agent, source,
-        thinking: withExtras && thinking, searchWeb: withExtras && searchWeb,
+        thinking: withExtras && thinking,
+        searchWeb: withExtras && searchMode === 'web',
+        deepResearch: withExtras && searchMode === 'research',
       })
       if (withExtras) {
         setThinking(false)
-        setSearchWeb(false)
+        setSearchMode(undefined)
       }
     } catch (error) {
       report(error)
@@ -677,9 +679,13 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
             title="Pedir raciocínio ao modelo nesta mensagem" onClick={() => setThinking(value => !value)}>
             <Brain size={16} aria-hidden="true" /> Pensar
           </button>
-          <button type="button" aria-pressed={searchWeb} disabled={working === 'send'}
-            title="Pesquisar na web antes de responder" onClick={() => setSearchWeb(value => !value)}>
+          <button type="button" aria-pressed={searchMode === 'web'} disabled={working === 'send'}
+            title="Pesquisar na web antes de responder" onClick={() => setSearchMode(value => value === 'web' ? undefined : 'web')}>
             <Globe size={16} aria-hidden="true" /> Buscar na web
+          </button>
+          <button type="button" aria-pressed={searchMode === 'research'} disabled={working === 'send'}
+            title="Investigar em várias fontes e gerar um relatório" onClick={() => setSearchMode(value => value === 'research' ? undefined : 'research')}>
+            <Search size={16} aria-hidden="true" /> Pesquisa profunda
           </button>
         </div>
       </form>
