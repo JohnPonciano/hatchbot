@@ -82,7 +82,7 @@ def test_complete_with_emit_requests_streaming(monkeypatch):
             '"usage":{"prompt_tokens":8,"completion_tokens":4}}\n\n'
             "data: [DONE]\n\n"
         )
-        return httpx.Response(200, text=stream)
+        return httpx.Response(200, text=stream, headers={"content-type": "text/event-stream"})
 
     monkeypatch.setattr(
         "app.providers.httpx.Client",
