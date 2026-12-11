@@ -1925,7 +1925,12 @@ class ChatCompletionsProvider:
                         if response.is_error:
                             response.read()
                         response.raise_for_status()
-                        payload = read_stream(response.iter_lines(), emit)
+                        if "text/event-stream" in response.headers.get("content-type", ""):
+                            payload = read_stream(response.iter_lines(), emit)
+                        else:
+                            # Servidor ignorou o stream e respondeu JSON comum (ex.: IA local).
+                            response.read()
+                            payload = response.json()
                 else:
                     response = client.post(url, headers=headers, json=body)
                     response.raise_for_status()
@@ -2094,7 +2099,8 @@ class ChatCompletionsProvider:
             except NativeToolsRefused:
                 pass  # Segue no formato JSON de sempre.
         text = prompt_json(context)
-        content = self.complete(SYSTEM_PROMPT, text, context.images, emit=emit)
+        extra = {"emit": emit} if emit is not None else {}
+        content = self.complete(SYSTEM_PROMPT, text, context.images, **extra)
         try:
             return parse_decision(content)
         except (ValueError, ValidationError):
