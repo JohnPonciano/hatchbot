@@ -5,6 +5,7 @@ from typing import Literal
 import httpx
 from pydantic import ValidationError
 
+from . import python_sandbox
 from .providers import (
     ALERT_PROMPT,
     prompt_json,
@@ -32,12 +33,15 @@ from .providers import (
     ProviderError,
     Triage,
     TriageContext,
+    fits_builtin,
+    local_python,
     parse_alert,
     parse_decision,
     parse_draft,
     parse_file,
     parse_step,
     parse_triage,
+    visible_builtins,
 )
 from .usage import Timer, UsageEvent, rate_limits, read_tokens, record
 
@@ -173,7 +177,7 @@ class NativeMessagesProvider:
                 {
                     "model": self.model,
                     "system": system,
-                    "max_tokens": MAX_OUTPUT["file"] if kind == "file" else 1024,
+                    "max_tokens": MAX_OUTPUT[kind] if kind in {"file", "sandbox_code"} else 1024,
                     "messages": [{"role": "user", "content": blocks if images else text}],
                 },
                 model=self.model,
@@ -186,9 +190,14 @@ class NativeMessagesProvider:
             ) from exc
 
     def decide(self, context: ChatContext) -> Decision:
+        local = python_sandbox.runtime() is not None
+        context = context.model_copy(update={
+            "builtin_tools": ["code_interpreter"] if local else [], "sandbox_python": local,
+        })
+        context = context.model_copy(update={"builtin_tools": visible_builtins(context)})
         text = self.complete(SYSTEM_PROMPT, prompt_json(context), context.images)
         try:
-            return parse_decision(text)
+            return fits_builtin(context, parse_decision(text))
         except (ValueError, ValidationError) as exc:
             raise ProviderError(
                 "O provedor de IA retornou uma resposta fora do formato esperado."
@@ -211,7 +220,11 @@ class NativeMessagesProvider:
         return parse_alert(self.complete(ALERT_PROMPT, prompt_json(context)))
 
     def run_builtin(self, context: BuiltinContext) -> BuiltinResult:
-        raise ProviderError("As ferramentas embutidas só existem no Qwen do Alibaba.")
+        if context.tool == "code_interpreter" and python_sandbox.runtime():
+            return local_python(
+                context, lambda system, text: self.complete(system, text, kind="sandbox_code"),
+            )
+        raise ProviderError("Essa ferramenta não está disponível neste provedor de IA.")
 
     def write_file(self, context: FileContext) -> FileContent:
         text = self.complete(FILE_PROMPT, prompt_json(context), kind="file")

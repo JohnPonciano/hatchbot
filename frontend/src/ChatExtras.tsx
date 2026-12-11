@@ -79,10 +79,10 @@ export function useUploads(report: (error: unknown) => void) {
   return { files, add, remove, clear: () => setFiles([]) }
 }
 
-export function PlusMenu({ bot, isPrimary, status, agent, plugins, onImages, onFiles, onAgent, onPlugin, onBrowser, onDelegate, onClose }: {
+export function PlusMenu({ bot, isPrimary, status, agent, plugins, onImages, onFiles, onAgent, onPlugin, onDelegate, onClose }: {
   bot: Bot; isPrimary: boolean; status: BrowserStatus | null; agent: boolean; plugins: string[];
   onImages: () => void; onFiles: () => void; onAgent: () => void; onPlugin: (id: string) => void;
-  onBrowser: () => void; onDelegate?: () => void; onClose: () => void;
+  onDelegate?: () => void; onClose: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -118,10 +118,6 @@ export function PlusMenu({ bot, isPrimary, status, agent, plugins, onImages, onF
           {plugins.includes(app.id) && <CheckCircle2 size={14} className="plus-check" />}
         </button>)}
       </div>}
-    {!isPrimary && <>
-      <div className="plus-divider" />
-      <button role="menuitem" onClick={onBrowser}><Globe size={17} /><span>Abrir o navegador de {bot.name}</span></button>
-    </>}
   </div>
 }
 

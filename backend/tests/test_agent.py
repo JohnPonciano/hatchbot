@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from app import agent, jobs
+from app.db import connect
 from app.providers import (
     BotProfile,
     ChatCompletionsProvider,
@@ -14,7 +15,10 @@ from app.providers import (
     Finish,
     ImageInput,
     MockProvider,
+    PageNeedsBrowser,
     ProviderError,
+    ReadPage,
+    Reply,
     parse_step,
 )
 from tests.test_flow import client, database, login  # noqa: F401
@@ -243,6 +247,56 @@ def test_browser_proposal_requires_the_mode_to_be_enabled(database, monkeypatch)
     assert ana.get("/api/chat", params={"bot_id": bot_id}).json()[-1]["kind"] == "text"
     with database() as conn:
         assert not jobs.process_one(conn)
+
+
+@needs_database
+@pytest.mark.usefixtures("database")
+@pytest.mark.parametrize(("agent_mode", "specialist", "search", "message", "expected"), [
+    (True, True, False, "Leia https://example.org/guia", True),
+    (True, True, True, "Pesquise https://example.org/guia", True),
+    (False, True, False, "Leia https://example.org/guia", False),
+    (True, False, True, "Pesquise https://example.org/guia", False),
+    (True, True, True, "Pesquise as notícias do dia", False),
+    (True, True, False, "Leia https://example.org/outro", False),
+    (True, True, True, "Pesquise https://127.0.0.1/admin", False),
+])
+def test_browser_fallback_requires_a_specialist_and_an_explicit_public_page(
+    monkeypatch, agent_mode, specialist, search, message, expected,
+):
+    class FailedConsultation(MockProvider):
+        def decide(self, context):
+            if context.tool_results:
+                return Reply(text="A consulta não trouxe resultados.")
+            return ReadPage(url="https://example.org/guia")
+
+        def read_page(self, url):
+            raise PageNeedsBrowser("Página sem texto.")
+
+        def run_builtin(self, context):
+            raise ProviderError("Busca indisponível.")
+
+        def browse_step(self, context):
+            return Click(do="click", index=1)
+
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: FailedConsultation())
+    ana = login(client())
+    bot_id = new_bot(ana) if specialist else None
+    sent = ana.post("/api/chat", json={
+        "content": message, "bot_id": bot_id, "agent": agent_mode, "search_web": search,
+    })
+    assert sent.status_code == 204, sent.text
+    params = {"bot_id": bot_id} if bot_id else {}
+    messages = ana.get("/api/chat", params=params).json()
+    cards = [message for message in messages if message["kind"] == "browse"]
+    assert bool(cards) is expected
+    if expected:
+        fake = FakeBrowser()
+        fake.install(monkeypatch)
+        with connect() as conn:
+            assert jobs.process_one(conn)
+        assert fake.acts == ["Abrindo example.org"]
+        recent = ana.get("/api/chat", params=params).json()
+        assert "precisa de interação" in recent[-1]["content"]
 
 
 @needs_database

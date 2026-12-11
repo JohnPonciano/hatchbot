@@ -10,6 +10,7 @@ from app.credits import TIER_RANK
 from app.providers import (
     REPLY_LIMIT,
     Builtin,
+    BuiltinContext,
     ChatCompletionsProvider,
     ChatContext,
     Forget,
@@ -42,8 +43,8 @@ def names(tools: list[dict]) -> set[str]:
 
 def test_action_tools_offer_only_what_fits_the_moment():
     plain = names(action_tools(context()))
-    assert {"reply", "remember", "make_file", "browse", "routine"} <= plain
-    assert not plain & {"forget", "delegate", "use_tool", "develop", "builtin_tool"}
+    assert {"reply", "memoria_guardar", "arquivo_gerar", "web_ler_pagina", "propor_rotina"} <= plain
+    assert not plain & {"memoria_apagar", "equipe_delegar", "mcp_docs_buscar", "dev_programar", "navegador_usar"}
 
     tools = action_tools(context(
         memories=[Memory(n=1, text="A loja abre às 9h")],
@@ -52,11 +53,10 @@ def test_action_tools_offer_only_what_fits_the_moment():
         tools=[ToolSpec(server="Docs", name="buscar", description="Busca")],
         builtin_tools=["code_interpreter"],
     ))
-    assert {"forget", "delegate", "use_tool", "builtin_tool", "suggest_bot"} <= names(tools)
-    builtin = next(tool for tool in tools if tool["function"]["name"] == "builtin_tool")
-    parameters = builtin["function"]["parameters"]
-    assert "action" not in parameters["properties"]
-    assert parameters["properties"]["tool"]["enum"] == ["code_interpreter"]
+    assert {"memoria_apagar", "equipe_delegar", "mcp_docs_buscar", "codigo_rodar", "equipe_sugerir_bot"} <= names(tools)
+    assert "builtin_tool" not in names(tools)
+    codigo = next(tool for tool in tools if tool["function"]["name"] == "codigo_rodar")
+    assert set(codigo["function"]["parameters"]["properties"]) == {"task"}
     reply = next(tool for tool in tools if tool["function"]["name"] == "reply")
     assert {"text", "suggestions"} <= set(reply["function"]["parameters"]["properties"])
     assert reply["function"]["parameters"]["required"] == ["text"]
@@ -109,7 +109,7 @@ def test_native_tools_call_and_fallback(monkeypatch):
     assert provider.decide(context()).action == "check_missing_leads"
     body = bodies[-1]
     assert body["tool_choice"] == "auto" and body["parallel_tool_calls"] is False
-    assert "chame reply" in body["messages"][0]["content"]
+    assert "termine com reply" in body["messages"][0]["content"]
 
     def refuses(request):
         body = json.loads(request.content)
@@ -155,6 +155,26 @@ def test_stream_chunks_become_one_message():
     assert native_decision(message) == Reply(text="Oi")
 
 
+def test_chat_completions_web_search_keeps_sources_from_stream(monkeypatch):
+    def handler(request):
+        body = json.loads(request.content)
+        assert request.url.path.endswith("/chat/completions")
+        assert body["stream"] and body["enable_search"] and body["search_options"]["enable_source"]
+        source = {"title": "Fonte", "url": "https://example.org/fonte"}
+        data = sse(
+            {"search_info": {"search_results": [source]}, "choices": []},
+            {"choices": [{"delta": {"content": "Resumo com fonte."}}]},
+        )
+        return httpx.Response(200, text=data, headers={"content-type": "text/event-stream"})
+
+    install_transport(monkeypatch, handler)
+    monkeypatch.setenv("LLM_BUILTIN_TOOLS", "0")
+    provider = ChatCompletionsProvider(QWEN, "qwen3.7-plus", "k")
+    result = provider.run_builtin(BuiltinContext(tool="web_search", task="Preço", message="Preço"))
+    assert result.text == "Resumo com fonte."
+    assert [source.url for source in result.sources] == ["https://example.org/fonte"]
+
+
 def test_hard_questions_think_with_streaming(monkeypatch):
     monkeypatch.delenv("LLM_THINKING", raising=False)
     monkeypatch.setenv("LLM_BUILTIN_TOOLS", "0")
@@ -183,6 +203,16 @@ def test_hard_questions_think_with_streaming(monkeypatch):
     monkeypatch.setenv("LLM_THINKING", "0")
     provider.decide(context(think=True))
     assert seen[-1]["enable_thinking"] is False and "stream" not in seen[-1]
+
+    monkeypatch.setenv("LLM_THINKING", "manual")
+    provider.decide(context(think=True))
+    assert seen[-1]["enable_thinking"] is False and "stream" not in seen[-1]
+    provider.decide(context(think_requested=True))
+    assert seen[-1]["enable_thinking"] is True and seen[-1]["stream"] is True
+
+    json_provider = ChatCompletionsProvider(QWEN, "qwen3.7-plus", "k")
+    json_provider.decide(context(think_requested=True))
+    assert seen[-1]["enable_thinking"] is True and seen[-1]["stream"] is True
 
 
 @pytest.mark.parametrize(
@@ -320,14 +350,18 @@ def test_news_use_web_search_not_images():
     from app.providers import BUILTIN_TOOLS, MockProvider, parse_responses
 
     ctx = context(message="Me manda as notícias do dia", builtin_tools=list(BUILTIN_TOOLS))
-    assert MockProvider().choose(ctx) == Builtin(tool="web_search", task="Me manda as notícias do dia")
+    decision = MockProvider().choose(ctx)
+    assert isinstance(decision, Builtin) and decision.tool == "web_search"
+    assert "link direto" in decision.task and ctx.message in decision.task
     tools = action_tools(ctx)
-    builtin = next(tool for tool in tools if tool["function"]["name"] == "builtin_tool")
-    hint = builtin["function"]["parameters"]["properties"]["tool"]["description"]
-    assert "web_search: pesquisa na internet" in hint and "só quando a pessoa pedir imagens" in hint
+    assert "web_pesquisar" in names(tools) and "imagens_buscar" not in names(tools)
+    search = next(tool for tool in tools if tool["function"]["name"] == "web_pesquisar")
+    assert search["function"]["parameters"]["required"] == ["query"]
+    assert "notícias de hoje" in search["function"]["description"]
     # Pedido explícito de fotos continua indo para a busca de imagens.
     photos = context(message="Busca imagens de ipê amarelo", builtin_tools=list(BUILTIN_TOOLS))
     assert MockProvider().choose(photos).tool == "web_search_image"
+    assert "imagens_buscar" in names(action_tools(photos))
 
     result = parse_responses({"output": [
         {"type": "web_search_call", "status": "completed", "action": {"sources": [
@@ -345,7 +379,9 @@ def test_news_use_web_search_not_images():
 def test_news_answer_shows_sources(database):  # noqa: F811
     ana = login(client())
     assert ana.post("/api/chat", json={"content": "Quais as notícias do dia?"}).status_code == 204
-    card, answer = ana.get("/api/chat").json()[-2:]
-    assert card["payload"]["builtin_tool"] == "web_search"
-    assert len(card["payload"]["sources"]) == 3 and "found_images" not in card["payload"]
+    messages = ana.get("/api/chat").json()
+    assert len(messages) == 2
+    answer = messages[-1]
+    assert answer["payload"]["builtin_tool"] == "web_search"
+    assert len(answer["payload"]["sources"]) == 3 and "found_images" not in answer["payload"]
     assert "principais notícias" in answer["content"]

@@ -125,6 +125,7 @@ def execute(conn: Connection, job: dict) -> None:
             conversation_id=job["conversation_id"], conversation_bot_id=job["conversation_bot_id"],
             bot_id=job["bot_id"], profile=bot, goal=job["goal"], start_url=job["start_url"],
             card_id=job["card_id"], byok=byok, tier=credits.agent_tier(bot.model_tier),
+            read_only=(job["payload"] or {}).get("read_only") is True,
             provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
         ), conn).run(job["id"])
         return

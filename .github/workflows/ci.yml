@@ -49,6 +49,10 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m ruff check app tests
       - run: python -m pytest -q
+      - name: Verificar sandbox Python
+        run: |
+          python install_python_wasi.py "$RUNNER_TEMP/python-wasi"
+          PYTHON_SANDBOX_RUNTIME="$RUNNER_TEMP/python-wasi" python -m pytest -q tests/test_python_sandbox.py
 
   frontend:
     runs-on: ubuntu-24.04

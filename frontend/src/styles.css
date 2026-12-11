@@ -562,7 +562,7 @@ h1, h2, p { margin: 0; }
 .messenger .welcome p { max-width: 460px; }
 .messenger .welcome h1 { margin-top: 16px; }
 .messenger .composer-area { width: min(100%, 860px); padding: 8px 28px 22px; }
-.messenger .composer { align-items: center; padding: 6px 6px 6px 6px; background: #262626; border-color: #333; border-radius: 999px; }
+.messenger .composer { align-items: center; padding: 6px; background: #262626; border-color: #333; border-radius: 22px; row-gap: 4px; }
 .messenger .composer textarea { min-height: 0; padding: 9px 4px; max-height: 160px; field-sizing: content; }
 .composer-plus { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; padding: 0; border: 0; border-radius: 50%; background: #333; color: #d4d4d4; }
 .composer-plus:hover { background: #3d3d3d; color: #fff; }
@@ -600,14 +600,6 @@ h1, h2, p { margin: 0; }
 .drawer-section legend, .drawer-label { font-size: .84rem; font-weight: 500; color: #bdbdbd; padding: 0; margin-bottom: 8px; }
 .drawer-section .look-shape { width: 50px; height: 50px; }
 .drawer-section .look-shape .creature { width: 32px; height: 32px; }
-.drawer-apps { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .82rem; }
-.computer-check { display: grid; gap: 6px; margin-top: 8px; }
-.computer-check .check-row { display: grid; grid-template-columns: minmax(0, 1fr) 172px 80px; align-items: center; gap: 6px; }
-.computer-check .check-row strong { font-size: .86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.computer-check .check-row select { width: 100%; padding-top: 8px; padding-bottom: 8px; font-size: .84rem; }
-.computer-check .check-row button { padding: 8px 10px; font-size: .84rem; }
-.computer-check .check-row input, .computer-check .check-row .task-error { grid-column: 1 / -1; }
-.computer-check small { font-size: .78rem; line-height: 1.35; }
 .drawer-body select, .drawer-body textarea {
   width: 100%; padding: 11px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised); color: inherit; font: inherit;
 }
@@ -847,10 +839,18 @@ h1, h2, p { margin: 0; }
 
 /* Anexos e ferramentas escolhidas, dentro do compositor */
 .composer { flex-wrap: wrap; }
-.messenger .composer.has-extras { border-radius: 22px; padding-top: 8px; }
 .composer.agent-on { border-color: #facc1566; box-shadow: 0 0 0 1px #facc1522; }
 .composer.dragging { border-color: #fff; border-style: dashed; }
 .composer-extras { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; padding: 4px 6px 2px; }
+.composer-modes { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 6px; padding: 0 4px 2px; }
+.composer-modes button {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; min-height: 34px;
+  border: 1px solid var(--line-strong); border-radius: 999px; background: transparent;
+  color: var(--muted); font: inherit; font-size: .81rem;
+}
+.composer-modes button:hover { color: var(--text); background: var(--hover); }
+.composer-modes button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+@media (pointer: coarse) { .composer-modes button { min-height: 44px; } }
 .attach-chip {
   position: relative; display: flex; align-items: center; gap: 10px; height: 56px; min-width: 56px; max-width: 240px;
   border: 1px solid #3a3a3a; border-radius: 14px; background: #1d1d1d;
@@ -1892,3 +1892,8 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 
 /* Links no texto do bot (fontes de notícias, páginas citadas). */
 .message-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
+.agent-browser { position: relative; }
+.agent-browser-running {
+  position: absolute; top: 5px; right: 5px; width: 8px; height: 8px;
+  border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 2px var(--raised);
+}

@@ -7,7 +7,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import attachments
+from . import attachments, public_pages
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
@@ -20,9 +20,12 @@ from .providers import (
     ChatContext,
     ChatMessage,
     Check,
+    Decision,
     LLMProvider,
     ProviderError,
+    PageNeedsBrowser,
     Recall,
+    ReadPage,
     Review,
     RoutineRequest,
     Schedule,
@@ -44,6 +47,9 @@ from .providers import (
     UseTool,
     WatchRequest,
     configured_provider,
+    daily_news_request,
+    daily_news_search,
+    page_result,
 )
 from .routines import proposal as routine_proposal
 from .watch import proposal as watch_proposal
@@ -131,6 +137,7 @@ MAX_TOOL_CALLS = MAX_STEPS
 # O que aparece no chat enquanto o bot trabalha numa etapa.
 STEP_LABELS = {
     "web_search": "Pesquisando na internet…",
+    "web_ler_pagina": "Lendo a página…",
     "code_interpreter": "Rodando código…",
     "web_search_image": "Buscando imagens…",
     "image_search": "Procurando imagens parecidas…",
@@ -169,11 +176,42 @@ class ToolHooks:
     develop: Callable[[BotProfile | None, Develop, str], str] | None = None
 
 
+class BrowserFallback(Browse):
+    """Ação interna, produzida pelo chat após uma leitura pública falhar."""
+
+
+def browser_fallback(context: ChatContext, bot: BotProfile | None, url: str | None = None) -> BrowserFallback | None:
+    if bot is None or not context.agent_mode or context.last_step:
+        return None
+    links = set()
+    for match in re.finditer(r"""https?://[^\s<>"'`]+""", context.message, re.IGNORECASE):
+        try:
+            links.add(str(public_pages.url_for_read(match.group().rstrip(".,;!?)]}"))))
+        except public_pages.PageError:
+            return None
+    if len(links) != 1:
+        return None
+    (link,) = links
+    if url is not None and url != link:
+        return None
+    goal = ("Leia esta página e cite o endereço como fonte. Se exigir interação, peça "
+            "que a pessoa assuma o controle. Pedido: ")
+    return BrowserFallback(url=link, goal=goal + context.message[:500 - len(goal)])
+
+
 def write_file(
     provider: LLMProvider, decision: Any, context: ChatContext, bot: BotProfile | None
-) -> FileContent | BuiltinResult | str | None:
+) -> FileContent | BuiltinResult | BrowserFallback | str | None:
     """A segunda etapa de make_file e de builtin_tool, com o mesmo modelo e na mesma cobrança:
     escrever o conteúdo do arquivo ou rodar a ferramenta embutida."""
+    if isinstance(decision, ReadPage):
+        try:
+            read = getattr(provider, "read_page", page_result)
+            return read(decision.url)
+        except PageNeedsBrowser as exc:
+            return browser_fallback(context, bot, decision.url) or str(exc)
+        except ProviderError as exc:
+            return str(exc)
     if isinstance(decision, Builtin):
         # Quem decide se a ferramenta existe é o provedor: run_builtin recusa as que não oferece.
         if decision.tool == "image_search" and not context.images:
@@ -187,8 +225,13 @@ def write_file(
                 attachments=context.attachments,
                 recent_files=context.recent_files,
                 images=context.images,
+                sandbox_files=context.sandbox_files,
             ))
         except ProviderError as exc:
+            if decision.tool == "web_search":
+                fallback = browser_fallback(context, bot)
+                if fallback:
+                    return fallback
             return f"Não consegui usar a ferramenta agora. {exc}"
     if not isinstance(decision, MakeFile):
         return None
@@ -208,6 +251,7 @@ def write_file(
 
 BUILTIN_LABELS = {
     "web_search": "Pesquisei na internet.",
+    "web_ler_pagina": "Li a página.",
     "code_interpreter": "Rodei código para isso.",
     "web_search_image": "Separei algumas imagens.",
     "image_search": "Procurei imagens parecidas com a sua foto.",
@@ -215,15 +259,16 @@ BUILTIN_LABELS = {
 
 
 def builtin_reply(
-    conn: Connection, conversation_id: UUID, decision: Builtin, made: Any, bot_name: str
+    conn: Connection, conversation_id: UUID, decision: Builtin | ReadPage, made: Any, bot_name: str
 ) -> str:
     """Posta a resposta da ferramenta embutida, com a galeria de imagens ou o código que rodou."""
+    tool = decision.tool if isinstance(decision, Builtin) else "web_ler_pagina"
     if not isinstance(made, BuiltinResult):
         text = made if isinstance(made, str) else "Não consegui usar a ferramenta agora."
         post(conn, conversation_id, text, bot_name)
         return text
-    text = made.text or BUILTIN_LABELS[decision.tool]
-    payload: dict[str, Any] = {"builtin_tool": decision.tool}
+    text = made.text or BUILTIN_LABELS[tool]
+    payload: dict[str, Any] = {"builtin_tool": tool}
     if made.images:
         payload["found_images"] = [image.model_dump() for image in made.images]
     if made.code:
@@ -236,15 +281,17 @@ def builtin_reply(
 
 
 def builtin_card(
-    conn: Connection, conversation_id: UUID, decision: Builtin, made: Any, bot_name: str
+    conn: Connection, conversation_id: UUID, decision: Builtin | ReadPage, made: Any, bot_name: str
 ) -> ToolResult:
     """Uma etapa do loop: mostra o que a ferramenta embutida fez (galeria, código) e devolve
     o resultado para o bot continuar e responder."""
+    tool = decision.tool if isinstance(decision, Builtin) else "web_ler_pagina"
+    arguments = {"task": decision.task} if isinstance(decision, Builtin) else {"url": decision.url}
     if not isinstance(made, BuiltinResult):
         text = made if isinstance(made, str) else "Não consegui usar a ferramenta agora."
-        return ToolResult(server="ZaiZai", tool=decision.tool, arguments={"task": decision.task},
+        return ToolResult(server="ZaiZai", tool=tool, arguments=arguments,
                           result=text, error=True)
-    payload: dict[str, Any] = {"builtin_tool": decision.tool, "step": True}
+    payload: dict[str, Any] = {"builtin_tool": tool, "step": True}
     if made.images:
         payload["found_images"] = [image.model_dump() for image in made.images]
     if made.code:
@@ -252,7 +299,7 @@ def builtin_card(
     if made.sources:
         payload["sources"] = [source.model_dump() for source in made.sources]
     if made.images or made.code or made.sources:
-        post(conn, conversation_id, BUILTIN_LABELS[decision.tool], bot_name, "text", payload)
+        post(conn, conversation_id, BUILTIN_LABELS[tool], bot_name, "text", payload)
     details = [made.text] if made.text else []
     for run in made.code:
         details.append(f"Código:\n{run.code[:1500]}\nSaída:\n{run.output[:1500]}")
@@ -261,11 +308,13 @@ def builtin_card(
     if made.sources:
         details.append("Fontes (já aparecem no chat): " + "; ".join(
             f"{source.title or source.url} ({source.url})" for source in made.sources))
-    return ToolResult(server="ZaiZai", tool=decision.tool, arguments={"task": decision.task},
-                      result="\n\n".join(details)[:6000] or "A ferramenta rodou sem saída.")
+    return ToolResult(server="ZaiZai", tool=tool, arguments=arguments,
+                      result=public_pages.shorten("\n\n".join(details), 6000) or "A ferramenta rodou sem saída.")
 
 
 def step_label(decision: Any) -> str | None:
+    if isinstance(decision, ReadPage):
+        return STEP_LABELS["web_ler_pagina"]
     if isinstance(decision, Builtin):
         return STEP_LABELS[decision.tool]
     if isinstance(decision, MakeFile):
@@ -314,6 +363,13 @@ def run_turn(
         queue.insert(0, bot)
         again = True
 
+    def decide(provider: LLMProvider) -> Decision:
+        if context.search_requested and not context.tool_results:
+            if daily_news_request(context):
+                return daily_news_search(context)
+            return Builtin(tool="web_search", task=context.message)
+        return provider.decide(context)
+
     while queue and len(answered) < MAX_BOT_REPLIES:
         bot = queue.pop(0)
         if not again:
@@ -335,7 +391,7 @@ def run_turn(
         try:
             if billing is not None:
                 with billing.provider(bot, context.tier) as (active_provider, plan):
-                    decision = active_provider.decide(context)
+                    decision = decide(active_provider)
                     label = step_label(decision)
                     if label:
                         step(bot, label)
@@ -343,7 +399,7 @@ def run_turn(
             else:
                 if provider is None:
                     provider = (provider_factory or configured_provider)()
-                decision = provider.decide(context)
+                decision = decide(provider)
                 label = step_label(decision)
                 if label:
                     step(bot, label)
@@ -399,16 +455,30 @@ def run_turn(
             keep_going(bot, result)
             continue
 
-        if isinstance(decision, Builtin):
+        if isinstance(made, BrowserFallback):
+            decision = made
+
+        if isinstance(decision, (Builtin, ReadPage)):
             with conn.transaction():
-                if context.last_step:
-                    # Sem etapas sobrando: a resposta da ferramenta já é a resposta final.
+                artifact_text = ""
+                if isinstance(made, BuiltinResult) and made.artifacts:
+                    artifact_text = attachments.deliver_artifacts(
+                        conn, company_id, conversation_id, made.artifacts, bot_name,
+                    )
+                direct_news = (
+                    isinstance(decision, Builtin) and decision.tool == "web_search"
+                    and daily_news_request(context)
+                )
+                if context.last_step or direct_news:
+                    # A busca de manchetes já devolve o resumo e as fontes.
                     content = builtin_reply(conn, conversation_id, decision, made, bot_name)
                     context.teammate_replies.append(
                         ChatMessage(role="assistant", content=content, bot_name=bot_name)
                     )
                     continue
                 result = builtin_card(conn, conversation_id, decision, made, bot_name)
+                if artifact_text:
+                    result.result = f"{artifact_text}\n\n{result.result}"
             keep_going(bot, result)
             continue
 
@@ -432,7 +502,7 @@ def run_turn(
             continue
 
         if isinstance(decision, MakeFile):
-            assert made is not None and not isinstance(made, BuiltinResult)
+            assert isinstance(made, (FileContent, str))
             with conn.transaction():
                 content = attachments.deliver(
                     conn, company_id, conversation_id, decision, made, bot_name
@@ -519,7 +589,11 @@ def run_turn(
                 if bot is not None and not context.agent_mode:
                     content = "Para eu usar o navegador, ative o modo agente nesta conversa."
                 if browse:
-                    content = f"Vou usar meu navegador para: {decision.goal}"
+                    content = (
+                        "A consulta direta falhou. Vou tentar ler o link no navegador."
+                        if isinstance(decision, BrowserFallback)
+                        else f"Vou usar meu navegador para: {decision.goal}"
+                    )
                     kind = "browse"
                     payload = {
                         "bot_name": bot_name,

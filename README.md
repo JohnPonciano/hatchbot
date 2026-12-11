@@ -213,35 +213,64 @@ Exemplo com o **Alibaba Cloud Model Studio** (Qwen), que tem endpoint OpenAI-com
 ```dotenv
 LLM_PROVIDER=openai_compatible
 LLM_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
-LLM_MODEL=qwen-plus
-LLM_MODEL_RAPIDO=qwen-flash
-LLM_MODEL_AVANCADO=qwen3-max
+LLM_MODEL=qwen3.7-plus
+LLM_MODEL_RAPIDO=qwen3.7-flash
+LLM_MODEL_AVANCADO=qwen3.7-max
+LLM_TOOLS_MODEL=qwen3.7-plus
 LLM_API_KEY=chave-do-model-studio
 LLM_TIMEOUT=60
 ```
 
 **A resposta continua mesmo com a janela fechada.** O turno do bot roda em segundo plano no servidor (`CHAT_WORKERS`, padrão 8 turnos ao mesmo tempo): a requisição do chat volta na hora e a tela acompanha pelo `/api/events`. Ao voltar para a janela, ela confere em `/api/chat/state` se o bot ainda trabalha. `CHAT_BACKGROUND=0` volta a responder dentro da requisição.
 
+Use a chave da API do Model Studio por consumo e a URL da região ou do workspace
+mostrada no console da Alibaba. O endpoint de Coding Plan tem outro escopo e a
+documentação do Alibaba restringe seu uso em scripts automatizados e backends.
+[Documentação do Coding Plan](https://www.alibabacloud.com/help/en/model-studio/coding-plan)
+
 Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o contexto sem campos vazios e encurta o histórico (20 mensagens, 600 caracteres cada). O prompt de sistema é sempre o mesmo e vai primeiro, então o cache implícito do Model Studio cobra só uma fração dele nas chamadas seguintes.
 
 ### Bot esperto: agente, raciocínio, roteador e memória
 
-- **Function calling nativo.** No Model Studio (e em OpenAI/xAI), cada ação do bot vai como uma função (`tools`) e o modelo chama a certa, em vez de escrever JSON no texto. Só as ações que fazem sentido no momento são oferecidas (por exemplo, `forget` só quando há memória). Se o provedor recusar `tools` (HTTP 400), a chamada volta para o formato JSON. `LLM_NATIVE_TOOLS=1` liga em outros endpoints compatíveis e `LLM_NATIVE_TOOLS=0` desliga.
+- **Sandbox Python.** O agente pode executar Python com os anexos da mensagem e entregar
+  CSV, TSV, TXT, JSON, Markdown ou PNG no chat. O ambiente WASI nasce por execução, recebe
+  os anexos em modo de leitura e termina ao devolver o resultado. Usa a biblioteca padrão
+  de Python, com limites de memória, tempo e tamanho dos arquivos. A execução fica no
+  servidor ZaiZai e o modelo configurado escreve o código. A imagem Docker do backend
+  já inclui o runtime.
+- **Function calling nativo.** No Model Studio (e em OpenAI/xAI), o modelo escolhe funções separadas para pesquisar, ler páginas, buscar imagens e calcular. Cada ferramenta MCP disponível tem uma função com seus próprios parâmetros. Só as ações que fazem sentido no momento são oferecidas (por exemplo, `forget` só quando há memória). Se o provedor recusar `tools` (HTTP 400), a chamada volta para o formato JSON. `LLM_NATIVE_TOOLS=1` liga em outros endpoints compatíveis e `LLM_NATIVE_TOOLS=0` desliga.
 - **Loop de agente.** Numa mesma mensagem o bot encadeia até 8 etapas: roda código, busca imagens, consulta uma ferramenta MCP de leitura, guarda na memória e só então responde. Cada etapa aparece no chat (o card com o código ou a galeria) e o que o bot está fazendo aparece ao vivo ao lado dos pontinhos ("Pensando…", "Rodando código…"). Na última etapa ele tem que responder.
-- **Roteador por mensagem.** Mensagem trivial ("oi", "valeu", "ok") vai no nível **Rápido** e custa menos. Pedido difícil (análise, cálculo, planejamento, código, textos longos, vários arquivos) usa o nível do bot com **raciocínio** (*thinking*) ligado. O nível do bot é o teto: o roteador nunca sobe acima dele. Rotinas sempre pensam antes de entregar. No Qwen o raciocínio vai em streaming, como o modelo exige. `LLM_THINKING=0` desliga sempre; `LLM_THINKING=1` deixa como o modelo decidir.
+- **Pensar e Buscar na web.** Os dois botões ficam na caixa de mensagem e valem para o próximo envio. Podem ser usados juntos. **Pensar** pede raciocínio ao Qwen no modelo do nível do bot. **Buscar na web** começa com uma consulta textual, usando as fontes para responder ou continuar a tarefa.
+- **Roteador por mensagem.** Mensagens triviais usam o nível **Rápido**. `LLM_THINKING=manual`, padrão do Compose, habilita o botão **Pensar**. Com `auto`, pedidos difíceis e rotinas também pedem raciocínio automaticamente. `0` desliga o raciocínio no chat. Com `1`, o provedor decide por padrão e o botão continua pedindo raciocínio explicitamente. O nível do bot é o teto do roteador. A resposta com raciocínio no Qwen usa streaming.
 - **Respostas maiores.** Até 4.000 caracteres por resposta (antes eram 1.200).
 - **Próximos passos.** O bot pode terminar com até três sugestões curtas; elas aparecem como botões embaixo da última resposta e mandam o texto ao tocar.
 - **Memória longa.** Quando você conta algo que vale para as próximas conversas ("lembra que a loja abre às 9h"), o bot guarda. Os 40 itens mais recentes vão no contexto de todos os seus bots. **Perfil → O que os bots lembram** lista tudo e deixa apagar um item ou tudo; no chat, "esquece…" também funciona. Até 200 itens por pessoa; senhas, documentos e dados de cartão ou saúde nunca são guardados.
 - **Rotina quieta.** Cada execução vê o que entregou na anterior; se não houver nada novo, o card da rotina registra um resumo e nenhuma mensagem nova te incomoda.
 
-No Model Studio, as conversas também **pesquisam na internet** sozinhas (`enable_search`): preço, notícia, endereço ou cotação vêm na resposta, sem abrir o navegador. `LLM_WEB_SEARCH=0` desliga.
+A busca textual `web_pesquisar` consulta fatos recentes e devolve fontes clicáveis.
+Pedidos avulsos como “traz as notícias do dia” usam esse caminho direto no Qwen,
+com as manchetes, o resumo e os links na própria resposta. Se a Responses API
+não devolver fontes, o app tenta a busca textual de Chat Completions nos modelos
+que a oferecem. Sem fontes confirmadas, o bot informa a limitação.
+`web_ler_pagina` lê o endereço público enviado no chat. No Qwen, tenta o extrator
+da Responses API com busca e raciocínio habilitados. A leitura direta do servidor é usada quando
+o extrator não está disponível. No YouTube, o bot indica se recebeu legenda pública
+ou apenas os metadados disponíveis. Páginas que exigem login devem ser abertas no
+navegador com a participação da pessoa.
+
+Nos agentes criados pelo usuário ou pela ZaiZai, o modo agente vem ligado por padrão.
+Se a busca falhar ou a leitura direta for bloqueada e o pedido indicar um único link
+público, o agente pode abrir esse endereço no navegador para leitura. O fallback
+pede que a pessoa assuma o controle quando precisar clicar, navegar para outra
+página ou fazer login. Vale a preferência de modo agente da conversa.
 
 Também no Model Studio, os bots usam quatro **ferramentas embutidas do Qwen**, pela Responses API
 (`/responses` no mesmo `LLM_BASE_URL`):
 
 - **Pesquisa na internet** (`web_search`): notícias do dia, preços, cotações e fatos recentes. O
   bot resume o que achou e as fontes aparecem como links embaixo do card.
-- **Code Interpreter** (`code_interpreter`): o bot escreve e roda Python para cálculos, análise de
+- **Code Interpreter** (`code_interpreter`): é usado nas instalações sem sandbox local. O bot
+  escreve e roda Python para cálculos, análise de
   dados e perguntas sobre planilhas anexadas. A resposta mostra o código e a saída num bloco que
   abre e fecha.
 - **Busca de imagens por texto** (`web_search_image`): "me mostra fotos de ipê amarelo" traz uma
@@ -249,10 +278,19 @@ Também no Model Studio, os bots usam quatro **ferramentas embutidas do Qwen**, 
 - **Busca reversa** (`image_search`): mande uma foto e pergunte de onde ela é; o bot mostra imagens
   parecidas e as páginas de origem.
 
-`LLM_TOOLS_MODEL` escolhe o modelo dessas chamadas (por exemplo `qwen3.8-max`; sem ele, vale o
-modelo do nível do bot) e `LLM_BUILTIN_TOOLS=0` desliga as quatro. Em outros provedores elas não
-aparecem para o bot. A galeria carrega as imagens direto dos sites de origem, por isso o
-Content-Security-Policy do `frontend/nginx.conf` libera imagens `https:`.
+A lista é automática e segue o modelo documentado pela Alibaba e o contexto do pedido. A busca
+de imagens por texto aparece em pedidos visuais e a reversa exige uma foto anexada. Os bots
+recebem as mesmas descrições e regras de uso, independentemente do perfil. O padrão é usar o
+modelo do nível do bot. Defina `LLM_TOOLS_MODEL` para usar um modelo compatível nas chamadas da
+Responses API, mesmo se o modelo da conversa for outro. `LLM_BUILTIN_TOOLS=0` desliga as ferramentas
+da Responses API, inclusive o extrator. `LLM_WEB_SEARCH=0` desliga o caminho de Chat Completions.
+Servidores MCP continuam usando as integrações e as aprovações do ZaiZai. A busca em bases de
+conhecimento hospedadas pela Alibaba requer uma base autorizada com ID próprio.
+[Catálogo do Model Studio](https://www.alibabacloud.com/help/en/model-studio/tool-calls/) ·
+[Modelos da Responses API](https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-responses)
+
+A galeria carrega as imagens direto dos sites de origem. Por isso o Content-Security-Policy do
+`frontend/nginx.conf` libera imagens `https:`.
 
 **Máquina de desenvolvimento padrão.** Com a IA do servidor configurada, todo bot já tem uma máquina: a pasta de trabalho da empresa (um git local, sem GitHub), onde o **Qwen Code** cria e altera arquivos com a mesma chave do servidor (`LLM_MODEL_CODE`, padrão `qwen3-coder-plus`). Para programar num repositório do GitHub, configure a máquina do bot. Em produção, troque `WORKSTATION_TOKEN` por um segredo longo.
 
@@ -279,6 +317,8 @@ Confira as decisões, as ferramentas, os cartões e os arquivos nas transcriçõ
 O relatório compara rodadas com os mesmos casos, modo e juiz e separa o consumo do
 agente das chamadas do juiz. Reserve `--suite holdout` para a validação final,
 depois de ajustar o agente com o conjunto principal.
+
+O plano das próximas etapas está em [Evolução dos bots do ZaiZai](docs/plano-bots.md).
 
 ### Níveis de modelo e créditos
 
@@ -355,7 +395,7 @@ Como funciona:
 | `VOICE_CALL_MAX_MINUTES` | `15` | Duração máxima de uma ligação. |
 | `VOICE_VOICES` | Ethan, Cherry, Serena, Chelsie | Vozes da ligação, `Id:Rótulo,Id:Rótulo`. A voz padrão do modelo sempre aparece. |
 
-No Coolify, defina `VOICE_ENABLED=1` junto com o `LLM_BASE_URL` e a `LLM_API_KEY` do Token Plan. O nginx do `web` já aceita o upload de áudio em `/api/voice/transcribe` e o WebSocket da ligação em `/api/voice/call`.
+No Coolify, defina `VOICE_ENABLED=1` e use a `LLM_BASE_URL` e a `LLM_API_KEY` do Model Studio com acesso à API de voz em tempo real. O nginx do `web` já aceita o upload de áudio em `/api/voice/transcribe` e o WebSocket da ligação em `/api/voice/call`.
 
 Os testes (`backend/tests/test_voice.py`) usam um servidor realtime falso local (`tests/voice_fake.py`); nunca chamam o Alibaba.
 
@@ -566,8 +606,11 @@ conferência é refeita em 2 minutos. A chamada ao navegador roda fora de transa
 tarefas. O tempo para o app carregar é `BROWSER_CHECK_TIMEOUT` (padrão 45 s). O worker
 fica também na rede `browser`.
 
-#### Computador de cada bot: persistência e isolamento
+#### Navegador de cada agente
 
+- O navegador inicia quando o agente precisa abrir uma página ou quando você abre
+  a tela pelo ícone de globo no chat. O ponto verde indica
+  que a sessão está aberta. As rotinas existentes aparecem em **Tarefas**.
 - Cada bot tem um perfil Chromium próprio no volume `browser-profiles`, numa pasta
   com o ID do bot. Cookies e logins sobrevivem a reinícios e atualizações. Os
   scripts de atualização conferem o volume antes de subir a nova versão e fazem
