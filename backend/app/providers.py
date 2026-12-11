@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapte
 
 from .usage import Timer, UsageEvent, rate_limits, record, token_counts
 
-HANNI_NAME = "HanniBOT"
+PRIMARY_NAME = "Zaizai"
 BotFocus = Literal["research", "analysis", "followup"]
 
 
@@ -217,7 +217,7 @@ class MockProvider:
             return Reply(text=openers[context.bot.tone] + focus[context.bot.focus])
         if context.is_primary:
             return Reply(
-                text="Sou o HanniBOT. Conte o que você quer acompanhar e posso sugerir "
+                text="Sou o Zaizai. Conte o que você quer acompanhar e posso sugerir "
                 "um especialista para ajudar com esse trabalho."
             )
         return Reply(
@@ -226,7 +226,7 @@ class MockProvider:
         )
 
 
-SYSTEM_PROMPT = """Você é Dot, assistente interno em português brasileiro.
+SYSTEM_PROMPT = """Você é Zaizai, assistente interno em português brasileiro.
 Responda somente com um objeto JSON de uma das formas:
 {"action":"check_missing_leads"} para consultar as divergências atuais.
 {"action":"recall_check"} para recuperar a última checagem registrada nesta conversa.
@@ -239,7 +239,7 @@ depois da quantidade inteira de minutos solicitada, entre 1 e 1440. Peça o praz
 {"action":"reply","text":"..."} para saudações, esclarecimentos ou conversa geral.
 {"action":"suggest_bot","name":"Radar de CRM","focus":"research",
 "instructions":"Compare os formulários com o CRM.","reason":"As checagens recorrentes podem ficar com um especialista."}
-só quando is_primary for verdadeiro. Nesse caso você é HanniBOT, o assistente principal
+só quando is_primary for verdadeiro. Nesse caso você é Zaizai, o assistente principal
 da pessoa. Sugira um especialista quando ela pedir um bot ou descrever um trabalho delegável.
 Use foco research, analysis ou followup. Aguarde a pessoa revisar e confirmar a criação.
 O servidor consulta, formata os dados e agenda apenas após confirmação pelo botão. Nunca afirme
@@ -322,10 +322,11 @@ class ChatCompletionsProvider:
             ) from exc
 
 
-def configured_provider() -> LLMProvider:
+def server_endpoint() -> tuple[str, str, str] | None:
+    """Endpoint OpenAI-compatible do servidor, ou None no modo mock."""
     mode = os.getenv("LLM_PROVIDER", "mock")
     if mode == "mock":
-        return MockProvider()
+        return None
     if mode != "openai_compatible":
         raise ProviderError("LLM_PROVIDER deve ser mock ou openai_compatible.")
     base_url = os.getenv("LLM_BASE_URL", "").strip()
@@ -344,4 +345,11 @@ def configured_provider() -> LLMProvider:
         valid = False
     if not valid or not model:
         raise ProviderError("Configure LLM_BASE_URL e LLM_MODEL para o provedor de IA.")
-    return ChatCompletionsProvider(base_url, model, os.getenv("LLM_API_KEY", ""))
+    return base_url, model, os.getenv("LLM_API_KEY", "")
+
+
+def configured_provider() -> LLMProvider:
+    endpoint = server_endpoint()
+    if endpoint is None:
+        return MockProvider()
+    return ChatCompletionsProvider(*endpoint)

@@ -4,9 +4,17 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
+from .chat_models import configured_chat_model
 from .db import Connection
-from .local_providers import LOCAL_MODEL_ID, LocalProviderName, is_local, local_provider
-from .native_providers import MODEL_ID, NativeProviderName, native_provider
+from .free_chat import ChatModel
+from .local_providers import (
+    LOCAL_MODEL_ID,
+    LocalProviderName,
+    is_local,
+    local_chat_model,
+    local_provider,
+)
+from .native_providers import MODEL_ID, NativeProviderName, native_chat_model, native_provider
 from .providers import LLMProvider, MockProvider, configured_provider
 from .secret_store import decrypt_key, encrypt_key
 
@@ -75,6 +83,16 @@ class SavedIntegration:
         assert self.model is not None and self.encrypted_key is not None
         key = decrypt_key(owner.scope(self.provider), self.encrypted_key)
         return native_provider(self.provider, self.model, key)
+
+    def build_chat_model(self, owner: IntegrationOwner) -> ChatModel:
+        """Conversa livre. O modo mock é tratado antes, em `api.send_message`."""
+        assert self.provider != "mock"
+        if self.provider == "ollama" or self.provider == "lmstudio":
+            assert self.model is not None
+            return local_chat_model(self.provider, self.model)
+        assert self.model is not None and self.encrypted_key is not None
+        key = decrypt_key(owner.scope(self.provider), self.encrypted_key)
+        return native_chat_model(self.provider, self.model, key)
 
 
 def load_integration(
@@ -156,6 +174,23 @@ def provider_for_test(
     if payload.provider == "ollama" or payload.provider == "lmstudio":
         return local_provider(payload.provider, requested_model(payload))
     return native_provider(
+        payload.provider,
+        requested_model(payload),
+        requested_key(payload.provider, payload.api_key, saved, owner),
+    )
+
+
+def chat_model_for_test(
+    payload: IntegrationInput, saved: SavedIntegration | None, owner: IntegrationOwner
+) -> ChatModel | None:
+    """Modelo de conversa livre para o teste de conexão; None quando o teste é mock."""
+    if payload.provider == "mock":
+        return None
+    if payload.provider == "server":
+        return configured_chat_model()
+    if payload.provider == "ollama" or payload.provider == "lmstudio":
+        return local_chat_model(payload.provider, requested_model(payload))
+    return native_chat_model(
         payload.provider,
         requested_model(payload),
         requested_key(payload.provider, payload.api_key, saved, owner),

@@ -130,9 +130,9 @@ def send_registration_email(settings: RegistrationSettings, email: str, token: s
     message = EmailMessage()
     message["From"] = settings.sender
     message["To"] = email_address(email)
-    message["Subject"] = "Confirme seu e-mail para criar um workspace no Dot"
+    message["Subject"] = "Confirme seu e-mail para criar um workspace no Zaizai"
     message.set_content(
-        "Abra o link para criar seu workspace no Dot. Ele expira em uma hora.\n\n"
+        "Abra o link para criar seu workspace no Zaizai. Ele expira em uma hora.\n\n"
         f"{settings.public_url}/#cadastro={token}\n\n"
         "Se você não solicitou este cadastro, pode ignorar esta mensagem."
     )
@@ -150,7 +150,7 @@ def send_registration_email(settings: RegistrationSettings, email: str, token: s
                 smtp.login(settings.username, settings.password)
             smtp.send_message(message)
     except (OSError, smtplib.SMTPException) as exc:
-        logger.warning("Falha no envio do cadastro do Dot: %s", type(exc).__name__)
+        logger.warning("Falha no envio do cadastro do Zaizai: %s", type(exc).__name__)
 
 
 def count_request(conn: Connection, subject: str, limit: int, seconds: int) -> bool:

@@ -83,7 +83,7 @@ export function UsageView({ onExpired }: { onExpired: () => void }) {
     <h1>Uso e limites</h1>
     <p className="page-intro">{usage?.scope === 'user'
       ? 'Suas chamadas de IA nos últimos 7 dias. Os créditos são da empresa inteira.'
-      : 'Chamadas de IA da empresa, limites dos provedores e computadores dos bots. Atualiza a cada 30 segundos.'}</p>
+      : 'Chamadas de IA da empresa, limites dos provedores e navegadores dos bots. Atualiza a cada 30 segundos.'}</p>
     {error && <div className="feedback" role="alert">{error}<button className="text-button" onClick={() => {
       setError('')
       setRetry(value => value + 1)
@@ -95,13 +95,13 @@ export function UsageView({ onExpired }: { onExpired: () => void }) {
         <Stat icon={<Gauge size={15} />} label="Últimos 7 dias" value={number.format(usage.week.calls)} note={`${compact.format(usage.week.tokens)} tokens`} />
         <Stat icon={<TriangleAlert size={15} />} label="Falhas em 7 dias" value={number.format(usage.week.errors)}
           note={usage.week.rate_limited > 0 ? `${usage.week.rate_limited} por limite do provedor (429)` : 'Nenhum limite estourado'} warn={usage.week.rate_limited > 0} />
-        <Stat icon={<Globe size={15} />} label="Computadores ligados" value={usage.browser.available ? `${usage.browser.sessions} de ${usage.browser.max}` : '—'}
+        <Stat icon={<Globe size={15} />} label="Navegadores ligados" value={usage.browser.available ? `${usage.browser.sessions} de ${usage.browser.max}` : '—'}
           note={usage.browser.available ? 'Navegadores de bot abertos agora' : 'Serviço de navegador fora do ar'} warn={!usage.browser.available} />
       </div>
       <Daily daily={usage.daily} />
       <div className="usage-panel">
         <h2>Por modelo, últimos 7 dias</h2>
-        {usage.models.length === 0 ? <p className="usage-empty">Nenhuma chamada ainda. Mande uma mensagem para um bot e o uso aparece aqui.</p>
+        {usage.models.length === 0 ? <p className="usage-empty">Nenhuma chamada ainda. Mande uma mensagem para um Zaibot e o uso aparece aqui.</p>
           : <div className="usage-table"><table>
             <thead><tr><th>Modelo</th><th>Chamadas</th><th>Entrada</th><th>Saída</th><th>Latência</th><th>Falhas</th></tr></thead>
             <tbody>{usage.models.map(row => <tr key={row.provider + row.model}>

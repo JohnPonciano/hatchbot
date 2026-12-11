@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent } from 'react'
 import { ArrowLeft, ArrowRight, Globe, LockKeyhole, Plus, RotateCw, Trash2, X } from 'lucide-react'
-import { api, browserStreamUrl, errorMessage } from './api'
+import { api, browserPrimaryStreamUrl, browserStreamUrl, errorMessage } from './api'
 import type { Bot, BrowserStatus } from './api'
 import { BotAvatar } from './Egg'
 
@@ -47,31 +47,34 @@ function parse(raw: unknown): Incoming | null {
   return null
 }
 
-export function useBrowserStatus(botId: string, active = true) {
+export function useBrowserStatus(botId: string, active = true, primary = false) {
   const [status, setStatus] = useState<BrowserStatus | null>(null)
   const [error, setError] = useState('')
+  const load = useCallback((signal?: AbortSignal) =>
+    primary ? api.browserPrimary(signal) : api.browser(botId, signal), [botId, primary])
   const refresh = useCallback(async (signal?: AbortSignal) => {
     try {
-      const next = await api.browser(botId, signal)
+      const next = await load(signal)
       if (!signal?.aborted) { setStatus(next); setError('') }
     } catch (failure) {
       if (!signal?.aborted) setError(errorMessage(failure))
     }
-  }, [botId])
+  }, [load])
   useEffect(() => {
     if (!active) return
     const controller = new AbortController()
-    const load = () => api.browser(botId, controller.signal)
+    void load(controller.signal)
       .then(next => { setStatus(next); setError('') })
       .catch((failure: unknown) => { if (!controller.signal.aborted) setError(errorMessage(failure)) })
-    void load()
-    const timer = window.setInterval(() => void load(), 5000)
+    const timer = window.setInterval(() => void load(controller.signal)
+      .then(next => { setStatus(next); setError('') })
+      .catch(() => undefined), 5000)
     return () => { controller.abort(); window.clearInterval(timer) }
-  }, [active, botId])
+  }, [active, load])
   return { status, error, refresh }
 }
 
-export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialApp?: string; onClose: () => void }) {
+export function BrowserPanel({ bot, initialApp, onClose, primary = false }: { bot: Bot; initialApp?: string; onClose: () => void; primary?: boolean }) {
   const [frame, setFrame] = useState<string | null>(null)
   const [url, setUrl] = useState('')
   const [tabs, setTabs] = useState<Tab[]>([])
@@ -85,11 +88,11 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
   const screen = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLImageElement>(null)
   const lastMove = useRef(0)
-  const { status, error: statusError, refresh } = useBrowserStatus(bot.id)
+  const { status, error: statusError, refresh } = useBrowserStatus(bot.id, true, primary)
   const startApp = attempt === 0 ? initialApp : undefined
 
   useEffect(() => {
-    const ws = new WebSocket(browserStreamUrl(bot.id, startApp))
+    const ws = new WebSocket(primary ? browserPrimaryStreamUrl(startApp) : browserStreamUrl(bot.id, startApp))
     socket.current = ws
     ws.onopen = () => { setLink('live'); setNotice('') }
     ws.onmessage = event => {
@@ -104,7 +107,7 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
       if (event.reason) setNotice(event.reason)
     }
     return () => { ws.onclose = null; ws.close() }
-  }, [bot.id, startApp, attempt])
+  }, [bot.id, startApp, attempt, primary])
 
   const currentUrl = url === 'about:blank' ? '' : url
 
@@ -167,7 +170,7 @@ export function BrowserPanel({ bot, initialApp, onClose }: { bot: Bot; initialAp
     if (!window.confirm(`Apagar todos os logins e cookies do navegador de ${bot.name}?`)) return
     setResetting(true)
     try {
-      await api.resetBrowser(bot.id)
+      await (primary ? api.resetBrowserPrimary() : api.resetBrowser(bot.id))
       setFrame(null)
       setLink('connecting')
       setAttempt(value => value + 1)

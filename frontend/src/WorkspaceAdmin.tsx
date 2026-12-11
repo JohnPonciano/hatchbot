@@ -46,7 +46,7 @@ export function InvitationView({ token, onAccept, onExit }: {
 
   return <main className="login-shell"><section className="login-card">
     <div className="login-heading">
-      <h1>{details ? `Entrar em ${details.company}` : 'Convite para o Dot'}</h1>
+      <h1>{details ? `Entrar em ${details.company}` : 'Convite para o Zaizai'}</h1>
       {details ? <p>{details.email} · {roles[details.role]}</p> : !error && <p role="status">Validando convite…</p>}
     </div>
     {error && <p className="feedback" role="alert">{error}</p>}
@@ -146,7 +146,7 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
         </form>
         <div className="bot-editor admin-policy">
           <h2><ShieldCheck size={18} />Política de IA</h2>
-          <p>Com a IA externa desativada, o HanniBOT e os demais bots usam apenas o modo mock.</p>
+          <p>Com a IA externa desativada, o Zaizai e os demais Zaibots usam apenas o modo mock.</p>
           <label className="policy-toggle"><input type="checkbox" checked={workspace.allow_external_ai}
             disabled={busy} onChange={event => {
               const allowed = event.target.checked

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from ipaddress import ip_address
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -35,6 +35,7 @@ from . import browser, usage
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
 from .chat import append_message, run_turn
+from .chat_models import configured_chat_model
 from .db import Connection, connect
 from .enterprise import (
     AccessInput,
@@ -55,11 +56,13 @@ from .enterprise import (
     revoke_invite,
     workspace_overview,
 )
+from .free_chat import ChatModel, run_free_turn
 from .integrations import (
     IntegrationInput,
     IntegrationInputError,
     IntegrationOwner,
     IntegrationStatus,
+    chat_model_for_test,
     load_integration,
     provider_for_test,
     requested_key,
@@ -69,7 +72,7 @@ from .leads import saved_check
 from .local_providers import is_local, list_local_models
 from .native_providers import list_models
 from .providers import (
-    HANNI_NAME,
+    PRIMARY_NAME,
     BotColor,
     BotFocus,
     BotProfile,
@@ -92,7 +95,7 @@ from .registration import (
 )
 
 logger = logging.getLogger(__name__)
-app = FastAPI(title="Dot", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Zaizai", docs_url=None, redoc_url=None, openapi_url=None)
 router = APIRouter(prefix="/api")
 SESSION_COOKIE = "dot_session"
 SESSION_SECONDS = 12 * 60 * 60
@@ -165,7 +168,7 @@ BotId = Annotated[UUID, Field(strict=False)]
 
 
 class Message(Payload):
-    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
     bot_ids: Annotated[list[BotId], Field(max_length=4)] = Field(default_factory=list)
     bot_id: BotId | None = None
 
@@ -240,7 +243,7 @@ SessionToken = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
 
 def require_user(conn: DB, dot_session: SessionToken = None) -> User:
     if not dot_session:
-        raise HTTPException(401, "Entre para acessar o Dot.")
+        raise HTTPException(401, "Entre para acessar o Zaizai.")
     row = conn.execute(
         """SELECT u.id, u.company_id, u.email, u.name, u.role, c.name AS company,
                   c.allow_external_ai
@@ -252,7 +255,7 @@ def require_user(conn: DB, dot_session: SessionToken = None) -> User:
     ).fetchone()
     conn.commit()
     if not row:
-        raise HTTPException(401, "Entre para acessar o Dot.")
+        raise HTTPException(401, "Entre para acessar o Zaizai.")
     return User(**row)
 
 
@@ -373,9 +376,17 @@ def test_integration(payload: IntegrationInput, conn: DB, user: CurrentUser) -> 
     owner = IntegrationOwner(user.company_id, user.id)
     with conn.transaction():
         saved = load_integration(conn, owner)
-    provider_for_test(payload, saved, owner).decide(
-        ChatContext(history=[], recent_checks=[], message="Oi, confirme com uma saudação curta.")
-    )
+    model = chat_model_for_test(payload, saved, owner)
+    if model is None:
+        provider_for_test(payload, saved, owner).decide(
+            ChatContext(history=[], recent_checks=[], message="Oi, confirme com uma saudação curta.")
+        )
+    else:
+        events = list(
+            model.stream([{"role": "user", "content": "Oi, confirme com uma saudação curta."}], [])
+        )
+        if not events:
+            raise ProviderError("O provedor de IA retornou uma resposta vazia.")
     return Response(status_code=204)
 
 
@@ -505,7 +516,7 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
 
 
 def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
-    if payload.name.casefold() == HANNI_NAME.casefold():
+    if payload.name.casefold() == PRIMARY_NAME.casefold():
         raise HTTPException(409, "Este nome é reservado para o bot principal.")
     row = conn.execute(
         f"""INSERT INTO bots
@@ -567,14 +578,14 @@ def create_suggested_bot(
             conn,
             message["conversation_id"],
             f"{bot.name} foi criado e já está disponível.",
-            HANNI_NAME,
+            PRIMARY_NAME,
         )
         return bot
 
 
 @router.post("/bots/{bot_id}")
 def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> Bot:
-    if payload.name.casefold() == HANNI_NAME.casefold():
+    if payload.name.casefold() == PRIMARY_NAME.casefold():
         raise HTTPException(409, "Este nome é reservado para o bot principal.")
     try:
         with conn.transaction():
@@ -640,14 +651,29 @@ def owned_bot(conn: Connection, user: User, bot_id: UUID) -> None:
 @router.get("/bots/{bot_id}/browser")
 def bot_browser(bot_id: UUID, conn: DB, user: CurrentUser) -> browser.BrowserStatus:
     owned_bot(conn, user, bot_id)
-    return browser.status(bot_id)
+    return browser.status(str(bot_id))
 
 
 @router.post("/bots/{bot_id}/browser/reset", status_code=204)
 def reset_bot_browser(bot_id: UUID, conn: DB, user: CurrentUser) -> Response:
     owned_bot(conn, user, bot_id)
     try:
-        browser.reset(bot_id)
+        browser.reset(str(bot_id))
+    except browser.BrowserUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return Response(status_code=204)
+
+
+@router.get("/browser")
+def primary_browser(user: CurrentUser) -> browser.BrowserStatus:
+    """Navegador do Zaizai: uma sessão por pessoa, separada dos Zaibots."""
+    return browser.status(f"user-{user.id}")
+
+
+@router.post("/browser/reset", status_code=204)
+def reset_primary_browser(user: CurrentUser) -> Response:
+    try:
+        browser.reset(f"user-{user.id}")
     except browser.BrowserUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
     return Response(status_code=204)
@@ -686,7 +712,28 @@ async def bot_browser_stream(websocket: WebSocket, bot_id: UUID, app_id: str | N
         return await asyncio.to_thread(user_from_token, token) is not None
 
     await websocket.accept()
-    await browser.proxy(websocket, bot_id, APP_URLS.get(app_id or ""), still_authorized)
+    await browser.proxy(websocket, str(bot_id), APP_URLS.get(app_id or ""), still_authorized)
+
+
+@app.websocket("/api/browser/stream")
+async def primary_browser_stream(websocket: WebSocket, app_id: str | None = None) -> None:
+    token = websocket.cookies.get(SESSION_COOKIE)
+    origin = websocket.headers.get("origin")
+    host = websocket.headers.get("host")
+    user = None
+    if token and origin and host and urlsplit(origin).netloc == host:
+        user = await asyncio.to_thread(user_from_token, token)
+    if user is None:
+        await websocket.close(code=1008, reason="Sessão inválida.")
+        return
+
+    async def still_authorized() -> bool:
+        return await asyncio.to_thread(user_from_token, token) is not None
+
+    await websocket.accept()
+    await browser.proxy(
+        websocket, f"user-{user.id}", APP_URLS.get(app_id or ""), still_authorized
+    )
 
 
 @router.get("/usage")
@@ -736,8 +783,25 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
 
     owner = IntegrationOwner(user.company_id, user.id)
     bots: list[BotProfile | None] = []
+    chat_factory: Callable[[], ChatModel] | None = None
+    provider_factory: Callable[[], LLMProvider] | None = None
     with conn.transaction():
         integration = load_integration(conn, owner)
+        if integration and (user.allow_external_ai or integration.local):
+            if integration.provider == "mock":
+                provider_factory = MockProvider
+            else:
+                chat_factory = partial(integration.build_chat_model, owner)
+        elif not user.allow_external_ai:
+            provider_factory = MockProvider
+        else:
+            try:
+                server_model = configured_chat_model()
+            except ProviderError:
+                # Configuração inválida: o erro aparece no chat pelo caminho legado.
+                server_model = None
+            if server_model is not None:
+                chat_factory = lambda: cast("ChatModel", server_model)  # noqa: E731
         if payload.bot_ids:
             rows = conn.execute(
                 """SELECT id, name, instructions, focus, tone FROM bots
@@ -753,8 +817,8 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         conversation_id = conversation_for(conn, user, payload.bot_id)
         history = conn.execute(
             """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s
-               ORDER BY id DESC LIMIT 12""",
-            (conversation_id,),
+               ORDER BY id DESC LIMIT %s""",
+            (conversation_id, 40 if chat_factory else 12),
         ).fetchall()
         checks = conn.execute(
             """SELECT checked_at, missing FROM tool_results WHERE conversation_id = %s
@@ -771,21 +835,46 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         team_focuses=[bot.focus for bot in bots if bot],
         is_primary=not payload.bot_ids,
     )
+
+    def emit(text: str) -> None:
+        """Streaming token-a-token pelo SSE existente (LISTEN/NOTIFY)."""
+        with conn.transaction():
+            conn.execute(
+                "SELECT pg_notify('dot_events', %s)",
+                (
+                    json.dumps(
+                        {
+                            "type": "delta",
+                            "user_id": str(user.id),
+                            "bot_id": str(payload.bot_id) if payload.bot_id else None,
+                            "text": text,
+                        }
+                    ),
+                ),
+            )
+
     with usage.recording() as calls:
         try:
-            provider_factory: Callable[[], LLMProvider] | None = None
-            if integration and (user.allow_external_ai or integration.local):
-                provider_factory = partial(integration.build_provider, owner)
-            elif not user.allow_external_ai:
-                provider_factory = MockProvider
-            run_turn(
-                conn,
-                user.company_id,
-                conversation_id,
-                context,
-                bots or [None],
-                provider_factory,
-            )
+            if chat_factory is not None:
+                run_free_turn(
+                    conn,
+                    user.company_id,
+                    conversation_id,
+                    context,
+                    bots or [None],
+                    chat_factory,
+                    emit,
+                    browser_key=str(payload.bot_id) if payload.bot_id else f"user-{user.id}",
+                )
+            else:
+                run_turn(
+                    conn,
+                    user.company_id,
+                    conversation_id,
+                    context,
+                    bots or [None],
+                    provider_factory,
+                )
         except ProviderError as exc:
             return JSONResponse(status_code=502, content={"detail": str(exc)})
         finally:
@@ -920,7 +1009,7 @@ def every(minutes: int) -> str:
 @router.post("/routines", status_code=201)
 def create_routine(payload: RoutineInput, conn: DB, user: CurrentUser) -> dict:
     with conn.transaction():
-        bot_name = HANNI_NAME
+        bot_name = PRIMARY_NAME
         if payload.bot_id is not None:
             bot = conn.execute(
                 "SELECT name FROM bots WHERE id = %s AND company_id = %s AND user_id = %s",
@@ -991,7 +1080,7 @@ async def events(dot_session: SessionToken = None) -> StreamingResponse:
     """Server-Sent Events: avisa quando chega mensagem nova ou quando um bot começa/termina."""
     user = await asyncio.to_thread(user_from_token, dot_session)
     if user is None:
-        raise HTTPException(401, "Entre para acessar o Dot.")
+        raise HTTPException(401, "Entre para acessar o Zaizai.")
     me = str(user.id)
 
     async def stream() -> AsyncIterator[str]:
@@ -1011,6 +1100,8 @@ async def events(dot_session: SessionToken = None) -> StreamingResponse:
                     if str(event.get("user_id")) != me:
                         continue
                     data = {key: event.get(key) for key in ("bot_id", "kind", "busy")}
+                    if event.get("type") == "delta":
+                        data["text"] = event.get("text", "")
                     yield f"event: {event.get('type', 'message')}\ndata: {json.dumps(data)}\n\n"
                 yield ": ping\n\n"
 

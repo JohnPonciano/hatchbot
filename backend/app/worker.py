@@ -106,7 +106,7 @@ def process_routine(conn: Connection) -> bool:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    logger.info("Worker do Dot iniciado.")
+    logger.info("Worker do Zaizai iniciado.")
     while True:
         try:
             with connect() as conn:

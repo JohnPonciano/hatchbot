@@ -6,7 +6,6 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from uuid import UUID
 
 import httpx
 from pydantic import BaseModel
@@ -58,6 +57,20 @@ APPS = (
         "https://accounts.google.com/",
         "google.com",
         frozenset({"SID", "__Secure-1PSID"}),
+    ),
+    App(
+        "gmail",
+        "Gmail",
+        "https://mail.google.com/",
+        "google.com",
+        frozenset({"SID", "__Secure-1PSID"}),
+    ),
+    App(
+        "outlook",
+        "Outlook",
+        "https://outlook.live.com/mail/",
+        "live.com",
+        frozenset({"WLSSC"}),
     ),
 )
 
@@ -130,10 +143,10 @@ def capacity() -> dict[str, int | bool]:
     return {"available": False, "sessions": 0, "max": 0}
 
 
-def status(bot_id: UUID) -> BrowserStatus:
+def status(key: str) -> BrowserStatus:
     try:
         with httpx.Client(timeout=8, trust_env=False) as client:
-            response = client.get(f"{_base_url()}/profiles/{bot_id}", headers=_headers())
+            response = client.get(f"{_base_url()}/profiles/{key}", headers=_headers())
             response.raise_for_status()
             body = response.json()
     except (httpx.HTTPError, ValueError) as exc:
@@ -148,12 +161,40 @@ def status(bot_id: UUID) -> BrowserStatus:
     )
 
 
-def reset(bot_id: UUID) -> None:
+def reset(key: str) -> None:
     try:
         with httpx.Client(timeout=15, trust_env=False) as client:
-            client.delete(f"{_base_url()}/profiles/{bot_id}", headers=_headers()).raise_for_status()
+            client.delete(f"{_base_url()}/profiles/{key}", headers=_headers()).raise_for_status()
     except httpx.HTTPError as exc:
         raise BrowserUnavailable("O navegador dos bots está indisponível. Tente de novo.") from exc
+
+
+def _control(key: str, action: str, body: dict | None = None) -> dict:
+    """Chamada de controle do bot sobre o próprio navegador."""
+    try:
+        with httpx.Client(timeout=45, trust_env=False) as client:
+            response = client.post(
+                f"{_base_url()}/control/{key}/{action}", headers=_headers(), json=body or {}
+            )
+            response.raise_for_status()
+            return response.json()
+    except httpx.HTTPStatusError as exc:
+        detail = ""
+        try:
+            detail = exc.response.json().get("detail", "")
+        except ValueError:
+            pass
+        raise BrowserUnavailable(detail or "O navegador não concluiu a ação.") from exc
+    except httpx.HTTPError as exc:
+        raise BrowserUnavailable("O navegador dos bots está indisponível. Tente de novo.") from exc
+
+
+def navigate(key: str, url: str) -> dict:
+    return _control(key, "navigate", {"url": url})
+
+
+def read_page(key: str) -> dict:
+    return _control(key, "read")
 
 
 async def _client_to_upstream(websocket: WebSocket, upstream: ClientConnection) -> None:
@@ -178,7 +219,7 @@ async def _wait_for_revocation(authorized: Callable[[], Awaitable[bool]]) -> Non
 
 async def proxy(
     websocket: WebSocket,
-    bot_id: UUID,
+    key: str,
     start_url: str | None,
     authorized: Callable[[], Awaitable[bool]],
 ) -> None:
@@ -188,7 +229,8 @@ async def proxy(
     except BrowserUnavailable as exc:
         await websocket.close(code=1011, reason=str(exc)[:120])
         return
-    url = _base_url().replace("http", "ws", 1) + f"/sessions/{bot_id}/stream"
+    path = f"/sessions/user/{key[5:]}/stream" if key.startswith("user-") else f"/sessions/{key}/stream"
+    url = _base_url().replace("http", "ws", 1) + path
     try:
         async with ws_connect(
             url, additional_headers=headers, max_size=8 * 1024 * 1024, open_timeout=30

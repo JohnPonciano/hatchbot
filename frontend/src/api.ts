@@ -292,6 +292,8 @@ export const api = {
     request<Bot>(`/bot-suggestions/${messageId}/create`, { method: 'POST', body: input }),
   browser: (id: string, signal?: AbortSignal) => request<BrowserStatus>(`/bots/${id}/browser`, { signal }),
   resetBrowser: (id: string) => request<void>(`/bots/${id}/browser/reset`, { method: 'POST' }),
+  browserPrimary: (signal?: AbortSignal) => request<BrowserStatus>('/browser', { signal }),
+  resetBrowserPrimary: () => request<void>('/browser/reset', { method: 'POST' }),
   markRead: (botId?: string) => request<void>('/chat/read', { method: 'POST', body: { bot_id: botId } }),
   decide: (id: string, decision: 'approve' | 'reject') =>
     request<{ id: string; status: ApprovalStatus }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision } }),
@@ -310,11 +312,17 @@ export const api = {
 }
 
 export function errorMessage(error: unknown) {
-  return error instanceof ApiError ? error.message : 'Falha na conexão com o Dot. Tente de novo.'
+  return error instanceof ApiError ? error.message : 'Falha na conexão com o Zaizai. Tente de novo.'
 }
 
 export function browserStreamUrl(botId: string, appId?: string) {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
   const query = appId ? `?app_id=${encodeURIComponent(appId)}` : ''
   return `${scheme}://${location.host}/api/bots/${botId}/browser/stream${query}`
+}
+
+export function browserPrimaryStreamUrl(appId?: string) {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+  const query = appId ? `?app_id=${encodeURIComponent(appId)}` : ''
+  return `${scheme}://${location.host}/api/browser/stream${query}`
 }

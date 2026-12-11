@@ -106,7 +106,7 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
             onChange={event => { setModel(event.target.value); setSuccess(''); setError('') }} />
         </label>
         <datalist id="integration-models">{models.map(id => <option key={id} value={id} />)}</datalist>
-        <p className="integration-help">Roda na máquina da empresa: as mensagens não saem para nenhuma API externa e não precisa de chave. Modelos pequenos podem demorar e errar mais nas ações; para o fluxo completo, prefira modelos de 7B ou maiores.</p>
+        <p className="integration-help">Roda na máquina da empresa: as mensagens não saem para nenhuma API externa e não precisa de chave. Modelos pequenos podem demorar e errar mais; para conversa livre com ferramentas, prefira modelos de 7B ou maiores.</p>
       </>}
       {native && allowExternal ? <>
         <div>
@@ -129,7 +129,7 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
         <datalist id="integration-models">{models.map(id => <option key={id} value={id} />)}</datalist>
         <p className="integration-help">As próximas mensagens e o contexto recente do chat serão enviados ao provedor ativo.</p>
       </> : allowExternal && !local && <p className="integration-help">{provider === 'mock'
-        ? 'Use o Dot com respostas de demonstração e dados locais.'
+        ? 'Use o Zaizai com respostas de demonstração e dados locais.'
         : 'Use o provedor definido na configuração do servidor. O padrão é modo mock.'}</p>}
       {active.has_key && provider !== active.provider && <p className="integration-help">Salvar esta configuração remove a chave do provedor anterior.</p>}
       {error && <div className="feedback" role="alert">{error}</div>}
@@ -178,7 +178,7 @@ export function IntegrationsView({ onExpired }: { onExpired: () => void }) {
 
   return <section className="list-page">
     <h1>Integrações</h1>
-    <p className="page-intro">Escolha qual API de IA responde no chat e nos seus bots.</p>
+    <p className="page-intro">Escolha qual API de IA responde no chat e nos seus Zaibots.</p>
     {error ? <div className="feedback" role="alert">{error}<button className="text-button" onClick={() => {
       setError('')
       setRetry(value => value + 1)

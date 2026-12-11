@@ -13,6 +13,7 @@ import { BrowserPanel } from './BrowserPanel'
 import { Creature } from './Egg'
 import { Hatch } from './Hatch'
 import { IntegrationsView } from './Integrations'
+import { Markdown } from './Markdown'
 import { BotSuggestion } from './BotSuggestion'
 import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
 import { ConfirmRegistration, RequestRegistration } from './CompanyRegistration'
@@ -27,9 +28,9 @@ const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
 const pages = { tasks: 'Tarefas', notifications: 'Notificações', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace' }
 type Page = keyof typeof pages
-const HANNI: Bot = {
-  id: 'principal', name: 'HanniBOT', focus: 'research', tone: 'friendly', color: 'sky', shape: 'star',
-  instructions: 'Seu assistente principal. Conte o que você quer resolver e eu posso sugerir um bot especialista.',
+const PRIMARY: Bot = {
+  id: 'principal', name: 'Zaizai', focus: 'research', tone: 'friendly', color: 'sky', shape: 'star',
+  instructions: 'Sua IA principal. Conte o que você quer resolver e eu posso sugerir um Zaibot especialista.',
 }
 const specialistPrompt = { icon: Plus, title: 'Delegar para um especialista', content: 'Preciso de um bot para acompanhar os leads do CRM.' }
 
@@ -38,7 +39,7 @@ function DotMark({ className = '' }: { className?: string }) {
 }
 
 function Brand() {
-  return <div className="brand"><DotMark /><div><strong>Dot</strong><small>Sua equipe de bots</small></div></div>
+  return <div className="brand"><DotMark /><div><strong>Zaizai</strong><small>Seus Zaibots</small></div></div>
 }
 
 function Feedback({ children }: { children: ReactNode }) {
@@ -91,7 +92,7 @@ function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSig
         <label>E-mail<input value={email} type="email" autoComplete="username" onChange={e => setEmail(e.target.value)} required /></label>
         <label>Senha<input ref={passwordInput} value={password} type="password" autoComplete="current-password" onChange={e => setPassword(e.target.value)} required /></label>
         {error && <Feedback>{error}</Feedback>}
-        <button className="primary full" disabled={busy}>{busy ? 'Entrando…' : 'Entrar no Dot'}<ArrowRight size={17} /></button>
+        <button className="primary full" disabled={busy}>{busy ? 'Entrando…' : 'Entrar no Zaizai'}<ArrowRight size={17} /></button>
       </form>
       {registration && <button className="secondary full signup-entry" type="button" onClick={onSignup}>
         Cadastrar empresa
@@ -124,9 +125,10 @@ function gapSeparator(previous: Message | undefined, current: Message) {
   return Date.parse(current.created_at) - Date.parse(previous.created_at) > 30 * 60 * 1000
 }
 
-function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openBot }: {
+function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openBot, live }: {
   user: User; bot: Bot; report: (error: unknown) => void; onSent: () => void; browse: () => void; pulse: number;
   onBotCreated: (bot: Bot) => void; openBot: (id: string) => void;
+  live: { botId: string | null; text: string } | null;
 }) {
   const [messages, setMessages] = useState<Message[]>([])
   const [ready, setReady] = useState(false)
@@ -138,8 +140,9 @@ function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openB
   const bottom = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const latest = messages.at(-1)?.id
-  const isPrimary = bot.id === HANNI.id
+  const isPrimary = bot.id === PRIMARY.id
   const botId = isPrimary ? undefined : bot.id
+  const streaming = live && live.botId === (isPrimary ? null : bot.id) ? live.text : ''
 
   const apply = useCallback((recent: Message[]) => {
     setMessages(current => {
@@ -171,7 +174,7 @@ function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openB
   }, [apply, botId, report, pulse, onSent])
 
   useEffect(() => { input.current?.focus() }, [bot.id])
-  useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }) }, [latest, working, ready])
+  useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }) }, [latest, working, ready, streaming])
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 1000)
     return () => window.clearInterval(timer)
@@ -295,7 +298,7 @@ function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openB
                               report(error)
                             }
                           }} />
-                        : <div className="bubble">{message.content}</div>}
+                        : <div className="bubble">{message.role === 'assistant' ? <Markdown text={message.content} /> : message.content}</div>}
                   {message.proposal_id && message.run_at && <div className="proposal">
                     <div className="proposal-heading"><CalendarClock size={18} /><strong>Rechecar leads do CRM</strong></div>
                     <dl>
@@ -311,7 +314,12 @@ function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openB
                   </div>}
                 </article>
               </div>)}
-              {working === 'send' && messages.at(-1)?.kind !== 'status' && <div className="typing" aria-label={`${bot.name} está escrevendo`}><span /><span /><span /></div>}
+              {streaming && <div className="message-group">
+                <article className="message assistant kind-text streaming" aria-label={`${bot.name} está respondendo`}>
+                  <div className="bubble"><Markdown text={streaming} /><span className="stream-cursor" aria-hidden="true" /></div>
+                </article>
+              </div>}
+              {working === 'send' && !streaming && messages.at(-1)?.kind !== 'status' && <div className="typing" aria-label={`${bot.name} está escrevendo`}><span /><span /><span /></div>}
             </div>
           </>}
         <div ref={bottom} />
@@ -319,8 +327,8 @@ function BotChat({ user, bot, report, onSent, browse, pulse, onBotCreated, openB
     </div>
     <div className="composer-area">
       <form className="composer" onSubmit={submit}>
-        {!isPrimary && <button type="button" className="composer-plus" title={`Abrir o navegador de ${bot.name}`} aria-label={`Abrir o navegador de ${bot.name}`} onClick={browse}><Plus size={18} /></button>}
-        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name}`} rows={1} maxLength={2000} value={draft}
+        <button type="button" className="composer-plus" title={`Abrir o navegador de ${bot.name}`} aria-label={`Abrir o navegador de ${bot.name}`} onClick={browse}><Plus size={18} /></button>
+        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name}`} rows={1} maxLength={8000} value={draft}
           onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} />
         <button className="primary send-button" disabled={!draft.trim() || !!working || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>
       </form>
@@ -339,7 +347,7 @@ function TasksView({ tasks, ready, busy, cancel, followups, routines, toggle }: 
   followups: Followup[]; routines: Routine[]; toggle: (id: string, active: boolean) => void;
 }) {
   return <div className="list-page">
-    <h1>Tarefas</h1><p className="page-intro">O que seus bots fizeram depois do seu OK, as rotinas e as checagens agendadas.</p>
+    <h1>Tarefas</h1><p className="page-intro">O que seus Zaibots fizeram depois do seu OK, as rotinas e as checagens agendadas.</p>
     <h2 className="section-title">Criadas no CRM</h2>
     {followups.length === 0 ? <p className="muted section-empty">Nenhuma ainda. Aprove um card de tarefas no chat.</p>
       : <ul className="item-list">{followups.map(item => <li key={item.id} className="list-item">
@@ -384,7 +392,7 @@ function NoticesView({ notices, ready, busy, read }: {
   return <div className="list-page">
     <h1>Notificações</h1><p className="page-intro">Aqui aparecem os avisos de checagens agendadas.</p>
     {!ready ? <p className="loading">Carregando notificações…</p> : notices.length === 0
-      ? <Empty icon={<Bell size={23} />} title="Tudo em dia">Quando uma tarefa encontrar leads pendentes, o Dot avisa você aqui.</Empty>
+      ? <Empty icon={<Bell size={23} />} title="Tudo em dia">Quando uma tarefa encontrar leads pendentes, o Zaizai avisa você aqui.</Empty>
       : <ul className="item-list">{notices.map(notice => <li key={notice.id} className={`list-item ${notice.read_at ? '' : 'unread'}`}>
         <span className="item-icon"><Bell size={19} /></span>
         <div className="item-body"><h2>Checagem de leads</h2><p><time dateTime={notice.created_at}>{formatDate(notice.created_at)}</time></p><p className="notice-content">{notice.content}</p></div>
@@ -434,7 +442,7 @@ function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch
         <span className="pinned-avatar"><Creature shape={bot.shape} color={bot.color} size={36} /><StatusBadge bot={bot} /></span>
         <span><strong>{bot.name}</strong><small className={bot.needs_you ? 'needs' : ''}>{statusLabel(bot) ?? bot.last_message ?? 'Diga oi'}</small></span>
       </button></li>)}
-      {searching && filtered.length === 0 && <li className="rail-empty">Nenhum bot com esse nome.</li>}
+      {searching && filtered.length === 0 && <li className="rail-empty">Nenhum Zaibot com esse nome.</li>}
     </ul>
     <nav className="rail-nav" aria-label="Atalhos">
       {([['tasks', ListChecks], ['notifications', Bell], ['integrations', Plug], ['usage', Gauge]] as const).map(([key, Icon]) =>
@@ -454,7 +462,7 @@ function BotRail({ bots, active, page, unread, user, busy, open, openPage, hatch
 
 function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () => void; initialPage: Page | null }) {
   const [bots, setBots] = useState<Bot[] | null>(null)
-  const [active, setActive] = useState(HANNI.id)
+  const [active, setActive] = useState(PRIMARY.id)
   const [page, setPage] = useState<Page | null>(initialPage)
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [notices, setNotices] = useState<Notice[] | null>(null)
@@ -467,6 +475,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
   const [pulse, setPulse] = useState(0)
   const [followups, setFollowups] = useState<Followup[] | null>(null)
   const [routines, setRoutines] = useState<Routine[] | null>(null)
+  const [live, setLive] = useState<{ botId: string | null; text: string } | null>(null)
   const activeRef = useRef<string | null>(null)
   useEffect(() => { activeRef.current = active }, [active])
 
@@ -503,11 +512,29 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       } catch {
         return
       }
-      if (event.type === 'message' && (botId ?? HANNI.id) === activeRef.current) setPulse(value => value + 1)
+      if ((botId ?? PRIMARY.id) === activeRef.current) {
+        setLive(null)
+        if (event.type === 'message') setPulse(value => value + 1)
+      }
       refreshBots()
+    }
+    function onDelta(event: MessageEvent<string>) {
+      let data: { bot_id?: string | null; text?: string }
+      try {
+        data = JSON.parse(event.data) as { bot_id?: string | null; text?: string }
+      } catch {
+        return
+      }
+      const botId = data.bot_id ?? null
+      if ((botId ?? PRIMARY.id) !== activeRef.current) return
+      setLive(current => ({
+        botId,
+        text: (current && current.botId === botId ? current.text : '') + (data.text ?? ''),
+      }))
     }
     source.addEventListener('message', onEvent)
     source.addEventListener('busy', onEvent)
+    source.addEventListener('delta', onDelta)
     return () => {
       window.clearTimeout(timer)
       source.close()
@@ -599,9 +626,9 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
 
   const refreshList = useCallback(() => { void loadBots().catch(report) }, [loadBots, report])
   const unread = notices?.filter(notice => !notice.read_at).length ?? 0
-  const availableBots = [HANNI, ...(bots ?? [])]
-  const bot = availableBots.find(item => item.id === active) ?? HANNI
-  const isPrimary = bot.id === HANNI.id
+  const availableBots = [PRIMARY, ...(bots ?? [])]
+  const bot = availableBots.find(item => item.id === active) ?? PRIMARY
+  const isPrimary = bot.id === PRIMARY.id
 
   function openBot(id: string) {
     setActive(id)
@@ -609,6 +636,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
     setError('')
     setSettings(false)
     setBrowsing(false)
+    setLive(null)
   }
 
   function openCreatedBot(created: Bot) {
@@ -632,16 +660,16 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
       <header className="stage-header">
         {page ? <button className="icon-button" onClick={() => setPage(null)} aria-label="Voltar para a conversa"><ArrowLeft size={18} /></button> : <span />}
         {page ? <span className="stage-title">{pages[page]}</span>
-          : isPrimary ? <span className="bot-pill"><Creature shape={bot.shape} color={bot.color} size={22} /><span>HanniBOT</span></span>
+          : isPrimary ? <span className="bot-pill"><Creature shape={bot.shape} color={bot.color} size={22} /><span>{bot.name}</span></span>
           : <button className="bot-pill" onClick={() => setSettings(true)} title="Configurações do bot">
             <Creature shape={bot.shape} color={bot.color} size={22} /><span>{bot.name}</span>
           </button>}
-        {!page && !isPrimary ? <div className="stage-actions">
-          <button className="icon-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}
+        {!page ? <div className="stage-actions">
+          {!isPrimary && <button className="icon-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}
             aria-pressed={!!bot.pinned} aria-label={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}
-            title={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}>{bot.pinned ? <PinOff size={17} /> : <Pin size={17} />}</button>
-          <button className="secondary small" onClick={() => setBrowsing(true)}><Globe size={15} /> Computador</button>
-          <button className="icon-button" onClick={() => setSettings(true)} aria-label="Configurações do bot" title="Configurações"><Settings2 size={17} /></button>
+            title={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}>{bot.pinned ? <PinOff size={17} /> : <Pin size={17} />}</button>}
+          <button className="secondary small" onClick={() => setBrowsing(true)}><Globe size={15} /> Navegador</button>
+          {!isPrimary && <button className="icon-button" onClick={() => setSettings(true)} aria-label="Configurações do bot" title="Configurações"><Settings2 size={17} /></button>}
         </div> : <span />}
       </header>
       {(error || syncError) && <div className="global-error"><Feedback>{error || syncError}<button className="text-button" onClick={() => {
@@ -650,7 +678,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
         if (bots === null) void loadBots().catch(report)
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
       {!page && <BotChat key={bot.id} user={user} bot={bot} report={report} browse={() => setBrowsing(true)}
-        onSent={refreshList} pulse={pulse} onBotCreated={openCreatedBot} openBot={openBot} />}
+        onSent={refreshList} pulse={pulse} onBotCreated={openCreatedBot} openBot={openBot} live={live} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
         cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
         toggle={(id, value) => void act(id, async () => { await api.toggleRoutine(id, value); setRoutines(await api.routines()) })} />}
@@ -661,7 +689,7 @@ function Workspace({ user, onLogout, initialPage }: { user: User; onLogout: () =
     </main>
     {settings && !isPrimary && <BotSettings key={bot.id} bot={bot} saving={busy === 'bot'} save={async (input, id) => (await storeBot(input, id)) !== null}
       close={() => setSettings(false)} browse={() => { setSettings(false); setBrowsing(true) }} />}
-    {browsing && !isPrimary && <BrowserPanel bot={bot} onClose={() => setBrowsing(false)} />}
+    {browsing && <BrowserPanel bot={bot} primary={isPrimary} onClose={() => setBrowsing(false)} />}
   </div>
 }
 
@@ -699,7 +727,7 @@ export function App() {
 
   if (user === undefined) return <main className="login-shell stand-by"><DotMark />{error
     ? <><Feedback>{error}</Feedback><button className="secondary" onClick={() => { setError(''); setAttempt(value => value + 1) }}><CircleHelp size={16} /> Tentar novamente</button></>
-    : <p role="status">Abrindo o Dot…</p>}</main>
+    : <p role="status">Abrindo o Zaizai…</p>}</main>
   if (user === null) return signup
     ? <RequestRegistration onExit={() => setSignup(false)} />
     : <LoginView onLogin={setUser} onSignup={() => setSignup(true)} />

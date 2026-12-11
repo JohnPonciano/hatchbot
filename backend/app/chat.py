@@ -7,7 +7,7 @@ from .actions import post, post_campaign_check
 from .db import Connection
 from .leads import check_leads, check_summary
 from .providers import (
-    HANNI_NAME,
+    PRIMARY_NAME,
     BotProfile,
     CampaignFailures,
     ChatContext,
@@ -67,7 +67,7 @@ def run_turn(
     provider = None
     for bot in bots:
         context.bot = bot
-        bot_name = HANNI_NAME if context.is_primary else (bot.name if bot else None)
+        bot_name = PRIMARY_NAME if context.is_primary else (bot.name if bot else None)
         try:
             if provider is None:
                 provider = (provider_factory or configured_provider)()
@@ -120,7 +120,7 @@ def run_turn(
                 )
             elif isinstance(decision, SuggestBot):
                 content = (
-                    "Abra uma conversa com HanniBOT para receber uma sugestão de especialista."
+                    "Abra uma conversa com Zaizai para receber uma sugestão de especialista."
                 )
                 if context.is_primary:
                     content = decision.reason

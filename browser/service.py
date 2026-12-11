@@ -60,6 +60,17 @@ def token_ok(value: str | None) -> bool:
     return bool(expected) and secrets.compare_digest(value or "", expected)
 
 
+def valid_key(key: str) -> bool:
+    """Chave de sessão: UUID do bot ou user-<UUID do dono> (HanniBOT)."""
+    if key.startswith("user-"):
+        key = key[5:]
+    try:
+        UUID(key)
+        return True
+    except ValueError:
+        return False
+
+
 def is_internal(url: str) -> bool:
     try:
         host = (urlsplit(url).hostname or "").lower()
@@ -213,6 +224,38 @@ class Session:
         if url:
             await page.goto(url, wait_until="commit", timeout=25_000)
 
+    async def control_navigate(self, raw_url: str) -> dict[str, str]:
+        """Navegação pedida pelo bot (ferramenta), não pelo usuário."""
+        url = normalize_url(raw_url)
+        if url is None:
+            raise ValueError("Endereço não permitido.")
+        self.last_used = time.monotonic()
+        page = self.page
+        if page is None or page.is_closed():
+            page = await self.context.new_page()
+        await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+        with contextlib.suppress(PlaywrightError, TimeoutError):
+            await asyncio.wait_for(page.wait_for_load_state("load", timeout=8_000), 9)
+        title = ""
+        with contextlib.suppress(PlaywrightError, TimeoutError):
+            title = await asyncio.wait_for(page.title(), 3)
+        await self.publish()
+        return {"url": page.url, "title": title[:120]}
+
+    async def control_read(self) -> dict[str, str]:
+        """Texto da página ativa para o bot ler (ex.: conferir se há login)."""
+        self.last_used = time.monotonic()
+        page = self.page
+        if page is None or page.is_closed():
+            raise ValueError("Nenhuma página aberta.")
+        text = await page.inner_text("body", timeout=10_000)
+        text = re.sub(r"[ \t]+", " ", text)
+        text = re.sub(r"\n\s*\n+", "\n", text).strip()[:12000]
+        title = ""
+        with contextlib.suppress(PlaywrightError, TimeoutError):
+            title = await asyncio.wait_for(page.title(), 3)
+        return {"url": page.url, "title": title[:120], "text": text}
+
     async def handle(self, event: dict[str, Any]) -> None:
         self.last_used = time.monotonic()
         kind = event.get("type")
@@ -362,37 +405,73 @@ async def health() -> dict[str, Any]:
     return {"status": "ok", "sessions": len(sessions), "max": MAX_SESSIONS}
 
 
-@app.get("/profiles/{bot_id}")
-async def profile(bot_id: UUID, x_browser_token: str | None = Header(None)) -> dict[str, Any]:
+@app.get("/profiles/{key}")
+async def profile(key: str, x_browser_token: str | None = Header(None)) -> dict[str, Any]:
     require_token(x_browser_token)
-    session = sessions.get(str(bot_id))
+    if not valid_key(key):
+        raise HTTPException(404, "Perfil não encontrado.")
+    session = sessions.get(key)
     if session is not None:
         cookies = [
             {"domain": cookie.get("domain", ""), "name": cookie.get("name", "")}
             for cookie in await session.context.cookies()
         ]
     else:
-        cookies = await asyncio.to_thread(stored_cookies, PROFILE_DIR / str(bot_id))
+        cookies = await asyncio.to_thread(stored_cookies, PROFILE_DIR / key)
     return {"running": session is not None, "cookies": cookies}
 
 
-@app.delete("/profiles/{bot_id}", status_code=204)
-async def delete_profile(bot_id: UUID, x_browser_token: str | None = Header(None)) -> None:
+@app.delete("/profiles/{key}", status_code=204)
+async def delete_profile(key: str, x_browser_token: str | None = Header(None)) -> None:
     require_token(x_browser_token)
-    key = str(bot_id)
+    if not valid_key(key):
+        raise HTTPException(404, "Perfil não encontrado.")
     async with opening:
         await close_session(key)
         await asyncio.to_thread(shutil.rmtree, PROFILE_DIR / key, True)
 
 
-@app.websocket("/sessions/{bot_id}/stream")
-async def stream(websocket: WebSocket, bot_id: UUID) -> None:
+@app.post("/control/{key}/navigate")
+async def control_navigate(
+    key: str, payload: dict, x_browser_token: str | None = Header(None)
+) -> dict[str, str]:
+    require_token(x_browser_token)
+    if not valid_key(key):
+        raise HTTPException(404, "Sessão não encontrada.")
+    try:
+        session = await get_session(key)
+        return await session.control_navigate(str(payload.get("url", "")))
+    except Busy:
+        raise HTTPException(429, "Limite de navegadores abertos.") from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except PlaywrightError:
+        raise HTTPException(502, "O navegador não conseguiu abrir a página.") from None
+
+
+@app.post("/control/{key}/read")
+async def control_read(key: str, x_browser_token: str | None = Header(None)) -> dict[str, str]:
+    require_token(x_browser_token)
+    if not valid_key(key):
+        raise HTTPException(404, "Sessão não encontrada.")
+    try:
+        session = await get_session(key)
+        return await session.control_read()
+    except Busy:
+        raise HTTPException(429, "Limite de navegadores abertos.") from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except PlaywrightError:
+        raise HTTPException(502, "O navegador não conseguiu ler a página.") from None
+
+
+async def _stream(websocket: WebSocket, key: str) -> None:
     if not token_ok(websocket.headers.get("x-browser-token")):
         await websocket.close(code=1008)
         return
     await websocket.accept()
     try:
-        session = await get_session(str(bot_id))
+        session = await get_session(key)
     except Busy:
         await websocket.send_text(json.dumps({
             "type": "error",
@@ -401,7 +480,7 @@ async def stream(websocket: WebSocket, bot_id: UUID) -> None:
         await websocket.close(code=1013)
         return
     except PlaywrightError:
-        logger.exception("Falha ao abrir o perfil %s", bot_id)
+        logger.exception("Falha ao abrir o perfil %s", key)
         await websocket.send_text(json.dumps({"type": "error", "message": "O navegador não abriu."}))
         await websocket.close(code=1011)
         return
@@ -438,3 +517,13 @@ async def stream(websocket: WebSocket, bot_id: UUID) -> None:
         sender.cancel()
         session.viewers.discard(queue)
         session.last_used = time.monotonic()
+
+
+@app.websocket("/sessions/{bot_id}/stream")
+async def stream(websocket: WebSocket, bot_id: UUID) -> None:
+    await _stream(websocket, str(bot_id))
+
+
+@app.websocket("/sessions/user/{user_id}/stream")
+async def user_stream(websocket: WebSocket, user_id: UUID) -> None:
+    await _stream(websocket, f"user-{user_id}")

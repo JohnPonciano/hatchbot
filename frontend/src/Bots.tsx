@@ -53,7 +53,7 @@ export function BotSettings({ bot, saving, save, close, browse }: {
         <label>Instruções<textarea value={profile.instructions} maxLength={1500} rows={4} required
           onChange={event => setProfile({ ...profile, instructions: event.target.value })} /></label>
         <div className="drawer-section">
-          <span className="drawer-label">Computador do bot</span>
+          <span className="drawer-label">Navegador do bot</span>
           <p className="drawer-apps"><Globe size={14} /> {connected.length ? connected.map(app => app.name).join(', ') : 'Nenhum app conectado ainda'}</p>
           <button className="secondary" type="button" onClick={browse}><Globe size={15} /> Abrir navegador de {bot.name}</button>
         </div>

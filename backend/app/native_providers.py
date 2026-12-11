@@ -5,6 +5,8 @@ from typing import Literal
 import httpx
 from pydantic import ValidationError
 
+from .chat_models import AnthropicChatModel, GeminiChatModel, OpenAIChatModel
+from .free_chat import ChatModel
 from .providers import (
     SYSTEM_PROMPT,
     ChatCompletionsProvider,
@@ -160,6 +162,15 @@ def native_provider(provider: NativeProviderName, model: str, key: str) -> LLMPr
     if provider == "gemini" or provider == "anthropic":
         return NativeMessagesProvider(provider, model, key)
     return ChatCompletionsProvider(BASE_URLS[provider], model, key, provider)
+
+
+def native_chat_model(provider: NativeProviderName, model: str, key: str) -> ChatModel:
+    """Conversa livre com streaming para os provedores nativos."""
+    if provider == "gemini":
+        return GeminiChatModel(model, key)
+    if provider == "anthropic":
+        return AnthropicChatModel(model, key)
+    return OpenAIChatModel(BASE_URLS[provider], model, key, provider)
 
 
 def list_models(provider: NativeProviderName, key: str) -> list[str]:

@@ -7,10 +7,10 @@ from .enterprise import InviteInput, audit, create_workspace, issue_invite
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Provisione um workspace privado do Dot.")
+    parser = argparse.ArgumentParser(description="Provisione um workspace privado do Zaizai.")
     parser.add_argument("workspace", help="Nome da empresa")
     parser.add_argument("admin_email", help="E-mail do primeiro administrador")
-    parser.add_argument("--url", default="http://127.0.0.1:8077", help="Endereço privado do Dot")
+    parser.add_argument("--url", default="http://127.0.0.1:8077", help="Endereço privado do Zaizai")
     args = parser.parse_args()
     name = args.workspace.strip()
     if not 1 <= len(name) <= 100:

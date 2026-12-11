@@ -27,13 +27,13 @@ export function BotSuggestion({ suggestion, onCreate, onOpen }: {
     <div className="proposal-heading"><BotIcon size={19} /><strong>{suggestion.name}</strong></div>
     <p className="muted">{focusLabels[suggestion.focus]} · {suggestion.reason}</p>
     {suggestion.created_bot_id ? <button className="secondary" onClick={() => onOpen(suggestion.created_bot_id!)}>
-      Abrir bot
+      Abrir Zaibot
     </button> : editing ? <form className="login-form" onSubmit={submit}>
       <label>Nome<input maxLength={48} value={name} required onChange={event => setName(event.target.value)} /></label>
       <label>Instruções<textarea rows={3} maxLength={1500} value={instructions} required
         onChange={event => setInstructions(event.target.value)} /></label>
       <div className="admin-actions">
-        <button className="primary" disabled={busy || !name.trim() || !instructions.trim()}><Plus size={16} />{busy ? 'Criando…' : 'Criar bot'}</button>
+        <button className="primary" disabled={busy || !name.trim() || !instructions.trim()}><Plus size={16} />{busy ? 'Criando…' : 'Criar Zaibot'}</button>
         <button className="text-button" type="button" disabled={busy} onClick={() => setEditing(false)}>Voltar</button>
       </div>
     </form> : <>

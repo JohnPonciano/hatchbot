@@ -48,7 +48,7 @@ function ConnectApps({ bot }: { bot: Bot }) {
         <strong><Globe size={15} /> Outro site</strong><small>Abrir navegador</small>
       </button>
     </div>
-    {status && !status.available && <p className="hatch-hint">O navegador dos bots está fora do ar. Você pode conectar depois.</p>}
+    {status && !status.available && <p className="hatch-hint">O navegador dos Zaibots está fora do ar. Você pode conectar depois.</p>}
     {open !== null && <BrowserPanel bot={bot} initialApp={open || undefined} onClose={() => setOpen(null)} />}
   </>
 }
@@ -136,15 +136,15 @@ export function Hatch({ user, first, save, onFinish, onCancel }: {
       <div className="hatch-panel" key={step}>
         {step === 'intro' && <>
           <span className="hatch-kicker"><EggIcon size={14} /> Hatch</span>
-          <h1>{user.name}, vamos chocar seu primeiro bot.</h1>
-          <p>Seus bots são a sua equipe: você conversa direto com cada um. Dê um nome, um papel e um jeito de falar. Quando o ovo rachar, você escolhe a carinha dele e conecta os apps que ele vai usar no navegador exclusivo dele.</p>
+          <h1>{user.name}, vamos chocar seu primeiro Zaibot.</h1>
+          <p>Seus Zaibots são a sua equipe: você conversa direto com cada um. Dê um nome, um papel e um jeito de falar. Quando o ovo rachar, você escolhe a carinha dele e conecta os apps que ele vai usar no navegador exclusivo dele.</p>
           <div className="hatch-actions"><button className="primary" onClick={() => setStep('name')}>Começar <ArrowRight size={16} /></button></div>
         </>}
 
         {step === 'name' && <form onSubmit={submitName}>
           <h1>Como ele vai se chamar?</h1>
-          <p>É o nome que aparece na sua lista de bots.</p>
-          <input ref={nameInput} className="hatch-input" value={profile.name} maxLength={48} placeholder="Nome do bot"
+          <p>É o nome que aparece na sua lista de Zaibots.</p>
+          <input ref={nameInput} className="hatch-input" value={profile.name} maxLength={48} placeholder="Nome do Zaibot"
             onChange={event => setProfile({ ...profile, name: event.target.value })} />
           <div className="hatch-chips">{nameIdeas.map(idea => <button type="button" key={idea} className="secondary" onClick={() => setProfile({ ...profile, name: idea })}>{idea}</button>)}</div>
           <div className="hatch-actions"><button className="primary" disabled={!name}>Continuar <ArrowRight size={16} /></button></div>
@@ -152,7 +152,7 @@ export function Hatch({ user, first, save, onFinish, onCancel }: {
 
         {step === 'focus' && <>
           <h1>Qual o trabalho de {name}?</h1>
-          <p>Dê um trabalho a cada bot. Quando o trabalho aumentar, choque outro.</p>
+          <p>Dê um trabalho a cada Zaibot. Quando o trabalho aumentar, choque outro.</p>
           <div className="hatch-options">{focusOptions.map(focus => <button key={focus} type="button" aria-pressed={profile.focus === focus}
             className="hatch-option" onClick={() => setFocus(focus)}>
             <strong>{focuses[focus].label}</strong><span>{focuses[focus].description}</span>
@@ -185,14 +185,14 @@ export function Hatch({ user, first, save, onFinish, onCancel }: {
 
         {step === 'look' && <>
           <h1>Dê uma cara para {bot?.name ?? name}.</h1>
-          <p>Escolha o formato e a cor. Dá para trocar quando quiser nas configurações do bot.</p>
+          <p>Escolha o formato e a cor. Dá para trocar quando quiser nas configurações do Zaibot.</p>
           <LookPicker value={profile} onChange={look => setProfile({ ...profile, ...look })} />
           <div className="hatch-actions"><button className="primary" disabled={busy} onClick={() => void saveLook()}>{busy ? 'Salvando…' : 'Ficou ótimo'} <ArrowRight size={16} /></button></div>
         </>}
 
         {step === 'connect' && bot && <>
           <h1>Conecte {bot.name} aos seus apps.</h1>
-          <p>{bot.name} tem um computador só dele. Entre uma vez nas contas que ele vai usar: os logins ficam nesse navegador, separados de você e dos outros bots.</p>
+          <p>{bot.name} tem um navegador só dele. Entre uma vez nas contas que ele vai usar: os logins ficam nesse navegador, separados de você e dos outros Zaibots.</p>
           <ConnectApps bot={bot} />
           <div className="hatch-actions">
             <button className="primary" onClick={() => onFinish(bot)}><MessageCircle size={16} /> Conversar com {bot.name}</button>

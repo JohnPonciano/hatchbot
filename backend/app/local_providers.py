@@ -1,7 +1,7 @@
 """IA rodando na infraestrutura do cliente: Ollama e LM Studio.
 
 Os dois falam a API de chat da OpenAI. O endereço vem só da configuração do servidor
-(OLLAMA_URL, LMSTUDIO_URL), nunca do usuário: assim ninguém usa o Dot para fazer
+(OLLAMA_URL, LMSTUDIO_URL), nunca do usuário: assim ninguém usa o Zaizai para fazer
 requisições à rede interna.
 """
 
@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .free_chat import ChatModel
 from .providers import ChatCompletionsProvider, LLMProvider, ProviderError
 
 LocalProviderName = Literal["ollama", "lmstudio"]
@@ -69,6 +70,21 @@ def local_provider(provider: LocalProviderName, model: str) -> LLMProvider:
         provider,
         timeout=GENERATION_TIMEOUT,
         unreachable=unreachable_message(provider),
+    )
+
+
+def local_chat_model(provider: LocalProviderName, model: str) -> ChatModel:
+    """Conversa livre com streaming no Ollama/LM Studio."""
+    from .chat_models import OpenAIChatModel
+
+    return OpenAIChatModel(
+        base_url(provider),
+        model,
+        "",
+        provider,
+        timeout=GENERATION_TIMEOUT,
+        unreachable=unreachable_message(provider),
+        stream_options=False,
     )
 
 

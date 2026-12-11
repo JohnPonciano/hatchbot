@@ -117,14 +117,17 @@ def test_lists_installed_models(monkeypatch):
 
 def test_local_ai_works_even_when_external_ai_is_disabled(database, monkeypatch):
     monkeypatch.setenv("OLLAMA_URL", "http://gpu-box:11434/v1")
-    reply = json.dumps({"action": "reply", "text": "Oi! Respondendo direto do Ollama."})
 
     def handler(request):
         if request.url.path.endswith("/models"):
             return httpx.Response(200, json={"data": [{"id": "llama3.2"}]})
-        return httpx.Response(
-            200, json=chat_reply(reply, {"prompt_tokens": 40, "completion_tokens": 9})
+        stream = (
+            'data: {"choices":[{"delta":{"content":"Oi! Respondendo direto do Ollama."}}]}\n\n'
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}],'
+            '"usage":{"prompt_tokens":40,"completion_tokens":9}}\n\n'
+            "data: [DONE]\n\n"
         )
+        return httpx.Response(200, text=stream)
 
     use_transport(monkeypatch, handler)
     with client() as admin:

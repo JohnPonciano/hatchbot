@@ -433,21 +433,10 @@ def test_integrations_control_chat_without_exposing_keys(database, monkeypatch, 
                 },
             )
         data = json.loads(request.content)
-        context = json.loads(data["contents"][0]["parts"][0]["text"])
-        requests.append(context)
+        requests.append(data["contents"][0]["parts"][0]["text"])
         return httpx.Response(
             200,
-            json={
-                "candidates": [
-                    {
-                        "content": {
-                            "parts": [
-                                {"text": '{"action":"reply","text":"Resposta da integração."}'},
-                            ]
-                        }
-                    }
-                ]
-            },
+            text='data: {"candidates":[{"content":{"parts":[{"text":"Resposta da integração."}]}}]}\n\n',
         )
 
     monkeypatch.setattr(
@@ -465,14 +454,14 @@ def test_integrations_control_chat_without_exposing_keys(database, monkeypatch, 
         assert owner.get("/api/integrations").json()["provider"] == "server"
         assert owner.post("/api/integrations/models", json=incoming).json() == ["demo-model"]
         assert owner.post("/api/integrations/test", json=incoming).status_code == 204
-        assert not requests[0]["history"]
+        assert requests[0] == "Oi, confirme com uma saudação curta."
         assert owner.get("/api/chat").json() == []
         response = owner.post("/api/integrations", json=incoming)
         assert response.status_code == 200, response.text
         assert response.json() == {"provider": "gemini", "model": "demo-model", "has_key": True}
         assert owner.get("/api/integrations").json() == response.json()
         assert "Resposta da integração." in send(owner, "Olá")["content"]
-        assert requests[1]["message"] == "Olá"
+        assert requests[1] == "Olá"
         assert (
             owner.post(
                 "/api/integrations/test", json={"provider": "gemini", "model": "demo-model"}
@@ -658,7 +647,7 @@ def test_hanni_suggests_private_specialist_and_creates_it_once(database):
     with client() as owner, client() as colleague:
         login(owner)
         accept_member(colleague, invite_member(owner))
-        assert send(owner, HANNI_REQUEST)["bot_name"] == "HanniBOT"
+        assert send(owner, HANNI_REQUEST)["bot_name"] == "Zaizai"
         suggestion = owner.get("/api/chat").json()[-1]
         assert suggestion["kind"] == "bot_suggestion"
         assert suggestion["payload"]["action"] == "suggest_bot"
