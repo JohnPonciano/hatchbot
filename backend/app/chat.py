@@ -20,6 +20,7 @@ from .providers import (
     ChatContext,
     ChatMessage,
     Check,
+    Decision,
     LLMProvider,
     ProviderError,
     Recall,
@@ -289,10 +290,13 @@ def run_turn(
     tools: ToolHooks | None = None,
     memory: MemoryHooks | None = None,
     on_step: OnStep | None = None,
+    on_delta: Callable[[str], None] | None = None,
 ) -> None:
     """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida.
 
     Com billing, cada bot responde com o modelo do próprio nível e o gasto vai para o extrato.
+    Com on_delta, o texto do reply sai ao vivo enquanto o modelo escreve (provedores que
+    implementam decide_streaming; os demais respondem como sempre).
     """
     has_proposal = False
     provider = None
@@ -306,6 +310,12 @@ def run_turn(
     def step(bot: BotProfile | None, text: str) -> None:
         if on_step is not None:
             on_step(bot, text)
+
+    def decide_with(active: LLMProvider) -> Decision:
+        streaming = getattr(active, "decide_streaming", None)
+        if streaming is not None and on_delta is not None:
+            return streaming(context, on_delta)
+        return active.decide(context)
 
     def keep_going(bot: BotProfile | None, result: ToolResult) -> None:
         """Etapa de consulta feita: o resultado entra no contexto e o mesmo bot continua."""
@@ -335,7 +345,7 @@ def run_turn(
         try:
             if billing is not None:
                 with billing.provider(bot, context.tier) as (active_provider, plan):
-                    decision = active_provider.decide(context)
+                    decision = decide_with(active_provider)
                     label = step_label(decision)
                     if label:
                         step(bot, label)
@@ -343,7 +353,7 @@ def run_turn(
             else:
                 if provider is None:
                     provider = (provider_factory or configured_provider)()
-                decision = provider.decide(context)
+                decision = decide_with(provider)
                 label = step_label(decision)
                 if label:
                     step(bot, label)
