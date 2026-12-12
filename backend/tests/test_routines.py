@@ -52,6 +52,24 @@ def test_daily_schedule_follows_the_local_clock(monkeypatch):
 
 
 @needs_database
+def test_web_watch_conversion_validates_schedule_before_card(database):  # noqa: F811
+    with client() as browser:
+        login(browser)
+        bot_id = make_bot(browser, "Vigia de notícias")
+        for message in (
+            "Fica de olho nas notícias a cada 5 minutos",
+            "Fica de olho nas notícias a cada 8 dias",
+            "Fica de olho nas notícias toda segunda-feira",
+        ):
+            result = ask(browser, bot_id, message)
+            assert result["kind"] == "text", result
+        card = ask(browser, bot_id, "Fica de olho nas notícias todo dia às 8h")
+        assert card["kind"] == "routine", card
+        assert card["payload"]["interval_minutes"] == 1440
+        assert card["payload"]["at"] == "08:00"
+
+
+@needs_database
 def test_bot_proposes_a_news_routine_and_it_runs_after_confirmation(database):  # noqa: F811
     with client() as browser:
         login(browser)

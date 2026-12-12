@@ -2789,8 +2789,6 @@ class ChatCompletionsProvider:
         local = python_sandbox.runtime() is not None
         if local and "code_interpreter" not in builtins:
             builtins.append("code_interpreter")
-        if self.native_tools and "code_interpreter" not in builtins:
-            builtins.append("code_interpreter")
         chat_search = web_search_on(self.base_url, self.model)
         if chat_search and "web_search" not in builtins:
             builtins.insert(0, "web_search")
