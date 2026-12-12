@@ -415,6 +415,9 @@ class PageSnapshot(BaseModel):
     title: str
     text: str
     elements: list[Element]
+    # Como a página foi renderizada: o agente adapta a estratégia (esperar SPA, rolar lista
+    # virtualizada, captura para canvas, perfurar shadow/iframe).
+    render: Literal["static", "spa", "shadow", "virtualized", "iframe", "canvas"] = "static"
     viewport_text: str = ""
     text_truncated: bool = False
     scroll_y: int | None = None
@@ -1678,20 +1681,28 @@ index. text contém o texto da página até o limite indicado por text_truncated
 fora da tela. viewport_text, se presente, mostra a região na tela em páginas longas. scroll_y e
 scroll_max_y indicam a posição e o fim. Não repita direções listadas em unavailable_scroll.
 done_steps lista o que você já fez e visited_pages traz trechos de páginas anteriores.
+render diz como a página foi montada e você deve se adaptar: "spa" monta a tela devagar após
+carregar (use wait antes de concluir que não há conteúdo); "virtualized" só renderiza as linhas
+visíveis de uma lista longa (role para trazer mais itens, não conclua que a lista acabou);
+"shadow"/"iframe" escondem conteúdo em componentes (os elementos numerados já os perfuram; se
+faltar texto, role ou espere); "canvas" desenha em vez de texto (prefira captura/leitura visual e
+não insista em extrair texto que não existe). Nunca repita a mesma ação esperando resultado
+diferente: se a página não mudou, mude de estratégia (rolar, esperar, captura) ou conclua.
 Quando capture_page for verdadeiro, o servidor anexa uma captura da página inteira ao concluir.
 Use a rolagem apenas se ajudar a encontrar conteúdo que ainda falta, nunca só para tirar o print.
 Responda somente com um objeto JSON com o próximo
 passo, de uma destas formas:
 {"do":"navigate","url":"https://..."} abre um endereço.
-{"do":"click","index":3} abre um link numerado cujo tag é a.
+{"do":"click","index":3} clica no elemento numerado (link, conversa, item de lista, aba) para abrir e ler.
 {"do":"scroll","direction":"down"} rola a página para baixo ou para cima ("up").
 {"do":"wait"} espera a página carregar.
 {"do":"done","summary":"..."} termina e devolve os achados para o agente continuar o pedido.
 Inclua fatos, números, o que não encontrou, links de origem e rascunhos quando solicitados.
 {"do":"ask","question":"..."} para e pede à pessoa para fazer uma ação no navegador.
-Abra páginas públicas HTTPS e leia os resultados. Para digitar, enviar, comprar, apagar, aceitar
-termos, publicar ou interagir com qualquer controle que não seja um link, use ask. A pessoa opera
-o navegador nessas etapas.
+Abra páginas públicas HTTPS e leia os resultados. Navegar e ler é livre: clique em links, conversas,
+itens de lista e abas para abrir e extrair o conteúdo, como uma pessoa faria. Para digitar, enviar,
+comprar, apagar, aceitar termos, publicar ou confirmar qualquer ação irreversível, use ask. A pessoa
+opera o navegador nessas etapas.
 Em apps como o WhatsApp Web a página pode trazer app_state: "logged_in" quer dizer que a conta já
 está conectada (não peça QR code nem login, siga com o objetivo); "loading" quer dizer que ainda
 está carregando (use wait); só "login_required" pede que a pessoa leia o QR code ou entre.

@@ -10,7 +10,9 @@ import contextlib
 import ipaddress
 import json
 import logging
+import math
 import os
+import random
 import re
 import secrets
 import shutil
@@ -360,10 +362,25 @@ SNAPSHOT_JS = """() => {
   for (const old of document.querySelectorAll('[data-zz]')) old.removeAttribute('data-zz')
   const selector = 'a[href],button,input:not([type=hidden]),textarea,select,summary,' +
     '[role=button],[role=link],[role=textbox],[role=tab],[role=menuitem],[role=option],' +
-    '[role=checkbox],[role=combobox],[role=searchbox],[contenteditable=""],[contenteditable=true]'
+    '[role=checkbox],[role=combobox],[role=searchbox],[contenteditable=""],[contenteditable=true],' +
+    '[role=listitem],[role=row],[role=gridcell],[role=treeitem],[role=article]'
   const elements = []
   let index = 0
-  for (const el of document.querySelectorAll(selector)) {
+  let sawShadow = false
+  const shadowText = []
+  const nodes = []
+  const collect = (root) => {
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) {
+        sawShadow = true
+        shadowText.push(el.shadowRoot.textContent || '')
+        collect(el.shadowRoot)
+      }
+      if (el.matches(selector)) nodes.push(el)
+    }
+  }
+  collect(document)
+  for (const el of nodes) {
     if (elements.length >= 60) break
     const box = el.getBoundingClientRect()
     if (box.width < 2 || box.height < 2 || box.bottom < 0 || box.top > innerHeight * 2) continue
@@ -382,7 +399,9 @@ SNAPSHOT_JS = """() => {
       visible: box.top >= 0 && box.bottom <= innerHeight,
     })
   }
-  const text = (document.body ? document.body.innerText : '').replace(/\\n{3,}/g, '\\n\\n')
+  let text = (document.body ? document.body.innerText : '')
+  if (shadowText.length) text += '\\n' + shadowText.join('\\n')
+  text = text.replace(/\\n{3,}/g, '\\n\\n')
   const textLimit = 12000
   const textTruncated = text.length > textLimit
   // A roda atua no centro da tela. Um painel sob o cursor pode rolar no lugar do documento.
@@ -409,8 +428,19 @@ SNAPSHOT_JS = """() => {
           box.right > 0 && box.left < innerWidth) viewportText += node.data.trim().slice(0, 3500) + '\\n'
     }
   }
+  let canvasArea = 0
+  for (const c of document.querySelectorAll('canvas')) {
+    const b = c.getBoundingClientRect()
+    canvasArea += b.width * b.height
+  }
+  const list = document.querySelector('[role=list],[role=grid],[role=tree]')
+  const virtualized = !!list && list.scrollHeight > list.clientHeight * 1.5
+  const spa = !!document.querySelector('#root,#app,[data-reactroot],#__next,[ng-version]')
+  const render = canvasArea > innerWidth * innerHeight * 0.5 ? 'canvas'
+    : sawShadow ? 'shadow' : virtualized ? 'virtualized'
+    : document.querySelector('iframe') ? 'iframe' : spa ? 'spa' : 'static'
   return {
-    url: location.href, title: document.title, text: text.slice(0, textLimit), elements,
+    url: location.href, title: document.title, text: text.slice(0, textLimit), elements, render,
     viewport_text: viewportText.slice(0, 3500), text_truncated: textTruncated,
     scroll_y: Math.max(0, Math.round(scrollTarget.scrollTop)),
     scroll_max_y: Math.max(0, scrollTarget.scrollHeight - scrollTarget.clientHeight),
@@ -453,8 +483,30 @@ async def snapshot(session: Session) -> dict[str, Any]:
     return {"url": page.url, "title": "", "text": "", "elements": []}
 
 
+async def human_move(page: Page, session: "Session", x: float, y: float) -> None:
+    """Leva o mouse até o alvo numa trajetória levemente curva, em velocidade de gente, e pousa."""
+    sx, sy = getattr(session, "mouse", (VIEWPORT["width"] / 2, VIEWPORT["height"] / 2))
+    dist = max(abs(x - sx), abs(y - sy))
+    steps = max(6, min(24, int(dist / 40)))
+    px, py = -(y - sy), (x - sx)
+    norm = max(1.0, math.hypot(px, py))
+    bend = random.uniform(-0.12, 0.12) * dist
+    for i in range(1, steps + 1):
+        t = i / steps
+        ease = t * t * (3 - 2 * t)
+        arc = math.sin(math.pi * t) * bend
+        jx = random.uniform(-1.5, 1.5) if i < steps else 0.0
+        jy = random.uniform(-1.5, 1.5) if i < steps else 0.0
+        await page.mouse.move(sx + (x - sx) * ease + px / norm * arc + jx,
+                              sy + (y - sy) * ease + py / norm * arc + jy)
+        await asyncio.sleep(random.uniform(0.008, 0.022))
+    await page.mouse.move(x, y)
+    session.mouse = (x, y)
+    await asyncio.sleep(random.uniform(0.09, 0.22))
+
+
 async def act(session: Session, step: dict[str, Any]) -> str | None:
-    """Executa um passo do agente. Devolve uma mensagem de erro curta ou None."""
+    """Executa um passo do agente como uma pessoa: mouse até o alvo, clique, espera assentar."""
     page = session.page
     if page is None or page.is_closed():
         return "Nenhuma aba aberta."
@@ -466,19 +518,53 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
                 return "Endereço não permitido."
             await page.goto(url, wait_until="commit", timeout=25_000)
         elif kind == "click":
-            target = page.locator(f'a[href][data-zz="{int(number(step.get("index"), 1, 500))}"]').first
+            index = int(number(step.get("index"), 1, 500))
+            target = page.locator(f'[data-zz="{index}"]').first
             if await target.count() == 0:
-                return "Ação manual necessária. O agente só abre links."
-            href = await target.evaluate("element => element.href")
-            url = normalize_url(href) if href.startswith(("http://", "https://")) else None
-            if url is None:
-                return "Endereço não permitido."
-            await page.goto(url, wait_until="commit", timeout=25_000)
+                return "Não encontrei o elemento na tela."
+            with contextlib.suppress(PlaywrightError, TimeoutError):
+                await target.scroll_into_view_if_needed(timeout=3_000)
+            box = await target.bounding_box()
+            if box is None:
+                return "O elemento não está visível."
+            x = box["x"] + box["width"] / 2 + random.uniform(-2, 2)
+            y = box["y"] + box["height"] / 2 + random.uniform(-2, 2)
+            await human_move(page, session, x, y)
+            await page.mouse.down()
+            await asyncio.sleep(random.uniform(0.05, 0.12))
+            await page.mouse.up()
+        elif kind == "type":
+            index = int(number(step.get("index"), 1, 500))
+            target = page.locator(f'[data-zz="{index}"]').first
+            if await target.count() == 0:
+                return "Não encontrei o campo na tela."
+            box = await target.bounding_box()
+            if box is not None:
+                await human_move(page, session, box["x"] + box["width"] / 2,
+                                 box["y"] + box["height"] / 2)
+                await page.mouse.down()
+                await asyncio.sleep(random.uniform(0.04, 0.09))
+                await page.mouse.up()
+            await page.keyboard.type(str(step.get("text", ""))[:2000], delay=random.uniform(45, 95))
+            if step.get("submit"):
+                await asyncio.sleep(random.uniform(0.2, 0.4))
+                await page.keyboard.press("Enter")
+        elif kind == "key":
+            key = str(step.get("key", ""))
+            if not re.fullmatch(r"[A-Za-z0-9+]{1,40}", key):
+                return "Tecla inválida."
+            await asyncio.sleep(random.uniform(0.08, 0.2))
+            await page.keyboard.press(key)
         elif kind == "scroll":
-            await page.mouse.move(VIEWPORT["width"] / 2, VIEWPORT["height"] / 2)
-            await page.mouse.wheel(0, -650 if step.get("direction") == "up" else 650)
+            cx, cy = VIEWPORT["width"] / 2, VIEWPORT["height"] / 2
+            await page.mouse.move(cx, cy)
+            session.mouse = (cx, cy)
+            total = -650 if step.get("direction") == "up" else 650
+            for part in (0.5, 0.3, 0.2):
+                await page.mouse.wheel(0, total * part)
+                await asyncio.sleep(random.uniform(0.12, 0.3))
         elif kind == "wait":
-            await asyncio.sleep(2)
+            await asyncio.sleep(random.uniform(1.5, 2.5))
         else:
             return "Passo desconhecido."
     except PlaywrightError as exc:
