@@ -25,7 +25,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Response, WebSocket, WebSocketDisconnect
 from playwright.async_api import (
     BrowserContext,
     CDPSession,
@@ -45,6 +45,8 @@ MAX_TABS = int(os.getenv("BROWSER_MAX_TABS", "6"))
 IDLE_SECONDS = int(os.getenv("BROWSER_IDLE_SECONDS", "120"))
 CHECK_TIMEOUT = float(os.getenv("BROWSER_CHECK_TIMEOUT", "45"))
 VIEWPORT = {"width": 1280, "height": 800}
+CAPTURE_MAX_BYTES = 10 * 1024 * 1024
+CAPTURE_MAX_PIXELS = 20_000_000
 # Chromium enxuto: sem GPU, extensões, sincronização, tradução e serviços em segundo plano,
 # e com menos processos de renderização. Corta memória e CPU sem mudar o que a página mostra.
 LIGHT_ARGS = (
@@ -381,7 +383,38 @@ SNAPSHOT_JS = """() => {
     })
   }
   const text = (document.body ? document.body.innerText : '').replace(/\\n{3,}/g, '\\n\\n')
-  return { url: location.href, title: document.title, text: text.slice(0, 3000), elements }
+  const textLimit = 12000
+  const textTruncated = text.length > textLimit
+  // A roda atua no centro da tela. Um painel sob o cursor pode rolar no lugar do documento.
+  const root = document.scrollingElement || document.documentElement
+  let scrollTarget = document.elementFromPoint(innerWidth / 2, innerHeight / 2)
+  while (scrollTarget && scrollTarget !== root) {
+    if (/^(auto|scroll)$/.test(getComputedStyle(scrollTarget).overflowY) &&
+        scrollTarget.scrollHeight > scrollTarget.clientHeight) break
+    scrollTarget = scrollTarget.parentElement
+  }
+  scrollTarget ||= root
+  let viewportText = ''
+  if (textTruncated && document.body) {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    for (let i = 0; i < 5000 && walker.nextNode() && viewportText.length < 3500; i++) {
+      const node = walker.currentNode
+      if (!node.data.trim() || !node.parentElement ||
+          /^(SCRIPT|STYLE|NOSCRIPT)$/.test(node.parentElement.tagName) ||
+          getComputedStyle(node.parentElement).visibility !== 'visible') continue
+      range.selectNodeContents(node)
+      const box = range.getBoundingClientRect()
+      if (box.width && box.height && box.bottom > 0 && box.top < innerHeight &&
+          box.right > 0 && box.left < innerWidth) viewportText += node.data.trim().slice(0, 3500) + '\\n'
+    }
+  }
+  return {
+    url: location.href, title: document.title, text: text.slice(0, textLimit), elements,
+    viewport_text: viewportText.slice(0, 3500), text_truncated: textTruncated,
+    scroll_y: Math.max(0, Math.round(scrollTarget.scrollTop)),
+    scroll_max_y: Math.max(0, scrollTarget.scrollHeight - scrollTarget.clientHeight),
+  }
 }"""
 
 async def settle(page: Page) -> None:
@@ -1001,6 +1034,32 @@ async def agent_snapshot(
     bot_id: UUID, x_browser_token: str | None = Header(None)
 ) -> dict[str, Any]:
     return await snapshot(running_agent(bot_id, x_browser_token))
+
+
+@app.get("/sessions/{bot_id}/agent/screenshot")
+async def agent_screenshot(bot_id: UUID, x_browser_token: str | None = Header(None)) -> Response:
+    session = running_agent(bot_id, x_browser_token)
+    page = session.page
+    if page is None or page.is_closed() or not page.url.startswith(("https://", "http://")):
+        raise HTTPException(409, "Não há uma página aberta para capturar.")
+    state = session.agent or {}
+    if state.get("paused") or state.get("stopped"):
+        raise HTTPException(409, "A navegação foi pausada ou interrompida.")
+    try:
+        pixels = await page.evaluate("""() => {
+            const root = document.scrollingElement || document.documentElement;
+            return Math.max(innerWidth, root.scrollWidth) * Math.max(innerHeight, root.scrollHeight);
+        }""")
+        if pixels > CAPTURE_MAX_PIXELS:
+            raise HTTPException(413, "A página é grande demais para uma captura inteira.")
+        image = await page.screenshot(full_page=True, scale="css", animations="disabled", timeout=12_000)
+    except PlaywrightError as exc:
+        raise HTTPException(502, "Não consegui capturar a página inteira.") from exc
+    if state.get("paused") or state.get("stopped"):
+        raise HTTPException(409, "A navegação foi pausada ou interrompida.")
+    if len(image) > CAPTURE_MAX_BYTES:
+        raise HTTPException(413, "A captura da página inteira excedeu 10 MB.")
+    return Response(content=image, media_type="image/png")
 
 
 @app.post("/sessions/{bot_id}/agent/act")
