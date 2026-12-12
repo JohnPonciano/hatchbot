@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal, Protocol
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, model_validator
 
 from .usage import Timer, UsageEvent, rate_limits, read_tokens, record
 
@@ -117,9 +117,15 @@ class RoutineRequest(Action):
 
     action: Literal["routine"] = "routine"
     goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
-    interval_minutes: Annotated[int, Field(ge=1, le=10080)] = 1440
+    interval_minutes: Annotated[int, Field(ge=15, le=10080)]
     # Horário local "HH:MM" para rotinas diárias; vazio = a cada interval_minutes a partir de agora.
     at: Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")] | None = None
+
+    @model_validator(mode="after")
+    def clock_requires_whole_days(self) -> "RoutineRequest":
+        if self.at and self.interval_minutes % 1440:
+            raise ValueError("O horário HH:MM só combina com intervalos de dias inteiros.")
+        return self
 
 
 class UseTool(Action):
@@ -588,6 +594,14 @@ def repair_decision(data: dict[str, Any], fields: set[str]) -> dict[str, Any]:
         action = "reply"
     data.pop("type", None)
     data["action"] = action
+    if action in {"routine", "watch"}:
+        key = "interval_minutes"
+        value = data.get(key)
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{1,5}", value.strip()):
+            data[key] = int(value)
+        at = data.get("at")
+        if action == "routine" and isinstance(at, str) and re.fullmatch(r"\d:\d{2}", at):
+            data["at"] = "0" + at
     if action == "reply":
         text = first_text(data, TEXT_KEYS) or ""
         suggestions = data.get("suggestions")
@@ -995,7 +1009,7 @@ class MockProvider:
         )
         if watch:
             return watch_request(context.message, message)
-        if not context.attachments and re.search(ROUTINE_WORDS, message):
+        if not context.attachments and requested_interval(message) is not None:
             return routine_request(context.message, message)
         # Modo agente é permissão: no simulado, só navega quem pediu algo da web.
         web_task = context.agent_mode and not context.attachments and re.search(
@@ -1145,7 +1159,7 @@ def mock_builtin(context: ChatContext, message: str) -> Builtin | None:
         return Builtin(tool="image_search", task=context.message[:2000] or "Buscar a origem da foto")
     if "web_search" in context.builtin_tools and re.search(
         r"\b(noticias?|novidades?|manchetes?|cotac\w*|pesquis\w* na internet|o que ta rolando)\b", message
-    ) and not re.search(r"\b(imagens?|fotos?)\b", message) and not re.search(ROUTINE_WORDS, message) \
+    ) and not re.search(r"\b(imagens?|fotos?)\b", message) and requested_interval(message) is None \
             and not re.search(WATCH_WORDS, message):
         return Builtin(tool="web_search", task=context.message[:2000])
     if "web_search_image" in context.builtin_tools and re.search(
@@ -1219,31 +1233,71 @@ WATCH_SOURCES: list[tuple[str, str]] = [
 ]
 
 
-ROUTINE_WORDS = (
-    r"\b(todo dia|todos os dias|toda (manha|tarde|noite|semana|segunda|hora)|diariamente|"
-    r"semanalmente|de hora em hora|a cada (\d{1,4}|uma|duas|tres) (minutos?|horas?|dias?))\b"
+INTERVAL_REQUEST = re.compile(r"\ba cada (\d{1,4}|uma|duas|tres) (minuto|hora|dia)s?\b")
+WEEKDAY_REQUEST = re.compile(
+    r"\b(?:toda|todo|as|aos) (?:segunda|terca|quarta|quinta|sexta|sabado|domingo)s?\b"
 )
+
+ONE_TIME_WORDS = r"\b(uma unica vez|so (uma vez|hoje|amanha)|apenas (uma vez|hoje|amanha)|daqui a)\b"
+
+
+def requested_interval(text: str) -> int | None:
+    every = INTERVAL_REQUEST.search(text)
+    if every:
+        count = int(every[1]) if every[1].isdecimal() else {"uma": 1, "duas": 2, "tres": 3}[every[1]]
+        return count * {"minuto": 1, "hora": 60, "dia": 1440}[every[2]]
+    if re.search(r"\b(todo dia|todos os dias|toda (manha|tarde|noite)|diariamente)\b", text):
+        return 1440
+    if re.search(r"\b(toda semana|semanalmente)\b", text) or WEEKDAY_REQUEST.search(text):
+        return 10080
+    if re.search(r"\b(toda hora|de hora em hora)\b", text):
+        return 60
+    return None
+
+
+def proposal_conflict(context: ChatContext, decision: Decision) -> str | None:
+    """Impede que uma proposta mude o significado de um prazo explícito."""
+    if not isinstance(decision, (Schedule, RoutineRequest, WatchRequest)):
+        return None
+    text = normalize(context.message)
+    expected_interval = requested_interval(text)
+    repeats = expected_interval is not None
+    if isinstance(decision, Schedule) and repeats:
+        return "O pedido é recorrente. Uma rechecagem única de leads não serve."
+    if isinstance(decision, Schedule):
+        lead_check = re.search(r"\b(leads?|crm|formularios?)\b", text)
+        if not lead_check and not context.recent_checks and not context.turn_check:
+            return "A rechecagem única disponível é para leads do CRM."
+        delay = re.search(r"\bdaqui a (\d{1,4}) (minuto|hora)s?\b", text)
+        if delay and decision.delay_minutes != int(delay[1]) * (60 if delay[2] == "hora" else 1):
+            return "O prazo da proposta não corresponde ao prazo pedido."
+    if isinstance(decision, (RoutineRequest, WatchRequest)) and not repeats and re.search(ONE_TIME_WORDS, text):
+        return "O pedido é de uma execução única. Rotinas e vigias se repetem."
+    if isinstance(decision, WatchRequest) and decision.source == "outro" and repeats:
+        return "Uma busca periódica em sites ou notícias precisa de uma rotina com a frequência pedida."
+    if isinstance(decision, RoutineRequest):
+        if WEEKDAY_REQUEST.search(text):
+            return "A rotina ainda não aceita um dia fixo da semana."
+        if expected_interval is not None and decision.interval_minutes != expected_interval:
+            return "A frequência da proposta não corresponde à frequência pedida."
+        clock = re.search(r"\bas (\d{1,2})(?:[:h](\d{2})|h)\b", text)
+        if clock and int(clock[1]) < 24 and int(clock[2] or "00") < 60:
+            expected = f"{int(clock[1]):02d}:{clock[2] or '00'}"
+            if decision.at != expected:
+                return f"O horário solicitado foi {expected}."
+    return None
 
 
 def routine_request(original: str, message: str) -> RoutineRequest:
     """No simulado: "me manda as notícias de IA todo dia às 8h" vira uma rotina diária às 08:00."""
-    named = {"uma": 1, "duas": 2, "tres": 3}
-    interval = 1440
-    every = re.search(r"\ba cada (\d{1,4}|uma|duas|tres) (minuto|hora|dia)s?\b", message)
-    if every:
-        count = int(every.group(1)) if every.group(1).isdecimal() else named[every.group(1)]
-        interval = count * {"minuto": 1, "hora": 60, "dia": 1440}[every.group(2)]
-    elif re.search(r"\b(toda (semana|segunda)|semanalmente)\b", message):
-        interval = 10080
-    elif re.search(r"\b(toda hora|de hora em hora)\b", message):
-        interval = 60
+    interval = requested_interval(message)
+    interval = 1440 if interval is None else interval
     at = None
     clock = re.search(r"\bas (\d{1,2})(?:[:h](\d{2}))?\s*h?\b", message)
-    if clock and interval % 1440 == 0 and int(clock.group(1)) < 24:
+    if clock and interval % 1440 == 0 and int(clock.group(1)) < 24 and int(clock.group(2) or "00") < 60:
         at = f"{int(clock.group(1)):02d}:{clock.group(2) or '00'}"
-    return RoutineRequest(
-        goal=" ".join(original.split())[:1000], interval_minutes=min(max(interval, 1), 10080), at=at
-    )
+    interval = min(max(interval, 15), 10080)
+    return RoutineRequest(goal=" ".join(original.split())[:1000], interval_minutes=interval, at=at)
 
 
 def watch_request(original: str, message: str) -> WatchRequest:
@@ -1340,6 +1394,13 @@ SUGGESTIONS: dict[BotFocus, tuple[str, str, str]] = {
 }
 
 SYSTEM_PROMPT = """Você faz parte de uma equipe de bots do ZaiZai e escreve em português brasileiro.
+Antes de responder, avalie a entrega pedida, o que você já sabe e o que precisa verificar.
+Escolha uma ferramenta quando ela obtiver dados, verificar um resultado ou completar uma etapa.
+Depois de um resultado, decida se já basta, se outra ferramenta pode preencher uma lacuna, ou se
+precisa esclarecer algo. Use os dados efetivamente devolvidos e evite repetir a mesma consulta.
+Uma checagem única usa propose_recheck somente para leads. Um boletim que se repete usa routine.
+Um alerta acionado por evento usa watch quando houver uma fonte compatível. Se faltarem dados
+para distinguir os três, faça uma pergunta objetiva. A proposta só vale depois que a pessoa confirmar.
 Quando delegated for verdadeiro, entregue o resultado solicitado como action reply. O trabalho
 é textual, sem uso de ferramentas, navegador ou nova delegação. Informe quaisquer limitações.
 Quando routine for verdadeiro, você está rodando sozinho uma rotina que a pessoa já confirmou e
@@ -1378,10 +1439,10 @@ quer dizer que o navegador está liberado, não que você precise usá-lo: use b
 tiver apps (abra o primeiro deles) ou quando o pedido precisar de um site, de dados da web ou de
 uma conta que a pessoa abriu no navegador. Para conversa, saudação ou o que você já sabe
 responder, use reply. A pessoa acompanha ao vivo e pode assumir o controle.
-Quando web_search for verdadeiro, você pesquisa na internet sozinho enquanto responde: para
-pesquisas simples (preços, notícias, cotações, endereços, horários, empresas, fatos recentes),
-responda com reply usando o que encontrou e cite as fontes em poucas palavras. Use browse só para
-entrar num site específico, interagir com ele ou usar uma conta da pessoa.
+Quando web_search for verdadeiro, a busca do provedor pode complementar a resposta. Se a ferramenta
+de pesquisa textual estiver disponível, use-a quando precisar de fatos recentes. Use browse
+quando precisar interagir com um site, usar uma conta da pessoa ou quando a busca textual
+faltar ou falhar e navegar puder resolver. Para fatos atuais, cite os links das fontes consultadas.
 {"action":"watch","source":"leads","what":"Leads que não chegam ao CRM",
 "urgent_when":"lead de cliente grande ou parado há mais de um dia","interval_minutes":5}
 quando a pessoa pedir para você ficar de olho, monitorar ou vigiar algo e chamar quando for
@@ -1401,8 +1462,8 @@ execução, em uma ou duas frases, com assunto, fontes e formato da entrega. int
 (a cada hora), 1440 (todo dia), 10080 (toda semana) ou o intervalo pedido, no mínimo 15. at:
 horário "HH:MM" quando a pessoa disser um (só para intervalos de dias); sem horário, deixe de
 fora. O servidor mostra a rotina para a pessoa confirmar e depois ela roda sozinha, mesmo com o
-app fechado, e você manda o resultado nesta conversa. Se faltar o assunto, pergunte com reply;
-se faltar só a frequência, use todo dia. Nunca diga que agendou ou que vai mandar algo
+app fechado, e você manda o resultado nesta conversa. Se faltar o assunto ou a frequência,
+pergunte com reply. Nunca diga que agendou ou que vai mandar algo
 periodicamente sem usar routine. Só bots têm rotina: a ZaiZai sugere um bot para isso.
 {"action":"use_tool","server":"Nome do servidor","tool":"nome_da_ferramenta",
 "arguments":{"campo":"valor"},"why":"Para que você vai usar"} quando tools tiver uma ferramenta
@@ -1654,8 +1715,9 @@ def thinking(base_url: str, on: bool) -> dict[str, Any]:
 THINK_TIMEOUT = 120.0
 
 NATIVE_NOTE = """
-Nesta chamada, cada ação acima é uma função (tool) com o mesmo nome do campo action e os mesmos
-campos. Chame a função em vez de escrever o JSON. Para responder à pessoa, chame reply (texto
+Nesta chamada, use os nomes e argumentos das funções disponibilizadas. Ações internas de
+builtin_tool aparecem como funções separadas. Chame a função em vez de escrever o JSON.
+Para responder à pessoa, chame reply (texto
 solto também vale como reply)."""
 
 ACTION_HINTS = {
@@ -1664,12 +1726,12 @@ ACTION_HINTS = {
     "recall_check": "Recupera a última checagem de leads salva nesta conversa.",
     "review_check": "Analisa a checagem de leads que já está no contexto.",
     "check_campaign_failures": "Cruza os leads com os e-mails da campanha que falharam.",
-    "propose_recheck": "Propõe checar os leads de novo daqui a alguns minutos.",
+    "propose_recheck": "Propõe uma única rechecagem de leads do CRM após delay_minutes. Para repetir ou monitorar, use outra função.",
     "suggest_bot": "Sugere criar um bot especialista (só a ZaiZai).",
-    "browse": "Usa o navegador do bot sozinho até cumprir o objetivo (modo agente).",
+    "browse": "Use quando a tarefa exigir interação com um site ou sessão. Para fatos recentes, prefira a busca textual quando disponível.",
     "delegate": "Passa uma tarefa para um colega da equipe, com revisão da pessoa.",
-    "watch": "Propõe um vigia que chama a pessoa quando algo urgente acontecer.",
-    "routine": "Propõe uma rotina que o bot repete sozinho no horário combinado.",
+    "watch": "Propõe alerta por evento de leads, disparos ou inbox. Informe a fonte e o gatilho. Para boletim periódico sobre sites, use routine.",
+    "routine": "Propõe um trabalho periódico com entrega e frequência. Use interval_minutes em minutos. Envie at como HH:MM somente para intervalos de dias inteiros. Peça o horário ou a frequência se essenciais e indefinidos.",
     "use_tool": "Chama uma ferramenta MCP listada em tools.",
     "develop": "Programa no repositório do bot, na máquina de desenvolvimento.",
     "make_file": "Gera um arquivo (docx, xlsx, csv, pdf, pptx, md, txt) e entrega no chat.",
@@ -1679,13 +1741,40 @@ ACTION_HINTS = {
     "forget": "Apaga um item da memória pelo número n.",
 }
 
+BUILTIN_FUNCTIONS: dict[str, BuiltinTool] = {
+    "pesquisar_web": "web_search",
+    "executar_python": "code_interpreter",
+    "buscar_imagens": "web_search_image",
+    "buscar_origem_da_foto": "image_search",
+}
+
+
+def visible_builtins(context: ChatContext) -> list[BuiltinTool]:
+    text = normalize(context.message)
+    visual = re.search(r"\b(fotos?|imagens?|ilustrac\w*|referencias? visuais|galeria)\b", text)
+    excludes_images = re.search(r"\bsem (fotos?|imagens?)\b", text)
+    failed = {result.tool for result in context.tool_results if result.server == "ZaiZai" and result.error}
+    return [
+        tool for tool in context.builtin_tools
+        if tool not in failed
+        and (tool != "web_search_image" or (visual and not excludes_images))
+        and (tool != "image_search" or bool(context.images))
+    ]
+
 
 def available_actions(context: ChatContext) -> set[str]:
     """As ações que fazem sentido agora: menos funções, escolhas melhores e menos tokens."""
+    if context.last_step or context.delegated:
+        return {"reply"}
+    browse = context.agent_mode and context.bot is not None
+    if context.routine:
+        return {"reply", "browse"} if browse else {"reply"}
     names = {
         "reply", "check_missing_leads", "recall_check", "review_check", "check_campaign_failures",
-        "propose_recheck", "watch", "routine", "browse", "make_file", "remember",
+        "propose_recheck", "watch", "routine", "make_file", "remember",
     }
+    if browse:
+        names.add("browse")
     if context.memories:
         names.add("forget")
     if context.is_primary:
@@ -1697,7 +1786,7 @@ def available_actions(context: ChatContext) -> set[str]:
         names.add("use_tool")
     if context.dev_repo:
         names.add("develop")
-    if context.builtin_tools:
+    if visible_builtins(context):
         names.add("builtin_tool")
     return names
 
@@ -1721,14 +1810,20 @@ def action_tools(context: ChatContext) -> list[dict[str, Any]]:
         schema = strip_titles(model.model_json_schema())
         properties = {key: value for key, value in schema.get("properties", {}).items() if key != "action"}
         if name == "builtin_tool":
-            properties["tool"] = {
-                "type": "string", "enum": list(context.builtin_tools),
-                "description": "; ".join(f"{tool}: {BUILTIN_HINTS[tool]}" for tool in context.builtin_tools),
-            }
+            visible = set(visible_builtins(context))
+            for public, tool in BUILTIN_FUNCTIONS.items():
+                if tool in visible:
+                    tools.append({"type": "function", "function": {
+                        "name": public, "description": BUILTIN_HINTS[tool],
+                        "parameters": {"type": "object", "properties": {"task": properties["task"]},
+                                       "required": ["task"], "additionalProperties": False},
+                    }})
+            continue
         parameters: dict[str, Any] = {
             "type": "object",
             "properties": properties,
             "required": [key for key in schema.get("required", []) if key != "action"],
+            "additionalProperties": False,
         }
         if "$defs" in schema:
             parameters["$defs"] = schema["$defs"]
@@ -1749,7 +1844,11 @@ def native_decision(message: dict[str, Any]) -> Decision:
         data = json.loads(raw) if isinstance(raw, str) else raw
         if not isinstance(data, dict):
             raise ValueError("argumentos sem objeto")
-        data = {**data, "action": str(function.get("name") or "")}
+        name = str(function.get("name") or "")
+        if name in BUILTIN_FUNCTIONS:
+            data = {**data, "action": "builtin_tool", "tool": BUILTIN_FUNCTIONS[name]}
+        else:
+            data = {**data, "action": name}
         try:
             return decision_adapter.validate_python(data)
         except ValidationError:
@@ -1760,12 +1859,30 @@ def native_decision(message: dict[str, Any]) -> Decision:
         try:
             return parse_decision(content)
         except (ValueError, ValidationError):
+            if re.match(r"\s*(?:[\[{]|```(?:json\b|\s*[\[{]))", content, re.IGNORECASE):
+                raise ValueError("A ação retornada tem formato inválido.") from None
             return Reply(text=content.strip()[:REPLY_LIMIT])
     raise ValueError("resposta sem função e sem texto")
 
 
 class NativeToolsRefused(Exception):
     """O provedor recusou a chamada com function calling: volta para o formato JSON."""
+
+
+def check_available(context: ChatContext, decision: Decision) -> Decision:
+    if decision.action not in available_actions(context):
+        raise ValueError("A função não está disponível nesta etapa.")
+    if isinstance(decision, Builtin):
+        if decision.tool not in visible_builtins(context):
+            raise ValueError("Essa ferramenta não está disponível para este pedido.")
+        for result in context.tool_results:
+            task = result.arguments.get("task")
+            if (result.server == "ZaiZai" and result.tool == decision.tool
+                    and isinstance(task, str) and normalize(task) == normalize(decision.task)):
+                raise ValueError("Já consultou essa ferramenta com o mesmo pedido. Use o resultado ou outra ação.")
+    if reason := proposal_conflict(context, decision):
+        raise ValueError(reason)
+    return decision
 
 
 REPLY_ACTION = re.compile(r'"action"\s*:\s*"reply"')
@@ -2059,7 +2176,8 @@ class ChatCompletionsProvider:
             "parallel_tool_calls": False,
             "max_tokens": MAX_OUTPUT["decide"],
             **thinking(self.base_url, think),
-            **({"enable_search": True} if web_search_on(self.base_url) else {}),
+            **({"enable_search": True} if web_search_on(self.base_url) and
+               (context.routine or "web_search" not in context.builtin_tools) else {}),
         }
         if think or emit is not None:
             # O Qwen só aceita raciocínio em streaming; o ao vivo também precisa dela.
@@ -2077,7 +2195,7 @@ class ChatCompletionsProvider:
                 raise NativeToolsRefused from exc
             raise
         try:
-            return native_decision(payload["choices"][0]["message"])
+            return check_available(context, native_decision(payload["choices"][0]["message"]))
         except (KeyError, IndexError, TypeError, ValueError, ValidationError) as exc:
             raise NativeToolsRefused from exc
 
@@ -2091,29 +2209,47 @@ class ChatCompletionsProvider:
         tools = self.builtin_tools()
         if tools and context.builtin_tools != tools:
             context = context.model_copy(update={"builtin_tools": tools})
+        context = context.model_copy(update={"builtin_tools": visible_builtins(context)})
         if web_search_on(self.base_url) and not context.web_search:
             context = context.model_copy(update={"web_search": True})
+        text = prompt_json(context)
         if self.native_tools:
             try:
                 return self.decide_native(context, emit)
-            except NativeToolsRefused:
-                pass  # Segue no formato JSON de sempre.
-        text = prompt_json(context)
+            except NativeToolsRefused as exc:
+                if isinstance(exc.__cause__, ValueError):
+                    text += f" Revise a ação anterior. {str(exc.__cause__).splitlines()[0][:220]}"
         extra = {"emit": emit} if emit is not None else {}
-        content = self.complete(SYSTEM_PROMPT, text, context.images, **extra)
         try:
-            return parse_decision(content)
-        except (ValueError, ValidationError):
-            pass
+            content = self.complete(SYSTEM_PROMPT, text, context.images, **extra)
+        except ProviderError as exc:
+            if emit is None or not any(status in str(exc) for status in ("HTTP 400", "HTTP 422")):
+                raise
+            content = self.complete(SYSTEM_PROMPT, text, context.images)
+        try:
+            return check_available(context, parse_decision(content))
+        except (ValueError, ValidationError) as exc:
+            reason = str(exc).splitlines()[0][:220]
         plain = content.strip()
         if plain and not plain.lstrip("`").lstrip().startswith(("{", "[", "json")):
             # O modelo respondeu em texto livre: é uma resposta comum, não um erro.
             return Reply(text=plain[:REPLY_LIMIT])
         # Uma segunda chance, lembrando o formato. Só gasta quando a primeira veio quebrada.
-        content = self.complete(SYSTEM_PROMPT, text + FIX_FORMAT, context.images)
+        content = self.complete(
+            SYSTEM_PROMPT, text + FIX_FORMAT + f" Motivo da revisão: {reason} "
+            "Se faltarem detalhes para propor uma tarefa, use reply com uma pergunta objetiva.",
+            context.images,
+        )
+        decision = None
         try:
-            return parse_decision(content)
+            decision = parse_decision(content)
+            return check_available(context, decision)
         except (ValueError, ValidationError) as exc:
+            message = normalize(context.message)
+            if requested_interval(message) is not None or re.search(f"{WATCH_WORDS}|{ONE_TIME_WORDS}", message):
+                if decision is not None and (reason := proposal_conflict(context, decision)):
+                    return Reply(text=f"{reason} Como você quer seguir?")
+                return Reply(text="Pra preparar a proposta certa, me diga o que deve acontecer e se é uma vez só, se repete ou depende de algum evento.")
             raise ProviderError(
                 "O provedor de IA retornou uma resposta fora do formato esperado."
             ) from exc

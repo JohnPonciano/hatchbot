@@ -161,12 +161,17 @@ def test_tasks_screen_creates_runs_pauses_and_deletes_routines(database):  # noq
 
 
 @needs_database
-def test_watching_the_news_becomes_a_routine_and_cancel_keeps_nothing(database):  # noqa: F811
+def test_watching_the_news_requires_a_frequency_and_cancel_keeps_nothing(database):  # noqa: F811
     with client() as browser:
         login(browser)
         bot_id = make_bot(browser, "Manchete")
-        card = ask(browser, bot_id, "Fica de olho nas notícias sobre o Banco Central")
+        clarification = ask(browser, bot_id, "Fica de olho nas notícias sobre o Banco Central")
+        assert clarification["kind"] == "text"
+        assert "frequência" in clarification["content"]
+
+        card = ask(browser, bot_id, "Fica de olho nas notícias sobre o Banco Central a cada 2 horas")
         assert card["kind"] == "routine"
+        assert card["payload"]["interval_minutes"] == 120
         assert "Banco Central" in card["payload"]["goal"]
         assert browser.post(f"/api/routine-proposals/{card['id']}/cancel").status_code == 204
         assert browser.post(f"/api/routine-proposals/{card['id']}/confirm").status_code == 409

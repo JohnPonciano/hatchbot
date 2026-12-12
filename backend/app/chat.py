@@ -45,6 +45,7 @@ from .providers import (
     UseTool,
     WatchRequest,
     configured_provider,
+    proposal_conflict,
 )
 from .routines import proposal as routine_proposal
 from .watch import proposal as watch_proposal
@@ -89,14 +90,6 @@ def review_check(context: ChatContext) -> str:
 
 MAX_BOT_REPLIES = 4
 
-
-def web_watch(decision: WatchRequest) -> RoutineRequest:
-    """Vigia de algo da internet vira rotina de pesquisa: o bot busca e manda o que importa."""
-    goal = f"Pesquisar novidades sobre {decision.what} e mandar um resumo curto do que for importante"
-    if decision.urgent_when:
-        goal += f", destacando: {decision.urgent_when}"
-    interval = decision.interval_minutes if decision.interval_minutes >= 60 else 1440
-    return RoutineRequest(goal=goal[:1000], interval_minutes=interval)
 
 Roster = Sequence[tuple[str, BotProfile | None]]
 # Chamado quando um bot decide usar o navegador: recebe o bot, a decisão e o id do card.
@@ -314,8 +307,12 @@ def run_turn(
     def decide_with(active: LLMProvider) -> Decision:
         streaming = getattr(active, "decide_streaming", None)
         if streaming is not None and on_delta is not None:
-            return streaming(context, on_delta)
-        return active.decide(context)
+            decision = streaming(context, on_delta)
+        else:
+            decision = active.decide(context)
+        if reason := proposal_conflict(context, decision):
+            return Reply(text=f"{reason} Como você quer agendar essa tarefa?")
+        return decision
 
     def keep_going(bot: BotProfile | None, result: ToolResult) -> None:
         """Etapa de consulta feita: o resultado entra no contexto e o mesmo bot continua."""
@@ -512,12 +509,6 @@ def run_turn(
                     if schedule
                     else "A equipe já apresentou a proposta para essa checagem."
                 )
-            elif isinstance(decision, WatchRequest) and decision.source == "outro" and bot:
-                # Notícias, sites e assuntos da internet: o bot pesquisa sozinho numa rotina.
-                content, routine_kind, payload = routine_proposal(
-                    web_watch(decision), has_bot=True
-                )
-                kind = "routine" if routine_kind == "routine" else "text"
             elif isinstance(decision, WatchRequest):
                 content, watch_kind, payload = watch_proposal(decision)
                 kind = "watch" if watch_kind == "watch" else "text"
