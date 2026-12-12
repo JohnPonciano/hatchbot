@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from app import agent
+from app.chat import web_watch
 from app.providers import (
     ChatCompletionsProvider,
     Click,
@@ -16,6 +17,7 @@ from app.providers import (
     PageSnapshot,
     Reply,
     RoutineRequest,
+    WatchRequest,
     ToolResult,
     Builtin,
     check_available,
@@ -88,6 +90,36 @@ def test_regression_failed_builtin_is_not_offered_again():
     })
     assert "web_search" not in visible_builtins(ctx)
     assert "code_interpreter" in visible_builtins(ctx)
+
+
+def test_regression_native_tools_do_not_advertise_unsupported_code(monkeypatch):
+    monkeypatch.setattr("app.python_sandbox.runtime", lambda: None)
+    provider = ChatCompletionsProvider(
+        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "qwen3.8-omni-flash", "t", native_tools=True,
+    )
+    ctx = CONTEXT.model_copy(update={"message": "Calcule 2 + 2"})
+    monkeypatch.setattr(ChatCompletionsProvider, "decide_native", lambda self, context, emit: context.builtin_tools)
+    assert "code_interpreter" not in provider.decide(ctx)
+
+
+@pytest.mark.parametrize("message", [
+    "Fica de olho nas notícias a cada 5 minutos",
+    "Fica de olho nas notícias a cada 8 dias",
+    "Fica de olho nas notícias toda segunda-feira",
+])
+def test_regression_web_watch_rejects_unsupported_schedule(message):
+    ctx = CONTEXT.model_copy(update={"message": message})
+    decision = WatchRequest(source="outro", what="notícias", interval_minutes=5)
+    assert isinstance(web_watch(decision, ctx), Reply)
+
+
+def test_regression_web_watch_preserves_daily_clock():
+    ctx = CONTEXT.model_copy(update={"message": "Fica de olho nas notícias todo dia às 8h"})
+    decision = WatchRequest(source="outro", what="notícias", interval_minutes=5)
+    routine = web_watch(decision, ctx)
+    assert isinstance(routine, RoutineRequest)
+    assert routine.interval_minutes == 1440 and routine.at == "08:00"
 
 
 # --- Bug: conflito de frequência persistia como erro em vez de pergunta ---

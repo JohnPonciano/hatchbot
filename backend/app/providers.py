@@ -2749,6 +2749,8 @@ class ChatCompletionsProvider:
         if (
             not isinstance(decision, Reply)
             or not context.tool_results
+            # Arquivos do sandbox já são entregues separadamente; a revisão textual não os vê.
+            or any(result.tool == "code_interpreter" for result in context.tool_results)
             or context.routine
             or context.delegated
             or os.getenv("LLM_SELF_REVIEW", "1").strip().lower() in {"0", "false", "off"}
@@ -2802,6 +2804,11 @@ class ChatCompletionsProvider:
             "builtin_tools": builtins, "web_search": chat_search, "sandbox_python": local,
         })
         context = context.model_copy(update={"builtin_tools": visible_builtins(context)})
+        # Atalho de manchetes (modo agente): o pedido explícito já define a ferramenta de texto.
+        if context.agent_mode and alibaba_tools.model_studio(self.base_url) and daily_news_request(context):
+            if "web_search" in context.builtin_tools:
+                return daily_news_search(context)
+            return Reply(text="A busca em texto está desativada. Sem consultar fontes, não consigo resumir as notícias atuais.")
         text = prompt_json(context)
         if self.native_tools:
             try:
@@ -2809,11 +2816,6 @@ class ChatCompletionsProvider:
             except NativeToolsRefused as exc:
                 if isinstance(exc.__cause__, ValueError):
                     text += f" Revise a ação anterior. {str(exc.__cause__).splitlines()[0][:220]}"
-        # Atalho de manchetes só no caminho JSON: com function calling, quem escolhe é o modelo.
-        if alibaba_tools.model_studio(self.base_url) and daily_news_request(context):
-            if "web_search" in context.builtin_tools:
-                return daily_news_search(context)
-            return Reply(text="A busca em texto está desativada. Sem consultar fontes, não consigo resumir as notícias atuais.")
         complete = (
             partial(self.complete, think=True)
             if context.think_requested and alibaba(self.base_url) and thinking_mode() != "off"

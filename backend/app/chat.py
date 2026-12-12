@@ -54,6 +54,8 @@ from .providers import (
     page_result,
     proposal_conflict,
     repeated_browse,
+    requested_interval,
+    normalize,
 )
 from .routines import proposal as routine_proposal
 from .turns import ChatTurn
@@ -353,6 +355,30 @@ def step_label(decision: Any) -> str | None:
     return None
 
 
+def web_watch(decision: WatchRequest, context: ChatContext) -> RoutineRequest | Reply:
+    """Vigia de algo da internet vira rotina de pesquisa: o bot busca e manda o que importa."""
+    goal = f"Pesquisar novidades sobre {decision.what} e mandar um resumo curto do que for importante"
+    if decision.urgent_when:
+        goal += f", destacando: {decision.urgent_when}"
+    text = normalize(context.message)
+    interval = requested_interval(text) or (
+        decision.interval_minutes if decision.interval_minutes >= 60 else 1440
+    )
+    if not 15 <= interval <= 10080:
+        return Reply(text="Essa frequência não é suportada. Escolha entre 15 minutos e 7 dias.")
+    clock = re.search(r"\bas (\d{1,2})(?:[:h](\d{2})|h)\b", text)
+    at = None
+    if clock:
+        hour, minute = int(clock[1]), int(clock[2] or "0")
+        if hour >= 24 or minute >= 60 or interval % 1440:
+            return Reply(text="Esse horário não é suportado nessa frequência. Escolha uma rotina diária com horário válido.")
+        at = f"{hour:02d}:{minute:02d}"
+    routine = RoutineRequest(goal=goal[:1000], interval_minutes=interval, at=at)
+    if reason := proposal_conflict(context, routine):
+        return Reply(text=f"{reason} Como você quer agendar essa tarefa?")
+    return routine
+
+
 def run_turn(
     conn: Connection,
     company_id: UUID,
@@ -418,7 +444,10 @@ def run_turn(
                 return Reply(text=result.result[:REPLY_LIMIT])
             return Reply(text="Cheguei ao limite de etapas deste pedido.")
         if reason := proposal_conflict(context, decision):
-            return Reply(text=f"{reason} Como você quer agendar essa tarefa?")
+            # Vigia da internet com frequência pedida vira rotina no run_turn; não vira pergunta.
+            if not (isinstance(decision, WatchRequest) and decision.source == "outro"
+                    and requested_interval(context.message)):
+                return Reply(text=f"{reason} Como você quer agendar essa tarefa?")
         return decision
 
     def keep_going(bot: BotProfile | None, result: ToolResult) -> None:
@@ -660,8 +689,17 @@ def run_turn(
                     else "A equipe já apresentou a proposta para essa checagem."
                 )
             elif isinstance(decision, WatchRequest):
-                content, watch_kind, payload = watch_proposal(decision)
-                kind = "watch" if watch_kind == "watch" else "text"
+                if decision.source == "outro" and requested_interval(context.message):
+                    # Vigia da internet com frequência pedida vira rotina de pesquisa.
+                    converted = web_watch(decision, context)
+                    if isinstance(converted, Reply):
+                        content = converted.text
+                    else:
+                        content, routine_kind, payload = routine_proposal(converted, has_bot=True)
+                        kind = "routine" if routine_kind == "routine" else "text"
+                else:
+                    content, watch_kind, payload = watch_proposal(decision)
+                    kind = "watch" if watch_kind == "watch" else "text"
             elif isinstance(decision, RoutineRequest):
                 content, routine_kind, payload = routine_proposal(decision, has_bot=bot is not None)
                 kind = "routine" if routine_kind == "routine" else "text"

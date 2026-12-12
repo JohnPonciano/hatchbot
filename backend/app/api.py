@@ -1726,7 +1726,23 @@ def send_invite_mail(created: dict) -> bool:
 def platform_metrics(conn: DB, user: PlatformAdmin) -> dict:
     with conn.transaction():
         data = platform_tools.metrics(conn, usage.TIMEZONE)
-    return {**data, "services": platform_tools.services()}
+        own_credits = credits.public_status(
+            conn, user.company_id, user.id, uses_own_ai(conn, user)
+        )
+    return {
+        **data,
+        "services": platform_tools.services(),
+        "primary_ai": {
+            "provider": os.getenv("LLM_PROVIDER", "mock"),
+            "model": os.getenv("LLM_MODEL", "").strip() or None,
+            "host": urlsplit(os.getenv("LLM_BASE_URL", "")).hostname,
+        },
+        "own_credits": {
+            "mode": own_credits["mode"],
+            "month": own_credits["month"],
+            "packs_left": own_credits["packs_left"],
+        },
+    }
 
 
 @router.get("/platform/errors")

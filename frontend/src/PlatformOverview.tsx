@@ -114,6 +114,18 @@ export function PlatformOverviewView({ data, openCompany, openSignups }: {
 
   return <div className="platform-overview">
     <div className="usage-stats platform-kpis">
+      <Kpi icon={<Sparkles size={15} />} label="IA principal"
+        value={data.primary_ai.model ?? data.primary_ai.provider}
+        note={`${data.primary_ai.provider}${data.primary_ai.host ? ` · ${data.primary_ai.host}` : ''} · configuração atual do servidor`} />
+      <Kpi icon={<Coins size={15} />} label="Créditos disponíveis (sua empresa)"
+        value={data.own_credits.mode === 'byok' ? 'Chave própria' : number.format(
+          Math.max(0, data.own_credits.month.limit - data.own_credits.month.used) + data.own_credits.packs_left
+        )}
+        note={data.own_credits.mode === 'byok'
+          ? 'O saldo do provedor externo não está disponível neste painel'
+          : `${number.format(Math.max(0, data.own_credits.month.limit - data.own_credits.month.used))} da franquia · ${number.format(data.own_credits.packs_left)} extras; limites diários também se aplicam`} />
+    </div>
+    <div className="usage-stats platform-kpis">
       <Kpi icon={<Building2 size={15} />} label="Empresas" value={number.format(kpis.companies)} note={`+${number.format(kpis.companies_new)} em 30 dias`} />
       <Kpi icon={<Users size={15} />} label="Pessoas ativas (mês)" value={number.format(kpis.mau)}
         note={`${number.format(kpis.dau)} hoje · ${number.format(kpis.wau)} na semana · ${number.format(kpis.users)} contas`} />

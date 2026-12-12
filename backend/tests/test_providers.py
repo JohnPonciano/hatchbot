@@ -237,7 +237,8 @@ def test_qwen_chooses_text_search_from_native_functions(monkeypatch):
     def handler(request):
         payload = json.loads(request.content)
         functions = {tool["function"]["name"]: tool["function"] for tool in payload["tools"]}
-        assert {"web_pesquisar", "codigo_rodar"} <= functions.keys()
+        assert "web_pesquisar" in functions
+        assert "codigo_rodar" not in functions  # qwen-max não executa código sem sandbox local
         assert {"builtin_tool", "imagens_buscar", "browse"}.isdisjoint(functions)
         assert payload["tool_choice"] == "auto"
         assert not payload.get("enable_search")
