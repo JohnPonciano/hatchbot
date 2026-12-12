@@ -2,3 +2,6 @@ playwright==1.65.3
 fastapi==0.115.12
 uvicorn==0.34.2
 websockets==15.0.1
+# Motor de navegação opcional (BROWSER_ENGINE=browser-use). Isolado neste serviço:
+# pina pydantic/openai próprios, sem conflitar com o backend API.
+browser-use==0.13.7
