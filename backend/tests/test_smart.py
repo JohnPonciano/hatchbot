@@ -42,8 +42,8 @@ def names(tools: list[dict]) -> set[str]:
 
 def test_action_tools_offer_only_what_fits_the_moment():
     plain = names(action_tools(context()))
-    assert {"reply", "remember", "make_file", "browse", "routine"} <= plain
-    assert not plain & {"forget", "delegate", "use_tool", "develop", "builtin_tool"}
+    assert {"reply", "remember", "make_file", "routine"} <= plain
+    assert not plain & {"browse", "forget", "delegate", "use_tool", "develop", "builtin_tool"}
 
     tools = action_tools(context(
         memories=[Memory(n=1, text="A loja abre às 9h")],
@@ -52,11 +52,12 @@ def test_action_tools_offer_only_what_fits_the_moment():
         tools=[ToolSpec(server="Docs", name="buscar", description="Busca")],
         builtin_tools=["code_interpreter"],
     ))
-    assert {"forget", "delegate", "use_tool", "builtin_tool", "suggest_bot"} <= names(tools)
-    builtin = next(tool for tool in tools if tool["function"]["name"] == "builtin_tool")
+    assert {"forget", "delegate", "use_tool", "executar_python", "suggest_bot"} <= names(tools)
+    builtin = next(tool for tool in tools if tool["function"]["name"] == "executar_python")
     parameters = builtin["function"]["parameters"]
     assert "action" not in parameters["properties"]
-    assert parameters["properties"]["tool"]["enum"] == ["code_interpreter"]
+    assert set(parameters["properties"]) == {"task"}
+    assert names(action_tools(context(last_step=True, builtin_tools=["code_interpreter"]))) == {"reply"}
     reply = next(tool for tool in tools if tool["function"]["name"] == "reply")
     assert {"text", "suggestions"} <= set(reply["function"]["parameters"]["properties"])
     assert reply["function"]["parameters"]["required"] == ["text"]
@@ -321,13 +322,13 @@ def test_news_use_web_search_not_images():
 
     ctx = context(message="Me manda as notícias do dia", builtin_tools=list(BUILTIN_TOOLS))
     assert MockProvider().choose(ctx) == Builtin(tool="web_search", task="Me manda as notícias do dia")
-    tools = action_tools(ctx)
-    builtin = next(tool for tool in tools if tool["function"]["name"] == "builtin_tool")
-    hint = builtin["function"]["parameters"]["properties"]["tool"]["description"]
-    assert "web_search: pesquisa na internet" in hint and "só quando a pessoa pedir imagens" in hint
+    names = {tool["function"]["name"] for tool in action_tools(ctx)}
+    assert "pesquisar_web" in names
+    assert "buscar_imagens" not in names
     # Pedido explícito de fotos continua indo para a busca de imagens.
     photos = context(message="Busca imagens de ipê amarelo", builtin_tools=list(BUILTIN_TOOLS))
     assert MockProvider().choose(photos).tool == "web_search_image"
+    assert "buscar_imagens" in {tool["function"]["name"] for tool in action_tools(photos)}
 
     result = parse_responses({"output": [
         {"type": "web_search_call", "status": "completed", "action": {"sources": [

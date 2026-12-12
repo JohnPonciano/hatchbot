@@ -137,6 +137,12 @@ SOURCES: dict[str, Fetch] = {"leads": fetch_leads, "campaign": fetch_campaign}
 
 def proposal(decision: WatchRequest) -> tuple[str, str, dict[str, Any] | None]:
     """Texto, tipo e payload da resposta do bot a um pedido de vigia."""
+    if decision.source == "outro":
+        return (
+            "Qual fonte devo monitorar? Para acompanhar um site com buscas periódicas, "
+            "informe o link ou tema e a frequência que você quer.",
+            "text", None,
+        )
     if decision.source in FUTURE_SOURCES:
         place = FUTURE_SOURCES[decision.source]
         return (

@@ -134,6 +134,10 @@ def test_proposal_in_bot_chat_is_signed_by_the_bot(database):
         login(browser)
         bot_id = create(browser, name="Vigia", focus="followup").json()["id"]
         browser.post("/api/chat", json={"content": "Me avisa em dois minutos.", "bot_id": bot_id})
+        clarification = browser.get("/api/chat", params={"bot_id": bot_id}).json()[-1]
+        assert not clarification["proposal_id"]
+
+        browser.post("/api/chat", json={"content": "Me avisa em dois minutos se faltar lead no CRM.", "bot_id": bot_id})
         proposal = browser.get("/api/chat", params={"bot_id": bot_id}).json()[-1]
         assert proposal["proposal_id"]
         confirmed = browser.post(f"/api/proposals/{proposal['proposal_id']}/confirm")

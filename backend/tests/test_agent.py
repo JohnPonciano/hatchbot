@@ -1,20 +1,29 @@
 """Anexos no chat, plugins e o modo agente (o bot usando o próprio navegador)."""
 
 import json
+from io import BytesIO
 
 import httpx
 import pytest
+from pypdf import PdfReader
 
 from app import agent, jobs
 from app.providers import (
     BotProfile,
+    Browse,
+    Builtin,
+    BuiltinResult,
     ChatCompletionsProvider,
     ChatContext,
     Click,
+    FileContent,
     Finish,
+    GoTo,
     ImageInput,
+    MakeFile,
     MockProvider,
     ProviderError,
+    Reply,
     parse_step,
 )
 from tests.test_flow import client, database, login  # noqa: F401
@@ -192,6 +201,85 @@ def test_agent_mode_browses_live_and_reports(database, monkeypatch):  # noqa: F8
 
 
 @needs_database
+@pytest.mark.parametrize("delivery", ["pdf", "calculation"])
+def test_browser_result_continues_the_original_request(database, monkeypatch, delivery):  # noqa: F811
+    site = "https://zaizai-lp.xunseen.com"
+    prices = f"{site}/planos"
+    question = {
+        "pdf": f"Abra {site}, confira o preço e gere um PDF com o valor e a fonte.",
+        "calculation": f"Abra {site}, confira o preço mensal, calcule o total de 12 meses e me diga o valor.",
+    }[delivery]
+    report = "O plano custa R$ 20 por mês."
+
+    class Provider(MockProvider):
+        def decide(self, context):
+            assert context.message == question
+            if not context.tool_results:
+                return Browse(goal="Conferir o preço mensal do plano", url=site)
+            browser_result = context.tool_results[0]
+            assert browser_result.tool == "browse"
+            assert browser_result.result == report
+            assert browser_result.sources == [site, prices]
+            if delivery == "pdf":
+                return MakeFile(name="Preços", format="pdf", brief="Relatório com preço e fonte.")
+            if len(context.tool_results) == 1:
+                return Builtin(tool="code_interpreter", task="Calcule o preço em 12 meses")
+            assert context.tool_results[-1].tool == "code_interpreter"
+            return Reply(text=f"{context.tool_results[-1].result} — {browser_result.sources[-1]}")
+
+        def browse_step(self, context):
+            if context.page.url == site:
+                return GoTo(do="navigate", url=prices)
+            assert [page.url for page in context.visited_pages] == [site]
+            return Finish(do="done", summary=report)
+
+        def write_file(self, context):
+            assert context.message == question
+            assert context.tool_results[0].result == report
+            assert context.tool_results[0].sources[-1] == prices
+            return FileContent(text=f"# Preços\n\n{report}\n\n{prices}")
+
+        def run_builtin(self, context):
+            assert context.tool_results[0].result == report
+            return BuiltinResult(text="O total é R$ 240.")
+
+    fake = FakeBrowser()
+    fake.install(monkeypatch)
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
+    ana = login(client())
+    bot_id = new_bot(ana)
+    sent = ana.post("/api/chat", json={"content": question, "bot_id": bot_id, "agent": True})
+    assert sent.status_code == 204, sent.text
+
+    if delivery == "pdf":
+        # Simula a queda depois de salvar o resultado, antes da próxima decisão do agente.
+        def interrupted(*args):
+            raise RuntimeError("worker reiniciou")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(jobs, "resume_browse", interrupted)
+            with database() as conn, pytest.raises(RuntimeError, match="worker reiniciou"):
+                jobs.process_one(conn)
+
+    with database() as conn:
+        assert jobs.process_one(conn)
+        assert not jobs.process_one(conn)
+    assert fake.acts == ["Abrindo zaizai-lp.xunseen.com", "Abrindo zaizai-lp.xunseen.com"]
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert messages[1]["payload"]["status"] == "done"
+    assert sum(message["role"] == "user" for message in messages) == 1
+    answer = messages[-1]
+    if delivery == "pdf":
+        info, = answer["payload"]["attachments"]
+        pdf = ana.get(f"/api/attachments/{info['id']}")
+        assert pdf.status_code == 200 and info["mime"] == "application/pdf"
+        contents = PdfReader(BytesIO(pdf.content)).pages[0].extract_text()
+        assert report in contents and prices in contents
+    else:
+        assert answer["content"] == f"O total é R$ 240. — {prices}"
+
+
+@needs_database
 def test_taking_control_pauses_and_stop_ends_the_agent(database, monkeypatch):  # noqa: F811
     ana = login(client())
     bot_id = new_bot(ana)
@@ -229,8 +317,6 @@ def test_provider_failure_ends_the_card_with_the_error(database, monkeypatch):  
 
 @needs_database
 def test_browser_proposal_requires_the_mode_to_be_enabled(database, monkeypatch):  # noqa: F811
-    from app.providers import Browse
-
     class AlwaysBrowse:
         def decide(self, context):
             return Browse(goal="Leia a previsão do tempo.")

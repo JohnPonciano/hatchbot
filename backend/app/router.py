@@ -23,6 +23,10 @@ HARD = re.compile(
     r"pens[ea] bem|detalhad\w*|aprofund\w*|avali\w*|revis[ae]\w*|cenari\w*|precific\w*|"
     r"orcament\w*|planilha\w*|funil|roi|margem|tributa\w*)\b"
 )
+TASK = re.compile(
+    r"\b(agend\w*|rotina|vigi\w*|monitor\w*|todo dia|todos os dias|a cada|"
+    r"daqui a|semanalmente|diariamente|me avis[ea]|rechec\w*)\b"
+)
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,7 @@ def route(message: str, files: int = 0, images: int = 0, routine: bool = False) 
         or files > 1
         or len(HARD.findall(text)) >= 1 and len(text) > 25
         or message.count("?") >= 3
+        or TASK.search(text) is not None
     )
     if hard:
         return Route(None, True, "difícil")

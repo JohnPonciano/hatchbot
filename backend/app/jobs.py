@@ -2,7 +2,7 @@
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 from functools import partial
 from uuid import UUID
@@ -10,13 +10,15 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, browser, credits, heartbeat, mcp, memory, routines, usage, workstation
+from . import agent, attachments, browser, credits, heartbeat, mcp, memory, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
+from .chat import ToolHooks, memory_hooks, run_turn
 from .db import Connection, connect
 from .integrations import IntegrationOwner, load_integration, workspace_provider
 from .providers import (
-    BotProfile, Browse, ChatContext, ChatMessage, LLMProvider, ProviderError, Reply,
+    BotProfile, Browse, ChatContext, ChatMessage, Delegate, Develop, LLMProvider,
+    ProviderError, Reply, ToolResult, ToolSpec, UseTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -67,6 +69,122 @@ def update_card(conn: Connection, card_id: int, status: str, **payload: Any) -> 
     )
 
 
+def queue_browse(
+    conn: Connection, meter: credits.Meter, conversation_id: UUID, card_id: int, bot_id: UUID,
+    bot: BotProfile, decision: Browse, context: ChatContext, steps: int,
+    attachment_ids: Sequence[UUID],
+) -> None:
+    try:
+        meter.admit_agent(bot.model_tier, bot_id)
+    except credits.LimitReached as exc:
+        update_card(conn, card_id, "error", step=None)
+        post(conn, conversation_id, str(exc), bot.name)
+        return
+    update_card(conn, card_id, "queued", bot_id=str(bot_id))
+    payload = {
+        "turn": context.model_dump(
+            mode="json", exclude={"bot", "tools", "dev_repo", "memories", "attachments"},
+        ),
+        "steps": steps,
+        "think": context.think,
+        "tier": context.tier,
+        "attachment_ids": [str(attachment_id) for attachment_id in attachment_ids],
+    }
+    enqueue(conn, conversation_id, card_id, bot_id, bot.name, "browse", decision.goal, decision.url, payload)
+
+
+def chat_tools(
+    conn: Connection, owner: IntegrationOwner, allow_external_ai: bool,
+    conversation_id: UUID, bot_ids: dict[int, UUID]
+) -> ToolHooks:
+    """Ferramentas MCP de cada bot no turno: leitura roda já; o resto vira pedido de aprovação."""
+    loaded: dict[UUID, mcp.BotTools] = {}
+
+    def of(bot: BotProfile | None) -> mcp.BotTools | None:
+        bot_id = bot_ids.get(id(bot)) if bot is not None else None
+        if bot_id is None:
+            return None
+        if bot_id not in loaded:
+            with conn.transaction():
+                loaded[bot_id] = mcp.tools_for_bot(conn, owner, bot_id, allow_external_ai)
+        return loaded[bot_id]
+
+    def specs(bot: BotProfile | None) -> list[ToolSpec]:
+        tools = of(bot)
+        return tools.specs if tools else []
+
+    def run(bot: BotProfile | None, decision: UseTool, bot_name: str) -> ToolResult | None:
+        tools = of(bot)
+        found = tools.find(decision.server, decision.tool) if tools else None
+        if found is None:
+            return ToolResult(
+                server=decision.server, tool=decision.tool, arguments=decision.arguments, error=True,
+                result="Essa ferramenta não está ligada para este bot. Use só as de tools.",
+            )
+        row, spec = found
+        card = {
+            "server_id": str(row["id"]), "server": row["name"], "tool": spec.name,
+            "arguments": decision.arguments, "why": decision.why, "bot_name": bot_name,
+        }
+        if spec.read_only:
+            with conn.transaction():
+                card_id = post(conn, conversation_id, f"Usando {spec.name}", bot_name, "mcp",
+                               {**card, "status": "running", "read_only": True})
+            result = mcp.run(owner, row, spec.name, decision.arguments, allow_external_ai)
+            with conn.transaction():
+                update_card(conn, card_id, "error" if result.error else "done",
+                                 result=result.result[:1500])
+            return result
+        assert bot is not None
+        with conn.transaction():
+            payload = {**card, "action": "mcp_call", "bot_id": str(bot_ids[id(bot)]),
+                       "status": "review"}
+            card_id = post(conn, conversation_id, f"Usar {spec.name}", bot_name, "approval", payload)
+            conn.execute(
+                """INSERT INTO approvals (conversation_id, message_id, action, payload)
+                   VALUES (%s, %s, 'mcp_call', %s)""",
+                (conversation_id, card_id, Jsonb(payload)),
+            )
+        return None
+
+    machines: dict[UUID, str | None] = {}
+
+    def dev_repo(bot: BotProfile | None) -> str | None:
+        bot_id = bot_ids.get(id(bot)) if bot is not None else None
+        if bot_id is None:
+            return None
+        if bot_id not in machines:
+            with conn.transaction():
+                machine = workstation.load(conn, owner, bot_id)
+            machines[bot_id] = machine.label if machine else None
+        return machines[bot_id]
+
+    def develop(bot: BotProfile | None, decision: Develop, bot_name: str) -> str:
+        assert bot is not None
+        bot_id = bot_ids[id(bot)]
+        with conn.transaction():
+            machine = workstation.load(conn, owner, bot_id)
+            if machine is None:
+                text = "Configure a máquina de desenvolvimento nas configurações do bot."
+                post(conn, conversation_id, text, bot_name)
+                return text
+            branch = workstation.branch_for(decision.goal)
+            payload = {
+                "bot_id": str(bot_id), "bot_name": bot_name, "goal": decision.goal, "repo": machine.repo,
+                "label": machine.label,
+                "base": machine.base_branch, "branch": branch, "agent": machine.agent,
+                "status": "queued", "step": "Na fila da máquina…", "log": [],
+            }
+            card_id = post(conn, conversation_id, f"Programando em {machine.label}: {decision.goal}",
+                           bot_name, "dev", payload)
+            enqueue(conn, conversation_id, card_id, bot_id, bot_name, "dev", decision.goal, payload=payload)
+        if not machine.repo:
+            return f"Comecei a trabalhar na {machine.label}."
+        return f"Comecei a programar em {machine.repo}, na branch {branch}."
+
+    return ToolHooks(specs, run, dev_repo, develop)
+
+
 def conclude(
     conn: Connection, job: dict, status: str, result: str, *, quiet: bool = False,
     payload: dict | None = None,
@@ -79,7 +197,8 @@ def conclude(
             extra["quiet"] = True
         update_card(conn, job["card_id"], status, step=None, **extra)
         if conn.execute(
-            """UPDATE agent_jobs SET state = 'finished'
+            """UPDATE agent_jobs SET state = 'finished',
+                   payload = CASE WHEN kind = 'browse' THEN NULL ELSE payload END
                WHERE id = %s AND state <> 'finished' RETURNING id""",
             (job["id"],),
         ).fetchone() and not quiet:
@@ -90,7 +209,9 @@ def execute(conn: Connection, job: dict) -> None:
     if job["bot_id"] is None:
         conclude(conn, job, "error", "O bot responsável pela tarefa foi excluído.")
         return
-    if job["state"] == "running" and job["kind"] == "browse":
+    data = job["payload"] or {}
+    browser_result = data.get("result") if job["kind"] == "browse" else None
+    if job["state"] == "running" and job["kind"] == "browse" and browser_result is None:
         browser.agent_finish(job["bot_id"])
         conclude(
             conn, job, "error",
@@ -116,17 +237,23 @@ def execute(conn: Connection, job: dict) -> None:
             return
         integration = load_integration(conn, owner)
         conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
-        update_card(conn, job["card_id"], "running")
+        if browser_result is None:
+            update_card(conn, job["card_id"], "running")
     bot = BotProfile(**profile)
     build, byok = workspace_provider(owner, integration, job["allow_external_ai"])
     if job["kind"] == "browse":
-        agent.Run(agent.AgentJob(
-            company_id=owner.company_id, user_id=owner.user_id,
-            conversation_id=job["conversation_id"], conversation_bot_id=job["conversation_bot_id"],
-            bot_id=job["bot_id"], profile=bot, goal=job["goal"], start_url=job["start_url"],
-            card_id=job["card_id"], byok=byok, tier=credits.agent_tier(bot.model_tier),
-            provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
-        ), conn).run(job["id"])
+        if browser_result is not None:
+            result = ToolResult.model_validate(browser_result)
+        else:
+            result = agent.Run(agent.AgentJob(
+                company_id=owner.company_id, user_id=owner.user_id,
+                conversation_id=job["conversation_id"], conversation_bot_id=job["conversation_bot_id"],
+                bot_id=job["bot_id"], profile=bot, goal=job["goal"], start_url=job["start_url"],
+                card_id=job["card_id"], byok=byok, tier=credits.agent_tier(bot.model_tier),
+                provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
+            ), conn).run(job["id"], resume="turn" in data)
+        if result is not None:
+            resume_browse(conn, job, owner, bot, build, byok, result)
         return
 
     if job["kind"] == "routine":
@@ -156,6 +283,70 @@ def execute(conn: Connection, job: dict) -> None:
             conclude(conn, job, "done", decision.text)
     except (credits.LimitReached, ProviderError) as exc:
         conclude(conn, job, "error", str(exc))
+
+
+def resume_browse(
+    conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
+    build: Callable[[str], LLMProvider], byok: bool, result: ToolResult,
+) -> None:
+    """Entrega o resultado do navegador ao turno que pediu a consulta."""
+    data = job["payload"]
+    conversation_id = job["conversation_id"]
+    allow_external_ai = job["allow_external_ai"]
+    context = ChatContext.model_validate(data["turn"])
+    context.think = data.get("think", False)
+    context.tier = data.get("tier")
+    context.tool_results.append(result)
+    attachment_ids = [UUID(value) for value in data.get("attachment_ids", [])]
+    # O resultado da navegação já está salvo. A continuação, seus efeitos no chat e a
+    # conclusão da fila são uma transação, assim um reinício não repete a entrega.
+    with conn.transaction(), usage.recording() as calls:
+        try:
+            files = attachments.owned(conn, owner.company_id, owner.user_id, attachment_ids)
+        except attachments.AttachmentError as exc:
+            post(conn, conversation_id, str(exc), bot.name)
+        else:
+            context.attachments, context.images = attachments.for_context(files)
+            context.memories = memory.load(conn, owner.company_id, owner.user_id)
+            teammates = conn.execute(
+                """SELECT id, name, instructions, focus, tone, model_tier FROM bots
+                   WHERE company_id = %s AND user_id = %s AND id <> %s AND name = ANY(%s)""",
+                (owner.company_id, owner.user_id, job["bot_id"], [mate.name for mate in context.team]),
+            ).fetchall()
+            team = [(row["id"], BotProfile(**row)) for row in teammates]
+            bot_ids = {id(profile): bot_id for bot_id, profile in team}
+            bot_ids[id(bot)] = job["bot_id"]
+            meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
+            billing = credits.TurnBilling(meter, build, calls, bot_ids)
+
+            def on_browse(profile: BotProfile, choice: Browse, card_id: int, steps: int) -> None:
+                queue_browse(
+                    conn, meter, conversation_id, card_id, bot_ids[id(profile)], profile, choice,
+                    context, steps, attachment_ids,
+                )
+
+            def on_delegate(sender: BotProfile | None, decision: Delegate) -> bool:
+                for target_id, target in [*team, (job["bot_id"], bot)]:
+                    if target is not sender and target.name.casefold() == decision.teammate.casefold():
+                        propose(conn, conversation_id, target_id, target.name, decision.task,
+                                sender.name if sender else bot.name)
+                        return True
+                return False
+
+            try:
+                run_turn(
+                    conn, owner.company_id, conversation_id, context, [bot],
+                    roster=[(profile.name, profile) for _, profile in team],
+                    on_browse=on_browse, billing=billing, on_delegate=on_delegate,
+                    tools=chat_tools(conn, owner, allow_external_ai, conversation_id, bot_ids),
+                    memory=memory_hooks(conn, owner.company_id, owner.user_id, context),
+                    resumed_steps=data["steps"],
+                )
+            except ProviderError:
+                # O turno já registrou o erro do provedor no chat.
+                pass
+        usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
+        conn.execute("UPDATE agent_jobs SET state = 'finished', payload = NULL WHERE id = %s", (job["id"],))
 
 
 def last_result(conn: Connection, job: dict) -> str | None:

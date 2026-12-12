@@ -5,6 +5,7 @@ import pytest
 
 from app.providers import (
     Browse,
+    Builtin,
     ChatCompletionsProvider,
     ChatContext,
     Check,
@@ -12,8 +13,13 @@ from app.providers import (
     ProviderError,
     Recall,
     Reply,
+    RoutineRequest,
     Schedule,
+    ToolResult,
+    action_tools,
+    check_available,
     configured_provider,
+    parse_decision,
 )
 
 CONTEXT = ChatContext(history=[], recent_checks=[], message="Tem lead fora do CRM?")
@@ -180,3 +186,99 @@ def test_broken_answer_gets_one_retry_with_web_search_on_alibaba(monkeypatch):
     assert len(sent) == 2 and all(body["enable_search"] for body in sent)
     assert json.loads(sent[0]["messages"][1]["content"])["web_search"] is True
     assert "não era um objeto JSON válido" in sent[1]["messages"][1]["content"]
+
+
+@pytest.mark.parametrize("fields", [
+    {},
+    {"interval_minutes": 5},
+    {"interval_minutes": 60, "at": "08:00"},
+    {"interval_minutes": 1440, "at": "08:90"},
+])
+def test_routine_requires_a_compatible_schedule(fields):
+    with pytest.raises(ValueError):
+        parse_decision(json.dumps({"action": "routine", "goal": "Resumo de notícias", **fields}))
+
+
+def test_routine_canonicalizes_minutes_and_hours_without_changing_them():
+    assert parse_decision(
+        '{"action":"routine","goal":"Notícias","interval_minutes":"1440","at":"8:30"}'
+    ) == RoutineRequest(goal="Notícias", interval_minutes=1440, at="08:30")
+
+
+def test_retries_task_in_the_wrong_category_and_preserves_time(monkeypatch):
+    answers = iter([
+        {"action": "propose_recheck", "delay_minutes": 120},
+        {"action": "routine", "goal": "Resumo de notícias", "interval_minutes": 1440, "at": "08:30"},
+    ])
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(next(answers))}}]})
+
+    install_transport(monkeypatch, handler)
+    ctx = CONTEXT.model_copy(update={"message": "Todo dia às 8h30, me manda um resumo das notícias"})
+    assert real_provider().decide(ctx) == RoutineRequest(goal="Resumo de notícias", interval_minutes=1440, at="08:30")
+    assert "O pedido é recorrente" in sent[1]["messages"][1]["content"]
+
+
+def test_wrong_frequency_after_retry_becomes_a_clarification(monkeypatch):
+    content = '{"action":"routine","goal":"Conferir preços","interval_minutes":1440}'
+    install_transport(monkeypatch, lambda request: httpx.Response(
+        200, json={"choices": [{"message": {"content": content}}]},
+    ))
+    ctx = CONTEXT.model_copy(update={"message": "Confere os preços a cada 2 horas"})
+    decision = real_provider().decide(ctx)
+    assert isinstance(decision, Reply)
+    assert "frequência" in decision.text
+
+
+def test_qwen_chooses_text_search_from_native_functions(monkeypatch):
+    def handler(request):
+        payload = json.loads(request.content)
+        functions = {tool["function"]["name"]: tool["function"] for tool in payload["tools"]}
+        assert {"pesquisar_web", "executar_python"} <= functions.keys()
+        assert {"builtin_tool", "buscar_imagens", "browse"}.isdisjoint(functions)
+        assert payload["tool_choice"] == "auto"
+        assert not payload.get("enable_search")
+        call = {"name": "pesquisar_web", "arguments": '{"task":"Resumo de hoje com fontes"}'}
+        return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [{"function": call}]}}]})
+
+    monkeypatch.setenv("LLM_BUILTIN_TOOLS", "1")
+    install_transport(monkeypatch, handler)
+    provider = ChatCompletionsProvider(
+        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "qwen-max", "test", native_tools=True,
+    )
+    ctx = CONTEXT.model_copy(update={"message": "Quais são as notícias do dia?"})
+    assert provider.decide(ctx) == Builtin(tool="web_search", task="Resumo de hoje com fontes")
+
+
+def test_streaming_rejection_retries_without_streaming(monkeypatch):
+    def handler(request):
+        if json.loads(request.content).get("stream"):
+            return httpx.Response(400)
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"action":"reply","text":"Oi!"}'}}]})
+
+    install_transport(monkeypatch, handler)
+    chunks = []
+    assert real_provider().decide_streaming(CONTEXT, chunks.append) == Reply(text="Oi!")
+    assert chunks == []
+
+
+def test_tools_change_after_the_agent_receives_a_result():
+    query = Builtin(tool="web_search", task="Notícias do dia")
+    context = CONTEXT.model_copy(update={
+        "builtin_tools": ["web_search", "code_interpreter"],
+        "tool_results": [ToolResult(
+            server="ZaiZai", tool="web_search", arguments={"task": query.task}, result="Fontes encontradas",
+        )],
+    })
+    with pytest.raises(ValueError, match="Já consultou"):
+        check_available(context, query)
+    follow_up = Builtin(tool="web_search", task="Confirme a manchete com a fonte original")
+    assert check_available(context, follow_up) == follow_up
+
+    context.tool_results[0].error = True
+    names = {tool["function"]["name"] for tool in action_tools(context)}
+    assert "pesquisar_web" not in names
+    assert "executar_python" in names

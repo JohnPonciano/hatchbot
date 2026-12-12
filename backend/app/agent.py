@@ -35,12 +35,15 @@ from .providers import (
     Press,
     ProviderError,
     Scroll,
+    ToolResult,
     TypeText,
+    VisitedPage,
 )
 
 logger = logging.getLogger(__name__)
 
 MAX_STEPS = 15
+MAX_VISITED_PAGES = 6
 # Passos seguidos que a IA pode errar antes de desistir e pedir ajuda.
 MAX_MISSES = 3
 # Quanto tempo o agente espera a pessoa devolver o controle antes de desistir.
@@ -124,6 +127,7 @@ class Run:
         self.conn = conn
         self.card = card_payload(job)
         self.started = False
+        self.visited: dict[str, VisitedPage] = {}
         self.meter = credits.Meter(conn, job.company_id, job.user_id, job.byok)
         self.calls: list[usage.UsageEvent] = []
         self.spent = Decimal(0)
@@ -200,6 +204,12 @@ class Run:
             if raw.get("gone"):
                 return "stopped", ""
             page = PageSnapshot.model_validate(raw)
+            prior_pages = [item for url, item in self.visited.items() if url != page.url]
+            if page.url.startswith(("https://", "http://")):
+                self.visited.pop(page.url, None)
+                self.visited[page.url] = VisitedPage(url=page.url, title=page.title, text=page.text[:1500])
+                if len(self.visited) > MAX_VISITED_PAGES:
+                    del self.visited[next(iter(self.visited))]
             cap = self.meter.snapshot().agent_task_cap
             remaining = None if job.byok else Decimal(cap) - self.spent
             self.update(step="Pensando no próximo passo…")
@@ -220,6 +230,7 @@ class Run:
                                 done_steps=self.card["steps"][-8:],
                                 step=thought,
                                 max_steps=MAX_STEPS,
+                                visited_pages=prior_pages,
                             )
                         )
                         misses = 0
@@ -265,7 +276,7 @@ class Run:
             "ou me peça para continuar."
         )
 
-    def run(self, job_id: int) -> None:
+    def run(self, job_id: int, *, resume: bool = False) -> ToolResult | None:
         job = self.job
         status, text = "error", ""
         with usage.recording() as calls:
@@ -288,6 +299,18 @@ class Run:
                 text = "Parei de usar o navegador, como você pediu."
             with self.conn.transaction():
                 self.update(status=status, step=None)
-                post(self.conn, job.conversation_id, text, job.profile.name)
                 usage.save(self.conn, job.company_id, job.user_id, job.conversation_bot_id, calls)
-                self.conn.execute("UPDATE agent_jobs SET state = 'finished' WHERE id = %s", (job_id,))
+                if resume and status == "done":
+                    result = ToolResult(
+                        server="ZaiZai", tool="browse", result=text,
+                        arguments={"goal": self.job.goal, "url": self.job.start_url},
+                        sources=list(self.visited),
+                    )
+                    self.conn.execute(
+                        "UPDATE agent_jobs SET payload = payload || %s WHERE id = %s",
+                        (Jsonb({"result": result.model_dump(mode="json")}), job_id),
+                    )
+                    return result
+                post(self.conn, job.conversation_id, text, job.profile.name)
+                self.conn.execute("UPDATE agent_jobs SET state = 'finished', payload = NULL WHERE id = %s", (job_id,))
+        return None
