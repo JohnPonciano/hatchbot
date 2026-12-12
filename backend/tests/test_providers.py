@@ -237,11 +237,11 @@ def test_qwen_chooses_text_search_from_native_functions(monkeypatch):
     def handler(request):
         payload = json.loads(request.content)
         functions = {tool["function"]["name"]: tool["function"] for tool in payload["tools"]}
-        assert {"pesquisar_web", "executar_python"} <= functions.keys()
-        assert {"builtin_tool", "buscar_imagens", "browse"}.isdisjoint(functions)
+        assert {"web_pesquisar", "codigo_rodar"} <= functions.keys()
+        assert {"builtin_tool", "imagens_buscar", "browse"}.isdisjoint(functions)
         assert payload["tool_choice"] == "auto"
         assert not payload.get("enable_search")
-        call = {"name": "pesquisar_web", "arguments": '{"task":"Resumo de hoje com fontes"}'}
+        call = {"name": "web_pesquisar", "arguments": '{"task":"Resumo de hoje com fontes"}'}
         return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [{"function": call}]}}]})
 
     monkeypatch.setenv("LLM_BUILTIN_TOOLS", "1")
@@ -280,5 +280,5 @@ def test_tools_change_after_the_agent_receives_a_result():
 
     context.tool_results[0].error = True
     names = {tool["function"]["name"] for tool in action_tools(context)}
-    assert "pesquisar_web" not in names
-    assert "executar_python" in names
+    assert "web_pesquisar" not in names
+    assert "codigo_rodar" in names
