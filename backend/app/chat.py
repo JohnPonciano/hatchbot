@@ -7,13 +7,14 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import attachments
+from . import attachments, memory as bot_memory
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
 from .leads import check_leads, check_summary
 from .providers import (
     HANNI_NAME,
+    REPLY_LIMIT,
     BotProfile,
     Browse,
     CampaignFailures,
@@ -46,6 +47,7 @@ from .providers import (
     WatchRequest,
     configured_provider,
     proposal_conflict,
+    repeated_browse,
 )
 from .routines import proposal as routine_proposal
 from .watch import proposal as watch_proposal
@@ -92,8 +94,8 @@ MAX_BOT_REPLIES = 4
 
 
 Roster = Sequence[tuple[str, BotProfile | None]]
-# Chamado quando um bot decide usar o navegador: recebe o bot, a decisão e o id do card.
-OnBrowse = Callable[[BotProfile, Browse, int], None]
+# Recebe o bot, a decisão, o ID do card e o número da etapa que pediu a navegação.
+OnBrowse = Callable[[BotProfile, Browse, int, int], None]
 NO_BROWSER = (
     "Eu não tenho navegador próprio. Chame um bot com @Nome e ligue o Modo agente no botão + "
     "para ele navegar por você."
@@ -148,9 +150,31 @@ class MemoryHooks:
     forget: Callable[[BotProfile | None, Memory], str]
 
 
+def memory_hooks(conn: Connection, company_id: UUID, user_id: UUID, context: ChatContext) -> MemoryHooks:
+    def name(bot: BotProfile | None) -> str:
+        return HANNI_NAME if bot is None else bot.name
+
+    def remember(bot: BotProfile | None, fact: str) -> str:
+        text = bot_memory.remember(conn, company_id, user_id, name(bot), fact)
+        # A próxima etapa já vê o item novo.
+        with conn.transaction():
+            # Em transação própria: um SELECT solto abriria uma implícita e o rollback do fim
+            # do turno apagaria as respostas.
+            context.memories = bot_memory.load(conn, company_id, user_id)
+        return text
+
+    def forget(bot: BotProfile | None, item: Memory) -> str:
+        text = bot_memory.forget(conn, company_id, user_id, item)
+        with conn.transaction():
+            context.memories = bot_memory.load(conn, company_id, user_id)
+        return text
+
+    return MemoryHooks(remember, forget)
+
+
 @dataclass
 class ToolHooks:
-    """Ferramentas MCP do turno. A API monta: quais o bot vê e como cada chamada roda.
+    """Ferramentas que o bot vê no turno e como cada chamada roda.
 
     run devolve o resultado quando a ferramenta rodou (só leitura) e None quando postou um
     cartão pedindo aprovação. Os dois caminhos já registram o cartão na conversa.
@@ -181,6 +205,7 @@ def write_file(
                 attachments=context.attachments,
                 recent_files=context.recent_files,
                 images=context.images,
+                tool_results=context.tool_results,
             ))
         except ProviderError as exc:
             return f"Não consegui usar a ferramenta agora. {exc}"
@@ -195,6 +220,7 @@ def write_file(
             bot=bot,
             attachments=context.attachments,
             recent_files=context.recent_files,
+            tool_results=context.tool_results,
         ))
     except ProviderError as exc:
         return f"Não consegui escrever o arquivo agora. {exc}"
@@ -284,6 +310,7 @@ def run_turn(
     memory: MemoryHooks | None = None,
     on_step: OnStep | None = None,
     on_delta: Callable[[str], None] | None = None,
+    resumed_steps: int = 0,
 ) -> None:
     """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida.
 
@@ -295,10 +322,10 @@ def run_turn(
     provider = None
     plan: Plan | None = None
     queue = list(bots)
-    answered: list[BotProfile | None] = []
+    answered = queue[:1] if resumed_steps else []
     tool_calls = 0
-    steps = 0
-    again = False
+    steps = resumed_steps
+    again = bool(resumed_steps)
 
     def step(bot: BotProfile | None, text: str) -> None:
         if on_step is not None:
@@ -310,6 +337,14 @@ def run_turn(
             decision = streaming(context, on_delta)
         else:
             decision = active.decide(context)
+        if isinstance(decision, Browse) and (context.last_step or repeated_browse(context, decision)):
+            result = next(
+                (item for item in reversed(context.tool_results) if item.server == "ZaiZai" and item.tool == "browse"),
+                None,
+            )
+            if result:
+                return Reply(text=result.result[:REPLY_LIMIT])
+            return Reply(text="Cheguei ao limite de etapas deste pedido.")
         if reason := proposal_conflict(context, decision):
             return Reply(text=f"{reason} Como você quer agendar essa tarefa?")
         return decision
@@ -539,7 +574,7 @@ def run_turn(
                 payload = {**(payload or {}), "suggestions": decision.suggestions}
             message_id = post(conn, conversation_id, content, bot_name, kind, payload)
             if browse and isinstance(decision, Browse) and bot is not None and on_browse:
-                on_browse(bot, decision, message_id)
+                on_browse(bot, decision, message_id, steps)
             if isinstance(decision, Schedule) and schedule:
                 conn.execute(
                     """INSERT INTO proposals (conversation_id, message_id, action, run_at)
