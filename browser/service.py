@@ -359,7 +359,11 @@ class Session:
 
 
 SNAPSHOT_JS = """() => {
-  for (const old of document.querySelectorAll('[data-zz]')) old.removeAttribute('data-zz')
+  const clearZz = (root) => {
+    for (const old of root.querySelectorAll('[data-zz]')) old.removeAttribute('data-zz')
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) clearZz(el.shadowRoot)
+  }
+  clearZz(document)
   const selector = 'a[href],button,input:not([type=hidden]),textarea,select,summary,' +
     '[role=button],[role=link],[role=textbox],[role=tab],[role=menuitem],[role=option],' +
     '[role=checkbox],[role=combobox],[role=searchbox],[contenteditable=""],[contenteditable=true],' +
