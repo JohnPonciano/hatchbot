@@ -662,6 +662,8 @@ export interface DayPoint {
 }
 
 export interface PlatformMetrics {
+  primary_ai: { provider: string; model: string | null; host: string | null }
+  own_credits: { mode: CreditMode; month: CreditWindow; packs_left: number }
   kpis: {
     companies: number
     companies_new: number

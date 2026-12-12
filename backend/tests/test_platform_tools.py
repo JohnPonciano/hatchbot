@@ -12,14 +12,21 @@ def bruno_company(ana):
     return ana.get("/api/platform/users", params={"q": "bruno@demo.local"}).json()[0]["company_id"]
 
 
-def test_metrics_and_company_profile(database):  # noqa: F811
+def test_metrics_and_company_profile(database, monkeypatch):  # noqa: F811
     ana = login(client())
     login(client(), "bruno@demo.local")
+    monkeypatch.setenv("LLM_MODEL", "qwen-plus")
+    monkeypatch.setenv("LLM_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
     data = ana.get("/api/platform/metrics").json()
     assert len(data["series"]) == 30
     assert data["kpis"]["dau"] >= 2 and data["kpis"]["mau"] >= 2
     assert {"calls", "errors", "tokens", "latency_ms"} <= set(data["kpis"]["ai"])
     assert "browser" in data["services"] and "jobs" in data["health"]
+    assert data["primary_ai"]["provider"] == "mock"
+    assert data["primary_ai"]["model"] == "qwen-plus"
+    assert data["primary_ai"]["host"] == "dashscope-intl.aliyuncs.com"
+    assert set(data["own_credits"]) == {"mode", "month", "packs_left"}
+    assert {"used", "limit"} <= set(data["own_credits"]["month"])
     assert login(client(), "bruno@demo.local").get("/api/platform/metrics").status_code == 403
 
     company_id = bruno_company(ana)
