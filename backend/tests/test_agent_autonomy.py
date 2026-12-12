@@ -55,3 +55,20 @@ def test_navigation_keys_allowed_but_enter_asks():
 def test_typing_with_submit_is_send():
     assert agent.sends(TypeText(do="type", index=1, text="oi", submit=True), page())
     assert not agent.sends(TypeText(do="type", index=1, text="oi", submit=False), page())
+
+
+def test_unclassified_action_buttons_require_confirmation():
+    # Rótulo "inofensivo" não torna um botão/submit leitura: aceita termo / submete form.
+    for label, tag, kind in (
+        ("Aceitar termos", "button", "button"),
+        ("Salvar", "button", None),
+        ("Submit", "input", "submit"),
+        ("Continuar", "div", "button"),
+    ):
+        snapshot = page(el(1, tag, kind, label))
+        assert not agent.reads(Click(do="click", index=1), snapshot), label
+
+
+def test_submit_kind_requires_confirmation_even_on_container_tag():
+    snapshot = page(el(1, "div", "submit", "Enviar formulário"))
+    assert not agent.reads(Click(do="click", index=1), snapshot)
