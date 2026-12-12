@@ -128,6 +128,22 @@ class RoutineRequest(Action):
     # Horário local "HH:MM" para rotinas diárias; vazio = a cada interval_minutes a partir de agora.
     at: Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")] | None = None
 
+    @field_validator("interval_minutes", mode="before")
+    @classmethod
+    def _coerce_minutes(cls, value: Any) -> Any:
+        if isinstance(value, str) and value.strip().isdigit():
+            return int(value.strip())
+        return value
+
+    @field_validator("at", mode="before")
+    @classmethod
+    def _pad_hour(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            match = re.fullmatch(r"(\d{1,2}):(\d{2})", value.strip())
+            if match:
+                return f"{int(match[1]):02d}:{match[2]}"
+        return value
+
     @model_validator(mode="after")
     def clock_requires_whole_days(self) -> "RoutineRequest":
         if self.at and self.interval_minutes % 1440:
@@ -2077,9 +2093,11 @@ def visible_builtins(context: ChatContext) -> list[BuiltinTool]:
     create_video = bool(re.search(r"\b(ger\w*|cri\w*|fa(ca|z))\b.{0,65}\bvideo\b", text)) and not re.search(
         r"\b(nao|sem)\s+(ger\w*|cri\w*|fa(ca|z))\b", text,
     )
+    failed = {result.tool for result in context.tool_results if result.server == "ZaiZai" and result.error}
     return [
         tool for tool in context.builtin_tools
-        if (tool != "web_search_image" or visual) and (tool != "image_search" or bool(context.images))
+        if tool not in failed
+        and (tool != "web_search_image" or visual) and (tool != "image_search" or bool(context.images))
         and (tool != "generate_image" or create_image)
         and (tool != "generate_video" or create_video)
     ]
@@ -2733,10 +2751,6 @@ class ChatCompletionsProvider:
             "builtin_tools": builtins, "web_search": chat_search, "sandbox_python": local,
         })
         context = context.model_copy(update={"builtin_tools": visible_builtins(context)})
-        if alibaba_tools.model_studio(self.base_url) and daily_news_request(context):
-            if "web_search" in context.builtin_tools:
-                return daily_news_search(context)
-            return Reply(text="A busca em texto está desativada. Sem consultar fontes, não consigo resumir as notícias atuais.")
         text = prompt_json(context)
         if self.native_tools:
             try:
@@ -2744,6 +2758,11 @@ class ChatCompletionsProvider:
             except NativeToolsRefused as exc:
                 if isinstance(exc.__cause__, ValueError):
                     text += f" Revise a ação anterior. {str(exc.__cause__).splitlines()[0][:220]}"
+        # Atalho de manchetes só no caminho JSON: com function calling, quem escolhe é o modelo.
+        if alibaba_tools.model_studio(self.base_url) and daily_news_request(context):
+            if "web_search" in context.builtin_tools:
+                return daily_news_search(context)
+            return Reply(text="A busca em texto está desativada. Sem consultar fontes, não consigo resumir as notícias atuais.")
         complete = (
             partial(self.complete, think=True)
             if context.think_requested and alibaba(self.base_url) and thinking_mode() != "off"
@@ -2775,6 +2794,13 @@ class ChatCompletionsProvider:
         try:
             return check_available(context, parse_decision(content))
         except (ValueError, ValidationError) as exc:
+            # Conflito de prazo/frequência que persiste após a revisão vira pergunta, não erro.
+            try:
+                revisited = parse_decision(content)
+            except (ValueError, ValidationError):
+                revisited = None
+            if revisited is not None and (conflict := proposal_conflict(context, revisited)):
+                return Reply(text=f"{conflict} Como você quer agendar essa tarefa?")
             raise ProviderError(
                 "O provedor de IA retornou uma resposta fora do formato esperado."
             ) from exc
