@@ -946,6 +946,7 @@ async def agent_start(
     session.agent = {
         "name": str(body.get("name", "Bot"))[:48],
         "goal": str(body.get("goal", ""))[:500],
+        "run_id": body.get("run_id") if isinstance(body.get("run_id"), int) else None,
         "step": "Começando…",
         "paused": False,
         "stopped": False,
@@ -1014,8 +1015,11 @@ async def agent_control(
     bot_id: UUID, body: dict[str, Any], x_browser_token: str | None = Header(None)
 ) -> dict[str, Any]:
     session = running_agent(bot_id, x_browser_token)
-    await session.control(body.get("command"))
-    return dict(session.agent or {})
+    state = session.agent or {}
+    run_id = body.get("run_id")
+    if run_id is None or run_id == state.get("run_id"):
+        await session.control(body.get("command"))
+    return dict(state)
 
 
 @app.get("/sessions/{bot_id}/snapshot")

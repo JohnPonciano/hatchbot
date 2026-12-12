@@ -1915,3 +1915,24 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 .bubble .markdown hr { border: 0; border-top: 1px solid #3a3a3a; margin: 10px 0; }
 .bubble .markdown strong { font-weight: 650; }
 .stream-cursor { display: inline-block; width: 7px; height: 15px; margin-left: 3px; vertical-align: -2px; border-radius: 2px; background: currentColor; animation: pulse 1s ease-in-out infinite; }
+
+.message-actionable { position: relative; -webkit-touch-callout: none; }
+.message-actionable a { -webkit-touch-callout: default; }
+.messenger .message .message-more {
+  position: absolute; inset-block-start: 0; inset-inline-end: 0;
+  min-width: 34px; min-height: 34px; padding: 0; opacity: .45;
+}
+.messenger .message.user .message-more { inset-inline-start: 0; inset-inline-end: auto; }
+.messenger .message .message-more:is(:hover, :focus-visible),
+.messenger .message-actionable:hover .message-more { opacity: 1; }
+.message-edited { color: var(--faint); font-size: .72rem; padding-inline: 8px; }
+.edit-message-dialog textarea {
+  width: 100%; display: block; min-height: 120px; max-height: 35dvh; resize: vertical;
+  font: inherit; font-size: 16px; color: var(--text); padding: 10px;
+  background: var(--bubble); border: 1px solid var(--line-strong); border-radius: 12px;
+}
+.chat-copy-feedback {
+  position: absolute; inset-block-end: calc(100% + 4px); inset-inline-end: 16px;
+  margin: 0; padding: 6px 10px; border-radius: 10px; background: var(--raised); color: var(--text);
+  border: 1px solid var(--line-strong); z-index: 5; font-size: .82rem;
+}

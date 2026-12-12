@@ -97,6 +97,7 @@ from .providers import (
     server_ai_is_local,
 )
 from .templates import BotInput
+from .turns import ChatTurn, TurnCancelled
 from .registration import (
     LocalRegistration,
     RegistrationAcceptance,
@@ -256,6 +257,7 @@ class Message(Payload):
     agent: bool = True
     # De onde veio o texto: "voice" quando a pessoa gravou uma mensagem de voz.
     source: Literal["voice"] | None = None
+    edit_id: Annotated[int, Field(gt=0)] | None = None
 
 
 class AgentCommand(Payload):
@@ -2020,25 +2022,44 @@ def chat(
 
 @router.post("/chat")
 def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
-    if len(set(payload.bot_ids)) != len(payload.bot_ids):
-        raise HTTPException(422, "Selecione cada bot apenas uma vez.")
-    if not payload.content and not payload.attachment_ids:
-        raise HTTPException(422, "Escreva uma mensagem ou anexe um arquivo.")
-    if any(plugin not in APP_URLS for plugin in payload.plugins):
-        raise HTTPException(422, "Plugin desconhecido.")
-    plugins = [
-        Plugin(id=app.id, name=app.name, url=app.url)
-        for app in browser.APPS
-        if app.id in payload.plugins
-    ]
-    if payload.bot_id is not None:
-        if payload.bot_ids:
-            raise HTTPException(422, "Envie bot_id ou bot_ids, não os dois.")
-        payload = payload.model_copy(update={"bot_ids": [payload.bot_id]})
-        # bot_ids recebe o dono da conversa; as menções podem trocar quem responde.
-
+    stopped_browsers: list[tuple[UUID, int]] = []
     owner = IntegrationOwner(user.company_id, user.id)
     with conn.transaction():
+        if payload.edit_id is not None:
+            original = conn.execute(
+                """SELECT m.payload FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                   WHERE m.id = %s AND m.role = 'user' AND c.company_id = %s AND c.user_id = %s
+                     AND c.bot_id IS NOT DISTINCT FROM %s::uuid""",
+                (payload.edit_id, user.company_id, user.id, payload.bot_id),
+            ).fetchone()
+            if original is None:
+                raise HTTPException(404, "Mensagem não encontrada nesta conversa.")
+            data = original["payload"] or {}
+            plugin_names = data.get("plugins", [])
+            payload = payload.model_copy(update={
+                "attachment_ids": [UUID(item["id"]) for item in data.get("attachments", [])],
+                "plugins": [app.id for app in browser.APPS if app.name in plugin_names],
+                "agent": bool(data.get("agent")),
+                "bot_ids": [UUID(bot_id) for bot_id in data.get("bot_ids", [])],
+                "source": None,
+            })
+        if len(set(payload.bot_ids)) != len(payload.bot_ids):
+            raise HTTPException(422, "Selecione cada bot apenas uma vez.")
+        if not payload.content and not payload.attachment_ids:
+            raise HTTPException(422, "Escreva uma mensagem ou anexe um arquivo.")
+        if any(plugin not in APP_URLS for plugin in payload.plugins):
+            raise HTTPException(422, "Plugin desconhecido.")
+        plugins = [
+            Plugin(id=app.id, name=app.name, url=app.url)
+            for app in browser.APPS
+            if app.id in payload.plugins
+        ]
+        if payload.bot_id is not None:
+            if payload.bot_ids:
+                raise HTTPException(422, "Envie bot_id ou bot_ids, não os dois.")
+            payload = payload.model_copy(update={"bot_ids": [payload.bot_id]})
+            # bot_ids recebe o dono da conversa; as menções podem trocar quem responde.
+
         integration = load_integration(conn, owner)
         rows = conn.execute(
             """SELECT id, name, instructions, focus, tone, model_tier FROM bots
@@ -2059,10 +2080,12 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         elif not bots:
             bots = mentioned(payload.content, roster) or [None]
         conversation_id = conversation_for(conn, user, payload.bot_id)
+        conn.execute("SELECT id FROM conversations WHERE id = %s FOR NO KEY UPDATE", (conversation_id,))
         history = conn.execute(
             """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s
+               AND (%s::bigint IS NULL OR id <> %s)
                ORDER BY id DESC LIMIT %s""",
-            (conversation_id, HISTORY_LIMIT),
+            (conversation_id, payload.edit_id, payload.edit_id, HISTORY_LIMIT),
         ).fetchall()
         memories = memory.load(conn, user.company_id, user.id)
         checks = conn.execute(
@@ -2085,8 +2108,16 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             extras["agent"] = True
         if payload.source == "voice":
             extras["source"] = "voice"
-        append_message(conn, conversation_id, "user", payload.content, payload=extras or None)
-        set_busy(conn, user, conversation_id, payload.bot_id, True)
+        if payload.bot_id is None and payload.bot_ids:
+            extras["bot_ids"] = [str(bot_id) for bot_id in payload.bot_ids]
+        if payload.edit_id is not None:
+            stopped_browsers = cancel_chat_work(conn, user, conversation_id, payload.bot_id)
+            extras["edited"] = True
+        message_id = append_message(conn, conversation_id, "user", payload.content, payload=extras or None)
+        chat_turn = ChatTurn(conversation_id, message_id)
+        set_busy(conn, user, conversation_id, payload.bot_id, True, message_id)
+    for bot_id, run_id in stopped_browsers:
+        browser.stop_run(bot_id, run_id)
     file_texts, images = attachments.for_context(files)
     # Roteador: mensagem trivial vai no nível rápido; pedido difícil liga o raciocínio.
     plan_route = route(payload.content, len(file_texts), len(images))
@@ -2111,7 +2142,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     def turn(conn: Connection) -> str | None:
         """O turno dos bots. Devolve o erro do provedor de IA, se houver (já postado no chat)."""
         bot_ids = {id(bot): bot_id for bot_id, bot in team.items()}
-        steps = StepNotifier(user, conversation_id, payload.bot_id)
+        steps = StepNotifier(user, chat_turn, payload.bot_id)
         with usage.recording() as calls:
             try:
                 build, byok = workspace_provider(owner, integration, user.allow_external_ai)
@@ -2126,7 +2157,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                 def on_browse(bot: BotProfile, decision: Browse, card_id: int, steps: int) -> None:
                     jobs.queue_browse(
                         conn, meter, conversation_id, card_id, bot_ids[id(bot)], bot, decision,
-                        context, steps, payload.attachment_ids,
+                        context, steps, payload.attachment_ids, chat_turn=chat_turn,
                     )
 
                 def on_delegate(sender: BotProfile | None, decision: Delegate) -> bool:
@@ -2154,12 +2185,15 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                     on_delegate,
                     jobs.chat_tools(
                         conn, IntegrationOwner(user.company_id, user.id), user.allow_external_ai,
-                        conversation_id, bot_ids,
+                        conversation_id, bot_ids, chat_turn=chat_turn,
                     ),
                     memory_hooks(conn, user.company_id, user.id, context),
                     steps,
                     steps.delta,
+                    chat_turn=chat_turn,
                 )
+            except TurnCancelled:
+                return None
             except ProviderError as exc:
                 return str(exc)
             finally:
@@ -2168,13 +2202,13 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                     conn.rollback()
                 with conn.transaction():
                     usage.save(conn, user.company_id, user.id, payload.bot_id, calls)
-                    set_busy(conn, user, conversation_id, payload.bot_id, False)
+                    set_busy(conn, user, conversation_id, payload.bot_id, False, message_id)
         return None
 
     if chat_background():
         # Em segundo plano: a resposta continua mesmo se a pessoa fechar a janela ou o celular
         # derrubar a conexão. O chat acompanha pelo /api/events e por /api/chat/state.
-        CHAT_TURNS.submit(background_turn, turn, user, conversation_id, payload.bot_id)
+        CHAT_TURNS.submit(background_turn, turn, user, chat_turn, payload.bot_id)
         return Response(status_code=202)
     error = turn(conn)
     if error is not None:
@@ -2196,7 +2230,7 @@ def chat_background() -> bool:
 
 
 def background_turn(
-    turn: Callable[[Connection], str | None], user: User, conversation_id: UUID, bot_id: UUID | None
+    turn: Callable[[Connection], str | None], user: User, chat_turn: ChatTurn, bot_id: UUID | None
 ) -> None:
     try:
         with connect() as conn:
@@ -2205,16 +2239,16 @@ def background_turn(
         logger.exception("O turno do chat falhou em segundo plano.")
         # O turno não chegou a desligar o "trabalhando": desliga aqui para a tela não travar.
         with suppress(Exception), connect() as conn, conn.transaction():
-            set_busy(conn, user, conversation_id, bot_id, False)
+            set_busy(conn, user, chat_turn.conversation_id, bot_id, False, chat_turn.message_id)
 
 
 class StepNotifier:
     """Mostra ao vivo a etapa em que o bot está (Pensando…, Rodando código…). Usa uma conexão
     própria em autocommit: as do turno ficam dentro de transações e só avisariam no fim."""
 
-    def __init__(self, user: User, conversation_id: UUID, bot_id: UUID | None) -> None:
+    def __init__(self, user: User, chat_turn: ChatTurn, bot_id: UUID | None) -> None:
         self.user = user
-        self.conversation_id = conversation_id
+        self.chat_turn = chat_turn
         self.bot_id = bot_id
         self.conn: Connection | None = None
         self.last = ""
@@ -2226,24 +2260,38 @@ class StepNotifier:
             self.conn.autocommit = True
         return self.conn
 
+    def publish(self, event: dict, heartbeat: bool) -> None:
+        conn = self._connection()
+        notify = json.dumps({
+            **event, "user_id": str(self.user.id), "bot_id": str(self.bot_id) if self.bot_id else None,
+        })
+        predicate = "id = %s AND active_turn_message_id = %s AND busy_since IS NOT NULL"
+        params = (self.chat_turn.conversation_id, self.chat_turn.message_id)
+        if heartbeat:
+            row = conn.execute(
+                f"""WITH current AS (UPDATE conversations SET busy_since = clock_timestamp()
+                     WHERE {predicate} RETURNING 1)
+                     SELECT pg_notify('dot_events', %s) FROM current""",
+                (*params, notify),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                f"SELECT pg_notify('dot_events', %s) FROM conversations WHERE {predicate} FOR SHARE",
+                (notify, *params),
+            ).fetchone()
+        if row is None:
+            self.chat_turn.ensure(conn)
+
     def delta(self, text: str) -> None:
         """Trecho do reply escrito ao vivo: vai para a bolha de streaming no chat."""
         if not text:
             return
         try:
-            conn = self._connection()
             now = time.monotonic()
-            if now - self.last_beat > 5:
+            heartbeat = now - self.last_beat > 5
+            if heartbeat:
                 self.last_beat = now
-                conn.execute(
-                    "UPDATE conversations SET busy_since = clock_timestamp()"
-                    " WHERE id = %s AND busy_since IS NOT NULL",
-                    (self.conversation_id,),
-                )
-            conn.execute("SELECT pg_notify('dot_events', %s)", (json.dumps({
-                "type": "delta", "user_id": str(self.user.id),
-                "bot_id": str(self.bot_id) if self.bot_id else None, "text": text,
-            }),))
+            self.publish({"type": "delta", "text": text}, heartbeat)
         except psycopg.Error:
             logger.warning("Não consegui transmitir o trecho da resposta.", exc_info=True)
 
@@ -2252,17 +2300,7 @@ class StepNotifier:
             return
         self.last = text
         try:
-            conn = self._connection()
-            # Batimento: enquanto o bot avança de etapa, ele continua aparecendo como trabalhando.
-            conn.execute(
-                "UPDATE conversations SET busy_since = clock_timestamp() WHERE id = %s AND busy_since IS NOT NULL",
-                (self.conversation_id,),
-            )
-            conn.execute("SELECT pg_notify('dot_events', %s)", (json.dumps({
-                "type": "busy", "user_id": str(self.user.id),
-                "bot_id": str(self.bot_id) if self.bot_id else None, "busy": True,
-                "step": text,
-            }),))
+            self.publish({"type": "busy", "busy": True, "step": text}, True)
         except psycopg.Error:
             logger.warning("Não consegui avisar a etapa do bot.", exc_info=True)
 
@@ -2274,25 +2312,54 @@ class StepNotifier:
 
 
 def set_busy(
-    conn: Connection, user: User, conversation_id: UUID, bot_id: UUID | None, busy: bool
+    conn: Connection, user: User, conversation_id: UUID, bot_id: UUID | None, busy: bool,
+    message_id: int | None = None,
 ) -> None:
+    if busy:
+        row = conn.execute(
+            """UPDATE conversations SET busy_since = clock_timestamp(), active_turn_message_id = %s
+               WHERE id = %s RETURNING id""",
+            (message_id, conversation_id),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            """UPDATE conversations SET busy_since = NULL WHERE id = %s
+               AND (%s::bigint IS NULL OR active_turn_message_id = %s) RETURNING id""",
+            (conversation_id, message_id, message_id),
+        ).fetchone()
+    if row is not None:
+        conn.execute("SELECT pg_notify('dot_events', %s)", (json.dumps({
+            "type": "busy", "user_id": str(user.id), "bot_id": str(bot_id) if bot_id else None, "busy": busy,
+        }),))
+
+
+def cancel_chat_work(
+    conn: Connection, user: User, conversation_id: UUID, bot_id: UUID | None,
+) -> list[tuple[UUID, int]]:
     conn.execute(
-        "UPDATE conversations SET busy_since = CASE WHEN %s THEN clock_timestamp() END WHERE id = %s",
-        (busy, conversation_id),
+        """UPDATE conversations c SET cancelled_through_message_id = GREATEST(
+               c.cancelled_through_message_id,
+               COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user'), 0)
+           ) WHERE c.id = %s""",
+        (conversation_id,),
     )
-    conn.execute(
-        "SELECT pg_notify('dot_events', %s)",
-        (
-            json.dumps(
-                {
-                    "type": "busy",
-                    "user_id": str(user.id),
-                    "bot_id": str(bot_id) if bot_id else None,
-                    "busy": busy,
-                }
-            ),
-        ),
-    )
+    running = jobs.cancel_chat_jobs(conn, conversation_id)
+    set_busy(conn, user, conversation_id, bot_id, False)
+    return running
+
+
+@router.post("/chat/stop", status_code=204)
+def stop_chat(payload: ReadInput, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        conversation = conn.execute(
+            """SELECT id FROM conversations WHERE company_id = %s AND user_id = %s
+               AND bot_id IS NOT DISTINCT FROM %s::uuid FOR NO KEY UPDATE""",
+            (user.company_id, user.id, payload.bot_id),
+        ).fetchone()
+        running = cancel_chat_work(conn, user, conversation["id"], payload.bot_id) if conversation else []
+    for bot_id, run_id in running:
+        browser.stop_run(bot_id, run_id)
+    return Response(status_code=204)
 
 
 @router.get("/chat/state")
@@ -2301,13 +2368,15 @@ def chat_state(conn: DB, user: CurrentUser, bot_id: UUID | None = None) -> dict:
     porque o aviso de fim pode ter chegado enquanto ela estava em segundo plano."""
     with conn.transaction():
         row = conn.execute(
-            """SELECT COALESCE(busy_since > clock_timestamp() - %s::interval, false) AS busy
+            """SELECT COALESCE(busy_since > clock_timestamp() - %s::interval, false) AS busy,
+                      EXISTS (SELECT 1 FROM agent_jobs j WHERE j.conversation_id = conversations.id
+                              AND j.kind = 'browse' AND j.state <> 'finished') AS browsing
                FROM conversations WHERE company_id = %s AND user_id = %s
                    AND bot_id IS NOT DISTINCT FROM %s::uuid
                ORDER BY created_at DESC LIMIT 1""",
             (BUSY_WINDOW, user.company_id, user.id, bot_id),
         ).fetchone()
-    return {"busy": bool(row and row["busy"])}
+    return {"busy": bool(row and row["busy"]), **({"browsing": True} if row and row["browsing"] else {})}
 
 
 @router.post("/chat/read", status_code=204)

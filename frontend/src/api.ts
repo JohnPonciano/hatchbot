@@ -76,6 +76,7 @@ export interface UserExtras {
   plugins?: string[]
   agent?: boolean
   source?: 'voice'
+  edited?: boolean
 }
 
 export type BrowseStatus = 'queued' | 'running' | 'paused' | 'done' | 'ask' | 'stopped' | 'limit' | 'error'
@@ -226,6 +227,7 @@ export interface WatchAlert {
 }
 
 export interface SendOptions {
+  editId?: number
   attachmentIds?: string[]
   plugins?: string[]
   agent?: boolean
@@ -875,7 +877,8 @@ export const api = {
     return request<Message[]>(`/chat?${query}`, { signal })
   },
   chatState: (botId?: string, signal?: AbortSignal) =>
-    request<{ busy: boolean }>(botId ? `/chat/state?bot_id=${encodeURIComponent(botId)}` : '/chat/state', { signal }),
+    request<{ busy: boolean; browsing?: boolean }>(botId ? `/chat/state?bot_id=${encodeURIComponent(botId)}` : '/chat/state', { signal }),
+  stopChat: (botId?: string) => request<void>('/chat/stop', { method: 'POST', body: { bot_id: botId } }),
   send: (content: string, botId?: string, options: SendOptions = {}) =>
     request<void>('/chat', {
       method: 'POST',
@@ -885,6 +888,7 @@ export const api = {
         attachment_ids: options.attachmentIds ?? [],
         plugins: options.plugins ?? [],
         agent: options.agent ?? false,
+        edit_id: options.editId,
         ...(options.source ? { source: options.source } : {}),
       },
     }),
