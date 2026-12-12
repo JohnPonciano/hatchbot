@@ -1,19 +1,21 @@
 import re
 from collections import Counter
 from collections.abc import Callable, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import attachments, public_pages, python_sandbox
+from . import attachments, memory as bot_memory, public_pages, python_sandbox
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
 from .leads import check_leads, check_summary
 from .providers import (
     HANNI_NAME,
+    REPLY_LIMIT,
     BotProfile,
     Browse,
     CampaignFailures,
@@ -50,8 +52,11 @@ from .providers import (
     daily_news_request,
     daily_news_search,
     page_result,
+    proposal_conflict,
+    repeated_browse,
 )
 from .routines import proposal as routine_proposal
+from .turns import ChatTurn
 from .watch import proposal as watch_proposal
 
 
@@ -95,17 +100,9 @@ def review_check(context: ChatContext) -> str:
 MAX_BOT_REPLIES = 4
 
 
-def web_watch(decision: WatchRequest) -> RoutineRequest:
-    """Vigia de algo da internet vira rotina de pesquisa: o bot busca e manda o que importa."""
-    goal = f"Pesquisar novidades sobre {decision.what} e mandar um resumo curto do que for importante"
-    if decision.urgent_when:
-        goal += f", destacando: {decision.urgent_when}"
-    interval = decision.interval_minutes if decision.interval_minutes >= 60 else 1440
-    return RoutineRequest(goal=goal[:1000], interval_minutes=interval)
-
 Roster = Sequence[tuple[str, BotProfile | None]]
-# Chamado quando um bot decide usar o navegador: recebe o bot, a decisão e o id do card.
-OnBrowse = Callable[[BotProfile, Browse, int], None]
+# Recebe o bot, a decisão, o ID do card e o número da etapa que pediu a navegação.
+OnBrowse = Callable[[BotProfile, Browse, int, int], None]
 NO_BROWSER = (
     "Eu não tenho navegador próprio. Chame um bot com @Nome e ligue o Modo agente no botão + "
     "para ele navegar por você."
@@ -165,9 +162,31 @@ class MemoryHooks:
     forget: Callable[[BotProfile | None, Memory], str]
 
 
+def memory_hooks(conn: Connection, company_id: UUID, user_id: UUID, context: ChatContext) -> MemoryHooks:
+    def name(bot: BotProfile | None) -> str:
+        return HANNI_NAME if bot is None else bot.name
+
+    def remember(bot: BotProfile | None, fact: str) -> str:
+        text = bot_memory.remember(conn, company_id, user_id, name(bot), fact)
+        # A próxima etapa já vê o item novo.
+        with conn.transaction():
+            # Em transação própria: um SELECT solto abriria uma implícita e o rollback do fim
+            # do turno apagaria as respostas.
+            context.memories = bot_memory.load(conn, company_id, user_id)
+        return text
+
+    def forget(bot: BotProfile | None, item: Memory) -> str:
+        text = bot_memory.forget(conn, company_id, user_id, item)
+        with conn.transaction():
+            context.memories = bot_memory.load(conn, company_id, user_id)
+        return text
+
+    return MemoryHooks(remember, forget)
+
+
 @dataclass
 class ToolHooks:
-    """Ferramentas MCP do turno. A API monta: quais o bot vê e como cada chamada roda.
+    """Ferramentas que o bot vê no turno e como cada chamada roda.
 
     run devolve o resultado quando a ferramenta rodou (só leitura) e None quando postou um
     cartão pedindo aprovação. Os dois caminhos já registram o cartão na conversa.
@@ -230,6 +249,7 @@ def write_file(
                 recent_files=context.recent_files,
                 images=context.images,
                 sandbox_files=context.sandbox_files,
+                tool_results=context.tool_results,
             ))
         except ProviderError as exc:
             if decision.tool == "web_search":
@@ -248,6 +268,7 @@ def write_file(
             bot=bot,
             attachments=context.attachments,
             recent_files=context.recent_files,
+            tool_results=context.tool_results,
         ))
     except ProviderError as exc:
         return f"Não consegui escrever o arquivo agora. {exc}"
@@ -346,24 +367,59 @@ def run_turn(
     tools: ToolHooks | None = None,
     memory: MemoryHooks | None = None,
     on_step: OnStep | None = None,
+    on_delta: Callable[[str], None] | None = None,
+    resumed_steps: int = 0,
+    chat_turn: ChatTurn | None = None,
 ) -> None:
     """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida.
 
     Com billing, cada bot responde com o modelo do próprio nível e o gasto vai para o extrato.
+    Com on_delta, o texto do reply sai ao vivo enquanto o modelo escreve (provedores que
+    implementam decide_streaming; os demais respondem como sempre).
     """
     has_proposal = False
     provider = None
     plan: Plan | None = None
     queue = list(bots)
-    answered: list[BotProfile | None] = []
+    answered = queue[:1] if resumed_steps else []
     tool_calls = 0
-    steps = 0
-    again = False
+    steps = resumed_steps
+    again = bool(resumed_steps)
     initial_sandbox_files = list(context.sandbox_files)
+
+    @contextmanager
+    def publish(*, browsing: bool = False):
+        with conn.transaction():
+            if chat_turn is not None:
+                # Admissão da navegação usa a franquia da empresa antes do lock da conversa.
+                if browsing and billing is not None:
+                    billing.meter.lock_company()
+                chat_turn.ensure(conn, lock=not resumed_steps)
+            yield
 
     def step(bot: BotProfile | None, text: str) -> None:
         if on_step is not None:
             on_step(bot, text)
+
+    def decide_with(active: LLMProvider) -> Decision:
+        streaming = getattr(active, "decide_streaming", None)
+        if streaming is not None and on_delta is not None:
+            decision = streaming(context, on_delta)
+        else:
+            decision = active.decide(context)
+        if chat_turn is not None:
+            chat_turn.ensure(conn)
+        if isinstance(decision, Browse) and (context.last_step or repeated_browse(context, decision)):
+            result = next(
+                (item for item in reversed(context.tool_results) if item.server == "ZaiZai" and item.tool == "browse"),
+                None,
+            )
+            if result:
+                return Reply(text=result.result[:REPLY_LIMIT])
+            return Reply(text="Cheguei ao limite de etapas deste pedido.")
+        if reason := proposal_conflict(context, decision):
+            return Reply(text=f"{reason} Como você quer agendar essa tarefa?")
+        return decision
 
     def keep_going(bot: BotProfile | None, result: ToolResult) -> None:
         """Etapa de consulta feita: o resultado entra no contexto e o mesmo bot continua."""
@@ -379,7 +435,7 @@ def run_turn(
             if daily_news_request(context):
                 return daily_news_search(context)
             return Builtin(tool="web_search", task=context.message)
-        return provider.decide(context)
+        return decide_with(provider)
 
     def execute_decision(
         provider: LLMProvider, bot: BotProfile | None,
@@ -397,6 +453,8 @@ def run_turn(
         return decision, write_file(provider, decision, context, bot)
 
     while queue and len(answered) < MAX_BOT_REPLIES:
+        if chat_turn is not None:
+            chat_turn.ensure(conn)
         bot = queue.pop(0)
         if not again:
             # Bot novo na vez: começa sem resultados de ferramenta de quem veio antes.
@@ -424,16 +482,16 @@ def run_turn(
                     provider = (provider_factory or configured_provider)()
                 decision, made = execute_decision(provider, bot)
         except LimitReached as exc:
-            with conn.transaction():
+            with publish():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
             return
         except ProviderError as exc:
-            with conn.transaction():
+            with publish():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
             raise
 
         if isinstance(decision, Delegate):
-            with conn.transaction():
+            with publish():
                 if on_delegate and on_delegate(bot, decision):
                     continue
                 post(conn, conversation_id, "Escolha outro bot da equipe para delegar a tarefa.", bot_name)
@@ -441,13 +499,14 @@ def run_turn(
 
         if isinstance(decision, Develop):
             if tools is not None and tools.develop is not None and context.dev_repo:
-                content = tools.develop(bot, decision, bot_name)
+                with publish():
+                    content = tools.develop(bot, decision, bot_name)
             else:
                 content = (
                     "Ainda não tenho máquina de desenvolvimento. Configure o repositório nas "
                     "configurações do bot, em Máquina de desenvolvimento."
                 )
-                with conn.transaction():
+                with publish():
                     post(conn, conversation_id, content, bot_name)
             context.teammate_replies.append(ChatMessage(role="assistant", content=content, bot_name=bot_name))
             continue
@@ -459,7 +518,7 @@ def run_turn(
                     if tools is not None and tool_calls else
                     "Não tenho ferramentas MCP ligadas. Ligue um servidor nas configurações do bot."
                 )
-                with conn.transaction():
+                with publish():
                     post(conn, conversation_id, text, bot_name)
                 continue
             result = tools.run(bot, decision, bot_name)
@@ -478,7 +537,7 @@ def run_turn(
             decision = made
 
         if isinstance(decision, (Builtin, ReadPage)):
-            with conn.transaction():
+            with publish():
                 artifact_text = ""
                 if isinstance(made, BuiltinResult) and made.artifacts:
                     artifact_text = attachments.deliver_artifacts(
@@ -512,14 +571,14 @@ def run_turn(
 
         if isinstance(decision, (Remember, Forget)):
             step(bot, STEP_LABELS["remember" if isinstance(decision, Remember) else "forget"])
-            if memory is None:
-                text = "A memória não está disponível nesta conversa."
-            elif isinstance(decision, Remember):
-                text = memory.remember(bot, decision.fact)
-            else:
-                item = next((m for m in context.memories if m.n == decision.memory), None)
-                text = memory.forget(bot, item) if item else f"Não existe o item {decision.memory} na memória."
-            with conn.transaction():
+            with publish():
+                if memory is None:
+                    text = "A memória não está disponível nesta conversa."
+                elif isinstance(decision, Remember):
+                    text = memory.remember(bot, decision.fact)
+                else:
+                    item = next((m for m in context.memories if m.n == decision.memory), None)
+                    text = memory.forget(bot, item) if item else f"Não existe o item {decision.memory} na memória."
                 post(conn, conversation_id, text, bot_name, "status")
             if context.last_step:
                 context.teammate_replies.append(
@@ -531,7 +590,7 @@ def run_turn(
 
         if isinstance(decision, MakeFile):
             assert isinstance(made, (FileContent, str))
-            with conn.transaction():
+            with publish():
                 content = attachments.deliver(
                     conn, company_id, conversation_id, decision, made, bot_name
                 )
@@ -541,18 +600,18 @@ def run_turn(
             continue
 
         if isinstance(decision, CampaignFailures):
-            with conn.transaction():
+            with publish():
                 post(
                     conn, conversation_id, "Conferindo os disparos da campanha…", bot_name, "status"
                 )
-            with conn.transaction():
+            with publish():
                 content = post_campaign_check(conn, company_id, conversation_id, bot_name)
             context.teammate_replies.append(
                 ChatMessage(role="assistant", content=content, bot_name=bot_name)
             )
             continue
 
-        with conn.transaction():
+        with publish(browsing=isinstance(decision, Browse)):
             kind: Literal["text", "result", "bot_suggestion", "browse", "watch", "routine"] = "text"
             browse = (
                 isinstance(decision, Browse) and context.agent_mode
@@ -600,12 +659,6 @@ def run_turn(
                     if schedule
                     else "A equipe já apresentou a proposta para essa checagem."
                 )
-            elif isinstance(decision, WatchRequest) and decision.source == "outro" and bot:
-                # Notícias, sites e assuntos da internet: o bot pesquisa sozinho numa rotina.
-                content, routine_kind, payload = routine_proposal(
-                    web_watch(decision), has_bot=True
-                )
-                kind = "routine" if routine_kind == "routine" else "text"
             elif isinstance(decision, WatchRequest):
                 content, watch_kind, payload = watch_proposal(decision)
                 kind = "watch" if watch_kind == "watch" else "text"
@@ -640,7 +693,7 @@ def run_turn(
                 payload = {**(payload or {}), "suggestions": decision.suggestions}
             message_id = post(conn, conversation_id, content, bot_name, kind, payload)
             if browse and isinstance(decision, Browse) and bot is not None and on_browse:
-                on_browse(bot, decision, message_id)
+                on_browse(bot, decision, message_id, steps)
             if isinstance(decision, Schedule) and schedule:
                 conn.execute(
                     """INSERT INTO proposals (conversation_id, message_id, action, run_at)

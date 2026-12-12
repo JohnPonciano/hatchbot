@@ -16,6 +16,8 @@ from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
+from .attachments import MAX_BYTES
+
 logger = logging.getLogger(__name__)
 
 
@@ -272,8 +274,8 @@ def _agent(method: str, bot_id: UUID, path: str = "", body: dict | None = None) 
     return payload if isinstance(payload, dict) else {}
 
 
-def agent_start(bot_id: UUID, name: str, goal: str) -> None:
-    _agent("POST", bot_id, body={"name": name, "goal": goal})
+def agent_start(bot_id: UUID, name: str, goal: str, run_id: int | None = None) -> None:
+    _agent("POST", bot_id, body={"name": name, "goal": goal, "run_id": run_id})
 
 
 def agent_state(bot_id: UUID) -> dict:
@@ -284,8 +286,40 @@ def agent_control(bot_id: UUID, command: str) -> dict:
     return _agent("POST", bot_id, "/control", {"command": command})
 
 
+def stop_run(bot_id: UUID, run_id: int) -> None:
+    """Sinaliza só a execução cancelada. A fila já registra o cancelamento no banco."""
+    try:
+        with httpx.Client(timeout=2, trust_env=False) as client:
+            client.post(f"{_base_url()}/sessions/{bot_id}/agent/control", headers=_headers(),
+                        json={"command": "stop", "run_id": run_id})
+    except (httpx.HTTPError, BrowserUnavailable):
+        logger.debug("O worker ainda pode encerrar a execução %s pelo banco.", run_id)
+
+
 def agent_snapshot(bot_id: UUID) -> dict:
     return _agent("GET", bot_id, "/snapshot")
+
+
+def agent_screenshot(bot_id: UUID) -> bytes:
+    try:
+        with httpx.Client(timeout=18, trust_env=False) as client:
+            with client.stream("GET", f"{_base_url()}/sessions/{bot_id}/agent/screenshot",
+                               headers=_headers()) as response:
+                if response.status_code == 413:
+                    raise BrowserUnavailable("A página é grande demais para capturar inteira.")
+                response.raise_for_status()
+                if response.headers.get("Content-Type") != "image/png":
+                    raise BrowserUnavailable("O navegador não devolveu uma imagem PNG.")
+                data = bytearray()
+                for chunk in response.iter_bytes():
+                    data.extend(chunk)
+                    if len(data) > MAX_BYTES:
+                        raise BrowserUnavailable("A captura da página inteira excedeu 10 MB.")
+    except httpx.HTTPError as exc:
+        raise BrowserUnavailable("Não consegui capturar a página inteira.") from exc
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise BrowserUnavailable("O navegador devolveu uma captura inválida.")
+    return bytes(data)
 
 
 def agent_act(bot_id: UUID, step: dict, label: str) -> dict:

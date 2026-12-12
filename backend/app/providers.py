@@ -203,6 +203,7 @@ class ToolResult(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     result: str
     error: bool = False
+    sources: list[str] = Field(default_factory=list)
 
 
 Decision = Annotated[
@@ -367,6 +368,7 @@ class FileContext(BaseModel):
     bot: BotProfile | None = None
     attachments: list[AttachmentText] = Field(default_factory=list)
     recent_files: list[AttachmentText] = Field(default_factory=list)
+    tool_results: list[ToolResult] = Field(default_factory=list)
 
 
 class BuiltinContext(BaseModel):
@@ -380,6 +382,7 @@ class BuiltinContext(BaseModel):
     recent_files: list[AttachmentText] = Field(default_factory=list)
     images: list[ImageInput] = Field(default_factory=list, exclude=True)
     sandbox_files: list[python_sandbox.SandboxFile] = Field(default_factory=list, exclude=True)
+    tool_results: list[ToolResult] = Field(default_factory=list)
 
 
 class FoundImage(BaseModel):
@@ -429,8 +432,18 @@ class PageSnapshot(BaseModel):
     title: str
     text: str
     elements: list[Element]
+    viewport_text: str = ""
+    text_truncated: bool = False
+    scroll_y: int | None = None
+    scroll_max_y: int | None = None
     # Apps lentos (WhatsApp Web): o navegador espera carregar e diz se a conta está conectada.
     app_state: Literal["logged_in", "login_required", "loading"] | None = None
+
+
+class VisitedPage(BaseModel):
+    url: str
+    title: str
+    text: str
 
 
 class BrowseContext(BaseModel):
@@ -440,6 +453,9 @@ class BrowseContext(BaseModel):
     done_steps: list[str]
     step: int
     max_steps: int
+    visited_pages: list[VisitedPage] = Field(default_factory=list)
+    unavailable_scroll: list[Literal["up", "down"]] = Field(default_factory=list)
+    capture_page: bool = False
 
 
 class DraftContext(BaseModel):
@@ -1372,6 +1388,61 @@ def daily_news_search(context: ChatContext) -> Builtin:
     )
 
 
+INTERVAL_REQUEST = re.compile(r"\ba cada (\d{1,4}|uma|duas|tres) (minuto|hora|dia)s?\b")
+WEEKDAY_REQUEST = re.compile(
+    r"\b(?:toda|todo|as|aos) (?:segunda|terca|quarta|quinta|sexta|sabado|domingo)s?\b"
+)
+
+ONE_TIME_WORDS = r"\b(uma unica vez|so (uma vez|hoje|amanha)|apenas (uma vez|hoje|amanha)|daqui a)\b"
+
+
+def requested_interval(text: str) -> int | None:
+    every = INTERVAL_REQUEST.search(text)
+    if every:
+        count = int(every[1]) if every[1].isdecimal() else {"uma": 1, "duas": 2, "tres": 3}[every[1]]
+        return count * {"minuto": 1, "hora": 60, "dia": 1440}[every[2]]
+    if re.search(r"\b(todo dia|todos os dias|toda (manha|tarde|noite)|diariamente)\b", text):
+        return 1440
+    if re.search(r"\b(toda semana|semanalmente)\b", text) or WEEKDAY_REQUEST.search(text):
+        return 10080
+    if re.search(r"\b(toda hora|de hora em hora)\b", text):
+        return 60
+    return None
+
+
+def proposal_conflict(context: ChatContext, decision: Decision) -> str | None:
+    """Impede que uma proposta mude o significado de um prazo explícito."""
+    if not isinstance(decision, (Schedule, RoutineRequest, WatchRequest)):
+        return None
+    text = normalize(context.message)
+    expected_interval = requested_interval(text)
+    repeats = expected_interval is not None
+    if isinstance(decision, Schedule) and repeats:
+        return "O pedido é recorrente. Uma rechecagem única de leads não serve."
+    if isinstance(decision, Schedule):
+        lead_check = re.search(r"\b(leads?|crm|formularios?)\b", text)
+        if not lead_check and not context.recent_checks and not context.turn_check:
+            return "A rechecagem única disponível é para leads do CRM."
+        delay = re.search(r"\bdaqui a (\d{1,4}) (minuto|hora)s?\b", text)
+        if delay and decision.delay_minutes != int(delay[1]) * (60 if delay[2] == "hora" else 1):
+            return "O prazo da proposta não corresponde ao prazo pedido."
+    if isinstance(decision, (RoutineRequest, WatchRequest)) and not repeats and re.search(ONE_TIME_WORDS, text):
+        return "O pedido é de uma execução única. Rotinas e vigias se repetem."
+    if isinstance(decision, WatchRequest) and decision.source == "outro" and repeats:
+        return "Uma busca periódica em sites ou notícias precisa de uma rotina com a frequência pedida."
+    if isinstance(decision, RoutineRequest):
+        if WEEKDAY_REQUEST.search(text):
+            return "A rotina ainda não aceita um dia fixo da semana."
+        if expected_interval is not None and decision.interval_minutes != expected_interval:
+            return "A frequência da proposta não corresponde à frequência pedida."
+        clock = re.search(r"\bas (\d{1,2})(?:[:h](\d{2})|h)\b", text)
+        if clock and int(clock[1]) < 24 and int(clock[2] or "00") < 60:
+            expected = f"{int(clock[1]):02d}:{clock[2] or '00'}"
+            if decision.at != expected:
+                return f"O horário solicitado foi {expected}."
+    return None
+
+
 def routine_request(original: str, message: str) -> RoutineRequest:
     """No simulado: "me manda as notícias de IA todo dia às 8h" vira uma rotina diária às 08:00."""
     named = {"uma": 1, "duas": 2, "tres": 3}
@@ -1487,6 +1558,13 @@ SUGGESTIONS: dict[BotFocus, tuple[str, str, str]] = {
 }
 
 SYSTEM_PROMPT_JSON = """Você faz parte de uma equipe de bots do ZaiZai e escreve em português brasileiro.
+Antes de responder, avalie a entrega pedida, o que você já sabe e o que precisa verificar.
+Escolha uma ferramenta quando ela obtiver dados, verificar um resultado ou completar uma etapa.
+Depois de um resultado, decida se já basta, se outra ferramenta pode preencher uma lacuna, ou se
+precisa esclarecer algo. Use os dados efetivamente devolvidos e evite repetir a mesma consulta.
+Uma checagem única usa propose_recheck somente para leads. Um boletim que se repete usa routine.
+Um alerta acionado por evento usa watch quando houver uma fonte compatível. Se faltarem dados
+para distinguir os três, faça uma pergunta objetiva. A proposta só vale depois que a pessoa confirmar.
 Quando delegated for verdadeiro, entregue o resultado solicitado como action reply. O trabalho
 é textual, sem uso de ferramentas, navegador ou nova delegação. Informe quaisquer limitações.
 Quando routine for verdadeiro, você está rodando sozinho uma rotina que a pessoa já confirmou e
@@ -1852,7 +1930,7 @@ FIX_FORMAT = (
 # Teto de tokens de saída por tipo de chamada. As respostas cabem com folga (reply tem até 1200
 # caracteres), e o teto impede que um modelo se estenda ou "pense" sem fim por nossa conta.
 MAX_OUTPUT = {
-    "decide": 3000, "browse": 600, "draft": 900, "triage": 200, "alert": 900, "file": 8000,
+    "decide": 3000, "browse": 1600, "draft": 900, "triage": 200, "alert": 900, "file": 8000,
     "builtin": 3000, "sandbox_code": 3500,
 }
 # Escrever um arquivo leva bem mais que uma resposta curta: o prazo da chamada é maior.
@@ -1906,8 +1984,13 @@ THINK_TIMEOUT = 120.0
 
 def available_actions(context: ChatContext) -> set[str]:
     """As ações que fazem sentido agora: menos funções, escolhas melhores e menos tokens."""
-    if context.last_step or context.delegated:
+    if context.delegated:
         return {"reply"}
+    if context.last_step:
+        has_browse_result = any(
+            result.tool == "browse" and result.server == "ZaiZai" for result in context.tool_results
+        )
+        return {"reply", "make_file"} if has_browse_result and not context.routine else {"reply"}
     if context.routine:
         return {"reply", "browse"} if context.agent_mode and context.bot else {"reply"}
     names = {
@@ -1979,9 +2062,30 @@ def visible_builtins(context: ChatContext) -> list[BuiltinTool]:
     ]
 
 
-def fits_builtin(context: ChatContext, decision: Decision) -> Decision:
-    if isinstance(decision, Builtin) and decision.tool not in visible_builtins(context):
-        raise ValueError("A ferramenta embutida não se aplica ao pedido.")
+def repeated_browse(context: ChatContext, decision: Browse) -> bool:
+    return any(
+        result.server == "ZaiZai" and result.tool == "browse"
+        and result.arguments.get("goal") == decision.goal
+        and result.arguments.get("url") == decision.url
+        for result in context.tool_results
+    )
+
+
+def check_available(context: ChatContext, decision: Decision) -> Decision:
+    if decision.action not in available_actions(context):
+        raise ValueError("A função não está disponível nesta etapa.")
+    if isinstance(decision, Builtin):
+        if decision.tool not in visible_builtins(context):
+            raise ValueError("Essa ferramenta não está disponível para este pedido.")
+        for result in context.tool_results:
+            task = result.arguments.get("task")
+            if (result.server == "ZaiZai" and result.tool == decision.tool
+                    and isinstance(task, str) and normalize(task) == normalize(decision.task)):
+                raise ValueError("Já consultou essa ferramenta com o mesmo pedido. Use o resultado ou outra ação.")
+    if isinstance(decision, Browse) and repeated_browse(context, decision):
+        raise ValueError("Você já recebeu o resultado dessa navegação. Use os dados para continuar o pedido.")
+    if reason := proposal_conflict(context, decision):
+        raise ValueError(reason)
     return decision
 
 
@@ -2070,14 +2174,89 @@ class NativeToolsRefused(Exception):
     """O provedor recusou a chamada com function calling: volta para o formato JSON."""
 
 
-def read_stream(lines: Any) -> dict[str, Any]:
-    """Junta os pedaços de uma resposta em streaming (SSE) numa resposta comum."""
+REPLY_ACTION = re.compile(r'"action"\s*:\s*"reply"')
+TEXT_FIELD = re.compile(r'"text"\s*:\s*"')
+ESCAPES = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f"}
+
+
+def partial_reply_text(buffer: str, *, require_action: bool = True) -> str:
+    """Extrai o valor de `text` de um JSON de reply ainda incompleto.
+
+    O modelo escreve `{"action":"reply","text":"..."}` token a token; isto decodifica
+    o que já chegou do valor (com escapes), para transmitir ao vivo. Só começa depois
+    que a ação `reply` está confirmada, para não vazar texto de outras ações.
+    """
+    if require_action and not REPLY_ACTION.search(buffer):
+        return ""
+    match = TEXT_FIELD.search(buffer)
+    if not match:
+        return ""
+    out: list[str] = []
+    i = match.end()
+    while i < len(buffer):
+        char = buffer[i]
+        if char == '"':
+            break
+        if char == "\\":
+            if i + 1 >= len(buffer):
+                break
+            escape = buffer[i + 1]
+            if escape == "u":
+                if i + 6 > len(buffer):
+                    break
+                try:
+                    out.append(chr(int(buffer[i + 2 : i + 6], 16)))
+                except ValueError:
+                    break
+                i += 6
+                continue
+            if escape not in ESCAPES:
+                break
+            out.append(ESCAPES[escape])
+            i += 2
+            continue
+        out.append(char)
+        i += 1
+    text = "".join(out)
+    # Junta pares de surrogates completos (emoji) e segura um alto solto no fim:
+    # a segunda metade pode estar chegando ainda.
+    text = re.sub(
+        r"([\ud800-\udbff])([\udc00-\udfff])",
+        lambda match: chr(0x10000 + (ord(match[1]) - 0xD800) * 0x400 + ord(match[2]) - 0xDC00),
+        text,
+    )
+    if text and "\ud800" <= text[-1] <= "\udbff":
+        text = text[:-1]
+    return text
+
+
+class _DeltaEmitter:
+    """Repassa só o trecho novo do texto de reply a cada pedaço do streaming."""
+
+    def __init__(self, emit: Callable[[str], None]) -> None:
+        self.emit = emit
+        self.sent = 0
+
+    def feed(self, buffer: str, *, require_action: bool = True) -> None:
+        text = partial_reply_text(buffer, require_action=require_action)
+        if len(text) > self.sent:
+            self.emit(text[self.sent :])
+            self.sent = len(text)
+
+
+def read_stream(lines: Any, emit: Callable[[str], None] | None = None) -> dict[str, Any]:
+    """Junta os pedaços de uma resposta em streaming (SSE) numa resposta comum.
+
+    Com `emit`, o texto de um reply vai saindo ao vivo enquanto o modelo escreve.
+    """
     import json
 
     content: list[str] = []
     calls: dict[int, dict[str, Any]] = {}
     sources: list[Source] = []
     usage: Any = None
+    deltas = _DeltaEmitter(emit) if emit is not None else None
+    reply_calls: dict[int, _DeltaEmitter] = {}
     for line in lines:
         if not line.startswith("data:"):
             continue
@@ -2096,8 +2275,11 @@ def read_stream(lines: Any) -> dict[str, Any]:
             found_sources(delta.get("annotations") or [], sources)
             if delta.get("content"):
                 content.append(delta["content"])
+                if deltas is not None:
+                    deltas.feed("".join(content))
             for call in delta.get("tool_calls") or []:
-                slot = calls.setdefault(int(call.get("index") or 0), {
+                index = int(call.get("index") or 0)
+                slot = calls.setdefault(index, {
                     "id": "", "type": "function", "function": {"name": "", "arguments": ""},
                 })
                 if call.get("id"):
@@ -2107,6 +2289,10 @@ def read_stream(lines: Any) -> dict[str, Any]:
                     slot["function"]["name"] += function["name"]
                 if function.get("arguments"):
                     slot["function"]["arguments"] += function["arguments"]
+                if deltas is not None and slot["function"]["name"] == "reply":
+                    # Function calling nativo: o texto vem nos argumentos da função reply.
+                    emitter = reply_calls.setdefault(index, _DeltaEmitter(deltas.emit))
+                    emitter.feed(slot["function"]["arguments"], require_action=False)
     message = {
         "role": "assistant",
         "content": "".join(content) or None,
@@ -2137,6 +2323,7 @@ class ChatCompletionsProvider:
     def request(
         self, path: str, body: dict[str, Any], timeout: float, *, method: str = "POST",
         dashscope: bool = False, async_job: bool = False,
+        emit: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         """Uma chamada HTTP ao provedor; registra o uso e traduz as falhas em ProviderError."""
         timer = Timer()
@@ -2156,7 +2343,12 @@ class ChatCompletionsProvider:
                         if response.is_error:
                             response.read()
                         response.raise_for_status()
-                        payload = read_stream(response.iter_lines())
+                        if "text/event-stream" in response.headers.get("content-type", ""):
+                            payload = read_stream(response.iter_lines(), emit)
+                        else:
+                            # Servidor ignorou o stream e respondeu JSON comum (ex.: IA local).
+                            response.read()
+                            payload = response.json()
                 else:
                     response = (client.get(url, headers=headers) if method == "GET"
                                 else client.post(url, headers=headers, json=body))
@@ -2199,9 +2391,12 @@ class ChatCompletionsProvider:
 
     def complete(
         self, system: str, text: str, images: list[ImageInput] | None = None, kind: str = "decide",
-        *, think: bool = False,
+        *, think: bool = False, emit: Callable[[str], None] | None = None,
     ) -> str:
-        """Uma chamada ao modelo; devolve o texto da resposta e registra o uso."""
+        """Uma chamada ao modelo; devolve o texto da resposta e registra o uso.
+
+        Com `emit`, pede streaming e transmite o texto do reply ao vivo.
+        """
         content: str | list[dict] = text
         if images:
             content = [{"type": "text", "text": text}] + [
@@ -2220,10 +2415,12 @@ class ChatCompletionsProvider:
             **({"response_format": {"type": "json_object"}} if self.json_mode else {}),
             **({"enable_thinking": True, "stream": True, "stream_options": {"include_usage": True}}
                if think else thinking_off(self.base_url)),
+            **({"stream": True, "stream_options": {"include_usage": True}}
+               if emit is not None and not think else {}),
             # Só a conversa pesquisa; navegação, triagem e rascunhos não precisam.
             **({"enable_search": True}
                if kind == "decide" and web_search_on(self.base_url, self.model) else {}),
-        }, timeout)
+        }, timeout, emit=emit)
         try:
             answer = body["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
@@ -2441,7 +2638,9 @@ class ChatCompletionsProvider:
             pass  # Contas/modelos sem extrator usam a leitura direta.
         return page_result(url)
 
-    def decide_native(self, context: ChatContext) -> Decision:
+    def decide_native(
+        self, context: ChatContext, emit: Callable[[str], None] | None = None
+    ) -> Decision:
         """Function calling nativo: as ações vão em tools e o modelo chama uma delas."""
         mode = thinking_mode()
         think = alibaba(self.base_url) and (
@@ -2465,26 +2664,35 @@ class ChatCompletionsProvider:
             "parallel_tool_calls": False,
             "max_tokens": MAX_OUTPUT["decide"],
             **({"enable_thinking": True} if think else thinking_off(self.base_url)),
-            **({"enable_search": True} if context.web_search and context.routine else {}),
+            **({"enable_search": True} if context.web_search and (
+                context.routine or "web_search" not in context.builtin_tools) else {}),
         }
-        if think:
-            # O Qwen só aceita raciocínio em streaming.
+        if think or emit is not None:
+            # O Qwen só aceita raciocínio em streaming; o ao vivo também precisa dela.
             body["stream"] = True
             body["stream_options"] = {"include_usage": True}
         try:
             payload = self.request(
-                "/chat/completions", body, max(self.timeout, THINK_TIMEOUT) if think else self.timeout
+                "/chat/completions", body,
+                max(self.timeout, THINK_TIMEOUT) if think else self.timeout,
+                emit=emit,
             )
         except ProviderError as exc:
             if "HTTP 400" in str(exc) or "HTTP 422" in str(exc):
                 raise NativeToolsRefused from exc
             raise
         try:
-            return fits_builtin(context, native_decision(payload["choices"][0]["message"], context))
+            return check_available(context, native_decision(payload["choices"][0]["message"], context))
         except (KeyError, IndexError, TypeError, ValueError, ValidationError) as exc:
             raise NativeToolsRefused from exc
 
-    def decide(self, context: ChatContext) -> Decision:
+    def decide_streaming(self, context: ChatContext, emit: Callable[[str], None]) -> Decision:
+        """Igual ao decide, mas transmite o texto do reply ao vivo enquanto o modelo escreve."""
+        return self.decide(context, emit)
+
+    def decide(
+        self, context: ChatContext, emit: Callable[[str], None] | None = None
+    ) -> Decision:
         builtins = self.builtin_tools()
         local = python_sandbox.runtime() is not None
         if local and "code_interpreter" not in builtins:
@@ -2506,30 +2714,43 @@ class ChatCompletionsProvider:
             if "web_search" in context.builtin_tools:
                 return daily_news_search(context)
             return Reply(text="A busca em texto está desativada. Sem consultar fontes, não consigo resumir as notícias atuais.")
+        text = prompt_json(context)
         if self.native_tools:
             try:
-                return self.decide_native(context)
-            except NativeToolsRefused:
-                pass  # Segue no formato JSON de sempre.
-        text = prompt_json(context)
+                return self.decide_native(context, emit)
+            except NativeToolsRefused as exc:
+                if isinstance(exc.__cause__, ValueError):
+                    text += f" Revise a ação anterior. {str(exc.__cause__).splitlines()[0][:220]}"
         complete = (
             partial(self.complete, think=True)
             if context.think_requested and alibaba(self.base_url) and thinking_mode() != "off"
             else self.complete
         )
-        content = complete(SYSTEM_PROMPT, text, context.images)
         try:
-            return fits_builtin(context, parse_decision(content))
-        except (ValueError, ValidationError):
-            pass
+            if emit is not None:
+                content = complete(SYSTEM_PROMPT, text, context.images, emit=emit)
+            else:
+                content = complete(SYSTEM_PROMPT, text, context.images)
+        except ProviderError as exc:
+            if emit is None or not any(status in str(exc) for status in ("HTTP 400", "HTTP 422")):
+                raise
+            content = complete(SYSTEM_PROMPT, text, context.images)
+        try:
+            return check_available(context, parse_decision(content))
+        except (ValueError, ValidationError) as exc:
+            reason = str(exc).splitlines()[0][:220]
         plain = content.strip()
         if plain and not plain.lstrip("`").lstrip().startswith(("{", "[", "json")):
             # O modelo respondeu em texto livre: é uma resposta comum, não um erro.
             return Reply(text=plain[:REPLY_LIMIT])
         # Uma segunda chance, lembrando o formato. Só gasta quando a primeira veio quebrada.
-        content = complete(SYSTEM_PROMPT, text + FIX_FORMAT, context.images)
+        content = complete(
+            SYSTEM_PROMPT, text + FIX_FORMAT + f" Motivo da revisão: {reason} "
+            "Se faltarem detalhes para propor uma tarefa, use reply com uma pergunta objetiva.",
+            context.images,
+        )
         try:
-            return fits_builtin(context, parse_decision(content))
+            return check_available(context, parse_decision(content))
         except (ValueError, ValidationError) as exc:
             raise ProviderError(
                 "O provedor de IA retornou uma resposta fora do formato esperado."

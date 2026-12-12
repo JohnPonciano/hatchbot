@@ -1,24 +1,34 @@
 """Anexos no chat, plugins e o modo agente (o bot usando o próprio navegador)."""
 
+import base64
 import json
+from io import BytesIO
 
 import httpx
 import pytest
+from pypdf import PdfReader
 
 from app import agent, jobs
 from app.db import connect
 from app.providers import (
     BotProfile,
+    Browse,
+    Builtin,
+    BuiltinResult,
     ChatCompletionsProvider,
     ChatContext,
     Click,
+    FileContent,
     Finish,
+    GoTo,
     ImageInput,
+    MakeFile,
     MockProvider,
     PageNeedsBrowser,
     ProviderError,
     ReadPage,
     Reply,
+    Scroll,
     parse_step,
 )
 from tests.test_flow import client, database, login  # noqa: F401
@@ -196,6 +206,266 @@ def test_agent_mode_browses_live_and_reports(database, monkeypatch):  # noqa: F8
 
 
 @needs_database
+@pytest.mark.parametrize("delivery", ["pdf", "calculation"])
+def test_browser_result_continues_the_original_request(database, monkeypatch, delivery):  # noqa: F811
+    site = "https://zaizai-lp.xunseen.com"
+    prices = f"{site}/planos"
+    question = {
+        "pdf": f"Abra {site}, confira o preço e gere um PDF com o valor e a fonte.",
+        "calculation": f"Abra {site}, confira o preço mensal, calcule o total de 12 meses e me diga o valor.",
+    }[delivery]
+    report = "O plano custa R$ 20 por mês."
+
+    class Provider(MockProvider):
+        def decide(self, context):
+            assert context.message == question
+            if not context.tool_results:
+                return Browse(goal="Conferir o preço mensal do plano", url=site)
+            browser_result = context.tool_results[0]
+            assert browser_result.tool == "browse"
+            assert browser_result.result == report
+            assert browser_result.sources == [site, prices]
+            if delivery == "pdf":
+                return MakeFile(name="Preços", format="pdf", brief="Relatório com preço e fonte.")
+            if len(context.tool_results) == 1:
+                return Builtin(tool="code_interpreter", task="Calcule o preço em 12 meses")
+            assert context.tool_results[-1].tool == "code_interpreter"
+            return Reply(text=f"{context.tool_results[-1].result} — {browser_result.sources[-1]}")
+
+        def browse_step(self, context):
+            if context.page.url == site:
+                return GoTo(do="navigate", url=prices)
+            assert [page.url for page in context.visited_pages] == [site]
+            return Finish(do="done", summary=report)
+
+        def write_file(self, context):
+            assert context.message == question
+            assert context.tool_results[0].result == report
+            assert context.tool_results[0].sources[-1] == prices
+            return FileContent(text=f"# Preços\n\n{report}\n\n{prices}")
+
+        def run_builtin(self, context):
+            assert context.tool_results[0].result == report
+            return BuiltinResult(text="O total é R$ 240.")
+
+    fake = FakeBrowser()
+    fake.install(monkeypatch)
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
+    ana = login(client())
+    bot_id = new_bot(ana)
+    sent = ana.post("/api/chat", json={"content": question, "bot_id": bot_id, "agent": True})
+    assert sent.status_code == 204, sent.text
+
+    if delivery == "pdf":
+        # Simula a queda depois de salvar o resultado, antes da próxima decisão do agente.
+        def interrupted(*args):
+            raise RuntimeError("worker reiniciou")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(jobs, "resume_browse", interrupted)
+            with database() as conn, pytest.raises(RuntimeError, match="worker reiniciou"):
+                jobs.process_one(conn)
+
+    with database() as conn:
+        assert jobs.process_one(conn)
+        assert not jobs.process_one(conn)
+    assert fake.acts == ["Abrindo zaizai-lp.xunseen.com", "Abrindo zaizai-lp.xunseen.com"]
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert messages[1]["payload"]["status"] == "done"
+    assert sum(message["role"] == "user" for message in messages) == 1
+    answer = messages[-1]
+    if delivery == "pdf":
+        info, = answer["payload"]["attachments"]
+        pdf = ana.get(f"/api/attachments/{info['id']}")
+        assert pdf.status_code == 200 and info["mime"] == "application/pdf"
+        contents = PdfReader(BytesIO(pdf.content)).pages[0].extract_text()
+        assert report in contents and prices in contents
+    else:
+        assert answer["content"] == f"O total é R$ 240. — {prices}"
+
+
+@needs_database
+@pytest.mark.parametrize("mode,wants_print", [("bottom", True), ("stuck", False), ("budget", True)])
+def test_scroll_preserves_findings_and_requested_capture(database, monkeypatch, mode, wants_print):  # noqa: F811
+    site = "https://zaizai-lp.xunseen.com/"
+    screenshot_calls = []
+    decisions = []
+    if mode == "budget":
+        monkeypatch.setattr(agent, "MAX_STEPS", 3)
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/fjkAAAAASUVORK5CYII="
+    )
+
+    class Provider(MockProvider):
+        def decide(self, context):
+            if not context.tool_results:
+                return Browse(goal="Leia o plano na página", url=site)
+            assert context.tool_results[0].arguments["screenshot"] is wants_print
+            return super().decide(context)
+
+        def browse_step(self, context):
+            decisions.append(context.unavailable_scroll)
+            assert context.capture_page is wants_print
+            return Scroll(do="scroll", direction="down")
+
+    class BottomBrowser(FakeBrowser):
+        def snapshot(self, bot_id):
+            return {
+                **super().snapshot(bot_id),
+                "scroll_y": len(self.acts) * 100 if mode == "budget" else 1200,
+                "scroll_max_y": 1200 if mode == "bottom" else 2000,
+                "text": "Plano anual R$ 240",
+            }
+
+        def screenshot(self, bot_id):
+            screenshot_calls.append(bot_id)
+            return png
+
+    fake = BottomBrowser()
+    fake.install(monkeypatch)
+    monkeypatch.setattr("app.browser.agent_screenshot", fake.screenshot)
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
+    ana = login(client())
+    bot_id = new_bot(ana)
+    question = f"Abra {site} e confira o plano."
+    if wants_print:
+        question += " Mande um print da página inteira."
+    sent = ana.post("/api/chat", json={"content": question, "bot_id": bot_id, "agent": True})
+    assert sent.status_code == 204, sent.text
+
+    with database() as conn:
+        assert jobs.process_one(conn)
+        assert not jobs.process_one(conn)
+    scrolls, expected_decisions = {
+        "bottom": (0, [["down"], ["down"]]),
+        "stuck": (1, [[], ["down"], ["down"]]),
+        "budget": (3, [[], [], []]),
+    }[mode]
+    assert fake.acts == ["Abrindo zaizai-lp.xunseen.com"] + ["Rolando a página"] * scrolls
+    assert decisions == expected_decisions
+    assert len(screenshot_calls) == int(wants_print)
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert messages[1]["payload"]["status"] == "done"
+    assert "Plano anual R$ 240" in messages[-1]["content"]
+    if wants_print:
+        attachments = messages[-2]["payload"]["attachments"]
+        assert attachments[0]["name"] == "captura-pagina-inteira.png"
+        image = ana.get(f"/api/attachments/{attachments[0]['id']}")
+        assert image.status_code == 200 and image.content == png
+
+
+@needs_database
+def test_edit_cancels_a_queued_browser_and_preserves_message_options(database, monkeypatch):  # noqa: F811
+    class Provider(MockProvider):
+        def decide(self, context):
+            if context.message == "Pesquisa original":
+                return Browse(goal="Leia a página")
+            assert context.message == "Pesquisa corrigida"
+            assert context.agent_mode
+            assert [plugin.id for plugin in context.plugins] == ["whatsapp"]
+            assert [item.name for item in context.attachments] == ["clientes.csv"]
+            assert all(item.content != "Pesquisa original" for item in context.history)
+            return Reply(text="Recebi a edição.")
+
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
+    ana = login(client())
+    bot_id = new_bot(ana)
+    attachment = upload(ana).json()
+    response = ana.post("/api/chat", json={
+        "content": "Pesquisa original", "bot_id": bot_id, "agent": True,
+        "plugins": ["whatsapp"], "attachment_ids": [attachment["id"]],
+    })
+    assert response.status_code == 204, response.text
+    question, card = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert ana.get("/api/chat/state", params={"bot_id": bot_id}).json()["browsing"]
+    bruno = login(client(), "bruno@demo.local")
+    assert bruno.post("/api/chat", json={
+        "bot_id": bot_id, "content": "Não deveria editar", "edit_id": question["id"],
+    }).status_code == 404
+    edited = ana.post("/api/chat", json={
+        "bot_id": bot_id, "content": "Pesquisa corrigida", "edit_id": question["id"],
+    })
+    assert edited.status_code == 204, edited.text
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert messages[0]["content"] == "Pesquisa original"
+    assert messages[1]["id"] == card["id"] and messages[1]["payload"]["status"] == "stopped"
+    assert messages[-2]["payload"]["edited"] is True
+    assert messages[-2]["payload"]["attachments"] == [attachment]
+    assert messages[-1]["content"] == "Recebi a edição."
+    with database() as conn:
+        assert not jobs.process_one(conn)
+
+
+@needs_database
+def test_stop_discards_the_next_browser_action(database, monkeypatch):  # noqa: F811
+    ana = login(client())
+    bot_id = new_bot(ana)
+    fake = FakeBrowser()
+    fake.install(monkeypatch)
+    started_runs = []
+    stopped_runs = []
+    monkeypatch.setattr("app.browser.agent_start", lambda target, name, goal, run_id:
+                        started_runs.append((str(target), run_id)))
+    monkeypatch.setattr("app.browser.stop_run", lambda target, run_id: stopped_runs.append((str(target), run_id)))
+
+    class Provider(MockProvider):
+        def decide(self, context):
+            return Browse(goal="Leia a página", url="https://example.com")
+
+        def browse_step(self, context):
+            assert ana.post("/api/chat/stop", json={"bot_id": bot_id}).status_code == 204
+            return Scroll(do="scroll", direction="down")
+
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
+    sent = ana.post("/api/chat", json={"content": "Abra o site", "bot_id": bot_id, "agent": True})
+    assert sent.status_code == 204, sent.text
+    with database() as conn:
+        assert jobs.process_one(conn)
+        assert not jobs.process_one(conn)
+    assert len(started_runs) == 1 and started_runs == stopped_runs
+    assert fake.acts == ["Abrindo example.com"] and fake.finished
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert len(messages) == 2 and messages[-1]["payload"]["status"] == "stopped"
+    assert ana.get("/api/chat/state", params={"bot_id": bot_id}).json() == {"busy": False}
+
+
+@needs_database
+def test_edit_ignores_a_reply_from_the_cancelled_background_turn(database, monkeypatch):  # noqa: F811
+    from threading import Event
+    from time import monotonic, sleep
+
+    started = Event()
+    release = Event()
+
+    class Provider(MockProvider):
+        def decide_streaming(self, context, emit):
+            if context.message == "Pergunta original":
+                started.set()
+                if not release.wait(8):
+                    raise RuntimeError("teste não liberou o turno")
+                emit("Resposta antiga indevida")
+                return Reply(text="Resposta antiga indevida")
+            return Reply(text="Resposta nova")
+
+    monkeypatch.setenv("CHAT_BACKGROUND", "1")
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
+    with client() as ana:
+        login(ana)
+        assert ana.post("/api/chat", json={"content": "Pergunta original"}).status_code == 202
+        try:
+            assert started.wait(4)
+            original = ana.get("/api/chat").json()[-1]["id"]
+            assert ana.post("/api/chat", json={"content": "Pergunta editada", "edit_id": original}).status_code == 202
+        finally:
+            release.set()
+        deadline = monotonic() + 8
+        while ana.get("/api/chat/state").json()["busy"] and monotonic() < deadline:
+            sleep(0.05)
+        messages = ana.get("/api/chat").json()
+        assert [item["content"] for item in messages] == ["Pergunta original", "Pergunta editada", "Resposta nova"]
+
+
+@needs_database
 def test_taking_control_pauses_and_stop_ends_the_agent(database, monkeypatch):  # noqa: F811
     ana = login(client())
     bot_id = new_bot(ana)
@@ -233,8 +503,6 @@ def test_provider_failure_ends_the_card_with_the_error(database, monkeypatch):  
 
 @needs_database
 def test_browser_proposal_requires_the_mode_to_be_enabled(database, monkeypatch):  # noqa: F811
-    from app.providers import Browse
-
     class AlwaysBrowse:
         def decide(self, context):
             return Browse(goal="Leia a previsão do tempo.")

@@ -57,6 +57,7 @@ def test_action_tools_offer_only_what_fits_the_moment():
     assert "builtin_tool" not in names(tools)
     codigo = next(tool for tool in tools if tool["function"]["name"] == "codigo_rodar")
     assert set(codigo["function"]["parameters"]["properties"]) == {"task"}
+    assert names(action_tools(context(last_step=True, builtin_tools=["code_interpreter"]))) == {"reply"}
     reply = next(tool for tool in tools if tool["function"]["name"] == "reply")
     assert {"text", "suggestions"} <= set(reply["function"]["parameters"]["properties"])
     assert reply["function"]["parameters"]["required"] == ["text"]

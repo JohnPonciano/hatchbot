@@ -192,3 +192,68 @@ def test_agent_sees_when_whatsapp_really_needs_the_qr_code():
         raise
     except Exception as exc:  # noqa: BLE001
         pytest.skip(f"Chromium indisponível: {exc}")
+
+
+def test_agent_reads_footer_and_captures_the_whole_document(monkeypatch):
+    import struct
+    from uuid import uuid4
+
+    from fastapi import HTTPException
+    from playwright.async_api import async_playwright
+
+    async def scenario():
+        async with async_playwright() as playwright:
+            options = {"executable_path": CHROMIUM} if Path(CHROMIUM).exists() else {}
+            browser = await playwright.chromium.launch(**options)
+            context = await browser.new_context(viewport={"width": 800, "height": 600})
+            filler = "<p>" + "Informações do serviço e benefícios oferecidos. " * 3 + "</p>"
+            html = '<main style="min-height: 2200px">' + filler * 120 + (
+                '</main><footer style="background: red">Plano anual R$ 240</footer>'
+            )
+            await context.route("https://example.com/**", lambda route: route.fulfill(
+                status=200, content_type="text/html", body=html,
+            ))
+            bot_id = uuid4()
+            session = service.Session(str(bot_id), context)
+            session.agent = {"paused": False, "stopped": False}
+            session.page = await context.new_page()
+            await session.page.goto("https://example.com/")
+            monkeypatch.setitem(service.sessions, str(bot_id), session)
+            monkeypatch.setenv("BROWSER_TOKEN", "local-test-token")
+
+            initial = await service.snapshot(session)
+            assert initial["scroll_y"] == 0 and initial["scroll_max_y"] > 600
+            assert initial["text_truncated"] and "Plano anual" not in initial["text"]
+            await session.page.evaluate("window.scrollTo(0, document.scrollingElement.scrollHeight)")
+            end = await service.snapshot(session)
+            assert end["scroll_y"] == end["scroll_max_y"]
+            assert "Plano anual R$ 240" in end["viewport_text"]
+
+            with pytest.raises(HTTPException):
+                await service.agent_screenshot(bot_id, x_browser_token="wrong-token")
+            image = await service.agent_screenshot(bot_id, x_browser_token="local-test-token")
+            assert image.media_type == "image/png"
+            width, height = struct.unpack(">II", image.body[16:24])
+            assert width == 800 and height > 2200
+            await browser.close()
+
+    asyncio.run(scenario())
+
+
+def test_stop_with_run_id_only_interrupts_the_matching_agent(monkeypatch):
+    from uuid import uuid4
+
+    class Session:
+        agent = {"run_id": 22, "stopped": False}
+
+        async def control(self, command):
+            assert command == "stop"
+            self.agent["stopped"] = True
+
+    bot_id = uuid4()
+    monkeypatch.setitem(service.sessions, str(bot_id), Session())
+    monkeypatch.setenv("BROWSER_TOKEN", "test-stop-token")
+    stale = asyncio.run(service.agent_control(bot_id, {"command": "stop", "run_id": 21}, "test-stop-token"))
+    assert stale["stopped"] is False
+    current = asyncio.run(service.agent_control(bot_id, {"command": "stop", "run_id": 22}, "test-stop-token"))
+    assert current["stopped"] is True

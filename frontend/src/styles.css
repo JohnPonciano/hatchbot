@@ -1897,3 +1897,47 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
   position: absolute; top: 5px; right: 5px; width: 8px; height: 8px;
   border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 2px var(--raised);
 }
+
+/* Markdown nas respostas dos bots + bolha de streaming ao vivo. */
+.bubble .markdown { white-space: normal; min-width: 0; }
+.bubble .markdown > :first-child { margin-top: 0; }
+.bubble .markdown > :last-child { margin-bottom: 0; }
+.bubble .markdown p { margin: 0 0 8px; }
+.bubble .markdown h1, .bubble .markdown h2, .bubble .markdown h3, .bubble .markdown h4 { margin: 12px 0 6px; line-height: 1.3; font-weight: 600; letter-spacing: -.02em; }
+.bubble .markdown h1 { font-size: 1.15rem; }
+.bubble .markdown h2 { font-size: 1.05rem; }
+.bubble .markdown h3, .bubble .markdown h4 { font-size: .95rem; }
+.bubble .markdown ul, .bubble .markdown ol { margin: 0 0 8px; padding-left: 20px; display: grid; gap: 3px; }
+.bubble .markdown li::marker { color: var(--muted); }
+.bubble .markdown code { font-family: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace; font-size: .82em; background: #1c1c1c; border: 1px solid #333; border-radius: 6px; padding: 1px 5px; }
+.bubble .markdown pre { margin: 0 0 8px; padding: 12px 14px; background: #161616; border: 1px solid #303030; border-radius: 12px; overflow-x: auto; }
+.bubble .markdown pre code { display: block; padding: 0; border: 0; background: transparent; font-size: .8rem; line-height: 1.55; white-space: pre; }
+.bubble .markdown blockquote { margin: 0 0 8px; padding: 2px 12px; border-left: 3px solid #444; color: var(--muted); }
+.bubble .markdown table { border-collapse: collapse; margin: 0 0 8px; font-size: .84rem; display: block; overflow-x: auto; max-width: 100%; }
+.bubble .markdown th, .bubble .markdown td { border: 1px solid #3a3a3a; padding: 5px 10px; text-align: left; }
+.bubble .markdown th { background: #262626; font-weight: 600; }
+.bubble .markdown a { color: inherit; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
+.bubble .markdown hr { border: 0; border-top: 1px solid #3a3a3a; margin: 10px 0; }
+.bubble .markdown strong { font-weight: 650; }
+.stream-cursor { display: inline-block; width: 7px; height: 15px; margin-left: 3px; vertical-align: -2px; border-radius: 2px; background: currentColor; animation: pulse 1s ease-in-out infinite; }
+
+.message-actionable { position: relative; -webkit-touch-callout: none; }
+.message-actionable a { -webkit-touch-callout: default; }
+.messenger .message .message-more {
+  position: absolute; inset-block-start: 0; inset-inline-end: 0;
+  min-width: 34px; min-height: 34px; padding: 0; opacity: .45;
+}
+.messenger .message.user .message-more { inset-inline-start: 0; inset-inline-end: auto; }
+.messenger .message .message-more:is(:hover, :focus-visible),
+.messenger .message-actionable:hover .message-more { opacity: 1; }
+.message-edited { color: var(--faint); font-size: .72rem; padding-inline: 8px; }
+.edit-message-dialog textarea {
+  width: 100%; display: block; min-height: 120px; max-height: 35dvh; resize: vertical;
+  font: inherit; font-size: 16px; color: var(--text); padding: 10px;
+  background: var(--bubble); border: 1px solid var(--line-strong); border-radius: 12px;
+}
+.chat-copy-feedback {
+  position: absolute; inset-block-end: calc(100% + 4px); inset-inline-end: 16px;
+  margin: 0; padding: 6px 10px; border-radius: 10px; background: var(--raised); color: var(--text);
+  border: 1px solid var(--line-strong); z-index: 5; font-size: .82rem;
+}

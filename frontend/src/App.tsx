@@ -3,9 +3,10 @@ import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, CalendarClock, Check, CircleHelp, Clock3, Crown,
   Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown, Cpu, Menu, Megaphone, Mic, Phone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
-  ShieldCheck, Sparkles, Store, Timer, Trash2, UserRound, X,
+  ShieldCheck, Sparkles, Square, Store, Timer, Trash2, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
+import { Markdown } from './Markdown'
 import type { AlertPayload, VoiceConfig, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, ModelTier, Followup, McpCallPayload, Message, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { RoutineCard, RoutineForm, scheduleLabel } from './Routines'
@@ -17,6 +18,8 @@ import { SystemBanners } from './SystemBanners'
 import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
 import { BotActionsMenu, DeleteBotDialog } from './BotActions'
+import { ChatMessageArticle, EditMessageDialog, MessageMenu, copyMessageText } from './MessageActions'
+import type { MessageAnchor } from './MessageActions'
 import type { BotMenuAnchor } from './BotActions'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
 import { BrowseCard, BuiltinOutput, ComposerExtras, FILE_ACCEPT, IMAGE_ACCEPT, isBuiltin, isUserExtras, MessageExtras, PlusMenu, useUploads } from './ChatExtras'
@@ -207,8 +210,8 @@ function AgentBrowserButton({ botId, onOpen }: { botId: string; onOpen: () => vo
   </button>
 }
 
-function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot, railOpen, voice, step }: {
-  voice: VoiceConfig | null; step?: string;
+function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot, railOpen, voice, step, stream }: {
+  voice: VoiceConfig | null; step?: string; stream?: string;
   user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; pulse: number;
   onBotCreated: (bot: Bot) => void; openBot: (id: string) => void; railOpen: boolean;
 }) {
@@ -225,6 +228,11 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [working, setWorking] = useState('')
   // O servidor ainda está respondendo (a resposta roda em segundo plano, mesmo com a janela fechada).
   const [serverBusy, setServerBusy] = useState(false)
+  const [browserBusy, setBrowserBusy] = useState(false)
+  const [messageMenu, setMessageMenu] = useState<MessageAnchor | null>(null)
+  const [editing, setEditing] = useState<Message | null>(null)
+  const [copied, setCopied] = useState(false)
+  const dismissMessageMenu = useCallback(() => setMessageMenu(null), [])
   const [clock, setClock] = useState(() => Date.now())
   const [plusOpen, setPlusOpen] = useState(false)
   const [delegating, setDelegating] = useState(false)
@@ -302,6 +310,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     const [recent, state] = await Promise.all([api.chat(botId), api.chatState(botId)])
     apply(recent)
     setServerBusy(state.busy)
+    setBrowserBusy(Boolean(state.browsing))
   }, [apply, botId])
 
   useEffect(() => {
@@ -309,7 +318,12 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     // A cada aviso (ou ao voltar para a janela) confere com o servidor se o bot ainda trabalha:
     // o aviso de fim pode ter chegado com o app em segundo plano.
     void api.chatState(botId, controller.signal)
-      .then(state => { if (!controller.signal.aborted) setServerBusy(state.busy) })
+      .then(state => {
+        if (!controller.signal.aborted) {
+          setServerBusy(state.busy)
+          setBrowserBusy(Boolean(state.browsing))
+        }
+      })
       .catch(() => undefined)
     void api.chat(botId, undefined, controller.signal)
       .then(recent => {
@@ -330,11 +344,17 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   }, [bot.id])
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
-  }, [latest, working, ready, railOpen])
+  }, [latest, working, ready, railOpen, stream])
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [])
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1800)
+    return () => window.clearTimeout(timer)
+  }, [copied])
 
   const loadCredit = useCallback(() => {
     api.credits().then(setCredit).catch(() => undefined)
@@ -348,7 +368,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
 
   async function send(content: string, withExtras = false, source?: 'voice') {
     const attachments = withExtras ? readyFiles.flatMap(item => item.attachment ? [item.attachment] : []) : []
-    if ((!content.trim() && !attachments.length) || working || serverBusy || (withExtras && uploading)) return
+    if ((!content.trim() && !attachments.length) || working || serverBusy || browserBusy || (withExtras && uploading)) return
     if (withExtras && searchMode && !content.trim()) return
     const chosen = withExtras ? plugins : []
     const agent = withExtras && agentMode
@@ -385,6 +405,38 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       setWorking('')
       onSent()
       loadCredit()
+    }
+  }
+
+  async function resend(id: number, content: string) {
+    await api.send(content, botId, { editId: id })
+    setServerBusy(true)
+    void refresh().catch(report)
+    onSent()
+    loadCredit()
+  }
+
+  async function stop() {
+    setWorking('stop')
+    try {
+      await api.stopChat(botId)
+      await refresh()
+      onSent()
+    } catch (error) {
+      report(error)
+    } finally {
+      setWorking('')
+    }
+  }
+
+  async function copy(anchor: MessageAnchor) {
+    dismissMessageMenu()
+    try {
+      await copyMessageText(anchor.message.content)
+      setCopied(true)
+      anchor.trigger?.focus({ preventScroll: true })
+    } catch (error) {
+      report(error)
     }
   }
 
@@ -474,7 +526,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                     : null}
                   <span>{message.bot_name}</span>
                 </div>}
-                <article className={`message ${message.role} kind-${message.kind ?? 'text'}`} title={timeFormat.format(new Date(message.created_at))}>
+                <ChatMessageArticle message={message} time={timeFormat.format(new Date(message.created_at))} onActions={setMessageMenu}>
                   {message.kind === 'browse' && message.payload && 'goal' in message.payload
                     ? <BrowseCard payload={message.payload as BrowsePayload}
                       bot={team.find(member => member.id === (message.payload as BrowsePayload).bot_id) ?? byName.get((message.payload as BrowsePayload).bot_name.toLowerCase())}
@@ -589,19 +641,19 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                           }} />
                         : isBuiltin(message.payload)
                           ? <div className="bubble-stack builtin-stack">
-                            <div className="bubble">{withMentions(message.content, names)}</div>
+                            <div className="bubble"><Markdown text={message.content} /></div>
                             <BuiltinOutput payload={message.payload} />
                           </div>
                         : message.payload && 'econ' in message.payload
                           ? <div className="bubble-stack econ-stack">
-                            <div className="bubble">{withMentions(message.content, names)}</div>
+                            <div className="bubble"><Markdown text={message.content} /></div>
                             <span className="econ-badge" title={message.payload.reason ? `Modo econômico: ${message.payload.reason}` : 'Modo econômico'}>
                               <Leaf size={12} /> Modo econômico
                             </span>
                           </div>
                           : <div className="bubble">
                             {message.payload && 'source' in message.payload && message.payload.source === 'voice' && <Mic size={14} className="voice-mark" aria-label="Fala da ligação" />}
-                            {withMentions(message.content, names)}
+                            {message.role === 'assistant' ? <Markdown text={message.content} /> : withMentions(message.content, names)}
                           </div>}
                   {message.proposal_id && message.run_at && <div className="proposal">
                     <div className="proposal-heading"><CalendarClock size={18} /><strong>Rechecar leads do CRM</strong></div>
@@ -616,9 +668,16 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                         <button className="secondary" disabled={!!working} onClick={() => { setDraft('Muda o horário para '); input.current?.focus() }}>Editar antes</button>
                       </div>}
                   </div>}
-                </article>
+                  {message.payload && 'edited' in message.payload && message.payload.edited
+                    && <small className="message-edited">Editada</small>}
+                </ChatMessageArticle>
               </div>)}
-              {(working === 'send' || serverBusy) && messages.at(-1)?.kind !== 'status' && <div className="typing-row" role="status">
+              {stream && <div className="message-group">
+                <article className="message assistant kind-text streaming" aria-label={`${bot.name} está respondendo`}>
+                  <div className="bubble"><Markdown text={stream} /><span className="stream-cursor" aria-hidden="true" /></div>
+                </article>
+              </div>}
+              {(working === 'send' || serverBusy) && !stream && messages.at(-1)?.kind !== 'status' && <div className="typing-row" role="status">
                 <div className="typing" aria-label={`${bot.name} está escrevendo`}><span /><span /><span /></div>
                 {step && <span className="typing-step">{step}</span>}
               </div>}
@@ -629,7 +688,12 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           </>}
       </div>
     </div>
+    {messageMenu && <MessageMenu anchor={messageMenu} dismiss={dismissMessageMenu}
+      copy={() => void copy(messageMenu)} edit={() => { setEditing(messageMenu.message); dismissMessageMenu() }} />}
+    {editing && <EditMessageDialog key={editing.id} message={editing} close={() => setEditing(null)}
+      save={content => resend(editing.id, content)} />}
     <div className="composer-area">
+      {copied && <p className="chat-copy-feedback" role="status">Texto copiado</p>}
       {creditNotice && creditHidden !== creditNotice && <div className={`credit-banner mode-${credit?.mode}`} role="status">
         <Leaf size={15} /><span>{creditNotice}</span>
         <button className="icon-button" aria-label="Fechar aviso" onClick={() => setCreditHidden(creditNotice)}><X size={14} /></button>
@@ -670,7 +734,11 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           onChange={event => { setDraft(event.target.value); setCaret(event.target.selectionStart); setPicked(0); setMenuClosed(false) }}
           onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); uploads.add(event.clipboardData.files) } }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} />
-        {voice?.enabled && (recording || !canSend)
+        {serverBusy || browserBusy || working === 'stop'
+          ? <button type="button" className="secondary send-button stop-button" disabled={working === 'stop'}
+            title={browserBusy ? 'Parar pesquisa' : 'Parar resposta'} aria-label={browserBusy ? 'Parar pesquisa' : 'Parar resposta'}
+            onClick={() => void stop()}><Square size={15} fill="currentColor" /></button>
+          : voice?.enabled && (recording || !canSend)
           ? <VoiceInput config={voice} botId={botId} disabled={!!working || !ready || uploading} report={report}
             onActive={setRecording} onText={text => void send(text, true, 'voice')} />
           : <button className="primary send-button" disabled={!canSend || !!working || serverBusy || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>}
@@ -959,6 +1027,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const [pulse, setPulse] = useState(0)
   // Etapa em que cada bot está agora (Pensando…, Rodando código…), chega ao vivo pelo /api/events.
   const [liveSteps, setLiveSteps] = useState<Record<string, string>>({})
+  const [liveText, setLiveText] = useState<Record<string, string>>({})
   const [followups, setFollowups] = useState<Followup[] | null>(null)
   const [routines, setRoutines] = useState<Routine[] | null>(null)
   const activeRef = useRef<string | null>(null)
@@ -1065,6 +1134,13 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         })
         // Etapa ao vivo: só atualiza o texto, sem recarregar a lista de bots.
         if (typeof step === 'string') return
+        // Fim da resposta: a bolha ao vivo dá lugar à mensagem gravada.
+        setLiveText(current => {
+          if (!(key in current)) return current
+          const next = { ...current }
+          delete next[key]
+          return next
+        })
         // Começo ou fim da resposta na conversa aberta: recarrega e confere o estado.
         if (key === activeRef.current) setPulse(value => value + 1)
       }
@@ -1074,11 +1150,32 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         setBrowsing(current => current?.id === botId ? null : current)
       }
       if (event.type === 'message' && (botId ?? HANNI.id) === activeRef.current) setPulse(value => value + 1)
+      if (event.type === 'message') {
+        const key = typeof botId === 'string' ? botId : HANNI.id
+        setLiveText(current => {
+          if (!(key in current)) return current
+          const next = { ...current }
+          delete next[key]
+          return next
+        })
+      }
       refreshBots()
+    }
+    function onDelta(event: MessageEvent<string>) {
+      let data: { bot_id?: string | null; text?: string }
+      try {
+        data = JSON.parse(event.data) as { bot_id?: string | null; text?: string }
+      } catch {
+        return
+      }
+      if (!data.text) return
+      const key = typeof data.bot_id === 'string' ? data.bot_id : HANNI.id
+      setLiveText(current => ({ ...current, [key]: (current[key] ?? '') + data.text }))
     }
     source.addEventListener('message', onEvent)
     source.addEventListener('busy', onEvent)
     source.addEventListener('bot_deleted', onEvent)
+    source.addEventListener('delta', onDelta)
     function refreshVisible() {
       if (document.hidden) return
       setPulse(value => value + 1)
@@ -1295,7 +1392,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
       {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={setBrowsing}
         onSent={refreshList} pulse={pulse + calls} voice={voice} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen}
-        step={liveSteps[active]} />}
+        step={liveSteps[active]} stream={liveText[active]} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
         cancel={id => void act(id, async () => { await api.cancel(id); setTasks(await api.tasks()) })}
         toggle={(id, value) => void act(id, async () => { await api.toggleRoutine(id, value); setRoutines(await api.routines()) })}

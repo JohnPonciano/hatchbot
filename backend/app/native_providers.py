@@ -33,7 +33,7 @@ from .providers import (
     ProviderError,
     Triage,
     TriageContext,
-    fits_builtin,
+    check_available,
     local_python,
     parse_alert,
     parse_decision,
@@ -197,7 +197,7 @@ class NativeMessagesProvider:
         context = context.model_copy(update={"builtin_tools": visible_builtins(context)})
         text = self.complete(SYSTEM_PROMPT, prompt_json(context), context.images)
         try:
-            return fits_builtin(context, parse_decision(text))
+            return check_available(context, parse_decision(text))
         except (ValueError, ValidationError) as exc:
             raise ProviderError(
                 "O provedor de IA retornou uma resposta fora do formato esperado."

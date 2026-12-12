@@ -107,7 +107,27 @@ jobs:
             echo "::error::Crie os secrets COOLIFY_WEBHOOK e COOLIFY_TOKEN no GitHub."
             exit 1
           fi
-          curl --fail-with-body --silent --show-error --max-time 60 -X POST \
-            -H "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_WEBHOOK"
-          echo
-          echo "Deploy pedido. Acompanhe o build no Coolify."
+          response_file=$(mktemp)
+          trap 'rm -f "$response_file"' EXIT
+          for attempt in 1 2 3; do
+            if pretransfer_time=$(curl --fail-with-body --silent --show-error \
+              --connect-timeout 15 --max-time 60 --output "$response_file" \
+              --write-out '%{time_pretransfer}' -X POST \
+              -H "Authorization: Bearer $COOLIFY_TOKEN" "$COOLIFY_WEBHOOK"); then
+              cat "$response_file"
+              echo
+              echo "Deploy pedido. Acompanhe o build no Coolify."
+              exit 0
+            else
+              status=$?
+            fi
+
+            # Só repete quando a conexão falhou antes de poder enviar o POST.
+            if [[ "$attempt" == 3 || "$pretransfer_time" != "0.000000" ||
+                  ( "$status" != 7 && "$status" != 28 ) ]]; then
+              cat "$response_file"
+              exit "$status"
+            fi
+            echo "::warning::Não conectou ao Coolify na tentativa $attempt. Tentando de novo."
+            sleep "$((attempt * 5))"
+          done
