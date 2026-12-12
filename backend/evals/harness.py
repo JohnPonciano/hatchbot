@@ -185,8 +185,14 @@ class Trace:
 class ObservedHTTP(ChatCompletionsProvider):
     observe: Callable[[dict, dict], None] = field(default=lambda _body, _result: None, repr=False)
 
-    def request(self, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
-        result = super().request(path, body, timeout)
+    def request(
+        self, path: str, body: dict[str, Any], timeout: float, *, method: str = "POST",
+        dashscope: bool = False, async_job: bool = False,
+        emit: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        result = super().request(
+            path, body, timeout, method=method, dashscope=dashscope, async_job=async_job, emit=emit
+        )
         self.observe(body, result)
         return result
 
