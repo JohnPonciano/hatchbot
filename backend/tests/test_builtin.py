@@ -148,7 +148,7 @@ def test_decide_tells_the_model_which_tools_exist(monkeypatch):
 def test_native_catalog_delivers_guidance_for_model_and_context(monkeypatch):
     calls = []
 
-    def request(self, path, body, timeout):
+    def request(self, path, body, timeout, **kwargs):
         assert path == "/chat/completions"
         calls.append({tool["function"]["name"]: tool["function"]["description"] for tool in body["tools"]})
         return {"choices": [{"message": {"content": "Ok"}}]}

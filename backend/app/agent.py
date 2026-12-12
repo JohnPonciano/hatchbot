@@ -96,6 +96,32 @@ def host_of(url: str) -> str:
 SEND_WORDS = re.compile(
     r"\b(enviar|envie|send|publicar|postar|post|compartilhar|share|responder)\b", re.IGNORECASE
 )
+# Teclas de navegação inofensivas; Enter/submit continuam exigindo confirmação.
+NAV_KEYS = {
+    "Escape", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+    "PageUp", "PageDown", "Home", "End",
+}
+# Ações irreversíveis/externas: mesmo num elemento "de leitura", exigem a pessoa.
+DANGER_WORDS = re.compile(
+    r"\b(comprar|buy|pagar|pay|checkout|excluir|apagar|deletar|delete|remover|remove|"
+    r"confirmar|confirm|assinar|subscribe|curtir|like|seguir|follow|arquivar|archive|"
+    r"sair|logout|denunciar|report|bloquear|block)\b", re.IGNORECASE
+)
+
+
+def reads(step: "Click", page: PageSnapshot) -> bool:
+    """Clique que só navega/lê: link, item de lista, aba ou container sem rótulo de ação.
+
+    Campos de formulário e rótulos de envio/destruição nunca são leitura: exigem a pessoa.
+    """
+    element = next((e for e in page.elements if e.index == step.index), None)
+    if element is None:
+        return False
+    if element.tag in {"input", "textarea", "select"}:
+        return False
+    if SEND_WORDS.search(element.label) or DANGER_WORDS.search(element.label):
+        return False
+    return True
 
 
 def sends(step: BrowseStep, page: PageSnapshot) -> bool:
@@ -291,6 +317,9 @@ class Run:
                         misses += 1
                         if misses >= MAX_MISSES:
                             raise
+                        if "429" in str(exc):
+                            # Limite de requisições: espera a janela renovar antes de repetir.
+                            time.sleep(min(20, 5 * misses))
                         logger.warning("Passo do modo agente falhou (%s/%s): %s", misses, MAX_MISSES, exc)
                         step = None
                     thought += 1
@@ -311,11 +340,11 @@ class Run:
                 return "ask", (
                     f"Preparei este rascunho. Confira antes de usar no navegador:\n\n{step.text}"
                 )
-            if sends(step, page) or isinstance(step, Press) or (
-                isinstance(step, Click)
-                and not any(element.index == step.index and element.tag == "a"
-                            for element in page.elements)
-            ):
+            if sends(step, page):
+                return "ask", "Esta etapa precisa da sua ação. Abra o navegador para continuar."
+            if isinstance(step, Press) and step.key.split("+")[-1] not in NAV_KEYS:
+                return "ask", "Esta etapa precisa da sua ação. Abra o navegador para continuar."
+            if isinstance(step, Click) and not reads(step, page):
                 return "ask", "Esta etapa precisa da sua ação. Abra o navegador para continuar."
             if isinstance(step, Scroll) and step.direction in unavailable:
                 blocked = (step.direction, *scroll_position[:3])
