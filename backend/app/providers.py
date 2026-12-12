@@ -1960,6 +1960,15 @@ MAX_OUTPUT = {
 FILE_TIMEOUT = 180.0
 
 
+REVIEW_PROMPT = """Você confere a entrega de um bot antes de ela chegar à pessoa.
+pedido é o que a pessoa pediu; resposta é o que o bot vai postar; resultados são os dados que as
+ferramentas devolveram nesta rodada. Responda somente com JSON: {"ok":true} quando a entrega
+cumpre o pedido, ou {"ok":false,"problema":"o que corrigir, em uma frase"} quando houver falha
+real: não respondeu o pedido, inventou dados que não estão nos resultados, omitiu a fonte quando
+há link, ou está no idioma errado. Estilo e tamanho não são problema. Se os resultados não
+sustentam a resposta, o problema é usar dado sem evidência."""
+
+
 def prompt_json(context: BaseModel) -> str:
     """O contexto que vai para o modelo, sem campos vazios ou no padrão: menos tokens por chamada.
 
@@ -2705,9 +2714,51 @@ class ChatCompletionsProvider:
                 raise NativeToolsRefused from exc
             raise
         try:
-            return check_available(context, native_decision(payload["choices"][0]["message"], context))
+            return self.review_reply(
+                context, check_available(context, native_decision(payload["choices"][0]["message"], context))
+            )
         except (KeyError, IndexError, TypeError, ValueError, ValidationError) as exc:
             raise NativeToolsRefused from exc
+
+    def review_reply(self, context: ChatContext, decision: Decision) -> Decision:
+        """Auto-revisão barata: confere a resposta baseada em dados antes de postar.
+
+        Uma passada curta (tamanho de triagem) e, no máximo, uma regeneração com a correção.
+        Falha da revisão nunca bloqueia a entrega. LLM_SELF_REVIEW=0 desliga.
+        """
+        import json
+
+        if (
+            not isinstance(decision, Reply)
+            or not context.tool_results
+            or context.routine
+            or context.delegated
+            or os.getenv("LLM_SELF_REVIEW", "1").strip().lower() in {"0", "false", "off"}
+        ):
+            return decision
+        review_input = json.dumps({
+            "pedido": context.message[:1500],
+            "resposta": decision.text[:4000],
+            "resultados": [result.result[:1500] for result in context.tool_results[-3:]],
+        }, ensure_ascii=False)
+        try:
+            verdict = loose_json(self.complete(REVIEW_PROMPT, review_input, kind="triage"))
+        except ProviderError:
+            return decision
+        if not isinstance(verdict, dict) or verdict.get("ok") is not False:
+            return decision
+        problem = " ".join(str(verdict.get("problema") or "").split())[:300]
+        if not problem:
+            return decision
+        try:
+            content = self.complete(
+                SYSTEM_PROMPT,
+                prompt_json(context) + f" Revise a entrega: {problem}. Corrija e responda com reply.",
+                context.images,
+            )
+            return check_available(context, parse_decision(content))
+        except (ProviderError, ValueError, ValidationError):
+            return decision
 
     def decide_streaming(self, context: ChatContext, emit: Callable[[str], None]) -> Decision:
         """Igual ao decide, mas transmite o texto do reply ao vivo enquanto o modelo escreve."""
@@ -2759,13 +2810,13 @@ class ChatCompletionsProvider:
                 raise
             content = complete(SYSTEM_PROMPT, text, context.images)
         try:
-            return check_available(context, parse_decision(content))
+            return self.review_reply(context, check_available(context, parse_decision(content)))
         except (ValueError, ValidationError) as exc:
             reason = str(exc).splitlines()[0][:220]
         plain = content.strip()
         if plain and not plain.lstrip("`").lstrip().startswith(("{", "[", "json")):
             # O modelo respondeu em texto livre: é uma resposta comum, não um erro.
-            return Reply(text=plain[:REPLY_LIMIT])
+            return self.review_reply(context, Reply(text=plain[:REPLY_LIMIT]))
         # Uma segunda chance, lembrando o formato. Só gasta quando a primeira veio quebrada.
         content = complete(
             SYSTEM_PROMPT, text + FIX_FORMAT + f" Motivo da revisão: {reason} "
@@ -2773,7 +2824,7 @@ class ChatCompletionsProvider:
             context.images,
         )
         try:
-            return check_available(context, parse_decision(content))
+            return self.review_reply(context, check_available(context, parse_decision(content)))
         except (ValueError, ValidationError) as exc:
             raise ProviderError(
                 "O provedor de IA retornou uma resposta fora do formato esperado."

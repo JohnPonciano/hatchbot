@@ -100,7 +100,8 @@ def test_ids_de_tarefa_sao_unicos(tmp_path: Path):
     path = tmp_path / "tasks.yaml"
     path.write_text(
         f"- {{id: {suite_id}, message: Oi, expect: {{allowed: [], criteria: [Olá]}}, verifier: rule}}\n"
-        f"- {{id: {suite_id}, message: Oi, expect: {{allowed: [], criteria: [Olá]}}, verifier: rule}}\n"
+        f"- {{id: {suite_id}, message: Oi, expect: {{allowed: [], criteria: [Olá]}}, verifier: rule}}\n",
+        encoding="utf-8",
     )
     with pytest.raises(ValueError, match="repetidos"):
         load_tasks(path)
