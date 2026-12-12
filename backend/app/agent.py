@@ -9,7 +9,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -19,7 +19,7 @@ from pydantic import ValidationError
 import re
 from decimal import Decimal
 
-from . import browser, credits, usage
+from . import attachments, browser, credits, usage
 from .actions import post
 from .db import Connection
 from .providers import (
@@ -38,6 +38,7 @@ from .providers import (
     ToolResult,
     TypeText,
     VisitedPage,
+    normalize,
 )
 
 logger = logging.getLogger(__name__)
@@ -67,6 +68,7 @@ class AgentJob:
     tier: credits.Tier = "equilibrado"
     # Chave própria ou IA local: não desconta créditos, só registra no extrato.
     byok: bool = False
+    capture_page: bool = False
 
 
 def card_payload(job: AgentJob) -> dict[str, Any]:
@@ -102,6 +104,22 @@ def sends(step: BrowseStep, page: PageSnapshot) -> bool:
         label = next((e.label for e in page.elements if e.index == step.index), "")
         return bool(SEND_WORDS.search(label))
     return False
+
+
+SCREENSHOT_WORDS = r"prints?|screenshots?|capturas? d[ae] tela"
+SCREENSHOT_REQUEST = re.compile(
+    rf"\b(?:tir[ae]r?|fac[ao]|faz(?:er)?|ger[ae]r?|mand[ae]r?|envi[ae]r?|anex[ae]r?|salv[ae]r?|"
+    rf"quero|take|send|attach) (?:um |uma |o |a |the )?(?:{SCREENSHOT_WORDS})\b"
+    r"|\b(?:captur[ae]r?|capture) (?:a |the )?(?:tela inteira|pagina inteira|full page)\b"
+)
+NO_SCREENSHOT = re.compile(
+    rf"\b(?:sem|nao (?:tire|tira|mande|envie|quero)) (?:um |uma |o |a )?(?:{SCREENSHOT_WORDS})\b",
+)
+
+
+def wants_screenshot(message: str) -> bool:
+    text = normalize(message)
+    return bool(SCREENSHOT_REQUEST.search(text) and not NO_SCREENSHOT.search(text))
 
 
 def describe(step: BrowseStep, page: PageSnapshot) -> str:
@@ -197,6 +215,8 @@ class Run:
             return "stopped", ""
         thought = 0
         misses = 0
+        last_scroll = None
+        blocked_scroll = None
         while thought < MAX_STEPS:
             if self.wait_while_paused() == "stopped":
                 return "stopped", ""
@@ -207,9 +227,23 @@ class Run:
             prior_pages = [item for url, item in self.visited.items() if url != page.url]
             if page.url.startswith(("https://", "http://")):
                 self.visited.pop(page.url, None)
-                self.visited[page.url] = VisitedPage(url=page.url, title=page.title, text=page.text[:1500])
+                excerpt = page.viewport_text or page.text
+                self.visited[page.url] = VisitedPage(url=page.url, title=page.title, text=excerpt[:1500])
                 if len(self.visited) > MAX_VISITED_PAGES:
                     del self.visited[next(iter(self.visited))]
+            unavailable: list[Literal["up", "down"]] = []
+            # A mudança de texto conta como progresso para páginas com carregamento dinâmico.
+            scroll_position = (page.url, page.scroll_y, page.scroll_max_y, page.viewport_text, page.text)
+            measured = page.scroll_y is not None and page.scroll_max_y is not None
+            if page.scroll_y is not None and page.scroll_max_y is not None:
+                if page.scroll_y <= 1:
+                    unavailable.append("up")
+                if page.scroll_y >= page.scroll_max_y - 1:
+                    unavailable.append("down")
+            if measured and last_scroll is not None:
+                previous_direction, previous_position = last_scroll
+                if scroll_position == previous_position and previous_direction not in unavailable:
+                    unavailable.append(previous_direction)
             cap = self.meter.snapshot().agent_task_cap
             remaining = None if job.byok else Decimal(cap) - self.spent
             self.update(step="Pensando no próximo passo…")
@@ -231,6 +265,8 @@ class Run:
                                 step=thought,
                                 max_steps=MAX_STEPS,
                                 visited_pages=prior_pages,
+                                unavailable_scroll=unavailable,
+                                capture_page=job.capture_page,
                             )
                         )
                         misses = 0
@@ -263,6 +299,21 @@ class Run:
                             for element in page.elements)
             ):
                 return "ask", "Esta etapa precisa da sua ação. Abra o navegador para continuar."
+            if isinstance(step, Scroll) and step.direction in unavailable:
+                blocked = (step.direction, *scroll_position[:3])
+                if blocked_scroll == blocked:
+                    if page.text.strip():
+                        excerpt = page.viewport_text or page.text
+                        return "done", (
+                            "A rolagem parou de avançar. A coleta pode estar incompleta.\n\n"
+                            f"Trecho visível na página {page.url}\n\n{excerpt[:3300]}"
+                        )
+                    return "limit", "A rolagem não avançou e não consegui ler o conteúdo da página."
+                blocked_scroll = blocked
+                self.update(step="A rolagem não avançou. Revendo o que encontrei…")
+                continue
+            blocked_scroll = None
+            last_scroll = (step.direction, scroll_position) if isinstance(step, Scroll) else None
             outcome = self.act(step.model_dump(), describe(step, page))
             if outcome == "stopped":
                 return "stopped", ""
@@ -279,10 +330,17 @@ class Run:
     def run(self, job_id: int, *, resume: bool = False) -> ToolResult | None:
         job = self.job
         status, text = "error", ""
+        image = None
         with usage.recording() as calls:
             self.calls = calls
             try:
                 status, text = self.drive()
+                if status == "done" and job.capture_page:
+                    self.update(step="Capturando a página inteira…")
+                    try:
+                        image = browser.agent_screenshot(job.bot_id)
+                    except browser.BrowserUnavailable as exc:
+                        text += f"\n\n{exc}"
             except (ProviderError, browser.BrowserUnavailable) as exc:
                 status, text = "error", str(exc)
             except ValidationError:
@@ -300,10 +358,17 @@ class Run:
             with self.conn.transaction():
                 self.update(status=status, step=None)
                 usage.save(self.conn, job.company_id, job.user_id, job.conversation_bot_id, calls)
+                if image is not None:
+                    info = attachments.save(
+                        self.conn, job.company_id, job.user_id, "captura-pagina-inteira.png", "image/png", image,
+                    )
+                    post(self.conn, job.conversation_id, "Captura da página inteira", job.profile.name, "text",
+                         {"attachments": [info.model_dump(mode="json")]})
+                    text += "\n\nA captura da página inteira foi anexada ao chat."
                 if resume and status == "done":
                     result = ToolResult(
                         server="ZaiZai", tool="browse", result=text,
-                        arguments={"goal": self.job.goal, "url": self.job.start_url},
+                        arguments={"goal": job.goal, "url": job.start_url, "screenshot": image is not None},
                         sources=list(self.visited),
                     )
                     self.conn.execute(

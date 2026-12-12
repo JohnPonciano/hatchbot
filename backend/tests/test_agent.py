@@ -1,5 +1,6 @@
 """Anexos no chat, plugins e o modo agente (o bot usando o próprio navegador)."""
 
+import base64
 import json
 from io import BytesIO
 
@@ -24,6 +25,7 @@ from app.providers import (
     MockProvider,
     ProviderError,
     Reply,
+    Scroll,
     parse_step,
 )
 from tests.test_flow import client, database, login  # noqa: F401
@@ -277,6 +279,70 @@ def test_browser_result_continues_the_original_request(database, monkeypatch, de
         assert report in contents and prices in contents
     else:
         assert answer["content"] == f"O total é R$ 240. — {prices}"
+
+
+@needs_database
+@pytest.mark.parametrize("wants_print", [True, False])
+def test_stuck_scroll_preserves_findings_and_requested_capture(database, monkeypatch, wants_print):  # noqa: F811
+    site = "https://zaizai-lp.xunseen.com/"
+    screenshot_calls = []
+    decisions = []
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/fjkAAAAASUVORK5CYII="
+    )
+
+    class Provider(MockProvider):
+        def decide(self, context):
+            if not context.tool_results:
+                return Browse(goal="Leia o plano na página", url=site)
+            assert context.tool_results[0].arguments["screenshot"] is wants_print
+            return super().decide(context)
+
+        def browse_step(self, context):
+            decisions.append(context.unavailable_scroll)
+            assert context.capture_page is wants_print
+            return Scroll(do="scroll", direction="down")
+
+    class BottomBrowser(FakeBrowser):
+        def snapshot(self, bot_id):
+            return {
+                **super().snapshot(bot_id), "scroll_y": 1200, "scroll_max_y": 1200 if wants_print else 2000,
+                "text": "Plano anual R$ 240",
+            }
+
+        def screenshot(self, bot_id):
+            screenshot_calls.append(bot_id)
+            return png
+
+    fake = BottomBrowser()
+    fake.install(monkeypatch)
+    monkeypatch.setattr("app.browser.agent_screenshot", fake.screenshot)
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
+    ana = login(client())
+    bot_id = new_bot(ana)
+    question = f"Abra {site} e confira o plano."
+    if wants_print:
+        question += " Mande um print da página inteira."
+    sent = ana.post("/api/chat", json={"content": question, "bot_id": bot_id, "agent": True})
+    assert sent.status_code == 204, sent.text
+
+    with database() as conn:
+        assert jobs.process_one(conn)
+        assert not jobs.process_one(conn)
+    expected = ["Abrindo zaizai-lp.xunseen.com"]
+    if not wants_print:
+        expected.append("Rolando a página")
+    assert fake.acts == expected
+    assert decisions == ([["down"], ["down"]] if wants_print else [[], ["down"], ["down"]])
+    assert len(screenshot_calls) == int(wants_print)
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert messages[1]["payload"]["status"] == "done"
+    assert "Plano anual R$ 240" in messages[-1]["content"]
+    if wants_print:
+        attachments = messages[-2]["payload"]["attachments"]
+        assert attachments[0]["name"] == "captura-pagina-inteira.png"
+        image = ana.get(f"/api/attachments/{attachments[0]['id']}")
+        assert image.status_code == 200 and image.content == png
 
 
 @needs_database

@@ -89,6 +89,10 @@ def queue_browse(
         "think": context.think,
         "tier": context.tier,
         "attachment_ids": [str(attachment_id) for attachment_id in attachment_ids],
+        "capture_page": agent.wants_screenshot(context.message) and not any(
+            result.server == "ZaiZai" and result.tool == "browse" and result.arguments.get("screenshot")
+            for result in context.tool_results
+        ),
     }
     enqueue(conn, conversation_id, card_id, bot_id, bot.name, "browse", decision.goal, decision.url, payload)
 
@@ -251,6 +255,7 @@ def execute(conn: Connection, job: dict) -> None:
                 bot_id=job["bot_id"], profile=bot, goal=job["goal"], start_url=job["start_url"],
                 card_id=job["card_id"], byok=byok, tier=credits.agent_tier(bot.model_tier),
                 provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
+                capture_page=data.get("capture_page", False),
             ), conn).run(job["id"], resume="turn" in data)
         if result is not None:
             resume_browse(conn, job, owner, bot, build, byok, result)
