@@ -1,3 +1,8 @@
+FROM python:3.12-slim AS wasi
+COPY install_python_wasi.py /tmp/install_python_wasi.py
+RUN python /tmp/install_python_wasi.py /python-wasi --runtime-only \
+    && chmod -R a+rX /python-wasi
+
 FROM python:3.12-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /code
@@ -12,10 +17,16 @@ COPY app ./app
 FROM base AS test
 COPY requirements-dev.txt pyproject.toml ./
 RUN pip install --no-cache-dir -r requirements-dev.txt
+COPY evals ./evals
 COPY tests ./tests
 USER dot
 CMD ["pytest", "-p", "no:cacheprovider"]
 
 FROM base AS runtime
+COPY --from=wasi /python-wasi /opt/python-wasi
+COPY install_python_wasi.py /tmp/install_python_wasi.py
+RUN python /tmp/install_python_wasi.py /opt/python-wasi --packages-only \
+    && rm /tmp/install_python_wasi.py
+ENV PYTHON_SANDBOX_RUNTIME=/opt/python-wasi
 USER dot
 CMD ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -74,6 +74,7 @@ def queue_browse(
     conn: Connection, meter: credits.Meter, conversation_id: UUID, card_id: int, bot_id: UUID,
     bot: BotProfile, decision: Browse, context: ChatContext, steps: int,
     attachment_ids: Sequence[UUID], *, chat_turn: ChatTurn | None = None,
+    read_only: bool = False,
 ) -> None:
     try:
         meter.admit_agent(bot.model_tier, bot_id)
@@ -95,6 +96,7 @@ def queue_browse(
             result.server == "ZaiZai" and result.tool == "browse" and result.arguments.get("screenshot")
             for result in context.tool_results
         ),
+        **({"read_only": True} if read_only else {}),
     }
     enqueue(conn, conversation_id, card_id, bot_id, bot.name, "browse", decision.goal, decision.url, payload)
 
@@ -300,6 +302,7 @@ def execute(conn: Connection, job: dict) -> None:
     bot = BotProfile(**profile)
     build, byok = workspace_provider(owner, integration, job["allow_external_ai"])
     if job["kind"] == "browse":
+        result: ToolResult | None
         if browser_result is not None:
             result = ToolResult.model_validate(browser_result)
         else:
@@ -308,6 +311,7 @@ def execute(conn: Connection, job: dict) -> None:
                 conversation_id=job["conversation_id"], conversation_bot_id=job["conversation_bot_id"],
                 bot_id=job["bot_id"], profile=bot, goal=job["goal"], start_url=job["start_url"],
                 card_id=job["card_id"], byok=byok, tier=credits.agent_tier(bot.model_tier),
+                read_only=(job["payload"] or {}).get("read_only") is True,
                 provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
                 capture_page=data.get("capture_page", False),
             ), conn, chat_turn=chat_turn).run(job["id"], resume="turn" in data)

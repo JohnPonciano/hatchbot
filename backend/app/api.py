@@ -41,7 +41,7 @@ from . import (
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
-from .chat import append_message, memory_hooks, mentioned, run_turn
+from .chat import BrowserFallback, append_message, memory_hooks, mentioned, run_turn
 from .router import route
 from .db import Connection, connect
 from .enterprise import (
@@ -255,6 +255,9 @@ class Message(Payload):
     plugins: Annotated[list[str], Field(max_length=3)] = Field(default_factory=list)
     # Modo agente: o bot pode usar o próprio navegador sozinho. Ligado por padrão: todo bot é agente.
     agent: bool = True
+    thinking: bool = False
+    search_web: bool = False
+    deep_research: bool = False
     # De onde veio o texto: "voice" quando a pessoa gravou uma mensagem de voz.
     source: Literal["voice"] | None = None
     edit_id: Annotated[int, Field(gt=0)] | None = None
@@ -2047,6 +2050,8 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             raise HTTPException(422, "Selecione cada bot apenas uma vez.")
         if not payload.content and not payload.attachment_ids:
             raise HTTPException(422, "Escreva uma mensagem ou anexe um arquivo.")
+        if (payload.search_web or payload.deep_research) and not payload.content:
+            raise HTTPException(422, "Escreva o que quer pesquisar na web.")
         if any(plugin not in APP_URLS for plugin in payload.plugins):
             raise HTTPException(422, "Plugin desconhecido.")
         plugins = [
@@ -2132,11 +2137,15 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         attachments=file_texts,
         recent_files=recent,
         images=images,
+        sandbox_files=attachments.for_sandbox(files),
         plugins=plugins,
         agent_mode=payload.agent,
         memories=memories,
-        think=plan_route.think,
-        tier=plan_route.tier,
+        think=payload.thinking or plan_route.think,
+        think_requested=payload.thinking,
+        search_requested=payload.search_web,
+        research_requested=payload.deep_research,
+        tier=None if payload.thinking or payload.search_web or payload.deep_research else plan_route.tier,
     )
 
     def turn(conn: Connection) -> str | None:
@@ -2158,6 +2167,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                     jobs.queue_browse(
                         conn, meter, conversation_id, card_id, bot_ids[id(bot)], bot, decision,
                         context, steps, payload.attachment_ids, chat_turn=chat_turn,
+                        read_only=isinstance(decision, BrowserFallback),
                     )
 
                 def on_delegate(sender: BotProfile | None, decision: Delegate) -> bool:

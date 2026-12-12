@@ -38,6 +38,7 @@ from .providers import (
     ToolResult,
     TypeText,
     VisitedPage,
+    Wait,
     normalize,
 )
 
@@ -70,6 +71,7 @@ class AgentJob:
     tier: credits.Tier = "equilibrado"
     # Chave própria ou IA local: não desconta créditos, só registra no extrato.
     byok: bool = False
+    read_only: bool = False
     capture_page: bool = False
 
 
@@ -345,6 +347,8 @@ class Run:
                 return "done", step.summary
             if isinstance(step, AskUser):
                 return "ask", step.question
+            if job.read_only and not isinstance(step, (Scroll, Wait)):
+                return "ask", "Esta leitura precisa de interação. Abra o navegador para continuar."
             if isinstance(step, TypeText):
                 return "ask", (
                     f"Preparei este rascunho. Confira antes de usar no navegador:\n\n{step.text}"

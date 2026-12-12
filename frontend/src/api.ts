@@ -95,7 +95,7 @@ export interface BrowsePayload {
 /** Resposta de uma ferramenta embutida do modelo: imagens achadas ou o código que rodou. */
 export interface BuiltinPayload {
   action?: never
-  builtin_tool: 'web_search' | 'code_interpreter' | 'web_search_image' | 'image_search'
+  builtin_tool: 'web_search' | 'web_ler_pagina' | 'code_interpreter' | 'web_search_image' | 'image_search'
   sources?: { title: string; url: string }[]
   // Etapa do loop de agente: o bot continuou e a resposta vem logo depois.
   step?: boolean
@@ -231,6 +231,9 @@ export interface SendOptions {
   attachmentIds?: string[]
   plugins?: string[]
   agent?: boolean
+  thinking?: boolean
+  searchWeb?: boolean
+  deepResearch?: boolean
   source?: 'voice'
 }
 
@@ -888,6 +891,9 @@ export const api = {
         attachment_ids: options.attachmentIds ?? [],
         plugins: options.plugins ?? [],
         agent: options.agent ?? false,
+        ...(options.thinking ? { thinking: true } : {}),
+        ...(options.searchWeb ? { search_web: true } : {}),
+        ...(options.deepResearch ? { deep_research: true } : {}),
         edit_id: options.editId,
         ...(options.source ? { source: options.source } : {}),
       },

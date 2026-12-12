@@ -4,11 +4,12 @@ import base64
 import io
 import logging
 from collections.abc import Sequence
+from pathlib import Path
 from uuid import UUID
 
 from pydantic import BaseModel
 
-from . import office
+from . import office, python_sandbox
 from .db import Connection
 from .providers import AttachmentText, FileContent, ImageInput, MakeFile
 
@@ -162,6 +163,31 @@ def for_context(rows: Sequence[dict]) -> tuple[list[AttachmentText], list[ImageI
     return texts, images
 
 
+def for_sandbox(rows: Sequence[dict]) -> list[python_sandbox.SandboxFile]:
+    return [python_sandbox.SandboxFile(name=row["name"], data=bytes(row["data"])) for row in rows]
+
+
+def deliver_artifacts(
+    conn: Connection, company_id: UUID, conversation_id: UUID,
+    artifacts: list[python_sandbox.SandboxFile], bot_name: str,
+) -> str:
+    from .actions import post
+
+    owner = conn.execute(
+        "SELECT user_id FROM conversations WHERE id = %s AND company_id = %s",
+        (conversation_id, company_id),
+    ).fetchone()
+    assert owner is not None
+    items = []
+    for artifact in artifacts:
+        mime = python_sandbox.MIME_TYPES[Path(artifact.name).suffix.lower()]
+        info = save(conn, company_id, owner["user_id"], artifact.name, mime, artifact.data)
+        items.append(info.model_dump(mode="json"))
+    text = f"Arquivo pronto: {items[0]['name']}." if len(items) == 1 else "Arquivos prontos para baixar."
+    post(conn, conversation_id, text, bot_name, "text", {"attachments": items})
+    return text
+
+
 def public(rows: Sequence[dict]) -> list[dict]:
     return [
         {"id": str(row["id"]), "name": row["name"], "mime": row["mime"], "size": row["size"]}
@@ -174,7 +200,7 @@ def recent_files(
 ) -> list[AttachmentText]:
     """Os últimos arquivos (não imagens) que passaram pela conversa, para o bot ler ou editar."""
     rows = conn.execute(
-        """SELECT a.name, a.mime, a.text_content
+        """SELECT a.id, a.name, a.mime, a.text_content
            FROM messages m
            CROSS JOIN LATERAL jsonb_array_elements(
                CASE WHEN jsonb_typeof(m.payload->'attachments') = 'array'
@@ -187,9 +213,32 @@ def recent_files(
         (company_id, user_id, conversation_id, limit),
     ).fetchall()
     return [
-        AttachmentText(name=row["name"], mime=row["mime"], text=cut(row["text_content"], RECENT_LIMIT))
+        AttachmentText(name=row["name"], mime=row["mime"], attachment_id=row["id"],
+                       text=cut(row["text_content"], RECENT_LIMIT))
         for row in rows
     ]
+
+
+def recent_for_sandbox(
+    conn: Connection, company_id: UUID, conversation_id: UUID, recent: list[AttachmentText],
+) -> list[python_sandbox.SandboxFile]:
+    ids = list(dict.fromkeys(item.attachment_id for item in recent if item.attachment_id))
+    if not ids:
+        return []
+    rows = conn.execute(
+        """SELECT a.name, a.data FROM attachments a
+           JOIN conversations c ON a.company_id = c.company_id AND a.user_id = c.user_id
+           WHERE c.id = %s AND c.company_id = %s AND a.id = ANY(%s)
+           ORDER BY array_position(%s::uuid[], a.id)""",
+        (conversation_id, company_id, ids, ids),
+    ).fetchall()
+    available = python_sandbox.MAX_INPUT
+    files = []
+    for row in rows:
+        if len(row["data"]) <= available:
+            files.append(row)
+            available -= len(row["data"])
+    return for_sandbox(files)
 
 
 def deliver(

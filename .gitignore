@@ -14,3 +14,5 @@ dist/
 .aws/
 .codex/
 **/.impeccable/hook.cache.json
+
+/backend/evals/out/
