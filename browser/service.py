@@ -19,6 +19,7 @@ import shutil
 import sqlite3
 import tempfile
 import time
+import zlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -876,6 +877,9 @@ async def get_session(key: str) -> Session:
         assert playwright is not None
         profile = profile_path(key)
         await asyncio.to_thread(clear_stale_locks, profile)
+        # Porta CDP por bot: o motor browser-use (opcional) conecta ao MESMO Chromium que o
+        # painel transmite, compartilhando login/cookies com a tela ao vivo.
+        cdp_port = 9222 + (zlib.crc32(key.encode()) % 1000)
         context = await playwright.chromium.launch_persistent_context(
             str(profile),
             headless=True,
@@ -889,11 +893,13 @@ async def get_session(key: str) -> Session:
             args=[
                 "--disable-blink-features=AutomationControlled", "--disable-dev-shm-usage",
                 "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                f"--remote-debugging-port={cdp_port}",
                 *LIGHT_ARGS,
             ],
         )
         await context.route(is_internal, block_internal)
         session = Session(key, context)
+        session.cdp_url = f"http://127.0.0.1:{cdp_port}"
         context.on("page", lambda page: asyncio.create_task(session.opened(page)))
         page = context.pages[0] if context.pages else await context.new_page()
         await session.attach(page)
@@ -1166,6 +1172,52 @@ async def agent_act(
     await session.publish()
     error = await act(session, body)
     return {"ok": error is None, "error": error}
+
+
+@app.post("/sessions/{bot_id}/agent/engine")
+async def agent_engine(
+    bot_id: UUID, body: dict[str, Any], x_browser_token: str | None = Header(None)
+) -> dict[str, Any]:
+    """Motor browser-use (opcional, BROWSER_ENGINE=browser-use): roda o trabalho de navegação
+    com percepção DOM+shadow+oclusão e retry do browser-use, no Chromium persistente do bot.
+    Experimental: o legado (agent/act) continua o padrão."""
+    require_token(x_browser_token)
+    from engine_browser_use import BrowserUseEngine, EngineError, enabled
+
+    if not enabled():
+        raise HTTPException(400, "BROWSER_ENGINE não está em browser-use.")
+    session = await get_session(str(bot_id))
+    goal = str(body.get("goal", ""))[:2000]
+    if not goal:
+        raise HTTPException(422, "Informe goal.")
+    session.agent = {"goal": goal, "paused": False, "stopped": False, "step": "Iniciando motor…"}
+    await session.publish()
+    try:
+        async with BrowserUseEngine(
+            cdp_url=session.cdp_url,
+            goal=goal,
+            model=str(body.get("model", "")),
+            base_url=str(body.get("base_url", "")),
+            api_key=str(body.get("api_key", "")),
+        ) as engine:
+            async def pump() -> None:
+                while session.agent and not session.agent.get("stopped"):
+                    if engine.steps:
+                        session.agent["step"] = engine.steps[-1][:160]
+                        await session.publish()
+                    await asyncio.sleep(0.5)
+
+            task = asyncio.create_task(pump())
+            try:
+                result = await engine.run()
+            finally:
+                task.cancel()
+            return {"ok": True, "result": result, "steps": engine.steps}
+    except EngineError as exc:
+        return {"ok": False, "error": str(exc)}
+    finally:
+        session.agent = None
+        await session.publish()
 
 
 @app.delete("/sessions/{bot_id}/agent", status_code=204)
