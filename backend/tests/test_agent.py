@@ -282,11 +282,13 @@ def test_browser_result_continues_the_original_request(database, monkeypatch, de
 
 
 @needs_database
-@pytest.mark.parametrize("wants_print", [True, False])
-def test_stuck_scroll_preserves_findings_and_requested_capture(database, monkeypatch, wants_print):  # noqa: F811
+@pytest.mark.parametrize("mode,wants_print", [("bottom", True), ("stuck", False), ("budget", True)])
+def test_scroll_preserves_findings_and_requested_capture(database, monkeypatch, mode, wants_print):  # noqa: F811
     site = "https://zaizai-lp.xunseen.com/"
     screenshot_calls = []
     decisions = []
+    if mode == "budget":
+        monkeypatch.setattr(agent, "MAX_STEPS", 3)
     png = base64.b64decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/fjkAAAAASUVORK5CYII="
     )
@@ -306,7 +308,9 @@ def test_stuck_scroll_preserves_findings_and_requested_capture(database, monkeyp
     class BottomBrowser(FakeBrowser):
         def snapshot(self, bot_id):
             return {
-                **super().snapshot(bot_id), "scroll_y": 1200, "scroll_max_y": 1200 if wants_print else 2000,
+                **super().snapshot(bot_id),
+                "scroll_y": len(self.acts) * 100 if mode == "budget" else 1200,
+                "scroll_max_y": 1200 if mode == "bottom" else 2000,
                 "text": "Plano anual R$ 240",
             }
 
@@ -329,11 +333,13 @@ def test_stuck_scroll_preserves_findings_and_requested_capture(database, monkeyp
     with database() as conn:
         assert jobs.process_one(conn)
         assert not jobs.process_one(conn)
-    expected = ["Abrindo zaizai-lp.xunseen.com"]
-    if not wants_print:
-        expected.append("Rolando a página")
-    assert fake.acts == expected
-    assert decisions == ([["down"], ["down"]] if wants_print else [[], ["down"], ["down"]])
+    scrolls, expected_decisions = {
+        "bottom": (0, [["down"], ["down"]]),
+        "stuck": (1, [[], ["down"], ["down"]]),
+        "budget": (3, [[], [], []]),
+    }[mode]
+    assert fake.acts == ["Abrindo zaizai-lp.xunseen.com"] + ["Rolando a página"] * scrolls
+    assert decisions == expected_decisions
     assert len(screenshot_calls) == int(wants_print)
     messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
     assert messages[1]["payload"]["status"] == "done"

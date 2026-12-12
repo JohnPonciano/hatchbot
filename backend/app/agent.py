@@ -139,6 +139,10 @@ def describe(step: BrowseStep, page: PageSnapshot) -> str:
     return "Esperando a página carregar"
 
 
+def collected_excerpt(reason: str, url: str, excerpt: str) -> str:
+    return f"{reason} A coleta pode estar incompleta.\n\nTrecho visível na página {url}\n\n{excerpt[:3300]}"
+
+
 class Run:
     def __init__(self, job: AgentJob, conn: Connection) -> None:
         self.job = job
@@ -303,10 +307,8 @@ class Run:
                 blocked = (step.direction, *scroll_position[:3])
                 if blocked_scroll == blocked:
                     if page.text.strip():
-                        excerpt = page.viewport_text or page.text
-                        return "done", (
-                            "A rolagem parou de avançar. A coleta pode estar incompleta.\n\n"
-                            f"Trecho visível na página {page.url}\n\n{excerpt[:3300]}"
+                        return "done", collected_excerpt(
+                            "A rolagem parou de avançar.", page.url, page.viewport_text or page.text,
                         )
                     return "limit", "A rolagem não avançou e não consegui ler o conteúdo da página."
                 blocked_scroll = blocked
@@ -322,6 +324,11 @@ class Run:
                     f"Cheguei no teto de {cap} créditos desta tarefa e parei para não gastar "
                     "demais. Abra o navegador para ver onde parei ou me peça para continuar."
                 )
+        if job.capture_page and self.visited:
+            # O PNG da página inteira independe da posição. Entregue-o mesmo se a leitura
+            # de todas as seções não coube no orçamento de passos da navegação.
+            latest = next(reversed(self.visited.values()))
+            return "done", collected_excerpt("Cheguei ao limite de leitura.", latest.url, latest.text)
         return "limit", (
             f"Usei {MAX_STEPS} passos e ainda não terminei. Abra o navegador para ver onde parei "
             "ou me peça para continuar."
