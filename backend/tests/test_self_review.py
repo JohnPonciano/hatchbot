@@ -109,3 +109,19 @@ def test_review_skips_routines(monkeypatch):
     context = context.model_copy(update={"routine": True})
     make_provider().decide(context)
     assert REVIEW_PROMPT not in calls
+
+
+def test_review_skips_python_artifacts(monkeypatch):
+    calls = []
+
+    def fake(self, system, text, images=None, kind="decide", **kwargs):
+        calls.append(system)
+        return '{"action":"reply","text":"O total é 16; entreguei o arquivo."}'
+
+    monkeypatch.setattr(ChatCompletionsProvider, "complete", fake)
+    context = make_context()
+    context.tool_results = [
+        ToolResult(server="ZaiZai", tool="code_interpreter", result="total.csv: 16")
+    ]
+    assert make_provider().decide(context).text.startswith("O total é 16")
+    assert REVIEW_PROMPT not in calls

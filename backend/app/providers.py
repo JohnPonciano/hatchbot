@@ -2749,6 +2749,8 @@ class ChatCompletionsProvider:
         if (
             not isinstance(decision, Reply)
             or not context.tool_results
+            # Arquivos do sandbox já são entregues separadamente; a revisão textual não os vê.
+            or any(result.tool == "code_interpreter" for result in context.tool_results)
             or context.routine
             or context.delegated
             or os.getenv("LLM_SELF_REVIEW", "1").strip().lower() in {"0", "false", "off"}
