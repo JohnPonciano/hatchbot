@@ -1007,9 +1007,12 @@ class MockProvider:
             and not context.attachments
             and re.search(WATCH_WORDS, message)
         )
+        interval = requested_interval(message)
         if watch:
-            return watch_request(context.message, message)
-        if not context.attachments and requested_interval(message) is not None:
+            request = watch_request(context.message, message)
+            if request.source != "outro" or interval is None:
+                return request
+        if not context.attachments and interval is not None:
             return routine_request(context.message, message)
         # Modo agente é permissão: no simulado, só navega quem pediu algo da web.
         web_task = context.agent_mode and not context.attachments and re.search(
