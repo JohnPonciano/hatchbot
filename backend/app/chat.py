@@ -1,6 +1,7 @@
 import re
 from collections import Counter
 from collections.abc import Callable, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
@@ -50,6 +51,7 @@ from .providers import (
     repeated_browse,
 )
 from .routines import proposal as routine_proposal
+from .turns import ChatTurn
 from .watch import proposal as watch_proposal
 
 
@@ -311,6 +313,7 @@ def run_turn(
     on_step: OnStep | None = None,
     on_delta: Callable[[str], None] | None = None,
     resumed_steps: int = 0,
+    chat_turn: ChatTurn | None = None,
 ) -> None:
     """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida.
 
@@ -327,6 +330,16 @@ def run_turn(
     steps = resumed_steps
     again = bool(resumed_steps)
 
+    @contextmanager
+    def publish(*, browsing: bool = False):
+        with conn.transaction():
+            if chat_turn is not None:
+                # Admissão da navegação usa a franquia da empresa antes do lock da conversa.
+                if browsing and billing is not None:
+                    billing.meter.lock_company()
+                chat_turn.ensure(conn, lock=not resumed_steps)
+            yield
+
     def step(bot: BotProfile | None, text: str) -> None:
         if on_step is not None:
             on_step(bot, text)
@@ -337,6 +350,8 @@ def run_turn(
             decision = streaming(context, on_delta)
         else:
             decision = active.decide(context)
+        if chat_turn is not None:
+            chat_turn.ensure(conn)
         if isinstance(decision, Browse) and (context.last_step or repeated_browse(context, decision)):
             result = next(
                 (item for item in reversed(context.tool_results) if item.server == "ZaiZai" and item.tool == "browse"),
@@ -357,6 +372,8 @@ def run_turn(
         again = True
 
     while queue and len(answered) < MAX_BOT_REPLIES:
+        if chat_turn is not None:
+            chat_turn.ensure(conn)
         bot = queue.pop(0)
         if not again:
             # Bot novo na vez: começa sem resultados de ferramenta de quem veio antes.
@@ -391,16 +408,16 @@ def run_turn(
                     step(bot, label)
                 made = write_file(provider, decision, context, bot)
         except LimitReached as exc:
-            with conn.transaction():
+            with publish():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
             return
         except ProviderError as exc:
-            with conn.transaction():
+            with publish():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
             raise
 
         if isinstance(decision, Delegate):
-            with conn.transaction():
+            with publish():
                 if on_delegate and on_delegate(bot, decision):
                     continue
                 post(conn, conversation_id, "Escolha outro bot da equipe para delegar a tarefa.", bot_name)
@@ -408,13 +425,14 @@ def run_turn(
 
         if isinstance(decision, Develop):
             if tools is not None and tools.develop is not None and context.dev_repo:
-                content = tools.develop(bot, decision, bot_name)
+                with publish():
+                    content = tools.develop(bot, decision, bot_name)
             else:
                 content = (
                     "Ainda não tenho máquina de desenvolvimento. Configure o repositório nas "
                     "configurações do bot, em Máquina de desenvolvimento."
                 )
-                with conn.transaction():
+                with publish():
                     post(conn, conversation_id, content, bot_name)
             context.teammate_replies.append(ChatMessage(role="assistant", content=content, bot_name=bot_name))
             continue
@@ -426,7 +444,7 @@ def run_turn(
                     if tools is not None and tool_calls else
                     "Não tenho ferramentas MCP ligadas. Ligue um servidor nas configurações do bot."
                 )
-                with conn.transaction():
+                with publish():
                     post(conn, conversation_id, text, bot_name)
                 continue
             result = tools.run(bot, decision, bot_name)
@@ -442,7 +460,7 @@ def run_turn(
             continue
 
         if isinstance(decision, Builtin):
-            with conn.transaction():
+            with publish():
                 if context.last_step:
                     # Sem etapas sobrando: a resposta da ferramenta já é a resposta final.
                     content = builtin_reply(conn, conversation_id, decision, made, bot_name)
@@ -456,14 +474,14 @@ def run_turn(
 
         if isinstance(decision, (Remember, Forget)):
             step(bot, STEP_LABELS["remember" if isinstance(decision, Remember) else "forget"])
-            if memory is None:
-                text = "A memória não está disponível nesta conversa."
-            elif isinstance(decision, Remember):
-                text = memory.remember(bot, decision.fact)
-            else:
-                item = next((m for m in context.memories if m.n == decision.memory), None)
-                text = memory.forget(bot, item) if item else f"Não existe o item {decision.memory} na memória."
-            with conn.transaction():
+            with publish():
+                if memory is None:
+                    text = "A memória não está disponível nesta conversa."
+                elif isinstance(decision, Remember):
+                    text = memory.remember(bot, decision.fact)
+                else:
+                    item = next((m for m in context.memories if m.n == decision.memory), None)
+                    text = memory.forget(bot, item) if item else f"Não existe o item {decision.memory} na memória."
                 post(conn, conversation_id, text, bot_name, "status")
             if context.last_step:
                 context.teammate_replies.append(
@@ -475,7 +493,7 @@ def run_turn(
 
         if isinstance(decision, MakeFile):
             assert made is not None and not isinstance(made, BuiltinResult)
-            with conn.transaction():
+            with publish():
                 content = attachments.deliver(
                     conn, company_id, conversation_id, decision, made, bot_name
                 )
@@ -485,18 +503,18 @@ def run_turn(
             continue
 
         if isinstance(decision, CampaignFailures):
-            with conn.transaction():
+            with publish():
                 post(
                     conn, conversation_id, "Conferindo os disparos da campanha…", bot_name, "status"
                 )
-            with conn.transaction():
+            with publish():
                 content = post_campaign_check(conn, company_id, conversation_id, bot_name)
             context.teammate_replies.append(
                 ChatMessage(role="assistant", content=content, bot_name=bot_name)
             )
             continue
 
-        with conn.transaction():
+        with publish(browsing=isinstance(decision, Browse)):
             kind: Literal["text", "result", "bot_suggestion", "browse", "watch", "routine"] = "text"
             browse = (
                 isinstance(decision, Browse) and context.agent_mode

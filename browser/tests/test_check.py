@@ -238,3 +238,22 @@ def test_agent_reads_footer_and_captures_the_whole_document(monkeypatch):
             await browser.close()
 
     asyncio.run(scenario())
+
+
+def test_stop_with_run_id_only_interrupts_the_matching_agent(monkeypatch):
+    from uuid import uuid4
+
+    class Session:
+        agent = {"run_id": 22, "stopped": False}
+
+        async def control(self, command):
+            assert command == "stop"
+            self.agent["stopped"] = True
+
+    bot_id = uuid4()
+    monkeypatch.setitem(service.sessions, str(bot_id), Session())
+    monkeypatch.setenv("BROWSER_TOKEN", "test-stop-token")
+    stale = asyncio.run(service.agent_control(bot_id, {"command": "stop", "run_id": 21}, "test-stop-token"))
+    assert stale["stopped"] is False
+    current = asyncio.run(service.agent_control(bot_id, {"command": "stop", "run_id": 22}, "test-stop-token"))
+    assert current["stopped"] is True

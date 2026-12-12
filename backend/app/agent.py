@@ -41,6 +41,8 @@ from .providers import (
     normalize,
 )
 
+from .turns import ChatTurn, TurnCancelled
+
 logger = logging.getLogger(__name__)
 
 MAX_STEPS = 15
@@ -144,9 +146,11 @@ def collected_excerpt(reason: str, url: str, excerpt: str) -> str:
 
 
 class Run:
-    def __init__(self, job: AgentJob, conn: Connection) -> None:
+    def __init__(self, job: AgentJob, conn: Connection, *, chat_turn: ChatTurn | None = None) -> None:
         self.job = job
         self.conn = conn
+        self.chat_turn = chat_turn
+        self.run_id: int | None = None
         self.card = card_payload(job)
         self.started = False
         self.visited: dict[str, VisitedPage] = {}
@@ -157,6 +161,8 @@ class Run:
     def update(self, **changes: Any) -> None:
         self.card.update(changes)
         with self.conn.transaction():
+            if self.chat_turn is not None:
+                self.chat_turn.ensure(self.conn, lock=True)
             self.conn.execute(
                 "UPDATE messages SET payload = %s WHERE id = %s",
                 (Jsonb(self.card), self.job.card_id),
@@ -181,6 +187,8 @@ class Run:
         """None quando o bot pode seguir; 'stopped' quando a pessoa parou ou sumiu."""
         paused_since: float | None = None
         while True:
+            if self.chat_turn is not None:
+                self.chat_turn.ensure(self.conn)
             state = browser.agent_state(self.job.bot_id)
             if state.get("gone") or state.get("stopped"):
                 return "stopped"
@@ -210,7 +218,9 @@ class Run:
 
     def drive(self) -> tuple[str, str]:
         job = self.job
-        browser.agent_start(job.bot_id, job.profile.name, job.goal)
+        if self.chat_turn is not None:
+            self.chat_turn.ensure(self.conn)
+        browser.agent_start(job.bot_id, job.profile.name, job.goal, self.run_id)
         self.started = True
         provider = job.provider_factory()
         if job.start_url and self.act(
@@ -336,6 +346,7 @@ class Run:
 
     def run(self, job_id: int, *, resume: bool = False) -> ToolResult | None:
         job = self.job
+        self.run_id = job_id
         status, text = "error", ""
         image = None
         with usage.recording() as calls:
@@ -348,6 +359,8 @@ class Run:
                         image = browser.agent_screenshot(job.bot_id)
                     except browser.BrowserUnavailable as exc:
                         text += f"\n\n{exc}"
+            except TurnCancelled:
+                return None
             except (ProviderError, browser.BrowserUnavailable) as exc:
                 status, text = "error", str(exc)
             except ValidationError:

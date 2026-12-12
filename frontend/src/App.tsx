@@ -3,7 +3,7 @@ import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, CalendarClock, Check, CircleHelp, Clock3, Crown,
   Database, Ellipsis, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown, Cpu, Menu, Megaphone, Mic, Phone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
-  ShieldCheck, Sparkles, Store, Timer, Trash2, UserRound, X,
+  ShieldCheck, Sparkles, Square, Store, Timer, Trash2, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
 import { Markdown } from './Markdown'
@@ -18,6 +18,8 @@ import { SystemBanners } from './SystemBanners'
 import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
 import { BotActionsMenu, DeleteBotDialog } from './BotActions'
+import { ChatMessageArticle, EditMessageDialog, MessageMenu, copyMessageText } from './MessageActions'
+import type { MessageAnchor } from './MessageActions'
 import type { BotMenuAnchor } from './BotActions'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
 import { BrowseCard, BuiltinOutput, ComposerExtras, FILE_ACCEPT, IMAGE_ACCEPT, isBuiltin, isUserExtras, MessageExtras, PlusMenu, useUploads } from './ChatExtras'
@@ -214,6 +216,11 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [working, setWorking] = useState('')
   // O servidor ainda está respondendo (a resposta roda em segundo plano, mesmo com a janela fechada).
   const [serverBusy, setServerBusy] = useState(false)
+  const [browserBusy, setBrowserBusy] = useState(false)
+  const [messageMenu, setMessageMenu] = useState<MessageAnchor | null>(null)
+  const [editing, setEditing] = useState<Message | null>(null)
+  const [copied, setCopied] = useState(false)
+  const dismissMessageMenu = useCallback(() => setMessageMenu(null), [])
   const [clock, setClock] = useState(() => Date.now())
   const [plusOpen, setPlusOpen] = useState(false)
   const [delegating, setDelegating] = useState(false)
@@ -291,6 +298,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     const [recent, state] = await Promise.all([api.chat(botId), api.chatState(botId)])
     apply(recent)
     setServerBusy(state.busy)
+    setBrowserBusy(Boolean(state.browsing))
   }, [apply, botId])
 
   useEffect(() => {
@@ -298,7 +306,12 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     // A cada aviso (ou ao voltar para a janela) confere com o servidor se o bot ainda trabalha:
     // o aviso de fim pode ter chegado com o app em segundo plano.
     void api.chatState(botId, controller.signal)
-      .then(state => { if (!controller.signal.aborted) setServerBusy(state.busy) })
+      .then(state => {
+        if (!controller.signal.aborted) {
+          setServerBusy(state.busy)
+          setBrowserBusy(Boolean(state.browsing))
+        }
+      })
       .catch(() => undefined)
     void api.chat(botId, undefined, controller.signal)
       .then(recent => {
@@ -325,6 +338,12 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     return () => window.clearInterval(timer)
   }, [])
 
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1800)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
   const loadCredit = useCallback(() => {
     api.credits().then(setCredit).catch(() => undefined)
   }, [])
@@ -337,7 +356,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
 
   async function send(content: string, withExtras = false, source?: 'voice') {
     const attachments = withExtras ? readyFiles.flatMap(item => item.attachment ? [item.attachment] : []) : []
-    if ((!content.trim() && !attachments.length) || working || serverBusy || (withExtras && uploading)) return
+    if ((!content.trim() && !attachments.length) || working || serverBusy || browserBusy || (withExtras && uploading)) return
     const chosen = withExtras ? plugins : []
     const agent = withExtras && agentMode
     if (!source) setDraft('')
@@ -364,6 +383,38 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       setWorking('')
       onSent()
       loadCredit()
+    }
+  }
+
+  async function resend(id: number, content: string) {
+    await api.send(content, botId, { editId: id })
+    setServerBusy(true)
+    void refresh().catch(report)
+    onSent()
+    loadCredit()
+  }
+
+  async function stop() {
+    setWorking('stop')
+    try {
+      await api.stopChat(botId)
+      await refresh()
+      onSent()
+    } catch (error) {
+      report(error)
+    } finally {
+      setWorking('')
+    }
+  }
+
+  async function copy(anchor: MessageAnchor) {
+    dismissMessageMenu()
+    try {
+      await copyMessageText(anchor.message.content)
+      setCopied(true)
+      anchor.trigger?.focus({ preventScroll: true })
+    } catch (error) {
+      report(error)
     }
   }
 
@@ -453,7 +504,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                     : null}
                   <span>{message.bot_name}</span>
                 </div>}
-                <article className={`message ${message.role} kind-${message.kind ?? 'text'}`} title={timeFormat.format(new Date(message.created_at))}>
+                <ChatMessageArticle message={message} time={timeFormat.format(new Date(message.created_at))} onActions={setMessageMenu}>
                   {message.kind === 'browse' && message.payload && 'goal' in message.payload
                     ? <BrowseCard payload={message.payload as BrowsePayload}
                       bot={team.find(member => member.id === (message.payload as BrowsePayload).bot_id) ?? byName.get((message.payload as BrowsePayload).bot_name.toLowerCase())}
@@ -595,7 +646,9 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                         <button className="secondary" disabled={!!working} onClick={() => { setDraft('Muda o horário para '); input.current?.focus() }}>Editar antes</button>
                       </div>}
                   </div>}
-                </article>
+                  {message.payload && 'edited' in message.payload && message.payload.edited
+                    && <small className="message-edited">Editada</small>}
+                </ChatMessageArticle>
               </div>)}
               {stream && <div className="message-group">
                 <article className="message assistant kind-text streaming" aria-label={`${bot.name} está respondendo`}>
@@ -613,7 +666,12 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           </>}
       </div>
     </div>
+    {messageMenu && <MessageMenu anchor={messageMenu} dismiss={dismissMessageMenu}
+      copy={() => void copy(messageMenu)} edit={() => { setEditing(messageMenu.message); dismissMessageMenu() }} />}
+    {editing && <EditMessageDialog key={editing.id} message={editing} close={() => setEditing(null)}
+      save={content => resend(editing.id, content)} />}
     <div className="composer-area">
+      {copied && <p className="chat-copy-feedback" role="status">Texto copiado</p>}
       {creditNotice && creditHidden !== creditNotice && <div className={`credit-banner mode-${credit?.mode}`} role="status">
         <Leaf size={15} /><span>{creditNotice}</span>
         <button className="icon-button" aria-label="Fechar aviso" onClick={() => setCreditHidden(creditNotice)}><X size={14} /></button>
@@ -655,7 +713,11 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           onChange={event => { setDraft(event.target.value); setCaret(event.target.selectionStart); setPicked(0); setMenuClosed(false) }}
           onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); uploads.add(event.clipboardData.files) } }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} />
-        {voice?.enabled && (recording || !canSend)
+        {serverBusy || browserBusy || working === 'stop'
+          ? <button type="button" className="secondary send-button stop-button" disabled={working === 'stop'}
+            title={browserBusy ? 'Parar pesquisa' : 'Parar resposta'} aria-label={browserBusy ? 'Parar pesquisa' : 'Parar resposta'}
+            onClick={() => void stop()}><Square size={15} fill="currentColor" /></button>
+          : voice?.enabled && (recording || !canSend)
           ? <VoiceInput config={voice} botId={botId} disabled={!!working || !ready || uploading} report={report}
             onActive={setRecording} onText={text => void send(text, true, 'voice')} />
           : <button className="primary send-button" disabled={!canSend || !!working || serverBusy || !ready} title="Enviar" aria-label="Enviar mensagem"><ArrowUp size={19} /></button>}

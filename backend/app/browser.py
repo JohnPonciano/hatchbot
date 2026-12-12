@@ -274,8 +274,8 @@ def _agent(method: str, bot_id: UUID, path: str = "", body: dict | None = None) 
     return payload if isinstance(payload, dict) else {}
 
 
-def agent_start(bot_id: UUID, name: str, goal: str) -> None:
-    _agent("POST", bot_id, body={"name": name, "goal": goal})
+def agent_start(bot_id: UUID, name: str, goal: str, run_id: int | None = None) -> None:
+    _agent("POST", bot_id, body={"name": name, "goal": goal, "run_id": run_id})
 
 
 def agent_state(bot_id: UUID) -> dict:
@@ -284,6 +284,16 @@ def agent_state(bot_id: UUID) -> dict:
 
 def agent_control(bot_id: UUID, command: str) -> dict:
     return _agent("POST", bot_id, "/control", {"command": command})
+
+
+def stop_run(bot_id: UUID, run_id: int) -> None:
+    """Sinaliza só a execução cancelada. A fila já registra o cancelamento no banco."""
+    try:
+        with httpx.Client(timeout=2, trust_env=False) as client:
+            client.post(f"{_base_url()}/sessions/{bot_id}/agent/control", headers=_headers(),
+                        json={"command": "stop", "run_id": run_id})
+    except (httpx.HTTPError, BrowserUnavailable):
+        logger.debug("O worker ainda pode encerrar a execução %s pelo banco.", run_id)
 
 
 def agent_snapshot(bot_id: UUID) -> dict:

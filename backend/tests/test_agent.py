@@ -352,6 +352,117 @@ def test_scroll_preserves_findings_and_requested_capture(database, monkeypatch, 
 
 
 @needs_database
+def test_edit_cancels_a_queued_browser_and_preserves_message_options(database, monkeypatch):  # noqa: F811
+    class Provider(MockProvider):
+        def decide(self, context):
+            if context.message == "Pesquisa original":
+                return Browse(goal="Leia a página")
+            assert context.message == "Pesquisa corrigida"
+            assert context.agent_mode
+            assert [plugin.id for plugin in context.plugins] == ["whatsapp"]
+            assert [item.name for item in context.attachments] == ["clientes.csv"]
+            assert all(item.content != "Pesquisa original" for item in context.history)
+            return Reply(text="Recebi a edição.")
+
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
+    ana = login(client())
+    bot_id = new_bot(ana)
+    attachment = upload(ana).json()
+    response = ana.post("/api/chat", json={
+        "content": "Pesquisa original", "bot_id": bot_id, "agent": True,
+        "plugins": ["whatsapp"], "attachment_ids": [attachment["id"]],
+    })
+    assert response.status_code == 204, response.text
+    question, card = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert ana.get("/api/chat/state", params={"bot_id": bot_id}).json()["browsing"]
+    bruno = login(client(), "bruno@demo.local")
+    assert bruno.post("/api/chat", json={
+        "bot_id": bot_id, "content": "Não deveria editar", "edit_id": question["id"],
+    }).status_code == 404
+    edited = ana.post("/api/chat", json={
+        "bot_id": bot_id, "content": "Pesquisa corrigida", "edit_id": question["id"],
+    })
+    assert edited.status_code == 204, edited.text
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert messages[0]["content"] == "Pesquisa original"
+    assert messages[1]["id"] == card["id"] and messages[1]["payload"]["status"] == "stopped"
+    assert messages[-2]["payload"]["edited"] is True
+    assert messages[-2]["payload"]["attachments"] == [attachment]
+    assert messages[-1]["content"] == "Recebi a edição."
+    with database() as conn:
+        assert not jobs.process_one(conn)
+
+
+@needs_database
+def test_stop_discards_the_next_browser_action(database, monkeypatch):  # noqa: F811
+    ana = login(client())
+    bot_id = new_bot(ana)
+    fake = FakeBrowser()
+    fake.install(monkeypatch)
+    started_runs = []
+    stopped_runs = []
+    monkeypatch.setattr("app.browser.agent_start", lambda target, name, goal, run_id:
+                        started_runs.append((str(target), run_id)))
+    monkeypatch.setattr("app.browser.stop_run", lambda target, run_id: stopped_runs.append((str(target), run_id)))
+
+    class Provider(MockProvider):
+        def decide(self, context):
+            return Browse(goal="Leia a página", url="https://example.com")
+
+        def browse_step(self, context):
+            assert ana.post("/api/chat/stop", json={"bot_id": bot_id}).status_code == 204
+            return Scroll(do="scroll", direction="down")
+
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
+    sent = ana.post("/api/chat", json={"content": "Abra o site", "bot_id": bot_id, "agent": True})
+    assert sent.status_code == 204, sent.text
+    with database() as conn:
+        assert jobs.process_one(conn)
+        assert not jobs.process_one(conn)
+    assert len(started_runs) == 1 and started_runs == stopped_runs
+    assert fake.acts == ["Abrindo example.com"] and fake.finished
+    messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
+    assert len(messages) == 2 and messages[-1]["payload"]["status"] == "stopped"
+    assert ana.get("/api/chat/state", params={"bot_id": bot_id}).json() == {"busy": False}
+
+
+@needs_database
+def test_edit_ignores_a_reply_from_the_cancelled_background_turn(database, monkeypatch):  # noqa: F811
+    from threading import Event
+    from time import monotonic, sleep
+
+    started = Event()
+    release = Event()
+
+    class Provider(MockProvider):
+        def decide_streaming(self, context, emit):
+            if context.message == "Pergunta original":
+                started.set()
+                if not release.wait(8):
+                    raise RuntimeError("teste não liberou o turno")
+                emit("Resposta antiga indevida")
+                return Reply(text="Resposta antiga indevida")
+            return Reply(text="Resposta nova")
+
+    monkeypatch.setenv("CHAT_BACKGROUND", "1")
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
+    with client() as ana:
+        login(ana)
+        assert ana.post("/api/chat", json={"content": "Pergunta original"}).status_code == 202
+        try:
+            assert started.wait(4)
+            original = ana.get("/api/chat").json()[-1]["id"]
+            assert ana.post("/api/chat", json={"content": "Pergunta editada", "edit_id": original}).status_code == 202
+        finally:
+            release.set()
+        deadline = monotonic() + 8
+        while ana.get("/api/chat/state").json()["busy"] and monotonic() < deadline:
+            sleep(0.05)
+        messages = ana.get("/api/chat").json()
+        assert [item["content"] for item in messages] == ["Pergunta original", "Pergunta editada", "Resposta nova"]
+
+
+@needs_database
 def test_taking_control_pauses_and_stop_ends_the_agent(database, monkeypatch):  # noqa: F811
     ana = login(client())
     bot_id = new_bot(ana)

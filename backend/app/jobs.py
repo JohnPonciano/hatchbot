@@ -20,6 +20,7 @@ from .providers import (
     BotProfile, Browse, ChatContext, ChatMessage, Delegate, Develop, LLMProvider,
     ProviderError, Reply, ToolResult, ToolSpec, UseTool,
 )
+from .turns import ChatTurn, TurnCancelled
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ def update_card(conn: Connection, card_id: int, status: str, **payload: Any) -> 
 def queue_browse(
     conn: Connection, meter: credits.Meter, conversation_id: UUID, card_id: int, bot_id: UUID,
     bot: BotProfile, decision: Browse, context: ChatContext, steps: int,
-    attachment_ids: Sequence[UUID],
+    attachment_ids: Sequence[UUID], *, chat_turn: ChatTurn | None = None,
 ) -> None:
     try:
         meter.admit_agent(bot.model_tier, bot_id)
@@ -86,6 +87,7 @@ def queue_browse(
             mode="json", exclude={"bot", "tools", "dev_repo", "memories", "attachments"},
         ),
         "steps": steps,
+        "request_message_id": chat_turn.message_id if chat_turn is not None else None,
         "think": context.think,
         "tier": context.tier,
         "attachment_ids": [str(attachment_id) for attachment_id in attachment_ids],
@@ -97,9 +99,50 @@ def queue_browse(
     enqueue(conn, conversation_id, card_id, bot_id, bot.name, "browse", decision.goal, decision.url, payload)
 
 
+def cancel_chat_jobs(conn: Connection, conversation_id: UUID) -> list[tuple[UUID, int]]:
+    running = conn.execute(
+        """SELECT bot_id, id FROM agent_jobs WHERE conversation_id = %s
+           AND kind = 'browse' AND state = 'running' AND bot_id IS NOT NULL""",
+        (conversation_id,),
+    ).fetchall()
+    jobs = conn.execute(
+        """UPDATE agent_jobs SET state = 'finished', payload = NULL
+           WHERE conversation_id = %s AND kind = 'browse' AND state <> 'finished' RETURNING card_id""",
+        (conversation_id,),
+    ).fetchall()
+    for job in jobs:
+        update_card(conn, job["card_id"], "stopped", step=None)
+    tool_cards = conn.execute(
+        """SELECT id FROM messages WHERE conversation_id = %s AND kind = 'mcp'
+           AND payload->>'status' = 'running' AND payload->>'read_only' = 'true'""",
+        (conversation_id,),
+    ).fetchall()
+    for card in tool_cards:
+        update_card(conn, card["id"], "error", result="Pesquisa interrompida.")
+    return [(row["bot_id"], row["id"]) for row in running]
+
+
+def browse_chat_turn(conn: Connection, job: dict) -> ChatTurn | None:
+    if job["kind"] != "browse":
+        return None
+    data = job["payload"] or {}
+    message_id = data.get("request_message_id")
+    if message_id is None:
+        # Trabalhos enfileirados antes da atualização não contêm o ID da mensagem original.
+        with conn.transaction():
+            row = conn.execute(
+                """SELECT MAX(id) AS id FROM messages WHERE conversation_id = %s
+                   AND role = 'user' AND id < %s""",
+                (job["conversation_id"], job["card_id"]),
+            ).fetchone()
+        message_id = row["id"] if row else None
+    return ChatTurn(job["conversation_id"], message_id) if message_id is not None else None
+
+
 def chat_tools(
     conn: Connection, owner: IntegrationOwner, allow_external_ai: bool,
-    conversation_id: UUID, bot_ids: dict[int, UUID]
+    conversation_id: UUID, bot_ids: dict[int, UUID], *, chat_turn: ChatTurn | None = None,
+    lock_turn: bool = True,
 ) -> ToolHooks:
     """Ferramentas MCP de cada bot no turno: leitura roda já; o resto vira pedido de aprovação."""
     loaded: dict[UUID, mcp.BotTools] = {}
@@ -132,15 +175,21 @@ def chat_tools(
         }
         if spec.read_only:
             with conn.transaction():
+                if chat_turn is not None:
+                    chat_turn.ensure(conn, lock=lock_turn)
                 card_id = post(conn, conversation_id, f"Usando {spec.name}", bot_name, "mcp",
                                {**card, "status": "running", "read_only": True})
             result = mcp.run(owner, row, spec.name, decision.arguments, allow_external_ai)
             with conn.transaction():
+                if chat_turn is not None:
+                    chat_turn.ensure(conn, lock=lock_turn)
                 update_card(conn, card_id, "error" if result.error else "done",
                                  result=result.result[:1500])
             return result
         assert bot is not None
         with conn.transaction():
+            if chat_turn is not None:
+                chat_turn.ensure(conn, lock=lock_turn)
             payload = {**card, "action": "mcp_call", "bot_id": str(bot_ids[id(bot)]),
                        "status": "review"}
             card_id = post(conn, conversation_id, f"Usar {spec.name}", bot_name, "approval", payload)
@@ -210,6 +259,9 @@ def conclude(
 
 
 def execute(conn: Connection, job: dict) -> None:
+    chat_turn = browse_chat_turn(conn, job)
+    if chat_turn is not None:
+        chat_turn.ensure(conn)
     if job["bot_id"] is None:
         conclude(conn, job, "error", "O bot responsável pela tarefa foi excluído.")
         return
@@ -231,6 +283,8 @@ def execute(conn: Connection, job: dict) -> None:
 
     owner = IntegrationOwner(job["company_id"], job["user_id"])
     with conn.transaction():
+        if chat_turn is not None:
+            chat_turn.ensure(conn, lock=True)
         profile = conn.execute(
             """SELECT name, instructions, focus, tone, model_tier FROM bots
                WHERE id = %s AND company_id = %s AND user_id = %s""",
@@ -256,9 +310,9 @@ def execute(conn: Connection, job: dict) -> None:
                 card_id=job["card_id"], byok=byok, tier=credits.agent_tier(bot.model_tier),
                 provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
                 capture_page=data.get("capture_page", False),
-            ), conn).run(job["id"], resume="turn" in data)
+            ), conn, chat_turn=chat_turn).run(job["id"], resume="turn" in data)
         if result is not None:
-            resume_browse(conn, job, owner, bot, build, byok, result)
+            resume_browse(conn, job, owner, bot, build, byok, result, chat_turn)
         return
 
     if job["kind"] == "routine":
@@ -293,6 +347,7 @@ def execute(conn: Connection, job: dict) -> None:
 def resume_browse(
     conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
     build: Callable[[str], LLMProvider], byok: bool, result: ToolResult,
+    chat_turn: ChatTurn | None = None,
 ) -> None:
     """Entrega o resultado do navegador ao turno que pediu a consulta."""
     data = job["payload"]
@@ -306,6 +361,8 @@ def resume_browse(
     # O resultado da navegação já está salvo. A continuação, seus efeitos no chat e a
     # conclusão da fila são uma transação, assim um reinício não repete a entrega.
     with conn.transaction(), usage.recording() as calls:
+        if chat_turn is not None:
+            chat_turn.ensure(conn)
         try:
             files = attachments.owned(conn, owner.company_id, owner.user_id, attachment_ids)
         except attachments.AttachmentError as exc:
@@ -327,7 +384,7 @@ def resume_browse(
             def on_browse(profile: BotProfile, choice: Browse, card_id: int, steps: int) -> None:
                 queue_browse(
                     conn, meter, conversation_id, card_id, bot_ids[id(profile)], profile, choice,
-                    context, steps, attachment_ids,
+                    context, steps, attachment_ids, chat_turn=chat_turn,
                 )
 
             def on_delegate(sender: BotProfile | None, decision: Delegate) -> bool:
@@ -343,13 +400,17 @@ def resume_browse(
                     conn, owner.company_id, conversation_id, context, [bot],
                     roster=[(profile.name, profile) for _, profile in team],
                     on_browse=on_browse, billing=billing, on_delegate=on_delegate,
-                    tools=chat_tools(conn, owner, allow_external_ai, conversation_id, bot_ids),
+                    tools=chat_tools(
+                        conn, owner, allow_external_ai, conversation_id, bot_ids, chat_turn=chat_turn, lock_turn=False,
+                    ),
                     memory=memory_hooks(conn, owner.company_id, owner.user_id, context),
-                    resumed_steps=data["steps"],
+                    resumed_steps=data["steps"], chat_turn=chat_turn,
                 )
             except ProviderError:
                 # O turno já registrou o erro do provedor no chat.
                 pass
+        if chat_turn is not None:
+            chat_turn.ensure(conn, lock=True)
         usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
         conn.execute("UPDATE agent_jobs SET state = 'finished', payload = NULL WHERE id = %s", (job["id"],))
 
@@ -655,6 +716,8 @@ def process_one(conn: Connection) -> bool:
                 conclude(conn, job, "error", "O acesso desta empresa está suspenso.")
             else:
                 execute(conn, job)
+            return True
+        except TurnCancelled:
             return True
         finally:
             with conn.transaction():
