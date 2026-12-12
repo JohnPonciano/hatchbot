@@ -105,12 +105,20 @@ DANGER_WORDS = re.compile(
     r"confirmar|confirm|assinar|subscribe|curtir|like|seguir|follow|arquivar|archive|"
     r"sair|logout|denunciar|report|bloquear|block)\b", re.IGNORECASE
 )
+# Papéis que são inequivocamente navegação/leitura (listas, abas, linhas): clicar abre, não age.
+NAV_ROLES = {"listitem", "option", "tab", "treeitem", "menuitem", "row", "gridcell", "link", "article"}
+# Contêineres sem semântica de controle: clicar só revela/navega.
+READ_TAGS = {"div", "li", "span", "section", "article", "p", "td", "tr", "ul", "ol"}
+# Semântica de controle de ação: botão/submit exige confirmação mesmo com rótulo "inofensivo".
+ACTION_KINDS = {"button", "submit"}
 
 
 def reads(step: "Click", page: PageSnapshot) -> bool:
-    """Clique que só navega/lê: link, item de lista, aba ou container sem rótulo de ação.
+    """Clique que só navega/lê, sem efeito colateral: link, papel de navegação ou contêiner puro.
 
-    Campos de formulário e rótulos de envio/destruição nunca são leitura: exigem a pessoa.
+    Botões, submits e controles não classificados (ex.: "Aceitar termos", "Salvar", "Submit")
+    NÃO são leitura: exigem confirmação da pessoa mesmo que o rótulo não esteja na blacklist.
+    Campos de formulário e rótulos de envio/destruição idem.
     """
     element = next((e for e in page.elements if e.index == step.index), None)
     if element is None:
@@ -119,7 +127,12 @@ def reads(step: "Click", page: PageSnapshot) -> bool:
         return False
     if SEND_WORDS.search(element.label) or DANGER_WORDS.search(element.label):
         return False
-    return True
+    role = element.kind or ""
+    if role in ACTION_KINDS:
+        return False
+    if element.tag == "a" or role in NAV_ROLES:
+        return True
+    return element.tag in READ_TAGS
 
 
 def sends(step: BrowseStep, page: PageSnapshot) -> bool:
