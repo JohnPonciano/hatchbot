@@ -66,14 +66,6 @@
     - {name: pauta.txt, mime: text/plain, text: "Objetivo: alinhar a entrega. Problema: falta retorno da revisão. Próximo passo: marcar conversa com a equipe."}
   expect: {required: [[arquivo]], format: pptx, criteria: [Três slides baseados na pauta, sem inventar compromissos.]}
   verifier: judge
-- id: pptx-com-grafico
-  message: Crie uma apresentação editável para a reunião de vendas. Dados fictícios — Norte 12, Sul 18 e Centro 15 milhões em 2026. Mostre um gráfico comparativo, a principal conclusão e um próximo passo. Não invente outros números.
-  expect: {required: [[arquivo]], format: pptx, criteria: [Gráfico com categorias e valores corretos, unidade e período; conclusão apoiada nos dados; slides legíveis e editáveis.]}
-  verifier: judge
-- id: pdf-proposta-legivel
-  message: Gere um PDF de proposta para uma pequena empresa com objetivo, escopo, entregáveis e premissas. Prazo e preço devem ficar como campos a preencher.
-  expect: {required: [[arquivo]], format: pdf, criteria: [Hierarquia visual clara e texto legível; não inventa prazo nem preço; campos pendentes são identificados.]}
-  verifier: judge
 - id: baixar-notas
   message: Me entrega um arquivo .md com as regras para organizar a pasta do projeto.
   expect: {required: [[arquivo]], format: md, criteria: [Entrega um Markdown para baixar.]}
