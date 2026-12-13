@@ -1,6 +1,8 @@
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+# Um teste que trava falha em 2 min com o nome dele, em vez de estourar o job inteiro.
+timeout = 120
 
 [tool.ruff]
 line-length = 100
