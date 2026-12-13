@@ -265,7 +265,8 @@ def deliver(
     name = office.file_name(decision.name, decision.format)
     try:
         data, mime = office.build(
-            decision.format, content.text, [sheet.model_dump() for sheet in content.sheets]
+            decision.format, content.text, [sheet.model_dump() for sheet in content.sheets],
+            [slide.model_dump() for slide in content.slides],
         )
         info = save(conn, company_id, owner["user_id"], name, mime, data)
     except (office.OfficeError, AttachmentError) as exc:

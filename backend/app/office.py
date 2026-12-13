@@ -648,6 +648,156 @@ def build_pptx(text: str) -> bytes:
     return out.getvalue()
 
 
+def build_structured_pptx(slides: Sequence[dict[str, Any]]) -> bytes:
+    """Layouts editáveis: cartões, destaques, passos e tabelas reais, sem achatar em imagem."""
+    from math import ceil
+
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import MSO_ANCHOR
+    from pptx.util import Inches, Pt
+
+    deck = Presentation()
+    deck.slide_width, deck.slide_height = Inches(40 / 3), Inches(7.5)
+    ink, paper, teal, mint = "102B35", "FFFFFF", "00796D", "9CF2CD"
+    pages: list[tuple[dict[str, Any], list[list[str]] | None]] = []
+    for spec in slides:
+        layout = spec["layout"]
+        title = spec["title"].strip()
+        items = spec.get("items") or []
+        rows = spec.get("table") or []
+        if not title:
+            raise OfficeError("Um slide veio sem título.")
+        if layout == "cover" and (items or rows):
+            raise OfficeError("A capa só aceita título e subtítulo.")
+        if layout == "statement" and (len(items) != 1 or rows):
+            raise OfficeError("O destaque precisa de uma única ideia.")
+        if layout == "cards" and (len(items) not in (2, 3) or rows):
+            raise OfficeError("Os cartões precisam de dois ou três argumentos.")
+        if layout == "steps" and (not 2 <= len(items) <= 5 or rows):
+            raise OfficeError("A sequência precisa de dois a cinco passos.")
+        if layout == "table":
+            if items or len(rows) < 2 or not 2 <= len(rows[0]) <= 5:
+                raise OfficeError("A tabela precisa de cabeçalho e até cinco colunas.")
+            width = len(rows[0])
+            if any(len(row) != width for row in rows):
+                raise OfficeError("Todas as linhas da tabela precisam ter o mesmo número de colunas.")
+            def row_height(row: list[str]) -> float:
+                chars_per_line = max(14, 74 // width)
+                lines = max(ceil(len(str(value)) / chars_per_line) for value in row)
+                return max(.48, .20 + .22 * lines)
+
+            header = [str(value) for value in rows[0]]
+            chunk: list[list[str]] = [header]
+            used = row_height(header)
+            for row in rows[1:]:
+                next_row = [str(value) for value in row]
+                height = row_height(next_row)
+                if height > 3.9:
+                    raise OfficeError("Uma célula da tabela é longa demais para um slide legível.")
+                if used + height > 4.55 and len(chunk) > 1:
+                    pages.append((spec, chunk))
+                    chunk, used = [header], row_height(header)
+                chunk.append(next_row)
+                used += height
+            pages.append((spec, chunk))
+        elif layout in {"cover", "statement", "cards", "steps"}:
+            pages.append((spec, None))
+        else:
+            raise OfficeError("Layout de slide desconhecido.")
+    if len(pages) > MAX_SLIDES:
+        raise OfficeError(f"Divida a apresentação em até {MAX_SLIDES} slides.")
+
+    def color(value: str) -> RGBColor:
+        return RGBColor.from_string(value)
+
+    for number, (spec, rows) in enumerate(pages, 1):
+        layout = spec["layout"]
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        dark = layout == "cover"
+        slide.background.fill.solid()
+        slide.background.fill.fore_color.rgb = color(ink if dark else paper)
+
+        def box(x: float, y: float, w: float, h: float, fill: str, *, rounded: bool = False) -> None:
+            shape = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE if rounded else MSO_SHAPE.RECTANGLE,
+                                           Inches(x), Inches(y), Inches(w), Inches(h))
+            shape.fill.solid()
+            shape.fill.fore_color.rgb = color(fill)
+            shape.line.fill.background()
+            shape.shadow.inherit = False
+
+        def label(x: float, y: float, w: float, h: float, value: str, size: int,
+                  shade: str, *, bold: bool = False) -> None:
+            shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+            frame = shape.text_frame
+            frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
+            frame.word_wrap = True
+            frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+            frame.text = value
+            for paragraph in frame.paragraphs:
+                paragraph.font.name = "Calibri"
+                paragraph.font.size = Pt(size)
+                paragraph.font.bold = bold
+                paragraph.font.color.rgb = color(shade)
+
+        label(.75, .42, 9.5, .3, "ZAIZAI  /  APRESENTAÇÃO", 10, mint if dark else teal, bold=True)
+        label(11.5, .42, 1.1, .3, f"{number:02} / {len(pages):02}", 10, mint if dark else teal)
+        if dark:
+            box(9.4, 1.6, 2.8, 2.8, "185059", rounded=True)
+            box(10.1, 2.3, 1.4, 1.4, teal, rounded=True)
+            label(.75, 1.4, 8.1, 3.5, spec["title"], 40 if len(spec["title"]) <= 48 else 31,
+                  paper, bold=True)
+            if spec.get("subtitle"):
+                label(.8, 5.1, 9.5, 1, spec["subtitle"], 18, mint)
+            continue
+        title = spec["title"] + (" · continuação" if rows and rows[1] != spec["table"][1] else "")
+        label(.75, .85, 11.8, 1.15, title, 30 if len(title) <= 60 else 26, ink, bold=True)
+        if spec.get("subtitle"):
+            label(.78, 2.0, 11.6, .43, spec["subtitle"], 13, teal)
+        if layout == "statement":
+            box(.75, 2.75, 11.8, 3.5, "EAF5F1", rounded=True)
+            label(1.25, 3.04, 10.8, 2.9, spec["items"][0], 30 if len(spec["items"][0]) < 95 else 22,
+                  ink, bold=True)
+        elif layout == "cards":
+            width = 11.8 / len(spec["items"])
+            for index, item in enumerate(spec["items"]):
+                x = .75 + index * width
+                box(x, 2.85, width - .28, 3.55, "EAF5F1", rounded=True)
+                label(x + .25, 3.04, width - .75, .52, f"{index + 1:02}", 23, teal, bold=True)
+                label(x + .25, 3.75, width - .78, 2.35, item, 18 if len(item) < 110 else 16, ink)
+        elif layout == "steps":
+            height = 4.3 / len(spec["items"])
+            for index, item in enumerate(spec["items"]):
+                y = 2.45 + index * height
+                box(.75, y + .09, .55, .55, teal, rounded=True)
+                label(.86, y + .12, .4, .47, str(index + 1), 17, paper, bold=True)
+                label(1.6, y, 10.6, height, item, 18 if len(item) < 100 else 15, ink)
+        elif rows:
+            width = len(rows[0])
+            table_shape = slide.shapes.add_table(len(rows), width, Inches(.75), Inches(2.55),
+                                                 Inches(11.8), Inches(4.4))
+            table = table_shape.table
+            for index, row in enumerate(rows):
+                chars_per_line = max(14, 74 // width)
+                lines = max(ceil(len(value) / chars_per_line) for value in row)
+                table.rows[index].height = Inches(max(.48, .20 + .22 * lines))
+                for column, value in enumerate(row):
+                    cell = table.cell(index, column)
+                    cell.text = value
+                    cell.fill.solid()
+                    cell.fill.fore_color.rgb = color(teal if index == 0 else
+                                                     ("F0F6F4" if index % 2 == 0 else paper))
+                    for paragraph in cell.text_frame.paragraphs:
+                        paragraph.font.name = "Calibri"
+                        paragraph.font.size = Pt(12)
+                        paragraph.font.bold = index == 0
+                        paragraph.font.color.rgb = color(paper if index == 0 else ink)
+    out = io.BytesIO()
+    deck.save(out)
+    return out.getvalue()
+
+
 def file_name(raw: str, fmt: str) -> str:
     name = "".join(char for char in raw.replace("\\", "/").split("/")[-1] if char.isprintable())
     name = name.strip().strip(".") or "arquivo"
@@ -655,22 +805,61 @@ def file_name(raw: str, fmt: str) -> str:
     return f"{stem.strip()[:110] or 'arquivo'}.{fmt}"
 
 
-def build(fmt: str, text: str, sheets: Sequence[dict[str, Any]]) -> tuple[bytes, str]:
+def build(fmt: str, text: str, sheets: Sequence[dict[str, Any]],
+          slides: Sequence[dict[str, Any]] = ()) -> tuple[bytes, str]:
     """Monta o arquivo. Devolve os bytes e o tipo (mime)."""
     if fmt not in FORMATS:
         raise OfficeError("Formato de arquivo desconhecido.")
     has_rows = any(sheet.get("rows") for sheet in sheets) or any(True for _ in tables_in(text))
     if fmt == "xlsx" and not has_rows:
         raise OfficeError("A planilha veio sem linhas.")
-    if fmt != "xlsx" and not has_rows and not text.strip():
+    if fmt != "xlsx" and not has_rows and not text.strip() and not (fmt == "pptx" and slides):
         raise OfficeError("O arquivo veio sem conteúdo.")
     builders = {
         "xlsx": lambda: build_xlsx(sheets, text),
         "csv": lambda: build_csv(sheets, text),
         "docx": lambda: build_docx(text, sheets),
         "pdf": lambda: build_pdf(text, sheets),
-        "pptx": lambda: build_pptx(text),
+        "pptx": lambda: build_structured_pptx(slides) if slides else build_pptx(text),
         "md": lambda: text.encode("utf-8"),
         "txt": lambda: plain(text).encode("utf-8"),
     }
-    return builders[fmt](), FORMATS[fmt]
+    data = builders[fmt]()
+    validate_generated(fmt, data)
+    return data, FORMATS[fmt]
+
+
+def validate_generated(fmt: str, data: bytes) -> None:
+    """Confere integridade e geometria antes de entregar; não substitui inspeção renderizada."""
+    try:
+        if fmt == "pptx":
+            from pptx import Presentation
+
+            deck = Presentation(io.BytesIO(data))
+            if not deck.slides:
+                raise OfficeError("A apresentação veio sem slides.")
+            for number, slide in enumerate(deck.slides, 1):
+                if not any(shape.has_text_frame and shape.text.strip() or shape.has_table
+                           for shape in slide.shapes):
+                    raise OfficeError(f"O slide {number} veio vazio.")
+                for shape in slide.shapes:
+                    if (shape.left < 0 or shape.top < 0 or shape.left + shape.width > deck.slide_width
+                            or shape.top + shape.height > deck.slide_height):
+                        raise OfficeError(f"Um elemento do slide {number} ficou fora da página.")
+        elif fmt == "pdf":
+            from pypdf import PdfReader
+
+            pdf = PdfReader(io.BytesIO(data))
+            if not pdf.pages or not any(page.extract_text().strip() for page in pdf.pages):
+                raise OfficeError("O PDF veio sem texto legível.")
+        elif fmt == "xlsx":
+            from openpyxl import load_workbook  # type: ignore[import-untyped]
+
+            workbook = load_workbook(io.BytesIO(data), read_only=True)
+            try:
+                if not workbook.worksheets or not any(sheet.max_row > 0 for sheet in workbook.worksheets):
+                    raise OfficeError("A planilha veio vazia.")
+            finally:
+                workbook.close()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise OfficeError(f"O arquivo {fmt.upper()} não passou na validação estrutural.") from exc
