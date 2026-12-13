@@ -1,6 +1,7 @@
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from app import google_plugins
@@ -55,3 +56,64 @@ def test_google_callback_rejects_unknown_or_other_users_state(monkeypatch):
 
     with pytest.raises(google_plugins.GooglePluginError, match="expirada"):
         google_plugins.finish(Connection(), uuid4(), uuid4(), "unknown", "code")
+
+
+def test_drive_search_is_bounded_and_escapes_the_user_query():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"files": [{"id": "abc123", "name": "Plano"}],
+                                          "nextPageToken": "more"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        found = google_plugins._drive_search(client, {"Authorization": "Bearer token"}, "O'Neil\\ plan")
+    assert "abc123" in found and '"has_more": true' in found
+    params = parse_qs(seen[0].url.query.decode())
+    assert params["q"] == ["trashed = false and (name contains 'O\\'Neil\\\\ plan' "
+                           "or fullText contains 'O\\'Neil\\\\ plan')"]
+    assert params["pageSize"] == ["20"]
+
+
+def test_drive_reads_google_doc_as_text_and_rejects_oversized_file():
+    def handler(request):
+        if request.url.path.endswith("/export"):
+            assert request.url.params["mimeType"] == "text/plain"
+            return httpx.Response(200, content="Ata da reunião".encode())
+        return httpx.Response(200, json={
+            "id": "file123", "name": "Ata", "trashed": False,
+            "mimeType": "application/vnd.google-apps.document",
+            "webViewLink": "https://drive.google.com/file/d/file123/view",
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        result = google_plugins._drive_read(client, {"Authorization": "Bearer token"}, "file123")
+    assert "Ata da reunião" in result
+    assert "drive.google.com" in result
+
+    def large(request):
+        return httpx.Response(200, json={"mimeType": "application/pdf", "size": 7_000_000})
+
+    with httpx.Client(transport=httpx.MockTransport(large)) as client:
+        with pytest.raises(google_plugins.GooglePluginError, match="6 MB"):
+            google_plugins._drive_read(client, {}, "file123")
+
+
+def test_drive_rejects_unlisted_ids_and_old_oauth_scopes(monkeypatch):
+    assert not google_plugins.drive_arguments("drive_ler", {"file_id": "../../outside"})
+    assert not google_plugins.drive_arguments("drive_buscar", {"query": "x", "extra": 1})
+    assert google_plugins.DRIVE_SCOPE in google_plugins.SCOPES
+
+    class Connection:
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, sql, args):
+            self.calls += 1
+            return self
+
+        def fetchone(self):
+            return {"ok": True} if self.calls == 1 else {"drive_enabled": False}
+
+    tools = google_plugins.specs(Connection(), uuid4(), uuid4(), uuid4())
+    assert {tool.name for tool in tools} == {"agenda_consultar", "email_consultar"}

@@ -1,8 +1,9 @@
-"""Google Agenda e Gmail: OAuth por pessoa, leitura limitada e permissão por Zaibot."""
+"""Google Agenda, Gmail e Drive: OAuth por pessoa, leitura limitada e permissão por Zaibot."""
 
 import hashlib
 import json
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlsplit
@@ -11,6 +12,7 @@ from uuid import UUID
 import httpx
 
 from .db import Connection
+from . import office
 from .providers import ToolResult, ToolSpec
 from .secret_store import decrypt_key, encrypt_key
 
@@ -19,10 +21,23 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 GMAIL_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 CALENDAR_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+DRIVE_URL = "https://www.googleapis.com/drive/v3/files"
+DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+MAX_DRIVE_BYTES = 6 * 1024 * 1024
+DRIVE_EXPORTS = {
+    "application/vnd.google-apps.document": "text/plain",
+    "application/vnd.google-apps.spreadsheet": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.google-apps.presentation": "text/plain",
+}
+DRIVE_MIMES = {
+    "text/plain", "text/markdown", "text/csv", "application/json", "application/pdf",
+    office.DOCX, office.XLSX, office.PPTX,
+}
 SCOPES = (
     "openid", "email",
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/calendar.events.readonly",
+    DRIVE_SCOPE,
 )
 SERVER = "Google pessoal"
 
@@ -105,11 +120,12 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
     key_scope = scope(company_id, user_id)
     conn.execute(
         """INSERT INTO google_connections
-           (company_id, user_id, email, access_token, refresh_token, expires_at)
-           VALUES (%s, %s, %s, %s, %s, %s)
+           (company_id, user_id, email, access_token, refresh_token, expires_at, drive_enabled)
+           VALUES (%s, %s, %s, %s, %s, %s, true)
            ON CONFLICT (company_id, user_id) DO UPDATE SET
              email = EXCLUDED.email, access_token = EXCLUDED.access_token,
              refresh_token = EXCLUDED.refresh_token, expires_at = EXCLUDED.expires_at,
+             drive_enabled = true,
              connected_at = clock_timestamp()""",
         (company_id, user_id, email, encrypt_key(key_scope + ":access", access),
          encrypt_key(key_scope + ":refresh", refresh), expires),
@@ -124,7 +140,7 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
 
 def status(conn: Connection, company_id: UUID, user_id: UUID) -> dict:
     row = conn.execute(
-        "SELECT email FROM google_connections WHERE company_id = %s AND user_id = %s",
+        "SELECT email, drive_enabled FROM google_connections WHERE company_id = %s AND user_id = %s",
         (company_id, user_id),
     ).fetchone()
     access = conn.execute(
@@ -133,6 +149,7 @@ def status(conn: Connection, company_id: UUID, user_id: UUID) -> dict:
     ).fetchall() if row else []
     return {"configured": configuration() is not None, "connected": row is not None,
             "email": row["email"] if row else None,
+            "drive_enabled": bool(row and row["drive_enabled"]),
             "bot_ids": [str(item["bot_id"]) for item in access]}
 
 
@@ -188,7 +205,7 @@ def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> li
     ).fetchone()
     if enabled is None:
         return []
-    return [
+    available = [
         ToolSpec(server=SERVER, name="agenda_consultar", read_only=True,
                  description="Leia até 10 compromissos da Agenda Google dos próximos 7 dias. Nunca crie eventos.",
                  input_schema={"type": "object", "properties": {}}),
@@ -196,6 +213,92 @@ def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> li
                  description="Leia assunto, remetente, data e resumo de até 10 e-mails recentes da caixa de entrada.",
                  input_schema={"type": "object", "properties": {}}),
     ]
+    drive = conn.execute(
+        """SELECT drive_enabled FROM google_connections
+           WHERE company_id = %s AND user_id = %s""",
+        (company_id, user_id),
+    ).fetchone()
+    if drive and drive["drive_enabled"]:
+        available.extend([
+            ToolSpec(server=SERVER, name="drive_buscar", read_only=True,
+                     description="Busque até 20 arquivos no Google Drive pelo nome ou conteúdo. Retorna id, tipo, data e link; não altera arquivos.",
+                     input_schema={"type": "object", "properties": {
+                         "query": {"type": "string", "minLength": 1, "maxLength": 100},
+                     }, "required": ["query"], "additionalProperties": False}),
+            ToolSpec(server=SERVER, name="drive_ler", read_only=True,
+                     description="Leia o texto de um arquivo Google Docs, Sheets, Slides, PDF, Word, Excel, PowerPoint ou texto obtido em drive_buscar. Até 6 MB; não altera arquivos.",
+                     input_schema={"type": "object", "properties": {
+                         "file_id": {"type": "string", "minLength": 3, "maxLength": 200},
+                     }, "required": ["file_id"], "additionalProperties": False}),
+        ])
+    return available
+
+
+def drive_arguments(name: str, arguments: dict) -> bool:
+    if name == "drive_buscar":
+        return (set(arguments) == {"query"} and isinstance(arguments["query"], str)
+                and 1 <= len(arguments["query"].strip()) <= 100)
+    if name == "drive_ler":
+        return (set(arguments) == {"file_id"} and isinstance(arguments["file_id"], str)
+                and re.fullmatch(r"[A-Za-z0-9_-]{3,200}", arguments["file_id"]) is not None)
+    return not arguments
+
+
+def _drive_search(client: httpx.Client, headers: dict, query: str) -> str:
+    # Drive usa literais entre aspas simples; escape impede ampliar o filtro (ex.: trashed).
+    escaped = query.strip().replace("\\", "\\\\").replace("'", "\\'")
+    response = client.get(DRIVE_URL, headers=headers, params={
+        "q": f"trashed = false and (name contains '{escaped}' or fullText contains '{escaped}')",
+        "pageSize": 20, "orderBy": "modifiedTime desc",
+        "fields": "nextPageToken,files(id,name,mimeType,modifiedTime,webViewLink,size)",
+    })
+    response.raise_for_status()
+    payload = response.json()
+    files = payload.get("files", [])
+    if not isinstance(files, list):
+        raise ValueError("Arquivos inválidos.")
+    clean = [
+        {key: str(item.get(key, ""))[:200] for key in
+         ("id", "name", "mimeType", "modifiedTime", "webViewLink")}
+        for item in files[:20] if isinstance(item, dict)
+    ]
+    return json.dumps({"files": clean, "has_more": bool(payload.get("nextPageToken"))},
+                      ensure_ascii=False)
+
+
+def _drive_read(client: httpx.Client, headers: dict, file_id: str) -> str:
+    url = f"{DRIVE_URL}/{file_id}"
+    metadata = client.get(url, headers=headers, params={"fields": "id,name,mimeType,size,webViewLink,trashed"})
+    metadata.raise_for_status()
+    info = metadata.json()
+    mime = info.get("mimeType")
+    if info.get("trashed") or not isinstance(mime, str):
+        raise GooglePluginError("Arquivo não encontrado ou na lixeira.")
+    if mime in DRIVE_EXPORTS:
+        content_url = url + "/export"
+        params = {"mimeType": DRIVE_EXPORTS[mime]}
+        output_mime = DRIVE_EXPORTS[mime]
+    elif mime in DRIVE_MIMES:
+        if int(info.get("size", 0)) > MAX_DRIVE_BYTES:
+            raise GooglePluginError("Arquivo maior que 6 MB. Baixe-o e envie um trecho no chat.")
+        content_url = url
+        params = {"alt": "media"}
+        output_mime = mime
+    else:
+        raise GooglePluginError("Este tipo de arquivo não tem leitura de texto no Drive.")
+    with client.stream("GET", content_url, headers=headers, params=params) as response:
+        response.raise_for_status()
+        content = bytearray()
+        for chunk in response.iter_bytes():
+            content.extend(chunk)
+            if len(content) > MAX_DRIVE_BYTES:
+                raise GooglePluginError("Arquivo maior que 6 MB. Baixe-o e envie um trecho no chat.")
+    if output_mime.startswith("text/") or output_mime == "application/json":
+        text = bytes(content).decode("utf-8-sig", "replace")[:7500]
+    else:
+        text = office.read_text(output_mime, bytes(content), 7500)
+    return json.dumps({"name": str(info.get("name", ""))[:200],
+                       "url": info.get("webViewLink", ""), "content": text}, ensure_ascii=False)
 
 
 def _access_token(conn: Connection, company_id: UUID, user_id: UUID) -> str:
@@ -238,12 +341,17 @@ def _access_token(conn: Connection, company_id: UUID, user_id: UUID) -> str:
 def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
         name: str, arguments: dict) -> ToolResult:
     result = ToolResult(server=SERVER, tool=name, arguments=arguments, result="")
-    if name not in {"agenda_consultar", "email_consultar"} or arguments or not specs(conn, company_id, user_id, bot_id):
+    available = {spec.name for spec in specs(conn, company_id, user_id, bot_id)}
+    if name not in available or not drive_arguments(name, arguments):
         return result.model_copy(update={"error": True, "result": "Ferramenta Google não autorizada."})
     try:
         token = _access_token(conn, company_id, user_id)
         headers = {"Authorization": f"Bearer {token}"}
-        with httpx.Client(timeout=12, trust_env=False) as client:
+        with httpx.Client(timeout=12, trust_env=False, follow_redirects=True, max_redirects=3) as client:
+            if name == "drive_buscar":
+                return result.model_copy(update={"result": _drive_search(client, headers, arguments["query"])})
+            if name == "drive_ler":
+                return result.model_copy(update={"result": _drive_read(client, headers, arguments["file_id"])})
             if name == "agenda_consultar":
                 now = datetime.now(timezone.utc)
                 response = client.get(CALENDAR_URL, headers=headers, params={
@@ -276,7 +384,7 @@ def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
                     data.append({"subject": fields.get("subject", ""), "from": fields.get("from", ""),
                                  "date": fields.get("date", ""), "snippet": meta.get("snippet", "")[:300]})
         return result.model_copy(update={"result": json.dumps(data, ensure_ascii=False)[:6000]})
-    except (httpx.HTTPError, ValueError, KeyError, GooglePluginError) as exc:
+    except (httpx.HTTPError, ValueError, KeyError, GooglePluginError, office.OfficeError) as exc:
         return result.model_copy(update={"error": True,
                                           "result": str(exc) if isinstance(exc, GooglePluginError)
                                           else "Não consegui consultar o Google agora."})

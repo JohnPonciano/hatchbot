@@ -799,6 +799,7 @@ export interface IntegrationStatus {
 export interface GooglePluginStatus {
   configured: boolean
   connected: boolean
+  drive_enabled: boolean
   email: string | null
   bot_ids: string[]
 }
