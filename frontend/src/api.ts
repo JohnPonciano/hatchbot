@@ -758,6 +758,7 @@ export interface PlatformAnnouncement extends Announcement {
 
 export interface Bot extends BotInput {
   id: string
+  external_autonomy: boolean
   pinned?: boolean
   last_message?: string | null
   last_at?: string | null
@@ -793,6 +794,13 @@ export interface IntegrationStatus {
   model_advanced: string
   has_key: boolean
   local_endpoint: string
+}
+
+export interface GooglePluginStatus {
+  configured: boolean
+  connected: boolean
+  email: string | null
+  bot_ids: string[]
 }
 
 export interface IntegrationInput {
@@ -958,6 +966,11 @@ export const api = {
   pinBot: (id: string, pinned: boolean) =>
     request<{ id: string; pinned: boolean }>(`/bots/${id}/pin`, { method: 'POST', body: { pinned } }),
   integration: (signal?: AbortSignal) => request<IntegrationStatus>('/integrations', { signal }),
+  googlePlugin: (signal?: AbortSignal) => request<GooglePluginStatus>('/plugins/google', { signal }),
+  connectGoogle: () => request<{ url: string }>('/plugins/google/connect', { method: 'POST' }),
+  disconnectGoogle: () => request<void>('/plugins/google', { method: 'DELETE' }),
+  googleBotAccess: (id: string, enabled: boolean) =>
+    request<void>(`/plugins/google/bots/${id}`, { method: 'POST', body: { enabled } }),
   saveIntegration: (input: IntegrationInput) =>
     request<IntegrationStatus>('/integrations', { method: 'POST', body: input }),
   testIntegration: (input: IntegrationInput) =>
@@ -979,6 +992,8 @@ export const api = {
   guideTier: () => request<{ tier: ModelTier }>('/guide/tier'),
   setGuideTier: (tier: ModelTier) => request<{ tier: ModelTier }>('/guide/tier', { method: 'POST', body: { tier } }),
   setBotTier: (id: string, tier: ModelTier) => request<Bot>(`/bots/${id}/tier`, { method: 'POST', body: { tier } }),
+  setBotAutonomy: (id: string, enabled: boolean) =>
+    request<Bot>(`/bots/${id}/autonomy`, { method: 'POST', body: { enabled } }),
   saveBot: (input: BotInput, id?: string) =>
     request<Bot>(id ? `/bots/${id}` : '/bots', { method: 'POST', body: input }),
   createSuggestedBot: (messageId: number, input: BotInput) =>

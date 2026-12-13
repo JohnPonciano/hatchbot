@@ -149,6 +149,15 @@ def sends(step: BrowseStep, page: PageSnapshot) -> bool:
     return False
 
 
+def requires_handoff(step: BrowseStep, page: PageSnapshot, autonomy: bool) -> bool:
+    """Ação externa sem permissão explícita fica com a pessoa."""
+    if autonomy:
+        return False
+    return (isinstance(step, TypeText) or sends(step, page)
+            or isinstance(step, Press) and step.key.split("+")[-1] not in NAV_KEYS
+            or isinstance(step, Click) and not reads(step, page))
+
+
 SCREENSHOT_WORDS = r"prints?|screenshots?|capturas? d[ae] tela"
 SCREENSHOT_REQUEST = re.compile(
     rf"\b(?:tir[ae]r?|fac[ao]|faz(?:er)?|ger[ae]r?|mand[ae]r?|envi[ae]r?|anex[ae]r?|salv[ae]r?|"
@@ -244,6 +253,17 @@ class Run:
                 return "stopped"
             time.sleep(PAUSE_POLL)
 
+    def autonomous(self) -> bool:
+        """Revogação vale antes de cada ação, inclusive em tarefas já enfileiradas."""
+        if self.job.read_only:
+            return False
+        row = self.conn.execute(
+            """SELECT external_autonomy FROM bots
+               WHERE id = %s AND company_id = %s AND user_id = %s""",
+            (self.job.bot_id, self.job.company_id, self.job.user_id),
+        ).fetchone()
+        return bool(row and row["external_autonomy"])
+
     def act(self, step: dict[str, Any], label: str) -> str | None:
         """Executa um passo; devolve 'stopped', 'paused' ou None."""
         self.update(step=label)
@@ -300,6 +320,7 @@ class Run:
                 if scroll_position == previous_position and previous_direction not in unavailable:
                     unavailable.append(previous_direction)
             cap = self.meter.snapshot().agent_task_cap
+            autonomy = self.autonomous()
             remaining = None if job.byok else Decimal(cap) - self.spent
             self.update(step="Pensando no próximo passo…")
             try:
@@ -322,6 +343,7 @@ class Run:
                                 visited_pages=prior_pages,
                                 unavailable_scroll=unavailable,
                                 capture_page=job.capture_page,
+                                external_autonomy=autonomy,
                             )
                         )
                         misses = 0
@@ -347,17 +369,17 @@ class Run:
                 return "done", step.summary
             if isinstance(step, AskUser):
                 return "ask", step.question
+            if page.app_state == "login_required" and isinstance(step, (TypeText, Click, Press)):
+                return "ask", "Entre na sua conta pelo navegador para eu continuar."
             if job.read_only and not isinstance(step, (Scroll, Wait)):
                 return "ask", "Esta leitura precisa de interação. Abra o navegador para continuar."
-            if isinstance(step, TypeText):
+            # O banco, não o modelo, decide. Releia para captar revogação durante o passo.
+            autonomy = self.autonomous()
+            if isinstance(step, TypeText) and requires_handoff(step, page, autonomy):
                 return "ask", (
                     f"Preparei este rascunho. Confira antes de usar no navegador:\n\n{step.text}"
                 )
-            if sends(step, page):
-                return "ask", "Esta etapa precisa da sua ação. Abra o navegador para continuar."
-            if isinstance(step, Press) and step.key.split("+")[-1] not in NAV_KEYS:
-                return "ask", "Esta etapa precisa da sua ação. Abra o navegador para continuar."
-            if isinstance(step, Click) and not reads(step, page):
+            if requires_handoff(step, page, autonomy):
                 return "ask", "Esta etapa precisa da sua ação. Abra o navegador para continuar."
             if isinstance(step, Scroll) and step.direction in unavailable:
                 blocked = (step.direction, *scroll_position[:3])

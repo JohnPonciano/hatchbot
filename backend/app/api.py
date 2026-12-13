@@ -30,12 +30,12 @@ from fastapi import (
 )
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    attachments, browser, computer, credits, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
+    attachments, browser, computer, credits, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
     signups,
     templates, usage, voice, watch, workstation,
 )
@@ -269,6 +269,7 @@ class AgentCommand(Payload):
 
 class Bot(BotProfile):
     id: UUID
+    external_autonomy: bool = False
     # No perfil o nível fica fora do prompt; na API ele aparece.
     model_tier: ModelTier = "equilibrado"
     color: BotColor = "pearl"
@@ -346,7 +347,7 @@ class HookEvent(BaseModel):
 
 BOT_COLUMNS = (
     "id, name, instructions, focus, tone, color, shape, model_tier, default_plugins, "
-    "pinned_at IS NOT NULL AS pinned"
+    "external_autonomy, pinned_at IS NOT NULL AS pinned"
 )
 MAX_PINNED = 3
 
@@ -601,6 +602,63 @@ def integration_models(payload: IntegrationInput, conn: DB, user: CurrentUser) -
         return local_catalog(provider, payload, saved, owner)
     key = requested_key(provider, payload.api_key, saved, owner)
     return list_models(provider, key)
+
+
+# ---------------------------------------------------------------- plugins pessoais
+
+@router.get("/plugins/google")
+def google_status(conn: DB, user: CurrentUser) -> dict:
+    return google_plugins.status(conn, user.company_id, user.id)
+
+
+@router.post("/plugins/google/connect")
+def google_connect(conn: DB, user: CurrentUser) -> dict:
+    if not user.allow_external_ai:
+        raise HTTPException(403, "Integrações externas estão desativadas neste workspace.")
+    try:
+        url = google_plugins.start(conn, user.company_id, user.id)
+        conn.commit()
+    except google_plugins.GooglePluginError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {"url": url}
+
+
+@router.get("/plugins/google/callback")
+def google_callback(
+    conn: DB, user: CurrentUser,
+    state: Annotated[str, Query(max_length=200)],
+    code: Annotated[str, Query(max_length=4096)] = "",
+) -> RedirectResponse:
+    if not user.allow_external_ai:
+        raise HTTPException(403, "Integrações externas estão desativadas neste workspace.")
+    try:
+        google_plugins.finish(conn, user.company_id, user.id, state, code)
+    except google_plugins.GooglePluginError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return RedirectResponse("/?plugins=connected", status_code=303)
+
+
+@router.delete("/plugins/google", status_code=204)
+def google_disconnect(conn: DB, user: CurrentUser) -> Response:
+    google_plugins.disconnect(conn, user.company_id, user.id)
+    return Response(status_code=204)
+
+
+class GoogleBotPermission(Payload):
+    enabled: bool
+
+
+@router.post("/plugins/google/bots/{bot_id}", status_code=204)
+def google_bot_permission(
+    bot_id: UUID, payload: GoogleBotPermission, conn: DB, user: CurrentUser,
+) -> Response:
+    if not user.allow_external_ai:
+        raise HTTPException(403, "Integrações externas estão desativadas neste workspace.")
+    try:
+        google_plugins.grant(conn, user.company_id, user.id, bot_id, payload.enabled)
+    except google_plugins.GooglePluginError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return Response(status_code=204)
 
 
 # ---------------------------------------------------------------- MCP
@@ -1001,7 +1059,7 @@ def conversation_for(conn: Connection, user: User, bot_id: UUID | None = None) -
 def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
     rows = conn.execute(
         """SELECT b.id, b.name, b.instructions, b.focus, b.tone, b.color, b.shape, b.model_tier,
-                  b.default_plugins, b.pinned_at IS NOT NULL AS pinned,
+                   b.default_plugins, b.external_autonomy, b.pinned_at IS NOT NULL AS pinned,
                   last.content AS last_message, last.created_at AS last_at,
                   COALESCE(c.busy_since > clock_timestamp() - interval '5 minutes', false)
                       AS working,
@@ -1137,6 +1195,25 @@ def choose_bot_tier(bot_id: UUID, payload: TierChoice, conn: DB, user: CurrentUs
         ).fetchone()
     if row is None:
         raise HTTPException(404, "Bot não encontrado.")
+    return Bot(**row)
+
+
+class AutonomyChoice(Payload):
+    enabled: bool
+
+
+@router.post("/bots/{bot_id}/autonomy")
+def choose_bot_autonomy(bot_id: UUID, payload: AutonomyChoice, conn: DB, user: CurrentUser) -> Bot:
+    """Apenas o dono pode conceder autonomia; templates e IA não alteram este campo."""
+    with conn.transaction():
+        row = conn.execute(
+            f"""UPDATE bots SET external_autonomy = %s
+                WHERE id = %s AND company_id = %s AND user_id = %s
+                RETURNING {BOT_COLUMNS}""",
+            (payload.enabled, bot_id, user.company_id, user.id),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Zaibot não encontrado.")
     return Bot(**row)
 
 
