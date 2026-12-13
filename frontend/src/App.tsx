@@ -718,6 +718,8 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       </ul>}
       {plusOpen && <PlusMenu bot={bot} isPrimary={isPrimary} status={browserStatus} agent={agentMode} plugins={plugins}
         onImages={() => { setPlusOpen(false); imagePicker.current?.click() }}
+        onCreateImage={() => { setPlusOpen(false); setDraft('Crie uma imagem de '); requestAnimationFrame(() => input.current?.focus()) }}
+        onEditImage={() => { setPlusOpen(false); setDraft('Edite esta imagem: '); imagePicker.current?.click(); requestAnimationFrame(() => input.current?.focus()) }}
         onFiles={() => { setPlusOpen(false); filePicker.current?.click() }}
         onDelegate={delegates.length ? () => { setPlusOpen(false); setDelegating(true) } : undefined}
         onAgent={() => setAgentMode(value => !value)}
@@ -740,7 +742,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           onRemoveFile={uploads.remove} onRemovePlugin={togglePlugin} onAgentOff={() => setAgentMode(false)} />
         <button type="button" className={`composer-plus ${plusOpen ? 'open' : ''}`} title="Adicionar fotos, arquivos e plugins" aria-label="Adicionar fotos, arquivos e plugins"
           aria-haspopup="menu" aria-expanded={plusOpen} onClick={() => setPlusOpen(value => !value)}><Plus size={18} /></button>
-        <textarea ref={input} aria-label="Mensagem" placeholder={agentMode ? `Mensagem para ${bot.name} · pode usar o navegador` : `Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} enterKeyHint="send" maxLength={2000} value={draft}
+        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name}`} rows={1} enterKeyHint="send" maxLength={2000} value={draft}
           onChange={event => { setDraft(event.target.value); setCaret(event.target.selectionStart); setPicked(0); setMenuClosed(false) }}
           onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); uploads.add(event.clipboardData.files) } }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} />

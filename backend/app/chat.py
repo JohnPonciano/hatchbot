@@ -141,6 +141,7 @@ STEP_LABELS = {
     "deep_research": "Investigando e montando o relatório…",
     "x_search": "Buscando publicações no X…",
     "generate_image": "Gerando imagem…",
+    "edit_image": "Editando imagem…",
     "generate_video": "Gerando vídeo…",
     "web_search_image": "Buscando imagens…",
     "image_search": "Procurando imagens parecidas…",
@@ -285,6 +286,7 @@ BUILTIN_LABELS = {
     "deep_research": "Concluí a pesquisa.",
     "x_search": "Pesquisei publicações no X.",
     "generate_image": "Gerei a imagem.",
+    "edit_image": "Editei a imagem.",
     "generate_video": "Gerei o vídeo.",
 }
 
@@ -583,7 +585,7 @@ def run_turn(
                 )
                 if context.last_step or direct_news or (
                     isinstance(decision, Builtin) and decision.tool in {
-                        "deep_research", "generate_image", "generate_video",
+                        "deep_research", "generate_image", "edit_image", "generate_video",
                     }
                 ):
                     # A busca de manchetes já devolve o resumo e as fontes.

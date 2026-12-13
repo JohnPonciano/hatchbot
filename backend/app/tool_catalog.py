@@ -22,6 +22,7 @@ BUILTIN_NAMES = {
     "deep_research": ("pesquisa_aprofundar", "task"),
     "x_search": ("x_pesquisar_posts", "query"),
     "generate_image": ("imagem_gerar", "task"),
+    "edit_image": ("imagem_editar", "task"),
     "generate_video": ("video_gerar", "task"),
 }
 
@@ -73,6 +74,11 @@ DESCRIPTIONS = {
     "imagem_gerar": (
         "Cria uma nova imagem a partir de task. Use quando a pessoa pedir para criar, gerar ou "
         "desenhar uma imagem. Para encontrar imagens existentes, use imagens_buscar."
+    ),
+    "imagem_editar": (
+        "Edita a imagem anexada nesta mensagem seguindo a instrução em task. "
+        "Use quando a pessoa pedir alterações na foto ou arte enviada; não use para busca reversa. "
+        "A nova imagem é entregue como arquivo no chat."
     ),
     "video_gerar": (
         "Gera um clipe de vídeo curto a partir da descrição em task. Use somente quando a pessoa "

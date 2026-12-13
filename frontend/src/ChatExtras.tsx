@@ -1,7 +1,7 @@
 import { FilePreview } from './FilePreview'
 import { useEffect, useRef, useState } from 'react'
 import {
-  CheckCircle2, Code2, ExternalLink, FileSpreadsheet, FileText, Globe, Hand, ImagePlus, Loader2, MousePointerClick, Paperclip, Plug, Presentation, Send, Square, X,
+  CheckCircle2, Code2, ExternalLink, FileSpreadsheet, FileText, Globe, Hand, ImagePlus, Loader2, MousePointerClick, Paperclip, Plug, Presentation, Send, Square, WandSparkles, X,
 } from 'lucide-react'
 import { api, attachmentUrl, browserStreamUrl } from './api'
 import type { Attachment, Bot, BrowsePayload, BrowserStatus, BuiltinPayload, UserExtras } from './api'
@@ -80,9 +80,10 @@ export function useUploads(report: (error: unknown) => void) {
   return { files, add, remove, clear: () => setFiles([]) }
 }
 
-export function PlusMenu({ bot, isPrimary, status, agent, plugins, onImages, onFiles, onAgent, onPlugin, onDelegate, onClose }: {
+export function PlusMenu({ bot, isPrimary, status, agent, plugins, onImages, onFiles, onCreateImage, onEditImage, onAgent, onPlugin, onDelegate, onClose }: {
   bot: Bot; isPrimary: boolean; status: BrowserStatus | null; agent: boolean; plugins: string[];
-  onImages: () => void; onFiles: () => void; onAgent: () => void; onPlugin: (id: string) => void;
+  onImages: () => void; onFiles: () => void; onCreateImage: () => void; onEditImage: () => void;
+  onAgent: () => void; onPlugin: (id: string) => void;
   onDelegate?: () => void; onClose: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null)
@@ -99,6 +100,8 @@ export function PlusMenu({ bot, isPrimary, status, agent, plugins, onImages, onF
   const apps = status?.apps ?? []
   return <div className="plus-menu" role="menu" aria-label="Adicionar à mensagem" ref={menu}>
     <button role="menuitem" onClick={onImages}><ImagePlus size={17} /><span>Fotos e imagens</span></button>
+    <button role="menuitem" onClick={onCreateImage}><WandSparkles size={17} /><span>Gerar imagem</span></button>
+    <button role="menuitem" onClick={onEditImage}><ImagePlus size={17} /><span>Editar imagem<small>Escolha uma foto e descreva a mudança</small></span></button>
     <button role="menuitem" onClick={onFiles}><Paperclip size={17} /><span>Arquivos<small>PDF, planilhas CSV, textos</small></span></button>
     {onDelegate && <button role="menuitem" onClick={onDelegate}>
       <Send size={17} /><span>Delegar tarefa</span>
