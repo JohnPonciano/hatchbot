@@ -1,11 +1,9 @@
 import { Check, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api, errorMessage } from './api'
+import { api } from './api'
 import type { Bot, BotInput, ModelTier } from './api'
 import { focusOptions, focuses, modelTiers, tierOptions, toneOptions, tones } from './catalog'
-import { MachineSection } from './Dev'
-import { useVoiceConfig, useVoicePrefs, VoiceChooser } from './Voice'
 import { BotMcpPicker } from './Mcp'
 
 /** Créditos por resposta típica de cada nível, vindos do servidor. */
@@ -51,20 +49,9 @@ export function BotSettings({ bot, saving, save, close }: {
     name: bot.name, focus: bot.focus, tone: bot.tone, color: bot.color, shape: bot.shape, instructions: bot.instructions,
     model_tier: bot.model_tier ?? 'equilibrado',
   })
-  const voice = useVoiceConfig()
-  const voicePrefs = useVoicePrefs(bot.id, !!voice?.enabled)
-  const [voiceError, setVoiceError] = useState('')
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (voicePrefs.prefs && voicePrefs.changed) {
-      try {
-        await api.saveVoicePrefs(bot.id, voicePrefs.prefs)
-      } catch (error) {
-        setVoiceError(errorMessage(error))
-        return
-      }
-    }
     if (await save(profile, bot.id)) close()
   }
 
@@ -99,16 +86,7 @@ export function BotSettings({ bot, saving, save, close }: {
         <label>Instruções<textarea value={profile.instructions} maxLength={1500} rows={4} required
           onChange={event => setProfile({ ...profile, instructions: event.target.value })} /></label>
         <TierPicker value={profile.model_tier ?? 'equilibrado'} onChange={model_tier => setProfile({ ...profile, model_tier })} />
-        {voice?.enabled && <div className="drawer-section voice-settings">
-          <span className="drawer-label">Voz nas ligações</span>
-          {voicePrefs.prefs
-            ? <VoiceChooser config={voice} value={voicePrefs.prefs} onChange={value => { setVoiceError(''); voicePrefs.setPrefs(value) }} />
-            : <p className="loading">Carregando…</p>}
-          <p className="voice-picker-note">Ao escolher, você ouve uma amostra. Vale para as próximas ligações com {profile.name || bot.name}.</p>
-          {voiceError && <p className="call-problem">{voiceError}</p>}
-        </div>}
         <BotMcpPicker botId={bot.id} botName={bot.name} />
-        <MachineSection botId={bot.id} />
         <div className="drawer-actions">
           <button className="primary" disabled={saving || !profile.name.trim() || !profile.instructions.trim()}>
             <Check size={17} /> {saving ? 'Salvando…' : 'Salvar'}
