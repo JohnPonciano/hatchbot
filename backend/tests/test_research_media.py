@@ -6,7 +6,8 @@ from PIL import Image
 
 from app import alibaba_tools
 from app.providers import (
-    BuiltinContext, BuiltinResult, ChatCompletionsProvider, ProviderError, Source, deep_research,
+    BuiltinContext, BuiltinResult, ChatCompletionsProvider, ChatContext, ImageInput,
+    ProviderError, Source, deep_research, visible_builtins,
 )
 from tests.test_flow import client, database, login  # noqa: F401
 from tests.test_flow import pytestmark as needs_database
@@ -98,6 +99,33 @@ def test_alibaba_image_and_video_use_dashscope_routes(monkeypatch):
         ("POST", "/api/v1/services/aigc/video-generation/video-synthesis"),
         ("GET", "/api/v1/tasks/vid_test"),
     ]
+
+
+def test_image_edit_uses_attached_photo_and_returns_new_file(monkeypatch):
+    png = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(png, "PNG")
+    photo = ImageInput(name="original.png", mime="image/png", data="aGVsbG8=")
+
+    def request(self, path, body, timeout, *, method="POST", dashscope=False, async_job=False):
+        assert dashscope and path.endswith("multimodal-generation/generation")
+        assert body["input"]["messages"][0]["content"] == [
+            {"image": photo.data_url()}, {"text": "Troque o fundo para azul"}
+        ]
+        return {"output": {"choices": [{"message": {"content": [{"image": f"{MEDIA}/edit.png"}]}}]}}
+
+    monkeypatch.setattr(ChatCompletionsProvider, "request", request)
+    monkeypatch.setattr("app.providers.download_alibaba_media", lambda url: png.getvalue())
+    provider = ChatCompletionsProvider(QWEN, "qwen3.7-plus", "")
+    context = ChatContext(history=[], recent_checks=[], message="Edite esta imagem: troque o fundo",
+                          images=[photo], builtin_tools=["edit_image"])
+    assert visible_builtins(context) == ["edit_image"]
+    result = provider.run_builtin(BuiltinContext(tool="edit_image", task="Troque o fundo para azul",
+                                                  message=context.message, images=[photo]))
+    assert result.artifacts[0].name == "imagem-editada.png"
+    assert result.artifacts[0].data == png.getvalue()
+    with pytest.raises(ProviderError, match="Envie a imagem"):
+        provider.run_builtin(BuiltinContext(tool="edit_image", task="Troque o fundo", message="Edite"))
+    assert "edit_image" not in visible_builtins(context.model_copy(update={"images": []}))
 
 
 @needs_database

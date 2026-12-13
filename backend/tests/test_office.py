@@ -50,6 +50,8 @@ def test_spreadsheets_keep_rows_and_numbers():
     sheet = load_workbook(io.BytesIO(data))["Vendas"]
     assert [cell.value for cell in sheet[2]] == ["A", 10, 100.5]
     assert sheet["A1"].font.bold
+    assert sheet["A2"].fill.fgColor.rgb == "00F0F6F4"
+    assert sheet.freeze_panes == "A2"
     assert "## Planilha: Vendas\nProduto,Qtd,Total\nA,10,100.5" in office.read_text(mime, data, 5000)
 
     csv_data, _ = office.build("csv", "", SHEETS)

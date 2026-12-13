@@ -61,6 +61,7 @@ function pushDestination(search: string) {
 }
 const HANNI: Bot = {
   id: 'principal', name: 'ZaiZai', focus: 'custom', tone: 'friendly', color: 'pearl', shape: 'flower', pinned: true,
+  external_autonomy: false,
   instructions: 'Oi! Eu sou a ZaiZai. Te ajudo a usar o app, dou dicas e sugiro bots para cada trabalho da sua rotina.',
 }
 const zaiPrompts = [
@@ -718,6 +719,8 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       </ul>}
       {plusOpen && <PlusMenu bot={bot} isPrimary={isPrimary} status={browserStatus} agent={agentMode} plugins={plugins}
         onImages={() => { setPlusOpen(false); imagePicker.current?.click() }}
+        onCreateImage={() => { setPlusOpen(false); setDraft('Crie uma imagem de '); requestAnimationFrame(() => input.current?.focus()) }}
+        onEditImage={() => { setPlusOpen(false); setDraft('Edite esta imagem: '); imagePicker.current?.click(); requestAnimationFrame(() => input.current?.focus()) }}
         onFiles={() => { setPlusOpen(false); filePicker.current?.click() }}
         onDelegate={delegates.length ? () => { setPlusOpen(false); setDelegating(true) } : undefined}
         onAgent={() => setAgentMode(value => !value)}
@@ -740,7 +743,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           onRemoveFile={uploads.remove} onRemovePlugin={togglePlugin} onAgentOff={() => setAgentMode(false)} />
         <button type="button" className={`composer-plus ${plusOpen ? 'open' : ''}`} title="Adicionar fotos, arquivos e plugins" aria-label="Adicionar fotos, arquivos e plugins"
           aria-haspopup="menu" aria-expanded={plusOpen} onClick={() => setPlusOpen(value => !value)}><Plus size={18} /></button>
-        <textarea ref={input} aria-label="Mensagem" placeholder={agentMode ? `Mensagem para ${bot.name} · pode usar o navegador` : `Mensagem para ${bot.name} · use @ para chamar outro bot`} rows={1} enterKeyHint="send" maxLength={2000} value={draft}
+        <textarea ref={input} aria-label="Mensagem" placeholder={`Mensagem para ${bot.name}`} rows={1} enterKeyHint="send" maxLength={2000} value={draft}
           onChange={event => { setDraft(event.target.value); setCaret(event.target.selectionStart); setPicked(0); setMenuClosed(false) }}
           onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); uploads.add(event.clipboardData.files) } }}
           onSelect={event => setCaret(event.currentTarget.selectionStart)} onKeyDown={onKeyDown} />
@@ -1012,7 +1015,8 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const [guideTier, setGuideTier] = useState<ModelTier>('equilibrado')
   useEffect(() => { api.guideTier().then(result => setGuideTier(result.tier)).catch(() => undefined) }, [])
   const [active, setActive] = useState(() => pushDestination(location.search).bot ?? HANNI.id)
-  const [page, setPage] = useState<Page | null>(() => pushDestination(location.search).notices ? 'notifications' : initialPage)
+  const [page, setPage] = useState<Page | null>(() => new URLSearchParams(location.search).get('plugins') === 'connected'
+    ? 'integrations' : pushDestination(location.search).notices ? 'notifications' : initialPage)
   const [railOpen, setRailOpen] = useState(false)
   // Página que já rolou um pouco: o cabeçalho ganha vidro fosco e o título pequeno aparece.
   const [scrolledView, setScrolledView] = useState<string | null>(null)
@@ -1439,6 +1443,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     {deleteTarget && <DeleteBotDialog key={deleteTarget.id} bot={deleteTarget}
       close={() => setDeleteTarget(null)} deleted={() => removeBotFromWorkspace(deleteTarget.id)} />}
     {settings && !isPrimary && <BotSettings key={bot.id} bot={bot} saving={busy === 'bot'} save={async (input, id) => (await storeBot(input, id)) !== null}
+      onAutonomyChange={enabled => setBots(items => items?.map(item => item.id === bot.id ? { ...item, external_autonomy: enabled } : item) ?? null)}
       close={() => setSettings(false)} />}
     {browsing && availableBots.some(item => item.id === browsing.id && item.id !== HANNI.id) && <BrowserPanel key={`${browsing.id}-${browsing.takeOver ? 'take' : 'view'}`}
       bot={availableBots.find(item => item.id === browsing.id)!} takeOver={browsing.takeOver} onClose={() => setBrowsing(null)} />}
