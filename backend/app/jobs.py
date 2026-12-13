@@ -373,7 +373,7 @@ def resume_browse(
             post(conn, conversation_id, str(exc), bot.name)
         else:
             context.attachments, context.images = attachments.for_context(files)
-            context.memories = memory.load(conn, owner.company_id, owner.user_id)
+            context.memories = memory.load(conn, owner.company_id, owner.user_id, query=context.message)
             teammates = conn.execute(
                 """SELECT id, name, instructions, focus, tone, model_tier FROM bots
                    WHERE company_id = %s AND user_id = %s AND id <> %s AND name = ANY(%s)""",
@@ -444,7 +444,7 @@ def run_routine(
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
     with conn.transaction():
         last = last_result(conn, job)
-        memories = memory.load(conn, owner.company_id, owner.user_id)
+        memories = memory.load(conn, owner.company_id, owner.user_id, query=job["goal"])
     try:
         with conn.transaction(), usage.recording() as calls:
             with meter.reserve(bot.model_tier) as plan:

@@ -6,6 +6,10 @@ Crie perfis de bots com nome, foco e instruções e reúna até quatro deles na 
 
 Com um provedor real, a resposta sai **ao vivo, token a token**: o texto do reply é transmitido pelo SSE enquanto o modelo escreve, e as respostas renderizam **markdown** (listas, tabelas, código). No modo mock e nos provedores sem streaming, a resposta chega inteira como sempre.
 
+No menu de uma mensagem sua, escolha **Criar rotina** para repetir o pedido com um bot da equipe. Revise o texto, o bot e a frequência antes de confirmar. O formulário usa apenas o texto, sem anexos ou histórico. Gerencie a execução em **Tarefas**.
+
+Nas respostas, use **Copiar código** para um bloco individual ou **Baixar CSV** para uma tabela. O CSV usa UTF-8 e ponto e vírgula como separador.
+
 ## Instalação rápida
 
 Os instaladores verificam o Docker, geram o `.env` com senhas aleatórias, sobem tudo e mostram como entrar. Podem ser rodados de novo para atualizar ou mudar a configuração.
@@ -251,7 +255,7 @@ Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o context
 - **Roteador por mensagem.** Mensagens triviais usam o nível **Rápido**. `LLM_THINKING=manual`, padrão do Compose, habilita o botão **Pensar**. Com `auto`, pedidos difíceis e rotinas também pedem raciocínio automaticamente. `0` desliga o raciocínio no chat. Com `1`, o provedor decide por padrão e o botão continua pedindo raciocínio explicitamente. O nível do bot é o teto do roteador. A resposta com raciocínio no Qwen usa streaming.
 - **Respostas maiores.** Até 4.000 caracteres por resposta (antes eram 1.200).
 - **Próximos passos.** O bot pode terminar com até três sugestões curtas; elas aparecem como botões embaixo da última resposta e mandam o texto ao tocar.
-- **Memória longa.** Quando você conta algo que vale para as próximas conversas ("lembra que a loja abre às 9h"), o bot guarda. Os 40 itens mais recentes vão no contexto de todos os seus bots. **Perfil → O que os bots lembram** lista tudo e deixa apagar um item ou tudo; no chat, "esquece…" também funciona. Até 200 itens por pessoa; senhas, documentos e dados de cartão ou saúde nunca são guardados.
+- **Memória longa.** Quando você conta algo que vale para as próximas conversas ("lembra que a loja abre às 9h"), o bot guarda. No chat e nas rotinas, o bot consulta até 40 itens. Até oito vagas podem recuperar informações antigas por palavras em comum com o pedido, ignorando maiúsculas e acentos. As demais priorizam as informações mais recentes. **Perfil → O que os bots lembram** lista tudo e deixa apagar um item ou tudo; no chat, "esquece…" também funciona. Até 200 itens por pessoa; senhas, documentos e dados de cartão ou saúde nunca são guardados.
 - **Rotina quieta.** Cada execução vê o que entregou na anterior; se não houver nada novo, o card da rotina registra um resumo e nenhuma mensagem nova te incomoda.
 
 A busca textual `web_pesquisar` consulta fatos recentes e devolve fontes clicáveis.

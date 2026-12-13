@@ -214,3 +214,25 @@ def test_bot_reads_office_files_and_delivers_new_ones(database):  # noqa: F811
 
     bruno = login(client(), "bruno@demo.local")
     assert bruno.get(f"/api/attachments/{made['id']}").status_code == 404
+
+
+def test_slides_are_widescreen_editable_and_paginate():
+    from pptx import Presentation
+
+    text = "# Maré urbana\nFotografia\n## Roteiro\n" + "\n".join(f"- Cena {i}" for i in range(8))
+    deck = Presentation(io.BytesIO(office.build_pptx(text)))
+    assert deck.slide_width * 9 == deck.slide_height * 16
+    assert len(deck.slides) == 3
+    for slide in deck.slides:
+        for shape in slide.shapes:
+            assert 0 <= shape.left <= deck.slide_width - shape.width
+            assert 0 <= shape.top <= deck.slide_height - shape.height
+    assert any(s.has_text_frame and s.text == "Cena 7" for s in deck.slides[2].shapes)
+
+
+def test_artifact_guidance_matches_format():
+    from app.artifact_skills import design_skill
+
+    assert "capa" in design_skill("pptx")
+    assert "abas" in design_skill("xlsx")
+    assert "hierarquia" in design_skill("docx")

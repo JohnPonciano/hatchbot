@@ -174,13 +174,13 @@ def memory_hooks(conn: Connection, company_id: UUID, user_id: UUID, context: Cha
         with conn.transaction():
             # Em transação própria: um SELECT solto abriria uma implícita e o rollback do fim
             # do turno apagaria as respostas.
-            context.memories = bot_memory.load(conn, company_id, user_id)
+            context.memories = bot_memory.load(conn, company_id, user_id, query=context.message)
         return text
 
     def forget(bot: BotProfile | None, item: Memory) -> str:
         text = bot_memory.forget(conn, company_id, user_id, item)
         with conn.transaction():
-            context.memories = bot_memory.load(conn, company_id, user_id)
+            context.memories = bot_memory.load(conn, company_id, user_id, query=context.message)
         return text
 
     return MemoryHooks(remember, forget)

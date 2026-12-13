@@ -9,7 +9,7 @@ import { api, ApiError, errorMessage } from './api'
 import { Markdown } from './Markdown'
 import type { AlertPayload, VoiceConfig, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, ModelTier, Followup, McpCallPayload, Message, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
-import { RoutineCard, RoutineForm, scheduleLabel } from './Routines'
+import { RoutineCard, RoutineDialog, RoutineForm, scheduleLabel } from './Routines'
 import { McpCallCard } from './Mcp'
 import { DevCard } from './Dev'
 import { modeText } from './Credits'
@@ -229,6 +229,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   // O servidor ainda está respondendo (a resposta roda em segundo plano, mesmo com a janela fechada).
   const [serverBusy, setServerBusy] = useState(false)
   const [browserBusy, setBrowserBusy] = useState(false)
+  const [routineDraft, setRoutineDraft] = useState<string>()
   const [messageMenu, setMessageMenu] = useState<MessageAnchor | null>(null)
   const [editing, setEditing] = useState<Message | null>(null)
   const [copied, setCopied] = useState(false)
@@ -688,7 +689,16 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           </>}
       </div>
     </div>
+    {routineDraft && <RoutineDialog goal={routineDraft} bots={isPrimary ? delegates : [bot, ...delegates]}
+      close={() => setRoutineDraft(undefined)} onCreate={async input => {
+        await api.createGoalRoutine(input)
+        onSent()
+      }} />}
     {messageMenu && <MessageMenu anchor={messageMenu} dismiss={dismissMessageMenu}
+      schedule={isPrimary && !delegates.length ? undefined : () => {
+        setRoutineDraft(messageMenu.message.content.trim())
+        dismissMessageMenu()
+      }}
       copy={() => void copy(messageMenu)} edit={() => { setEditing(messageMenu.message); dismissMessageMenu() }} />}
     {editing && <EditMessageDialog key={editing.id} message={editing} close={() => setEditing(null)}
       save={content => resend(editing.id, content)} />}

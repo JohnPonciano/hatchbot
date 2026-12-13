@@ -10,7 +10,9 @@
     "build": "npm run typecheck && vite build"
   },
   "dependencies": {
+    "@silurus/ooxml": "^0.91.2",
     "lucide-react": "1.11.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "19.2.5",
     "react-dom": "19.2.5",
     "react-markdown": "^10.1.0",
