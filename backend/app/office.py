@@ -359,7 +359,7 @@ def rows_of(sheet: dict[str, Any]) -> list[list[Cell]]:
 
 def build_xlsx(sheets: Sequence[dict[str, Any]], text: str) -> bytes:
     from openpyxl import Workbook  # type: ignore[import-untyped]
-    from openpyxl.styles import Font  # type: ignore[import-untyped]
+    from openpyxl.styles import Font, PatternFill  # type: ignore[import-untyped]
     from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
 
     workbook = Workbook()
@@ -377,7 +377,10 @@ def build_xlsx(sheets: Sequence[dict[str, Any]], text: str) -> bytes:
                 widths[column] = max(widths.get(column, 0), len(str(value or "")))
         if rows:
             for cell in worksheet[1]:
-                cell.font = Font(bold=True)
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="123E43")
+            worksheet.row_dimensions[1].height = 24
+            worksheet.auto_filter.ref = worksheet.dimensions
             worksheet.freeze_panes = "A2"
         for column, width in widths.items():
             worksheet.column_dimensions[get_column_letter(column)].width = min(max(width + 2, 8), 60)
@@ -418,7 +421,19 @@ def add_runs(paragraph: Any, text: str) -> None:
 def build_docx(text: str, sheets: Sequence[dict[str, Any]]) -> bytes:
     from docx import Document
 
+    from docx.shared import Pt, RGBColor
+
     document = Document()
+    normal = document.styles["Normal"]
+    normal.font.name = "Calibri"
+    normal.font.size = Pt(11)
+    normal.paragraph_format.space_after = Pt(8)
+    for style, size, color in [("Title", 32, "102B35"), ("Heading 1", 22, "123E43"),
+                               ("Heading 2", 16, "00796D"), ("Heading 3", 13, "123E43")]:
+        heading = document.styles[style]
+        heading.font.size = Pt(size)
+        heading.font.color.rgb = RGBColor.from_string(color)
+        heading.paragraph_format.keep_with_next = True
     for kind, value in blocks(text):
         if kind == "heading":
             level, content = value
@@ -511,7 +526,8 @@ def build_pdf(text: str, sheets: Sequence[dict[str, Any]]) -> bytes:
         if kind == "heading":
             level, content = value
             pdf.ln(2)
-            pdf.set_font(family, "B", {1: 18, 2: 15, 3: 13}.get(level, 12))
+            pdf.set_text_color(*((16, 43, 53) if level == 1 else (0, 105, 94)))
+            pdf.set_font(family, "B", {1: 24, 2: 16, 3: 13}.get(level, 12))
             pdf.multi_cell(0, 8, fit(plain(content)), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
             pdf.ln(1)
             counter = 0
@@ -540,7 +556,10 @@ def build_pdf(text: str, sheets: Sequence[dict[str, Any]]) -> bytes:
 
 def build_pptx(text: str) -> bytes:
     from pptx import Presentation
-    from pptx.util import Pt
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE
+    from pptx.util import Inches, Pt
 
     deck = Presentation()
     slides: list[tuple[str, list[tuple[int, str]]]] = []
@@ -557,23 +576,73 @@ def build_pptx(text: str) -> bytes:
             slides[-1][1].extend((0, table_line(row)) for row in value)
         elif kind == "text":
             slides[-1][1].append((0, plain(value)))
-    for number, (title, items) in enumerate(slides[:MAX_SLIDES]):
-        cover = number == 0 and len(items) <= 1
-        slide = deck.slides.add_slide(deck.slide_layouts[0 if cover else 1])
-        if slide.shapes.title is not None:
-            slide.shapes.title.text = title
-        body = slide.placeholders[1] if len(slide.placeholders) > 1 else None
-        if body is None:
+    deck.slide_width, deck.slide_height = Inches(40 / 3), Inches(7.5)
+    ink, paper, teal, mint = "102B35", "F6F5EF", "00796D", "9CF2CD"
+
+    def shape(x: float, y: float, w: float, h: float, color: str, circle: bool = False) -> None:
+        kind = MSO_SHAPE.OVAL if circle else MSO_SHAPE.RECTANGLE
+        obj = slide.shapes.add_shape(kind, Inches(x), Inches(y), Inches(w), Inches(h))
+        obj.fill.solid()
+        obj.fill.fore_color.rgb = RGBColor.from_string(color)
+        obj.line.fill.background()
+        obj.shadow.inherit = False
+
+    def label(x: float, y: float, w: float, h: float, text: str, size: int,
+              color: str, bold: bool = False) -> None:
+        box = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+        frame = box.text_frame
+        frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
+        frame.word_wrap = True
+        frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+        frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+        frame.text = text
+        for para in frame.paragraphs:
+            para.font.name = "Calibri"
+            para.font.size = Pt(size)
+            para.font.bold = bold
+            para.font.color.rgb = RGBColor.from_string(color)
+
+    pages = [(title, items[i:i + 6]) for title, items in slides
+             for i in range(0, max(1, len(items)), 6)]
+    if len(pages) > MAX_SLIDES:
+        raise OfficeError(f"Divida a apresentação em até {MAX_SLIDES} slides.")
+    for number, (title, items) in enumerate(pages, 1):
+        cover = number == 1 and len(items) <= 1
+        dark = cover or not items
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        fill = slide.background.fill
+        fill.solid()
+        fill.fore_color.rgb = RGBColor.from_string(ink if dark else paper)
+        accent = mint if dark else teal
+        shape(.75, .62, .82, .08, accent)
+        label(11.35, .43, 1.4, .45, f"{number:02}  /  {len(pages):02}", 12, accent, True)
+        if dark:
+            for i, color in enumerate(("185059", "00796D", "48B69B", mint)):
+                diameter = 4.4 - i * .91
+                shape(8.22 + i * .455, 5.99 - diameter, diameter, diameter, color, True)
+            label(.75, 1.2, 7.1, 3.4, title, 44 if len(title) <= 44 else 30, paper, True)
+            if items:
+                label(.78, 4.8, 6.9, 1.65, items[0][1], 20, mint)
             continue
-        frame = body.text_frame
-        frame.clear()
-        for index, (level, content) in enumerate(items):
-            paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
-            paragraph.text = content
-            paragraph.level = level
-            if len(items) > 7:
-                for run in paragraph.runs:
-                    run.font.size = Pt(16)
+        label(.75, .93, 11.8, 1.45, title, 34 if len(title) < 60 else 26, ink, True)
+        if len(items) == 1:
+            shape(.77, 2.95, .09, 3.22, teal)
+            label(1.28, 2.7, 10.7, 3.72, items[0][1], 31, teal)
+        elif len(items) <= 3 and all(len(t) <= 105 and not level for level, t in items):
+            width = 12 / len(items)
+            for i, (_, content) in enumerate(items):
+                x = .75 + i * width
+                shape(x, 3, width - .32, .04, teal)
+                label(x, 3.22, 1.3, .58, f"{i + 1:02}", 21, teal, True)
+                label(x, 3.92, width - .36, 2.55, content, 19, ink)
+        else:
+            height = 4.45 / len(items)
+            for i, (level, content) in enumerate(items):
+                y = 2.55 + i * height
+                shape(.75, y, 11.8, .015, "BCCDC9")
+                label(.76, y, .7, height, f"{i + 1:02}", 13, teal, True)
+                label(1.54 + level * .3, y, 11 - level * .3, height, content,
+                      18 if len(content) <= 78 else 14, ink)
     out = io.BytesIO()
     deck.save(out)
     return out.getvalue()

@@ -1,6 +1,8 @@
 """Memória longa dos bots, por pessoa: o que ela contou ou confirmou e vale para as próximas
 conversas. Cada bot lê os itens mais recentes no contexto e guarda ou apaga com remember/forget."""
 
+import re
+import unicodedata
 from uuid import UUID
 
 from .db import Connection
@@ -8,7 +10,7 @@ from .providers import Memory
 
 # Itens guardados por pessoa: passando disso, os mais antigos saem.
 MEMORY_LIMIT = 200
-# Itens que vão no contexto de cada chamada (os mais recentes).
+# Limite total por chamada, incluindo as lembranças recuperadas pelo assunto.
 CONTEXT_LIMIT = 40
 
 
@@ -16,13 +18,42 @@ def normal(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
-def load(conn: Connection, company_id: UUID, user_id: UUID, limit: int = CONTEXT_LIMIT) -> list[Memory]:
+STOP_WORDS = frozenset(
+    "para como sobre isso essa esse esta este voce voces minha meus suas seus nosso nossa "
+    "quero pode fazer qual quais quando onde quanto porque mais muito aqui agora tambem "
+    "lembra lembrar memoria gostaria favor preciso diga mostre pela pelo pelas pelos".split()
+)
+
+
+def terms(text: str) -> set[str]:
+    folded = unicodedata.normalize("NFD", text.casefold())
+    plain = "".join(c for c in folded if not unicodedata.combining(c))
+    return set(re.findall(r"[^\W_]{4,}", plain)) - STOP_WORDS
+
+
+def load(
+    conn: Connection, company_id: UUID, user_id: UUID, limit: int = CONTEXT_LIMIT,
+    *, query: str = "",
+) -> list[Memory]:
+    keywords = terms(query)
     rows = conn.execute(
         """SELECT id, content FROM bot_memories WHERE company_id = %s AND user_id = %s
            ORDER BY created_at DESC, id LIMIT %s""",
-        (company_id, user_id, limit),
+        (company_id, user_id, MEMORY_LIMIT if keywords else limit),
     ).fetchall()
-    return [Memory(n=index, text=row["content"], id=str(row["id"])) for index, row in enumerate(rows, 1)]
+    selected = list(range(min(limit, len(rows))))
+    if keywords and len(rows) > limit:
+        # Em empates, prevalece o item mais novo. Uma correspondência recente já
+        # ocupa uma das vagas de relevância, sem duplicar o item no contexto.
+        scores = [len(keywords & terms(row["content"])) for row in rows]
+        matches = sorted((i for i, score in enumerate(scores) if score),
+                         key=lambda i: scores[i], reverse=True)[:min(8, limit // 5)]
+        # Não remova um item relevante que já estava no fim da janela recente.
+        protected = set(matches)
+        recent = [i for i in selected if i not in protected]
+        selected = sorted(matches + recent[:limit - len(matches)])
+    # O número continua sendo a posição na lista completa, inclusive para esquecer.
+    return [Memory(n=i + 1, text=rows[i]["content"], id=str(rows[i]["id"])) for i in selected]
 
 
 def listing(conn: Connection, company_id: UUID, user_id: UUID) -> list[dict]:

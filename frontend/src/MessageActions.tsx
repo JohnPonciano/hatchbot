@@ -1,4 +1,4 @@
-import { Check, Copy, Ellipsis, Pencil } from 'lucide-react'
+import { Check, Copy, Ellipsis, Pencil, Repeat } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { errorMessage } from './api'
@@ -89,8 +89,8 @@ export async function copyMessageText(text: string) {
   }
 }
 
-export function MessageMenu({ anchor, dismiss, edit, copy }: {
-  anchor: MessageAnchor; dismiss: () => void; edit: () => void; copy: () => void;
+export function MessageMenu({ anchor, dismiss, edit, copy, schedule }: {
+  schedule?: () => void; anchor: MessageAnchor; dismiss: () => void; edit: () => void; copy: () => void;
 }) {
   const menu = useRef<HTMLDivElement>(null)
   const canEdit = anchor.message.role === 'user'
@@ -112,7 +112,7 @@ export function MessageMenu({ anchor, dismiss, edit, copy }: {
   }, [anchor, dismiss])
 
   return <div ref={menu} className="bot-context-menu message-context-menu" role="menu" aria-label="Opções da mensagem"
-    style={{ left: Math.max(8, Math.min(anchor.x, innerWidth - 212)), top: Math.max(8, Math.min(anchor.y, innerHeight - 112)) }}
+    style={{ left: Math.max(8, Math.min(anchor.x, innerWidth - 212)), top: Math.max(8, Math.min(anchor.y, innerHeight - (schedule ? 164 : 112))) }}
     onBlur={event => {
       if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) dismiss()
     }}
@@ -129,6 +129,7 @@ export function MessageMenu({ anchor, dismiss, edit, copy }: {
       }
     }}>
     {canCopy && <button type="button" role="menuitem" onClick={copy}><Copy size={17} /> Copiar texto</button>}
+    {canEdit && canCopy && schedule && <button type="button" role="menuitem" onClick={schedule}><Repeat size={17} /> Criar rotina</button>}
     {canEdit && <button type="button" role="menuitem" onClick={edit}><Pencil size={17} /> Editar mensagem</button>}
   </div>
 }

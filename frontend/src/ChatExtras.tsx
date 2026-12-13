@@ -1,3 +1,4 @@
+import { FilePreview } from './FilePreview'
 import { useEffect, useRef, useState } from 'react'
 import {
   CheckCircle2, Code2, ExternalLink, FileSpreadsheet, FileText, Globe, Hand, ImagePlus, Loader2, MousePointerClick, Paperclip, Plug, Presentation, Send, Square, X,
@@ -125,13 +126,17 @@ export function ComposerExtras({ files, plugins, appName, agent, onRemoveFile, o
   files: Pending[]; plugins: string[]; appName: (id: string) => string; agent: boolean;
   onRemoveFile: (key: string) => void; onRemovePlugin: (id: string) => void; onAgentOff: () => void;
 }) {
+  const [preview, setPreview] = useState<Attachment>()
   if (!files.length && !plugins.length && !agent) return null
   return <div className="composer-extras">
+    {preview && <FilePreview file={preview} close={() => setPreview(undefined)} />}
     {files.map(item => <div key={item.key} className={`attach-chip ${item.status}`} title={item.error ?? item.file.name}>
       {item.preview ? <img src={item.preview} alt="" /> : <span className="attach-icon"><FileIcon name={item.file.name} mime={item.file.type} /></span>}
       {!item.preview && <span className="attach-text"><strong>{item.file.name}</strong><small>{item.error ?? fileSize(item.file.size)}</small></span>}
       {item.status === 'uploading' && <span className="attach-spinner"><Loader2 size={16} /></span>}
       {item.status === 'error' && item.preview && <span className="attach-failed">!</span>}
+      {item.attachment && <button type="button" className="preview-trigger" aria-label={`Visualizar ${item.file.name}`}
+        onClick={() => setPreview(item.attachment)} />}
       <button type="button" className="attach-remove" aria-label={`Remover ${item.file.name}`} onClick={() => onRemoveFile(item.key)}><X size={12} /></button>
     </div>)}
     {agent && <span className="tool-chip agent"><MousePointerClick size={14} /> Modo agente
@@ -147,15 +152,17 @@ export function isUserExtras(payload: unknown): payload is UserExtras {
 }
 
 export function MessageExtras({ extras }: { extras: UserExtras }) {
+  const [preview, setPreview] = useState<Attachment>()
   const images = extras.attachments?.filter(item => isImage(item.mime)) ?? []
   const others = extras.attachments?.filter(item => !isImage(item.mime)) ?? []
   return <div className="message-extras">
+    {preview && <FilePreview file={preview} close={() => setPreview(undefined)} />}
     {images.length > 0 && <div className={`sent-images count-${Math.min(images.length, 3)}`}>
-      {images.map(item => <a key={item.id} href={attachmentUrl(item.id)} target="_blank" rel="noreferrer" title={item.name}>
+      {images.map(item => <a key={item.id} href={attachmentUrl(item.id)} onClick={event => { event.preventDefault(); setPreview(item) }} title={item.name}>
         <img src={attachmentUrl(item.id)} alt={item.name} loading="lazy" />
       </a>)}
     </div>}
-    {others.map(item => <a key={item.id} className="sent-file" href={attachmentUrl(item.id)} download={item.name}>
+    {others.map(item => <a key={item.id} className="sent-file" href={attachmentUrl(item.id)} onClick={event => { event.preventDefault(); setPreview(item) }}>
       <span className="attach-icon"><FileIcon name={item.name} mime={item.mime} /></span>
       <span className="attach-text"><strong>{item.name}</strong><small>{fileSize(item.size)}</small></span>
     </a>)}

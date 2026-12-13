@@ -1,5 +1,6 @@
 import { Check, CircleCheck, Plus, Repeat, TriangleAlert, X } from 'lucide-react'
-import { useState } from 'react'
+import { errorMessage } from './api'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Bot, RoutineGoalInput, RoutinePayload } from './api'
 
@@ -85,13 +86,51 @@ export function RoutineCard({ routine, text, onConfirm, onCancel }: {
   </div>
 }
 
-/** Tela Tarefas: criar uma rotina para um bot sem passar pelo chat. */
-export function RoutineForm({ bots, onCreate }: {
-  bots: Bot[]; onCreate: (input: RoutineGoalInput) => Promise<void>;
+type RoutineProps = { bots: Bot[]; onCreate: (input: RoutineGoalInput) => Promise<void> }
+
+export function RoutineDialog({ bots, goal, close, onCreate }: RoutineProps & { goal: string; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [error, setError] = useState('')
+  const [done, setDone] = useState(false)
+  const [pending, setPending] = useState(false)
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+
+  return <dialog ref={dialog} className="bot-delete-dialog" aria-labelledby="routine-title"
+    onCancel={event => { if (pending) event.preventDefault(); else close() }}>
+    <h2 id="routine-title">{done ? 'Rotina criada' : 'Criar rotina'}</h2>
+    {done ? <>
+      <p>Você pode acompanhar ou pausar a rotina em Tarefas.</p>
+      <button className="secondary" onClick={close}>Fechar</button>
+    </> : <>
+      <p>Somente o texto do pedido será usado. Inclua os detalhes necessários para o bot trabalhar sem o histórico ou os anexos.</p>
+      <RoutineForm bots={bots} initialGoal={goal} cancel={close} onCreate={async input => {
+        setError('')
+        setPending(true)
+        try {
+          await onCreate(input)
+          setDone(true)
+        } catch (err) {
+          setError(errorMessage(err))
+          throw err
+        } finally {
+          setPending(false)
+        }
+      }} />
+      {error && <p role="alert">{error}</p>}
+    </>}
+  </dialog>
+}
+
+export function RoutineForm({ bots, onCreate, initialGoal = '', cancel }: RoutineProps & {
+  initialGoal?: string; cancel?: () => void;
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(!!cancel)
   const [botId, setBotId] = useState('')
-  const [goal, setGoal] = useState('')
+  const [goal, setGoal] = useState(initialGoal)
   const [minutes, setMinutes] = useState(1440)
   const [at, setAt] = useState('08:00')
   const [saving, setSaving] = useState(false)
@@ -100,7 +139,7 @@ export function RoutineForm({ bots, onCreate }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!chosen || !goal.trim()) return
+    if (saving || !chosen || !goal.trim() || goal.length > 1000) return
     setSaving(true)
     try {
       await onCreate({ bot_id: chosen, goal: goal.trim(), interval_minutes: minutes, at: daily ? at || null : null })
@@ -130,6 +169,7 @@ export function RoutineForm({ bots, onCreate }: {
         placeholder="Ex.: Pesquisar as principais notícias de IA do dia e me mandar um resumo com os links."
         onChange={event => setGoal(event.target.value)} />
     </label>
+    {goal.length > 1000 && <small className="wide" role="alert">Reduza o pedido para até 1000 caracteres. Atual: {goal.length}.</small>}
     <label>Frequência
       <select value={minutes} onChange={event => setMinutes(Number(event.target.value))}>
         {goalIntervals.map(option => <option key={option.minutes} value={option.minutes}>{option.label}</option>)}
@@ -139,8 +179,8 @@ export function RoutineForm({ bots, onCreate }: {
       <input type="time" value={at} onChange={event => setAt(event.target.value)} />
     </label>}
     <div className="card-actions wide">
-      <button className="primary small" disabled={saving || !goal.trim()}><Check size={14} /> {saving ? 'Criando…' : 'Criar rotina'}</button>
-      <button type="button" className="secondary small" disabled={saving} onClick={() => setOpen(false)}>Cancelar</button>
+      <button className="primary small" disabled={saving || !goal.trim() || goal.length > 1000}><Check size={14} /> {saving ? 'Criando…' : 'Criar rotina'}</button>
+      <button type="button" className="secondary small" disabled={saving} onClick={cancel ?? (() => setOpen(false))}>Cancelar</button>
     </div>
     <small className="routine-note wide">O bot roda sozinho, mesmo com o app fechado, e manda o resultado na conversa dele.</small>
   </form>

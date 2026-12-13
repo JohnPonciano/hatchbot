@@ -2108,7 +2108,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                ORDER BY id DESC LIMIT %s""",
             (conversation_id, payload.edit_id, payload.edit_id, HISTORY_LIMIT),
         ).fetchall()
-        memories = memory.load(conn, user.company_id, user.id)
+        memories = memory.load(conn, user.company_id, user.id, query=payload.content)
         checks = conn.execute(
             """SELECT checked_at, missing FROM tool_results WHERE conversation_id = %s
                ORDER BY checked_at DESC, id DESC LIMIT 3""",

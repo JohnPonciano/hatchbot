@@ -2881,7 +2881,10 @@ class ChatCompletionsProvider:
         return parse_alert(self.complete(ALERT_PROMPT, prompt_json(context), kind="alert"))
 
     def write_file(self, context: FileContext) -> FileContent:
-        content = self.complete(FILE_PROMPT, prompt_json(context), kind="file")
+        from .artifact_skills import design_skill
+
+        prompt = FILE_PROMPT + design_skill(context.format)
+        content = self.complete(prompt, prompt_json(context), kind="file")
         try:
             return parse_file(content)
         except (ValueError, ValidationError) as exc:
