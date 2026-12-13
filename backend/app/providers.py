@@ -433,15 +433,30 @@ class BuiltinResult(BaseModel):
     artifacts: list[python_sandbox.SandboxFile] = Field(default_factory=list, exclude=True)
 
 
+class ChartContent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["bar", "column"] = "bar"
+    labels: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(min_length=2, max_length=8)]
+    values: Annotated[list[Annotated[float, Field(allow_inf_nan=False)]], Field(min_length=2, max_length=8)]
+    unit: Annotated[str, Field(max_length=30)] = ""
+
+    @model_validator(mode="after")
+    def matching_data(self) -> "ChartContent":
+        if len(self.labels) != len(self.values):
+            raise ValueError("O gráfico precisa de um valor para cada categoria.")
+        return self
+
+
 class SlideContent(BaseModel):
     """Composição editável com limites que evitam reduzir tudo a texto minúsculo."""
 
     model_config = ConfigDict(extra="forbid")
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=75)]
-    layout: Literal["cover", "statement", "cards", "steps", "table"]
+    layout: Literal["cover", "statement", "cards", "steps", "table", "chart"]
     subtitle: Annotated[str, Field(max_length=180)] = ""
     items: Annotated[list[Annotated[str, Field(min_length=1, max_length=180)]], Field(max_length=5)] = Field(default_factory=list)
     table: Annotated[list[list[Annotated[str, Field(max_length=160)]]], Field(max_length=30)] = Field(default_factory=list)
+    chart: ChartContent | None = None
 
 
 class FileContent(BaseModel):
@@ -1897,7 +1912,10 @@ linha | --- | --- | depois do cabeçalho, e --- sozinho numa linha para quebrar 
 Para pptx, preencha slides com uma narrativa: capa, conclusões, evidências e próximo passo.
 Escolha layout: cover (title, subtitle), statement (uma frase em items), cards (2 ou 3
 argumentos em items), steps (até 5 passos curtos), table (cabeçalho + linhas em table,
-até 5 colunas). Use títulos informativos de até 75 caracteres, itens de até 180,
+até 5 colunas) ou chart (dados numéricos conferidos em chart:
+{"kind":"bar","labels":["A","B"],"values":[12,18],"unit":"%"} e opcionalmente
+uma conclusão curta em items). Não invente dados para fazer gráfico. Use títulos
+informativos de até 75 caracteres, itens de até 180,
 evite parágrafos densos. Preserve números, unidades e fontes no conteúdo. Deixe text
 e sheets vazios. Para compatibilidade, se não conseguir preencher slides, use text
 em markdown com # ou ## iniciando cada slide e até 6 itens curtos por slide.

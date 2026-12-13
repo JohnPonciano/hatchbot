@@ -653,7 +653,9 @@ def build_structured_pptx(slides: Sequence[dict[str, Any]]) -> bytes:
     from math import ceil
 
     from pptx import Presentation
+    from pptx.chart.data import CategoryChartData
     from pptx.dml.color import RGBColor
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.enum.text import MSO_ANCHOR
     from pptx.util import Inches, Pt
@@ -669,16 +671,16 @@ def build_structured_pptx(slides: Sequence[dict[str, Any]]) -> bytes:
         rows = spec.get("table") or []
         if not title:
             raise OfficeError("Um slide veio sem título.")
-        if layout == "cover" and (items or rows):
+        if layout == "cover" and (items or rows or spec.get("chart")):
             raise OfficeError("A capa só aceita título e subtítulo.")
-        if layout == "statement" and (len(items) != 1 or rows):
+        if layout == "statement" and (len(items) != 1 or rows or spec.get("chart")):
             raise OfficeError("O destaque precisa de uma única ideia.")
-        if layout == "cards" and (len(items) not in (2, 3) or rows):
+        if layout == "cards" and (len(items) not in (2, 3) or rows or spec.get("chart")):
             raise OfficeError("Os cartões precisam de dois ou três argumentos.")
-        if layout == "steps" and (not 2 <= len(items) <= 5 or rows):
+        if layout == "steps" and (not 2 <= len(items) <= 5 or rows or spec.get("chart")):
             raise OfficeError("A sequência precisa de dois a cinco passos.")
         if layout == "table":
-            if items or len(rows) < 2 or not 2 <= len(rows[0]) <= 5:
+            if items or spec.get("chart") or len(rows) < 2 or not 2 <= len(rows[0]) <= 5:
                 raise OfficeError("A tabela precisa de cabeçalho e até cinco colunas.")
             width = len(rows[0])
             if any(len(row) != width for row in rows):
@@ -702,6 +704,14 @@ def build_structured_pptx(slides: Sequence[dict[str, Any]]) -> bytes:
                 chunk.append(next_row)
                 used += height
             pages.append((spec, chunk))
+        elif layout == "chart":
+            chart = spec.get("chart")
+            if rows or len(items) > 1 or not isinstance(chart, dict):
+                raise OfficeError("O gráfico precisa de categorias, valores e no máximo uma conclusão.")
+            labels, values = chart.get("labels") or [], chart.get("values") or []
+            if not 2 <= len(labels) == len(values) <= 8:
+                raise OfficeError("O gráfico precisa de dois a oito valores conferidos.")
+            pages.append((spec, None))
         elif layout in {"cover", "statement", "cards", "steps"}:
             pages.append((spec, None))
         else:
@@ -773,6 +783,24 @@ def build_structured_pptx(slides: Sequence[dict[str, Any]]) -> bytes:
                 box(.75, y + .09, .55, .55, teal, rounded=True)
                 label(.86, y + .12, .4, .47, str(index + 1), 17, paper, bold=True)
                 label(1.6, y, 10.6, height, item, 18 if len(item) < 100 else 15, ink)
+        elif layout == "chart":
+            chart_spec = spec["chart"]
+            chart_data = CategoryChartData()
+            chart_data.categories = chart_spec["labels"]
+            chart_data.add_series(chart_spec.get("unit") or "Valor", chart_spec["values"])
+            kind = XL_CHART_TYPE.BAR_CLUSTERED if chart_spec["kind"] == "bar" else XL_CHART_TYPE.COLUMN_CLUSTERED
+            chart = slide.shapes.add_chart(kind, Inches(.9), Inches(2.55), Inches(8.25), Inches(4.25),
+                                           chart_data).chart
+            chart.has_legend = False
+            chart.chart_style = 10
+            chart.plots[0].has_data_labels = True
+            chart.plots[0].data_labels.position = XL_LABEL_POSITION.OUTSIDE_END
+            chart.plots[0].data_labels.font.size = Pt(12)
+            chart.series[0].format.fill.solid()
+            chart.series[0].format.fill.fore_color.rgb = color(teal)
+            if spec.get("items"):
+                box(9.48, 2.75, 2.85, 3.95, "EAF5F1", rounded=True)
+                label(9.74, 3.0, 2.3, 3.3, spec["items"][0], 16, ink, bold=True)
         elif rows:
             width = len(rows[0])
             table_shape = slide.shapes.add_table(len(rows), width, Inches(.75), Inches(2.55),

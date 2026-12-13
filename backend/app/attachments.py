@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from . import office, python_sandbox
+from . import miaobi, office, python_sandbox
 from .db import Connection
 from .providers import AttachmentText, FileContent, ImageInput, MakeFile
 
@@ -264,10 +264,16 @@ def deliver(
     assert owner is not None
     name = office.file_name(decision.name, decision.format)
     try:
-        data, mime = office.build(
-            decision.format, content.text, [sheet.model_dump() for sheet in content.sheets],
-            [slide.model_dump() for slide in content.slides],
-        )
+        # Slides: se o motor Miaobi estiver configurado, tentamos ele; senão (ou se falhar),
+        # a engine própria. try_generate devolve None quando não configurado/indisponível.
+        external = miaobi.try_generate(content) if decision.format == "pptx" else None
+        if external is not None:
+            data, mime = external, office.PPTX
+        else:
+            data, mime = office.build(
+                decision.format, content.text, [sheet.model_dump() for sheet in content.sheets],
+                [slide.model_dump() for slide in content.slides],
+            )
         info = save(conn, company_id, owner["user_id"], name, mime, data)
     except (office.OfficeError, AttachmentError) as exc:
         text = f"Não consegui gerar {name}: {exc}"
