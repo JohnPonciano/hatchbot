@@ -550,8 +550,8 @@ export function VoiceCall({ config, botId, botName, avatar, onClose }: {
       muted={muted} onMute={setMuted} stopping={stopping}
       onStopped={() => { setStopping(false); setRound(value => value + 1) }}
       onClose={saved => onClose(saved || savedAny.current)} />
-    <button className="call-voice-button" disabled={stopping} onClick={() => setPicking(true)} aria-label="Escolher a voz"><AudioLines size={16} /> Voz</button>
-    {picking && <VoicePicker config={config} botId={botId} botName={botName} onClose={() => setPicking(false)}
+    {config.voices.length > 1 && <button className="call-voice-button" disabled={stopping} onClick={() => setPicking(true)} aria-label="Escolher a voz"><AudioLines size={16} /> Voz</button>}
+    {config.voices.length > 1 && picking && <VoicePicker config={config} botId={botId} botName={botName} onClose={() => setPicking(false)}
       onApplied={() => { savedAny.current = true; setPicking(false); setStopping(true) }} />}
   </>
 }

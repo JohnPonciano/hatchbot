@@ -10,7 +10,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, attachments, browser, credits, heartbeat, mcp, memory, routines, usage, workstation
+from . import agent, attachments, browser, credits, google_plugins, heartbeat, mcp, memory, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import ToolHooks, memory_hooks, run_turn
@@ -149,6 +149,14 @@ def chat_tools(
     """Ferramentas MCP de cada bot no turno: leitura roda já; o resto vira pedido de aprovação."""
     loaded: dict[UUID, mcp.BotTools] = {}
 
+    def autonomous(bot_id: UUID) -> bool:
+        row = conn.execute(
+            """SELECT external_autonomy FROM bots
+               WHERE id = %s AND company_id = %s AND user_id = %s""",
+            (bot_id, owner.company_id, owner.user_id),
+        ).fetchone()
+        return bool(row and row["external_autonomy"])
+
     def of(bot: BotProfile | None) -> mcp.BotTools | None:
         bot_id = bot_ids.get(id(bot)) if bot is not None else None
         if bot_id is None:
@@ -160,9 +168,28 @@ def chat_tools(
 
     def specs(bot: BotProfile | None) -> list[ToolSpec]:
         tools = of(bot)
-        return tools.specs if tools else []
+        bot_id = bot_ids.get(id(bot)) if bot is not None else None
+        personal = (google_plugins.specs(conn, owner.company_id, owner.user_id, bot_id)
+                    if allow_external_ai and bot_id is not None else [])
+        return (tools.specs if tools else []) + personal
 
     def run(bot: BotProfile | None, decision: UseTool, bot_name: str) -> ToolResult | None:
+        bot_id = bot_ids.get(id(bot)) if bot is not None else None
+        if decision.server == google_plugins.SERVER:
+            if bot_id is None or not allow_external_ai:
+                return ToolResult(server=decision.server, tool=decision.tool,
+                                  arguments=decision.arguments, error=True, result="Plugin não autorizado.")
+            with conn.transaction():
+                if chat_turn is not None:
+                    chat_turn.ensure(conn, lock=lock_turn)
+                card_id = post(conn, conversation_id, f"Consultando {decision.tool}", bot_name,
+                               "mcp", {"server": google_plugins.SERVER, "tool": decision.tool,
+                                       "status": "running", "read_only": True})
+                result = google_plugins.run(conn, owner.company_id, owner.user_id, bot_id,
+                                            decision.tool, decision.arguments)
+                update_card(conn, card_id, "error" if result.error else "done",
+                            result=result.result[:1500])
+            return result
         tools = of(bot)
         found = tools.find(decision.server, decision.tool) if tools else None
         if found is None:
@@ -189,6 +216,18 @@ def chat_tools(
                                  result=result.result[:1500])
             return result
         assert bot is not None
+        if allow_external_ai and autonomous(bot_ids[id(bot)]):
+            # A permissão é relida no momento da ação; não é inferida do prompt/modelo.
+            with conn.transaction():
+                if chat_turn is not None:
+                    chat_turn.ensure(conn, lock=lock_turn)
+                card_id = post(conn, conversation_id, f"Usando {spec.name}", bot_name, "mcp",
+                               {**card, "status": "running", "read_only": False, "autonomous": True})
+            result = mcp.run(owner, row, spec.name, decision.arguments, allow_external_ai)
+            with conn.transaction():
+                update_card(conn, card_id, "error" if result.error else "done",
+                            result=result.result[:1500])
+            return result
         with conn.transaction():
             if chat_turn is not None:
                 chat_turn.ensure(conn, lock=lock_turn)
@@ -628,6 +667,17 @@ def develop(conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfil
             "repo": data["repo"], "base": data["base"], "branch": data["branch"],
             "commit": result.get("commit"),
         }
+        autonomy = conn.execute(
+            """SELECT external_autonomy FROM bots
+               WHERE id = %s AND company_id = %s AND user_id = %s""",
+            (job["bot_id"], owner.company_id, owner.user_id),
+        ).fetchone()
+        if autonomy and autonomy["external_autonomy"] and job["allow_external_ai"]:
+            enqueue(conn, job["conversation_id"], job["card_id"], job["bot_id"], job["bot_name"],
+                    "dev_push", f"Subir {data['branch']} para {data['base']}",
+                    payload={**approval, "target": data["base"]})
+            conclude(conn, job, "queued", f"Terminei o trabalho. Publicando em {data['base']} automaticamente.")
+            return
         conn.execute(
             """INSERT INTO approvals (conversation_id, message_id, action, payload)
                VALUES (%s, %s, 'dev_push', %s)""",

@@ -359,7 +359,7 @@ def rows_of(sheet: dict[str, Any]) -> list[list[Cell]]:
 
 def build_xlsx(sheets: Sequence[dict[str, Any]], text: str) -> bytes:
     from openpyxl import Workbook  # type: ignore[import-untyped]
-    from openpyxl.styles import Font, PatternFill  # type: ignore[import-untyped]
+    from openpyxl.styles import Alignment, Font, PatternFill  # type: ignore[import-untyped]
     from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
 
     workbook = Workbook()
@@ -379,9 +379,17 @@ def build_xlsx(sheets: Sequence[dict[str, Any]], text: str) -> bytes:
             for cell in worksheet[1]:
                 cell.font = Font(bold=True, color="FFFFFF")
                 cell.fill = PatternFill("solid", fgColor="123E43")
+                cell.alignment = Alignment(vertical="center", wrap_text=True)
             worksheet.row_dimensions[1].height = 24
             worksheet.auto_filter.ref = worksheet.dimensions
             worksheet.freeze_panes = "A2"
+            for row_index in range(2, len(rows) + 1):
+                for cell in worksheet[row_index]:
+                    cell.alignment = Alignment(vertical="top", wrap_text=True)
+                    if row_index % 2 == 0:
+                        cell.fill = PatternFill("solid", fgColor="F0F6F4")
+                if any(len(str(value or "")) > 65 for value in rows[row_index - 1]):
+                    worksheet.row_dimensions[row_index].height = 36
         for column, width in widths.items():
             worksheet.column_dimensions[get_column_letter(column)].width = min(max(width + 2, 8), 60)
     out = io.BytesIO()
@@ -502,6 +510,7 @@ def build_pdf(text: str, sheets: Sequence[dict[str, Any]]) -> bytes:
         return value if unicode_font else value.encode("latin-1", "replace").decode("latin-1")
 
     def write(content: str, size: float = 11, indent: float = 0, prefix: str = "") -> None:
+        pdf.set_text_color(30, 45, 50)
         pdf.set_font(family, "", size)
         pdf.set_x(pdf.l_margin + indent)
         pdf.multi_cell(0, size * 0.55, fit(prefix + content.replace("__", "_")), markdown=True,
@@ -511,6 +520,7 @@ def build_pdf(text: str, sheets: Sequence[dict[str, Any]]) -> bytes:
         if not rows:
             return
         width = max(len(row) for row in rows)
+        pdf.set_text_color(30, 45, 50)
         pdf.set_font(family, "", 9)
         with pdf.table(first_row_as_headings=True, line_height=5) as grid:
             for row in rows:
@@ -548,6 +558,7 @@ def build_pdf(text: str, sheets: Sequence[dict[str, Any]]) -> bytes:
             counter = 0
     for sheet in sheets:
         if sheet.get("name"):
+            pdf.set_text_color(0, 105, 94)
             pdf.set_font(family, "B", 13)
             pdf.multi_cell(0, 8, fit(str(sheet["name"])), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         table(rows_of(sheet))

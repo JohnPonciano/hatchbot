@@ -61,6 +61,7 @@ function pushDestination(search: string) {
 }
 const HANNI: Bot = {
   id: 'principal', name: 'ZaiZai', focus: 'custom', tone: 'friendly', color: 'pearl', shape: 'flower', pinned: true,
+  external_autonomy: false,
   instructions: 'Oi! Eu sou a ZaiZai. Te ajudo a usar o app, dou dicas e sugiro bots para cada trabalho da sua rotina.',
 }
 const zaiPrompts = [
@@ -1014,7 +1015,8 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const [guideTier, setGuideTier] = useState<ModelTier>('equilibrado')
   useEffect(() => { api.guideTier().then(result => setGuideTier(result.tier)).catch(() => undefined) }, [])
   const [active, setActive] = useState(() => pushDestination(location.search).bot ?? HANNI.id)
-  const [page, setPage] = useState<Page | null>(() => pushDestination(location.search).notices ? 'notifications' : initialPage)
+  const [page, setPage] = useState<Page | null>(() => new URLSearchParams(location.search).get('plugins') === 'connected'
+    ? 'integrations' : pushDestination(location.search).notices ? 'notifications' : initialPage)
   const [railOpen, setRailOpen] = useState(false)
   // Página que já rolou um pouco: o cabeçalho ganha vidro fosco e o título pequeno aparece.
   const [scrolledView, setScrolledView] = useState<string | null>(null)
@@ -1441,6 +1443,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     {deleteTarget && <DeleteBotDialog key={deleteTarget.id} bot={deleteTarget}
       close={() => setDeleteTarget(null)} deleted={() => removeBotFromWorkspace(deleteTarget.id)} />}
     {settings && !isPrimary && <BotSettings key={bot.id} bot={bot} saving={busy === 'bot'} save={async (input, id) => (await storeBot(input, id)) !== null}
+      onAutonomyChange={enabled => setBots(items => items?.map(item => item.id === bot.id ? { ...item, external_autonomy: enabled } : item) ?? null)}
       close={() => setSettings(false)} />}
     {browsing && availableBots.some(item => item.id === browsing.id && item.id !== HANNI.id) && <BrowserPanel key={`${browsing.id}-${browsing.takeOver ? 'take' : 'view'}`}
       bot={availableBots.find(item => item.id === browsing.id)!} takeOver={browsing.takeOver} onClose={() => setBrowsing(null)} />}

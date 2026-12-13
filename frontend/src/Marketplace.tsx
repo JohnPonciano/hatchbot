@@ -5,6 +5,7 @@ import { api, ApiError, errorMessage } from './api'
 import type { Bot, BotInput, TemplateCatalog, TemplateListing, TemplatePackage } from './api'
 import { Creature } from './Egg'
 import { focuses, modelTiers, tones } from './catalog'
+import { starterBots } from './starterBots'
 
 type Tool = TemplateCatalog['tools'][number]
 type TemplateSelection = { template: TemplatePackage; listing?: TemplateListing }
@@ -264,6 +265,21 @@ export function Marketplace({ bots, openBot, onExpired }: {
       </form>
     </div>
     {error && <p className="feedback" role="alert">{error}</p>}
+    {!mine && <section className="starter-section" aria-label="Zaibots para começar">
+      <h2>Um bom ponto de partida</h2>
+      <p className="page-intro">Perfis prontos para copiar e adaptar. Nenhum deles recebe acesso a contas ou autonomia automaticamente.</p>
+      <ul className="template-grid">
+        {starterBots.filter(item => !query || `${item.bot.name} ${item.description}`.toLocaleLowerCase('pt-BR').includes(query.toLocaleLowerCase('pt-BR')))
+          .map(item => <li className="template-card" key={item.bot.name}>
+            <div className="template-card-heading">
+              <Creature size={52} shape={item.bot.shape} color={item.bot.color} />
+              <div><h3>{item.bot.name}</h3><p className="template-help">{focuses[item.bot.focus].label}</p></div>
+            </div>
+            <p className="template-card-description">{item.description}</p>
+            <button type="button" className="secondary" onClick={() => setSelection({ template: item })}>Ver e criar minha cópia</button>
+          </li>)}
+      </ul>
+    </section>}
     {!catalog && !error && <p role="status" className="loading">Carregando templates…</p>}
     {catalog?.items.length === 0 && <p className="template-empty">
       {query ? 'Nenhum template corresponde à busca.' : mine ? 'Você ainda não publicou nenhum template.' : 'Ainda não há templates publicados.'}
