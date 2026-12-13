@@ -1,4 +1,7 @@
-"""Autonomia de navegação: o agente lê/navega sozinho; só envio/ação irreversível pede a pessoa."""
+"""Autonomia de navegação: padrão conservador; exceção explícita por Zaibot."""
+
+from types import SimpleNamespace
+from uuid import uuid4
 
 from app import agent
 from app.providers import Click, Element, PageSnapshot, Press, TypeText
@@ -72,3 +75,42 @@ def test_unclassified_action_buttons_require_confirmation():
 def test_submit_kind_requires_confirmation_even_on_container_tag():
     snapshot = page(el(1, "div", "submit", "Enviar formulário"))
     assert not agent.reads(Click(do="click", index=1), snapshot)
+
+
+def test_autonomy_is_scoped_to_bot_and_can_be_revoked():
+    owner, user, bot_id = uuid4(), uuid4(), uuid4()
+
+    class Connection:
+        enabled = False
+        def execute(self, sql, args):
+            assert "external_autonomy" in sql and args == (bot_id, owner, user)
+            return self
+
+        def fetchone(self):
+            return {"external_autonomy": self.enabled}
+
+    conn = Connection()
+    run = agent.Run.__new__(agent.Run)
+    run.conn = conn
+    run.job = SimpleNamespace(read_only=False, bot_id=bot_id, company_id=owner, user_id=user)
+    assert not run.autonomous()
+    conn.enabled = True
+    assert run.autonomous()
+    run.job.read_only = True
+    assert not run.autonomous()
+    run.job.read_only = False
+    conn.enabled = False
+    assert not run.autonomous()
+
+
+def test_external_actions_require_approval_by_default_but_not_after_opt_in():
+    snapshot = page(el(1, "textarea", "textbox", "Mensagem"),
+                    el(2, "button", "button", "Enviar"),
+                    el(3, "button", "button", "Publicar"))
+    for step in (TypeText(do="type", index=1, text="Oi", submit=True),
+                 Click(do="click", index=2), Click(do="click", index=3),
+                 Press(do="key", key="Enter")):
+        assert agent.requires_handoff(step, snapshot, False)
+        assert not agent.requires_handoff(step, snapshot, True)
+    assert not agent.requires_handoff(Click(do="click", index=4),
+                                      page(el(4, "a", "link", "Ler")), False)

@@ -2,11 +2,11 @@
 
 SLIDES = """
 Monte uma narrativa para o público e a decisão do pedido. A capa tem um título de até
-45 caracteres e uma linha de contexto. Em cada slide seguinte, use um título que diga
-a conclusão e escolha uma composição: uma frase de destaque, dois ou três argumentos
-paralelos ou uma sequência de até cinco passos. Varie essas composições conforme a ideia.
-Use até 90 caracteres por argumento e quebre assuntos densos em slides. Preserve unidades,
-período e origem dos dados. Termine com uma decisão ou próximo passo se couber.
+45 caracteres e uma linha de contexto. Use slides estruturados quando possível: cover,
+statement, cards, steps, table e chart. Um slide = uma conclusão. Prefira gráfico nativo
+para comparar números reais e tabela nativa para dados exatos; não transforme linhas
+de tabela em texto corrido. Varie as composições e quebre assuntos densos em mais slides.
+Preserve unidades, período e origem dos dados. Termine com uma decisão ou próximo passo.
 Evite títulos genéricos, decoração em caracteres, numeração manual e parágrafos longos.
 """
 DOCUMENT = """

@@ -4,8 +4,6 @@ import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
 import type { Bot, BotInput, ModelTier } from './api'
 import { focusOptions, focuses, modelTiers, tierOptions, toneOptions, tones } from './catalog'
-import { MachineSection } from './Dev'
-import { useVoiceConfig, useVoicePrefs, VoiceChooser } from './Voice'
 import { BotMcpPicker } from './Mcp'
 
 /** Créditos por resposta típica de cada nível, vindos do servidor. */
@@ -44,28 +42,33 @@ import { Creature } from './Egg'
 import { LookPicker } from './Hatch'
 
 /** Painel lateral com as configurações do bot: carinha, papel, tom, instruções e apps. */
-export function BotSettings({ bot, saving, save, close }: {
-  bot: Bot; saving: boolean; save: (input: BotInput, id?: string) => Promise<boolean>; close: () => void;
+export function BotSettings({ bot, saving, save, close, onAutonomyChange }: {
+  bot: Bot; saving: boolean; save: (input: BotInput, id?: string) => Promise<boolean>;
+  close: () => void; onAutonomyChange: (enabled: boolean) => void;
 }) {
   const [profile, setProfile] = useState<BotInput>({
     name: bot.name, focus: bot.focus, tone: bot.tone, color: bot.color, shape: bot.shape, instructions: bot.instructions,
     model_tier: bot.model_tier ?? 'equilibrado',
   })
-  const voice = useVoiceConfig()
-  const voicePrefs = useVoicePrefs(bot.id, !!voice?.enabled)
-  const [voiceError, setVoiceError] = useState('')
+  const [autonomy, setAutonomy] = useState(bot.external_autonomy ?? false)
+  const [autonomyBusy, setAutonomyBusy] = useState(false)
+  const [autonomyError, setAutonomyError] = useState('')
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (voicePrefs.prefs && voicePrefs.changed) {
-      try {
-        await api.saveVoicePrefs(bot.id, voicePrefs.prefs)
-      } catch (error) {
-        setVoiceError(errorMessage(error))
-        return
-      }
-    }
     if (await save(profile, bot.id)) close()
+  }
+
+  async function chooseAutonomy(enabled: boolean) {
+    if (enabled && !window.confirm(`Permitir que ${bot.name} envie mensagens, altere dados e publique código (inclusive na branch base) sem pedir aprovação em cada ação? Você pode revogar isso aqui a qualquer momento.`)) return
+    setAutonomyBusy(true)
+    setAutonomyError('')
+    try {
+      const saved = await api.setBotAutonomy(bot.id, enabled)
+      setAutonomy(saved.external_autonomy)
+      onAutonomyChange(saved.external_autonomy)
+    } catch (error) { setAutonomyError(errorMessage(error)) }
+    finally { setAutonomyBusy(false) }
   }
 
   return <div className="drawer-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
@@ -99,16 +102,15 @@ export function BotSettings({ bot, saving, save, close }: {
         <label>Instruções<textarea value={profile.instructions} maxLength={1500} rows={4} required
           onChange={event => setProfile({ ...profile, instructions: event.target.value })} /></label>
         <TierPicker value={profile.model_tier ?? 'equilibrado'} onChange={model_tier => setProfile({ ...profile, model_tier })} />
-        {voice?.enabled && <div className="drawer-section voice-settings">
-          <span className="drawer-label">Voz nas ligações</span>
-          {voicePrefs.prefs
-            ? <VoiceChooser config={voice} value={voicePrefs.prefs} onChange={value => { setVoiceError(''); voicePrefs.setPrefs(value) }} />
-            : <p className="loading">Carregando…</p>}
-          <p className="voice-picker-note">Ao escolher, você ouve uma amostra. Vale para as próximas ligações com {profile.name || bot.name}.</p>
-          {voiceError && <p className="call-problem">{voiceError}</p>}
-        </div>}
+        <fieldset className="drawer-section"><legend>Ações externas</legend>
+          <p className="tier-hint">Escolha como {bot.name} usa navegador, ferramentas conectadas e publicação. A mudança é salva na hora e vale apenas para este Zaibot.</p>
+          <label><input type="radio" name="external_autonomy" checked={!autonomy}
+            disabled={autonomyBusy} onChange={() => void chooseAutonomy(false)} /> Pedir minha aprovação antes de enviar ou alterar algo (padrão)</label>
+          <label><input type="radio" name="external_autonomy" checked={autonomy}
+            disabled={autonomyBusy} onChange={() => void chooseAutonomy(true)} /> Autonomia para enviar, alterar e publicar sem confirmação por ação</label>
+          {autonomyError && <p role="alert" className="feedback">{autonomyError}</p>}
+        </fieldset>
         <BotMcpPicker botId={bot.id} botName={bot.name} />
-        <MachineSection botId={bot.id} />
         <div className="drawer-actions">
           <button className="primary" disabled={saving || !profile.name.trim() || !profile.instructions.trim()}>
             <Check size={17} /> {saving ? 'Salvando…' : 'Salvar'}

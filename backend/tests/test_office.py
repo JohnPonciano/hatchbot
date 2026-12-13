@@ -50,6 +50,8 @@ def test_spreadsheets_keep_rows_and_numbers():
     sheet = load_workbook(io.BytesIO(data))["Vendas"]
     assert [cell.value for cell in sheet[2]] == ["A", 10, 100.5]
     assert sheet["A1"].font.bold
+    assert sheet["A2"].fill.fgColor.rgb == "00F0F6F4"
+    assert sheet.freeze_panes == "A2"
     assert "## Planilha: Vendas\nProduto,Qtd,Total\nA,10,100.5" in office.read_text(mime, data, 5000)
 
     csv_data, _ = office.build("csv", "", SHEETS)
@@ -236,3 +238,55 @@ def test_artifact_guidance_matches_format():
     assert "capa" in design_skill("pptx")
     assert "abas" in design_skill("xlsx")
     assert "hierarquia" in design_skill("docx")
+
+
+def test_structured_slides_use_editable_layouts_and_real_tables():
+    from pptx import Presentation
+
+    slides = [
+        {"layout": "cover", "title": "Resultado anual", "subtitle": "Conselho · 2026"},
+        {"layout": "statement", "title": "Receita cresceu", "items": ["A receita subiu 12% no período."]},
+        {"layout": "cards", "title": "Três motores de crescimento",
+         "items": ["Clientes novos", "Retenção", "Expansão"]},
+        {"layout": "steps", "title": "Próximos passos", "items": ["Validar", "Aprovar", "Executar"]},
+        {"layout": "chart", "title": "Receita por região", "items": ["Sul lidera o período."],
+         "chart": {"kind": "bar", "labels": ["Sul", "Norte"], "values": [18, 12], "unit": "R$ mi"}},
+        {"layout": "table", "title": "Evolução", "table": [
+            ["Região", "2025", "2026"], *[[f"Região {n}", str(n), str(n + 1)] for n in range(11)],
+        ]},
+    ]
+    data, mime = office.build("pptx", "", [], slides)
+    assert mime == office.PPTX
+    deck = Presentation(io.BytesIO(data))
+    assert len(deck.slides) >= 6
+    tables = [shape.table for slide in deck.slides for shape in slide.shapes if shape.has_table]
+    charts = [shape.chart for slide in deck.slides for shape in slide.shapes if shape.has_chart]
+    assert len(charts) == 1
+    assert list(charts[0].series[0].values) == [18, 12]
+    assert len(tables) >= 2
+    assert all(table.cell(0, 0).text == "Região" for table in tables)
+    text = office.read_text(mime, data, 12_000)
+    for phrase in ("Receita cresceu", "Retenção", "Região 10"):
+        assert phrase in text
+    assert all(shape.left + shape.width <= deck.slide_width and
+               shape.top + shape.height <= deck.slide_height
+               for slide in deck.slides for shape in slide.shapes)
+
+
+def test_structured_slides_reject_ambiguous_layouts_instead_of_clipping():
+    with pytest.raises(office.OfficeError, match="cinco colunas"):
+        office.build("pptx", "", [], [{"layout": "table", "title": "Dados",
+                                       "table": [["a", "b", "c", "d", "e", "f"], ["1"] * 6]}])
+    with pytest.raises(office.OfficeError, match="dois ou três"):
+        office.build("pptx", "", [], [{"layout": "cards", "title": "Só um", "items": ["Um"]}])
+
+
+def test_structured_slide_json_survives_provider_parsing():
+    from app.providers import parse_file
+
+    content = parse_file('{"slides":[{"title":"Resumo","layout":"statement","items":["Uma ideia"]}]}')
+    assert content.slides[0].layout == "statement"
+    assert content.slides[0].title == "Resumo"
+    with pytest.raises(ValueError, match="valor para cada categoria"):
+        parse_file('{"slides":[{"title":"Gráfico","layout":"chart","chart":'
+                   '{"labels":["A","B","C"],"values":[1,2]}}]}')
