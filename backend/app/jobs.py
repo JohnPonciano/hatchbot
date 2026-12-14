@@ -365,9 +365,7 @@ def execute(conn: Connection, job: dict) -> None:
                 read_only=(job["payload"] or {}).get("read_only") is True,
                 provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
                 capture_page=data.get("capture_page", False),
-            ), conn, chat_turn=chat_turn, checkpoint=data.get("browse_checkpoint")).run(
-                job["id"], resume="turn" in data,
-            )
+            ), conn, chat_turn=chat_turn).run(job["id"], resume="turn" in data)
         if result is not None:
             resume_browse(conn, job, owner, bot, build, byok, result, chat_turn)
         return

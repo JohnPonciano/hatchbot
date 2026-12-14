@@ -197,21 +197,31 @@ def collected_excerpt(reason: str, url: str, excerpt: str) -> str:
 
 
 class Run:
-    def __init__(
-        self, job: AgentJob, conn: Connection, *, chat_turn: ChatTurn | None = None,
-        checkpoint: dict[str, Any] | None = None,
-    ) -> None:
+    def __init__(self, job: AgentJob, conn: Connection, *, chat_turn: ChatTurn | None = None) -> None:
         self.job = job
         self.conn = conn
         self.chat_turn = chat_turn
         self.run_id: int | None = None
         self.card = card_payload(job)
         self.started = False
-        self.checkpoint = checkpoint or {}
-        self.visited = {item["url"]: VisitedPage.model_validate(item) for item in self.checkpoint.get("pages", [])}
+        self.checkpoint: dict[str, Any] = {}
+        self.visited: dict[str, VisitedPage] = {}
         self.meter = credits.Meter(conn, job.company_id, job.user_id, job.byok)
         self.calls: list[usage.UsageEvent] = []
-        self.spent = Decimal(self.checkpoint.get("spent", "0"))
+        self.spent = Decimal(0)
+
+    def load_checkpoint(self) -> None:
+        if not self.job.read_only:
+            return
+        with self.conn.transaction():
+            row = self.conn.execute(
+                "SELECT payload->'browse_checkpoint' AS checkpoint FROM agent_jobs WHERE id = %s AND state = 'running'",
+                (self.run_id,),
+            ).fetchone()
+        if row is not None and row["checkpoint"]:
+            self.checkpoint = row["checkpoint"]
+            self.visited = {item["url"]: VisitedPage.model_validate(item) for item in self.checkpoint["pages"]}
+            self.spent = Decimal(self.checkpoint["spent"])
 
     def save_checkpoint(self, thought: int) -> None:
         if not self.job.read_only:
@@ -455,6 +465,7 @@ class Run:
         with usage.recording() as calls:
             self.calls = calls
             try:
+                self.load_checkpoint()
                 status, text = self.drive()
                 if status in {"done", "partial"} and job.capture_page:
                     self.update(step="Capturando a página inteira…")
