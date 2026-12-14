@@ -1,4 +1,3 @@
-import time
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -322,29 +321,42 @@ def test_google_write_waits_for_approval_then_runs(database, monkeypatch):  # no
         # Desligar a IA externa depois da aprovação cancela a próxima alteração antes do Google.
         with database() as conn:
             tools_again = jobs.chat_tools(conn, owner, True, conversation_id, {id(profile): bot_id})
+            known = {
+                row["id"] for row in conn.execute(
+                    "SELECT id FROM approvals WHERE conversation_id = %s", (conversation_id,)
+                ).fetchall()
+            }
             assert tools_again.run(profile, decision, "Assistente") is None
-            second = conn.execute(
-                "SELECT id FROM approvals WHERE conversation_id = %s ORDER BY id DESC LIMIT 1",
-                (conversation_id,),
-            ).fetchone()
-        assert browser.post(
-            f"/api/approvals/{second['id']}/decide", json={"decision": "approve"}
-        ).status_code == 200
+            # approvals.id é UUID: a segunda é a que não estava no conjunto anterior.
+            new_id = next(
+                row["id"] for row in conn.execute(
+                    "SELECT id FROM approvals WHERE conversation_id = %s", (conversation_id,)
+                ).fetchall()
+                if row["id"] not in known
+            )
+            second = {"id": new_id}
+        # Com o lock do bot segurado, o worker de fundo não pega o job no meio do caminho:
+        # a rechecagem é exercitada direto no executor, sem corrida.
         with database() as conn:
+            conn.execute(
+                "SELECT pg_advisory_lock(%s, hashtext(%s::text))",
+                (jobs.BOT_JOB_LOCK, str(bot_id)),
+            )
+            assert browser.post(
+                f"/api/approvals/{second['id']}/decide", json={"decision": "approve"}
+            ).status_code == 200
             conn.execute(
                 "UPDATE companies SET allow_external_ai = false WHERE id = %s", (company,)
             )
-        # O worker de fundo pode pegar o job antes do process_one manual: espera o desfecho.
-        blocked = False
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and not blocked:
-            with database() as conn:
-                jobs.process_one(conn)
-            blocked = any(
-                "desligou as integrações externas" in m["content"]
-                for m in chat(browser, str(bot_id))
-            )
-            if not blocked:
-                time.sleep(0.1)
-        assert blocked
+            conn.commit()
+            job = conn.execute(
+                """SELECT * FROM agent_jobs WHERE card_id =
+                   (SELECT message_id FROM approvals WHERE id = %s)""",
+                (second["id"],),
+            ).fetchone()
+            job["allow_external_ai"] = False
+            jobs.run_google_tool(conn, job, owner, profile, lambda *_args: None, False)
+            conn.commit()
         assert ran == [("agenda_criar", decision.arguments)]
+        contents = [m["content"] for m in chat(browser, str(bot_id))]
+        assert any("desligou as integrações externas" in c for c in contents), contents
