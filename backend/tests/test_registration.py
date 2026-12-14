@@ -1,8 +1,13 @@
+import json
 import ssl
 from email.headerregistry import Address
 from email.message import EmailMessage
 
-from app.registration import RegistrationSettings, send_mail, send_registration_email
+import httpx
+
+from app.registration import (
+    RegistrationSettings, SendGridSettings, mail_settings, send_mail, send_registration_email,
+)
 
 
 def test_registration_email_uses_tls_and_canonical_url(monkeypatch):
@@ -88,3 +93,66 @@ def test_mail_has_plain_text_and_safe_html(monkeypatch):
     assert "<pessoa>" in plain
     assert "&lt;pessoa&gt;" in html and "<pessoa>" not in html
     assert f"href='{url}'" in html
+
+
+def test_sendgrid_settings_take_priority_over_legacy_smtp(monkeypatch):
+    monkeypatch.setenv("DOT_PUBLIC_URL", "https://zaizai.example.test")
+    monkeypatch.setenv("COOKIE_SECURE", "1")
+    monkeypatch.setenv("DOT_DEMO_MODE", "0")
+    monkeypatch.setenv("DOT_SENDGRID_API_KEY", "SG.fake.key")
+    monkeypatch.setenv("DOT_MAIL_FROM", "noreply@xunseen.com")
+    monkeypatch.delenv("DOT_SMTP_HOST", raising=False)
+    settings = mail_settings()
+    assert isinstance(settings, SendGridSettings)
+    assert settings.sender.addr_spec == "noreply@xunseen.com"
+    assert "SG.fake.key" not in repr(settings)
+
+
+def test_sendgrid_mail_send_uses_both_formats_and_disables_tracking(monkeypatch):
+    requests = []
+    real_client = httpx.Client
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(202)
+
+    monkeypatch.setattr(
+        "app.registration.httpx.Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    settings = SendGridSettings(
+        "https://zaizai.example.test", Address(addr_spec="noreply@xunseen.com"), "SG.fake.key",
+    )
+    url = "https://zaizai.example.test/#convite=dummy-token"
+    assert send_mail(settings, "pessoa@example.test", "Seu convite",
+                     f"Oi, <pessoa>!\n\n{url}", action_url=url)
+    [request] = requests
+    assert request.method == "POST"
+    assert str(request.url) == "https://api.sendgrid.com/v3/mail/send"
+    assert request.headers["authorization"] == "Bearer SG.fake.key"
+    payload = json.loads(request.content)
+    assert payload["from"]["email"] == "noreply@xunseen.com"
+    assert payload["personalizations"][0]["to"] == [{"email": "pessoa@example.test"}]
+    assert "<pessoa>" in payload["content"][0]["value"]
+    assert "&lt;pessoa&gt;" in payload["content"][1]["value"]
+    assert f"href='{url}'" in payload["content"][1]["value"]
+    assert payload["tracking_settings"]["click_tracking"]["enable"] is False
+    assert payload["tracking_settings"]["open_tracking"]["enable"] is False
+
+
+def test_sendgrid_rejection_does_not_log_secret_or_response(monkeypatch, caplog):
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "app.registration.httpx.Client",
+        lambda **kwargs: real_client(
+            transport=httpx.MockTransport(
+                lambda _: httpx.Response(403, text="SG.fake.key private details")
+            ), **kwargs
+        ),
+    )
+    settings = SendGridSettings(
+        "https://zaizai.example.test", Address(addr_spec="noreply@xunseen.com"), "SG.fake.key",
+    )
+    assert not send_mail(settings, "pessoa@example.test", "Convite", "Olá")
+    assert "SG.fake.key" not in caplog.text
+    assert "403" in caplog.text

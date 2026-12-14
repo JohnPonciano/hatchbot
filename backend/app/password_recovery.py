@@ -8,7 +8,7 @@ from pydantic import StringConstraints, field_validator
 from .auth import demo_mode, hash_password, token_hash
 from .db import Connection
 from .enterprise import Email, EnterpriseInput, InviteToken, WorkspaceError
-from .registration import RegistrationSettings, count_request, email_address, send_mail
+from .registration import MailSettings, count_request, email_address, send_mail
 
 RESET_MINUTES = 30
 
@@ -75,7 +75,7 @@ def accept(conn: Connection, payload: ResetAcceptance) -> None:
         conn.execute("DELETE FROM sessions WHERE user_id = %s", (row["user_id"],))
 
 
-def send_reset(settings: RegistrationSettings, email: str, token: str) -> bool:
+def send_reset(settings: MailSettings, email: str, token: str) -> bool:
     return send_mail(
         settings, email, "Redefina sua senha do ZaiZai",
         f"Recebemos um pedido para redefinir sua senha. Abra o link abaixo e escolha uma nova senha.\n"

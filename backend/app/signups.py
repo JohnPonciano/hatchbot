@@ -174,7 +174,7 @@ def reject(conn: Connection, actor_id: UUID, request_id: UUID) -> None:
 
 
 def welcome_mail() -> Any:
-    """Configuração de e-mail, se houver. Sem SMTP, o link fica só na Plataforma."""
+    """Configuração de e-mail, se houver. Sem provedor, o link fica só na Plataforma."""
     try:
         return mail_settings()
     except (KeyError, ValueError):

@@ -11,6 +11,7 @@ from email.message import EmailMessage
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
+import httpx
 from pydantic import StringConstraints, field_validator
 
 from .auth import demo_mode, hash_password, token_hash
@@ -72,12 +73,22 @@ class RegistrationSettings:
     password: str = field(repr=False)
 
 
+@dataclass(frozen=True)
+class SendGridSettings:
+    public_url: str
+    sender: Address
+    api_key: str = field(repr=False)
+
+
+MailSettings = RegistrationSettings | SendGridSettings
+
+
 def registration_enabled() -> bool:
     return os.getenv("DOT_SIGNUP_ENABLED", "0") == "1"
 
 
-def mail_settings() -> RegistrationSettings:
-    """Endereço público e SMTP para os e-mails de cadastro. ValueError/KeyError se faltar algo."""
+def mail_settings() -> MailSettings:
+    """Prefere a API SendGrid; SMTP continua disponível para instalações anteriores."""
     public_url = os.environ["DOT_PUBLIC_URL"].strip().rstrip("/")
     endpoint = urlsplit(public_url)
     if (
@@ -98,6 +109,13 @@ def mail_settings() -> RegistrationSettings:
         and endpoint.hostname in {"127.0.0.1", "localhost", "::1"}
     ):
         raise ValueError("Use HTTPS no cadastro.")
+    if api_key := os.getenv("DOT_SENDGRID_API_KEY", "").strip():
+        if (not api_key.startswith("SG.") or not api_key.isascii()
+                or any(char.isspace() for char in api_key)):
+            raise ValueError("Chave SendGrid inválida.")
+        return SendGridSettings(
+            public_url, email_address(os.environ["DOT_MAIL_FROM"].strip()), api_key
+        )
     host = os.environ["DOT_SMTP_HOST"].strip()
     security_setting = os.getenv("DOT_SMTP_SECURITY", "starttls")
     security: Literal["starttls", "tls"]
@@ -130,7 +148,7 @@ def mail_settings() -> RegistrationSettings:
     )
 
 
-def registration_settings() -> RegistrationSettings:
+def registration_settings() -> MailSettings:
     if not registration_enabled():
         raise WorkspaceError(404, "Cadastro de empresas por convite.")
     try:
@@ -143,7 +161,7 @@ def registration_settings() -> RegistrationSettings:
 
 
 def send_mail(
-    settings: RegistrationSettings, email: str, subject: str, body: str,
+    settings: MailSettings, email: str, subject: str, body: str,
     action_url: str | None = None,
 ) -> bool:
     message = EmailMessage()
@@ -173,6 +191,34 @@ def send_mail(
         "Não responda a este e-mail.</footer></main></body></html>",
         subtype="html",
     )
+    if isinstance(settings, SendGridSettings):
+        try:
+            with httpx.Client(timeout=10, trust_env=False) as client:
+                response = client.post(
+                    "https://api.sendgrid.com/v3/mail/send",
+                    headers={"Authorization": f"Bearer {settings.api_key}"},
+                    json={
+                        "personalizations": [{"to": [{"email": email}], "subject": subject}],
+                        "from": {"email": settings.sender.addr_spec, "name": "ZaiZai"},
+                        "content": [
+                            {"type": "text/plain", "value": body},
+                            {"type": "text/html", "value": message.get_body(
+                                preferencelist=("html",)
+                            ).get_content()},
+                        ],
+                        "tracking_settings": {
+                            "click_tracking": {"enable": False},
+                            "open_tracking": {"enable": False},
+                        },
+                    },
+                )
+        except httpx.HTTPError as exc:
+            logger.warning("Falha de transporte na API SendGrid: %s", type(exc).__name__)
+            return False
+        if response.status_code != 202:
+            logger.warning("API SendGrid rejeitou o e-mail (HTTP %s).", response.status_code)
+            return False
+        return True
     tls = ssl.create_default_context()
     try:
         smtp: smtplib.SMTP
@@ -192,7 +238,7 @@ def send_mail(
     return True
 
 
-def send_registration_email(settings: RegistrationSettings, email: str, token: str) -> None:
+def send_registration_email(settings: MailSettings, email: str, token: str) -> None:
     send_mail(
         settings,
         email,

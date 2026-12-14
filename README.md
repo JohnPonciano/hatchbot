@@ -107,7 +107,7 @@ O chat usa as 12 últimas mensagens e até três checagens salvas da conversa. A
 
 ### Entrar ou cadastrar
 
-Na rota `/`, escolha **Entrar** ou **Cadastrar**. Os instaladores ativam o cadastro inicial em modo local. Em uma instalação existente, defina `DOT_LOCAL_SIGNUP=1` no `.env`, atualize os contêineres e abra `http://127.0.0.1:8077` para criar o primeiro workspace sem SMTP. Depois, membros da equipe entram por convite.
+Na rota `/`, escolha **Entrar** ou **Cadastrar**. Os instaladores ativam o cadastro inicial em modo local. Em uma instalação existente, defina `DOT_LOCAL_SIGNUP=1` no `.env`, atualize os contêineres e abra `http://127.0.0.1:8077` para criar o primeiro workspace sem configurar e-mail. Depois, membros da equipe entram por convite.
 
 ### Pedido de acesso (aprovação pela equipe)
 
@@ -119,23 +119,37 @@ de senha pelo SendGrid, verifique o domínio/remetente no painel do SendGrid e c
 DOT_PUBLIC_URL=https://seu-dominio.example
 DOT_DEMO_MODE=0
 COOKIE_SECURE=1
-DOT_SMTP_HOST=smtp.sendgrid.net
-DOT_SMTP_PORT=587
-DOT_SMTP_SECURITY=starttls
-DOT_SMTP_FROM=contato@seu-dominio.example
-DOT_SMTP_USER=apikey
-DOT_SMTP_PASSWORD=<chave-SendGrid-privada>
+DOT_MAIL_FROM=noreply@xunseen.com
+DOT_SENDGRID_API_KEY=<chave-SendGrid-privada>
 ```
 
-`DOT_SMTP_FROM` deve ser exatamente um endereço verificado, sem nome de exibição.
+`DOT_MAIL_FROM` deve ser exatamente um endereço verificado, sem nome de exibição.
 O app responde de forma neutra a pedidos de acesso e recuperação:
 não confirma se um e-mail tem conta. A recuperação envia um link de uso único, válido
-por 30 minutos; redefinir a senha encerra todas as sessões anteriores. Sem SMTP
+por 30 minutos; redefinir a senha encerra todas as sessões anteriores. Sem envio
 configurado, o pedido ainda entra na Plataforma, mas **nenhum e-mail é enviado**.
 
-Com `DOT_SIGNUP_REQUESTS=1` (padrão), **Cadastrar** na rota `/` abre o formulário **Peça seu acesso**: e-mail, nome, nome da empresa (opcional) e como a pessoa conheceu o ZaiZai. O pedido cai na aba **Cadastros** da Plataforma, com um contador de pendentes.
+Para preencher essas variáveis pela API do Coolify no Windows, crie um token em
+**Keys & Tokens → API Tokens** (com acesso ao recurso) e use a URL HTTPS do painel,
+o UUID do recurso e a URL pública HTTPS do ZaiZai. Um Docker Compose conectado ao
+repositório costuma ser `applications`; para recursos do tipo serviço, use `services`.
+Teste os parâmetros sem alterar nada:
 
-Ao **Aprovar**, o ZaiZai cria a empresa (dá para ajustar o nome antes) e um convite de administrador que vale 72 horas. Com SMTP configurado (`DOT_PUBLIC_URL` e `DOT_SMTP_*`, como na seção abaixo), o convite vai por e-mail; sem SMTP, a Plataforma mostra o link uma única vez para você copiar e mandar. **Recusar** só fecha o pedido, sem avisar a pessoa. As duas ações ficam no registro da Plataforma.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\configurar-sendgrid-coolify.ps1 `
+  -CoolifyUrl https://SEU-COOLIFY -ResourceUuid UUID-DO-RECURSO `
+  -ResourceType applications -PublicUrl https://SEU-ZAIZAI -DryRun
+```
+
+Retire `-DryRun` para salvar. O script pede o token do Coolify e **uma chave
+SendGrid nova** com entrada oculta, não imprime segredos e não faz deploy sozinho.
+Reimplante o recurso pelo painel após salvar.
+O remetente padrão é `noreply@xunseen.com`; para outro, passe `-FromEmail`.
+Em Coolify self-hosted, o acesso à API pode precisar ser ativado no painel.
+
+Com `DOT_SIGNUP_REQUESTS=1` (padrão), **Cadastrar** na rota `/` abre o formulário **Peça seu acesso**: e-mail, nome, telefone, nome da empresa (opcional) e como a pessoa conheceu o ZaiZai. O pedido cai na aba **Cadastros** da Plataforma, com um contador de pendentes.
+
+Ao **Aprovar**, o ZaiZai cria a empresa (dá para ajustar o nome antes) e um convite de administrador que vale 72 horas. Com a API SendGrid configurada, o convite vai por e-mail; sem envio de e-mail, a Plataforma mostra o link uma única vez para você copiar e mandar. **Recusar** só fecha o pedido, sem avisar a pessoa. As duas ações ficam no registro da Plataforma.
 
 A resposta do formulário é sempre a mesma, tenha a pessoa conta ou não, e há limite de pedidos por IP e por e-mail. Esse modo tem prioridade sobre o cadastro automático por e-mail; para usar o cadastro automático, defina `DOT_SIGNUP_REQUESTS=0`.
 
@@ -150,15 +164,11 @@ DOT_DEMO_MODE=0
 COOKIE_SECURE=1
 DOT_SIGNUP_ENABLED=1
 DOT_PUBLIC_URL=https://dot.suaempresa.example
-DOT_SMTP_HOST=smtp.seuprovedor.example
-DOT_SMTP_PORT=587
-DOT_SMTP_SECURITY=starttls
-DOT_SMTP_FROM=dot@suaempresa.example
-DOT_SMTP_USER=
-DOT_SMTP_PASSWORD=
+DOT_MAIL_FROM=noreply@seu-dominio.example
+DOT_SENDGRID_API_KEY=<chave-privada>
 ```
 
-Use o endereço HTTPS em que as pessoas abrirão o Dot e o remetente autorizado pelo seu provedor SMTP. Preencha usuário e senha SMTP juntos quando o provedor exigir autenticação. Para SMTP com TLS implícito, use `DOT_SMTP_SECURITY=tls` e a porta indicada pelo provedor. O cadastro aplica limites por IP e e-mail. Se a entrega falhar, confira os logs da API e solicite um novo link depois de dois minutos.
+Use o endereço HTTPS em que as pessoas abrirão o Dot e um remetente verificado no SendGrid. A chave precisa ter a permissão **Mail Send**. SMTP anterior continua aceito como alternativa de compatibilidade, mas não é necessário para SendGrid. O cadastro aplica limites por IP e e-mail. Se a entrega falhar, confira os logs da API e solicite um novo link depois de dois minutos.
 
 O Compose mantém a interface em loopback. Para publicar, coloque o proxy HTTPS à frente dela e preserve o IP de origem pelo proxy confiável, para que o limite por IP funcione por cliente. Configure valores próprios para `POSTGRES_PASSWORD` e `BROWSER_TOKEN` no ambiente publicado.
 
