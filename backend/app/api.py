@@ -2120,6 +2120,9 @@ def chat(
 def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     stopped_browsers: list[tuple[UUID, int]] = []
     owner = IntegrationOwner(user.company_id, user.id)
+    # A autenticação abriu uma transação de leitura. Sem encerrá-la, o bloco abaixo
+    # vira um savepoint e o rollback de segurança no fim do turno apaga a mensagem.
+    conn.commit()
     with conn.transaction():
         if payload.edit_id is not None:
             original = conn.execute(
