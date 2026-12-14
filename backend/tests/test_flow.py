@@ -536,6 +536,86 @@ def invite_member(admin, email="colega@empresa.local", role="member"):
     return response.json()["token"]
 
 
+def test_workspace_invite_emails_after_commit_and_keeps_manual_link(database, monkeypatch):
+    from types import SimpleNamespace
+
+    sent = []
+    monkeypatch.setattr(
+        "app.api.signups.welcome_mail",
+        lambda: SimpleNamespace(public_url="https://zaizai.example.test"),
+    )
+
+    def send_after_commit(_settings, email, company, role, link):
+        with database() as conn:
+            stored = conn.execute(
+                "SELECT token_hash FROM workspace_invites WHERE email = %s", (email,)
+            ).fetchone()
+        assert stored is not None
+        sent.append((email, company, role, link))
+        return True
+
+    monkeypatch.setattr("app.api.signups.send_member_invite", send_after_commit)
+    with client() as admin:
+        login(admin)
+        response = admin.post(
+            "/api/workspace/invitations", json={"email": "novo@empresa.local", "role": "member"}
+        )
+        assert response.status_code == 201, response.text
+        created = response.json()
+        assert created["emailed"] is True
+        assert sent == [(
+            "novo@empresa.local", "Estúdio Aurora", "member",
+            f"https://zaizai.example.test/#convite={created['token']}",
+        )]
+        monkeypatch.setattr("app.api.signups.send_member_invite", lambda *_args: False)
+        failed = admin.post(
+            "/api/workspace/invitations", json={"email": "outro@empresa.local"}
+        )
+        assert failed.status_code == 201
+        assert failed.json()["emailed"] is False
+        assert failed.json()["token"]
+        monkeypatch.setattr("app.api.signups.welcome_mail", lambda: None)
+        no_provider = admin.post(
+            "/api/workspace/invitations", json={"email": "sem-envio@empresa.local"}
+        )
+        assert no_provider.status_code == 201
+        assert no_provider.json()["emailed"] is False
+        assert no_provider.json()["token"]
+
+
+def test_workspace_invite_keeps_token_when_mail_cannot_be_built(database, monkeypatch):
+    from email.headerregistry import Address
+
+    from app.registration import SendGridSettings
+
+    mail = SendGridSettings(
+        "https://zaizai.example.test", Address(addr_spec="noreply@example.test"), "SG.test.key"
+    )
+    monkeypatch.setattr("app.api.signups.welcome_mail", lambda: mail)
+    with client() as admin, client() as recipient:
+        login(admin)
+        for email in ("joão@empresa.local", "valid@empresa.local"):
+            if email == "valid@empresa.local":
+                with database() as conn:
+                    conn.execute(
+                        """UPDATE companies SET name = %s WHERE id = (
+                           SELECT company_id FROM users WHERE email = %s)""",
+                        ("Estúdio\nAurora", "ana@demo.local"),
+                    )
+            response = admin.post(
+                "/api/workspace/invitations", json={"email": email, "role": "member"}
+            )
+            assert response.status_code == 201, response.text
+            created = response.json()
+            assert created["emailed"] is False
+            assert created["token"]
+            preview = recipient.post(
+                "/api/auth/invitations/preview", json={"token": created["token"]}
+            )
+            assert preview.status_code == 200
+            assert preview.json()["email"] == email
+
+
 def accept_member(browser, token, name="Colega"):
     response = browser.post(
         "/api/auth/invitations/accept",

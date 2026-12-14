@@ -56,6 +56,7 @@ class InvitePreview(BaseModel):
 class NewInvite(BaseModel):
     token: str
     expires_at: datetime
+    emailed: bool = False
 
 
 class WorkspaceError(Exception):

@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from email.errors import HeaderParseError
 from ipaddress import ip_address
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, unquote, urlsplit
@@ -558,7 +559,23 @@ def workspace(conn: DB, user: WorkspaceAdmin) -> dict:
 def invite_member(payload: InviteInput, conn: DB, user: WorkspaceAdmin) -> NewInvite:
     with conn.transaction():
         lock_workspace_admin(conn, user.company_id, user.id)
-        return issue_invite(conn, user.company_id, user.id, payload)
+        created = issue_invite(conn, user.company_id, user.id, payload)
+        company = conn.execute(
+            "SELECT name FROM companies WHERE id = %s", (user.company_id,)
+        ).fetchone()
+    conn.commit()  # O link precisa estar disponível antes de enviar o convite.
+    mail = signups.welcome_mail()
+    if mail is None or company is None:
+        return created
+    link = f"{mail.public_url}/#convite={created.token}"
+    try:
+        emailed = signups.send_member_invite(
+            mail, payload.email, company["name"], payload.role, link
+        )
+    except (ValueError, HeaderParseError) as exc:
+        logger.warning("Convite criado, mas o e-mail não pôde ser montado: %s", type(exc).__name__)
+        emailed = False
+    return created.model_copy(update={"emailed": emailed})
 
 
 @router.post("/workspace/invitations/{invite_id}/revoke", status_code=204)
