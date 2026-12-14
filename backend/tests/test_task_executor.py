@@ -86,7 +86,8 @@ def test_background_task_cannot_choose_an_unrelated_action(database, monkeypatch
 
 
 def test_routine_continues_from_the_saved_browser_result_after_restart(database, monkeypatch):  # noqa: F811
-    from app.providers import Browse, Finish
+    from app.providers import Browse, BuiltinResult, Finish, Source
+    from app.python_sandbox import SandboxFile
     from app.worker import process_routine
     from tests.test_agent import FakeBrowser
 
@@ -97,19 +98,26 @@ def test_routine_continues_from_the_saved_browser_result_after_restart(database,
 
     def restart_on_continuation(conn, company, conversation, context, bots, **kwargs):
         nonlocal interrupted
-        if context.tool_results and not interrupted:
+        if any(result.tool == 'browse' for result in context.tool_results) and not interrupted:
             interrupted = True
             raise RuntimeError('worker restarted')
         return real(conn, company, conversation, context, bots, **kwargs)
 
     def decide(self, context):
         if not context.tool_results:
+            return Builtin(tool='code_interpreter', task='Prepare os dados.')
+        if context.tool_results[-1].tool != 'browse':
             return Browse(goal='Leia a página com os planos.', url='https://example.com/planos')
         assert 'Plano anual de R$ 240' in context.tool_results[-1].result
+        assert context.sandbox_files == [SandboxFile(name='dados.csv', data=b'plano,preco\nanual,240\n')]
         return MakeFile(name='Planos', format='pdf', brief='Use o resultado da leitura.')
 
     monkeypatch.setattr(jobs, 'run_turn', restart_on_continuation)
     monkeypatch.setattr(MockProvider, 'decide', decide)
+    monkeypatch.setattr(MockProvider, 'run_builtin', lambda self, context: BuiltinResult(
+        text='Dados preparados.', sources=[Source(url='https://example.org/tarifas')],
+        artifacts=[SandboxFile(name='dados.csv', data=b'plano,preco\nanual,240\n')],
+    ))
     monkeypatch.setattr(MockProvider, 'browse_step', lambda self, context: Finish(do='done', summary='Plano anual de R$ 240.'))
     ana = login(client())
     bot = new_bot(ana)
@@ -133,7 +141,10 @@ def test_routine_continues_from_the_saved_browser_result_after_restart(database,
     deliveries = [message['payload']['attachments'] for message in messages
                   if message['payload'] and message['payload'].get('attachments')]
     assert len(deliveries) == 1
-    assert messages[-1]['payload']['sources'][0]['url'] == 'https://example.com/planos'
+    assert {file['name'] for file in deliveries[0]} == {'dados.csv', 'Planos.pdf'}
+    assert {source['url'] for source in messages[-1]['payload']['sources']} == {
+        'https://example.org/tarifas', 'https://example.com/planos',
+    }
 
 
 def test_workers_run_distinct_bots_in_parallel_and_serialize_one_bot(database, monkeypatch):  # noqa: F811

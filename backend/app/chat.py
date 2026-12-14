@@ -687,8 +687,9 @@ def run_turn(
                 artifact_text = ""
                 if isinstance(made, BuiltinResult) and made.artifacts:
                     if task_mode:
-                        task_files.extend(attachments.save_artifacts(conn, company_id, conversation_id, made.artifacts))
-                        artifact_text = "Arquivos gerados nesta execução."
+                        saved = attachments.save_artifacts(conn, company_id, conversation_id, made.artifacts)
+                        task_files.extend(saved)
+                        artifact_text = "Arquivos gerados: " + ", ".join(item["name"] for item in saved)
                     else:
                         artifact_text = attachments.deliver_artifacts(
                             conn, company_id, conversation_id, made.artifacts, bot_name,

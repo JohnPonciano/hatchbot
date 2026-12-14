@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, attachments, browser, chat_history, credits, google_plugins, heartbeat, mcp, memory, routines, usage, workstation
+from . import agent, attachments, browser, chat_history, credits, google_plugins, heartbeat, mcp, memory, python_sandbox, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -491,6 +491,14 @@ def run_background_task(
         context = ChatContext.model_validate(pending["context"])
         context.memories = memories
         context.think = routine
+        with conn.transaction():
+            try:
+                files = attachments.owned(conn, owner.company_id, owner.user_id, [UUID(item["id"]) for item in pending["files"]])
+            except attachments.AttachmentError as exc:
+                conclude(conn, job, "error", str(exc))
+                return
+        if sum(item["size"] for item in files) <= python_sandbox.MAX_INPUT:
+            context.sandbox_files = attachments.for_sandbox(files)
     else:
         context = ChatContext(
             history=[], recent_checks=[], message=routines.run_message(job["goal"]) if routine else job["goal"],
@@ -498,12 +506,16 @@ def run_background_task(
             last_result=last, memories=memories, think=routine,
         )
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
-    if pending and saved_result is None and not retry_task_browser(conn, job, pending):
-        return
+    reattach = False
+    if pending and saved_result is None:
+        recovery = retry_task_browser(conn, job, pending)
+        if recovery is None:
+            return
+        reattach = recovery
     while True:
         if pending:
             result = ToolResult.model_validate(saved_result) if saved_result else run_background_browser(
-                conn, job, owner, bot, build, byok, pending,
+                conn, job, owner, bot, build, byok, pending, reattach=reattach,
             )
             if result is None:
                 return
@@ -523,27 +535,29 @@ def run_background_task(
                 return
             pending = save_task_browser(conn, job, context, outcome)
             saved_result = None
+            reattach = False
 
 
-def retry_task_browser(conn: Connection, job: dict, pending: dict) -> bool:
-    if pending.get("retried"):
-        text = "A leitura foi interrompida. Execute a tarefa novamente para consultar o site."
-        with conn.transaction():
-            update_card(conn, pending["card_id"], "error", step=None)
-            conclude(conn, job, "error", text)
-        return False
+def retry_task_browser(conn: Connection, job: dict, pending: dict) -> bool | None:
+    """Devolve se a sessão continua viva, ou None quando a tarefa já encerrou."""
     try:
         existing = browser.agent_state(job["bot_id"])
     except browser.BrowserUnavailable:
         existing = {}
     if existing.get("run_id") == job["id"]:
-        browser.agent_finish(job["bot_id"])
+        return True
+    if pending.get("retried"):
+        text = "A leitura foi interrompida. Execute a tarefa novamente para consultar o site."
+        with conn.transaction():
+            update_card(conn, pending["card_id"], "error", step=None)
+            conclude(conn, job, "error", text)
+        return None
     with conn.transaction():
         conn.execute(
             """UPDATE agent_jobs SET payload = jsonb_set(payload, '{task_browse,retried}', 'true') WHERE id = %s""",
             (job["id"],),
         )
-    return True
+    return False
 
 
 def save_task_browser(conn: Connection, job: dict, context: ChatContext, outcome: TaskBrowse) -> dict:
@@ -567,7 +581,7 @@ def save_task_browser(conn: Connection, job: dict, context: ChatContext, outcome
 
 def run_background_browser(
     conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
-    build: Callable[[str], LLMProvider], byok: bool, pending: dict,
+    build: Callable[[str], LLMProvider], byok: bool, pending: dict, *, reattach: bool = False,
 ) -> ToolResult | None:
     run = agent.Run(agent.AgentJob(
         company_id=owner.company_id, user_id=owner.user_id,
@@ -577,7 +591,7 @@ def run_background_browser(
         provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
         capture_page=agent.wants_screenshot(job["goal"]),
     ), conn)
-    result = run.run(job["id"], resume=True)
+    result = run.run(job["id"], resume=True, reattach=reattach)
     if result is None:
         with conn.transaction():
             update_card(conn, job["card_id"], routine_outcome(run.card.get("status")), step=None)
