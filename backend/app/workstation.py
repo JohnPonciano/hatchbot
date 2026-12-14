@@ -43,12 +43,18 @@ def demo_agent_allowed() -> bool:
     return os.getenv("WORKSTATION_DEMO", "") == "1"
 
 
-def default_agent() -> Agent:
+def default_agent(conn: Connection | None = None) -> Agent:
     """Agente padrão de máquina nova e da pasta da empresa.
 
-    O operador da instalação troca com WORKSTATION_DEFAULT_AGENT=opencode|qwen no
-    ambiente; sem isso, OpenCode quando o servidor tem endpoint de codificação.
+    Precedência: configuração da Plataforma (super admin) > WORKSTATION_DEFAULT_AGENT
+    no ambiente > OpenCode quando o servidor tem endpoint de codificação.
     """
+    if conn is not None:
+        from .platform import get_setting
+
+        stored = get_setting(conn, "workstation_default_agent")
+        if stored in SERVER_ENDPOINT_AGENTS:
+            return stored  # type: ignore[return-value]
     configured = os.getenv("WORKSTATION_DEFAULT_AGENT", "").strip()
     if configured in SERVER_ENDPOINT_AGENTS:
         return configured  # type: ignore[return-value]
@@ -156,15 +162,16 @@ def server_coding_endpoint() -> tuple[str, str, str] | None:
     return (base_url, model, key) if model else None
 
 
-def company_machine(owner: IntegrationOwner, bot_id: UUID) -> Machine | None:
-    """Máquina padrão de todo bot: a pasta de trabalho da empresa, com o agente padrão do servidor."""
+def company_machine(owner: IntegrationOwner, bot_id: UUID,
+                    conn: Connection | None = None) -> Machine | None:
+    """Máquina padrão de todo bot: a pasta de trabalho da empresa, com o agente padrão global."""
     if not configured() or server_coding_endpoint() is None:
         return None
-    return Machine(bot_id, "", "main", default_agent(), None, None, company_id=owner.company_id)
+    return Machine(bot_id, "", "main", default_agent(conn), None, None, company_id=owner.company_id)
 
 
 def load(conn: Connection, owner: IntegrationOwner, bot_id: UUID) -> Machine | None:
-    return stored(conn, owner, bot_id) or company_machine(owner, bot_id)
+    return stored(conn, owner, bot_id) or company_machine(owner, bot_id, conn)
 
 
 def stored(conn: Connection, owner: IntegrationOwner, bot_id: UUID) -> Machine | None:

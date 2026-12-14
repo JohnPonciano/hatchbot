@@ -846,7 +846,7 @@ export class ApiError extends Error {
 
 async function request<T>(
   route: string,
-  options: { method?: 'POST' | 'DELETE'; body?: object; signal?: AbortSignal } = {},
+  options: { method?: 'POST' | 'PUT' | 'DELETE'; body?: object; signal?: AbortSignal } = {},
 ): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' })
   if (options.method) headers.set('X-Dot-Request', '1')
@@ -1060,6 +1060,12 @@ export const api = {
   platformEndCompanySessions: (id: string) => request<{ ended: number }>(`/platform/companies/${id}/sessions/end`, { method: 'POST' }),
   platformEndUserSessions: (id: string) => request<{ ended: number }>(`/platform/users/${id}/sessions/end`, { method: 'POST' }),
   platformImpersonate: (id: string) => request<{ ok: boolean }>(`/platform/users/${id}/impersonate`, { method: 'POST' }),
+  platformDefaultAgent: (signal?: AbortSignal) =>
+    request<{ agent: 'opencode' | 'qwen'; configured: 'opencode' | 'qwen' | null; environment: 'opencode' | 'qwen' | null }>(
+      '/platform/settings/default-agent', { signal }),
+  updatePlatformDefaultAgent: (agent: 'opencode' | 'qwen' | null) =>
+    request<{ agent: 'opencode' | 'qwen'; configured: 'opencode' | 'qwen' | null; environment: 'opencode' | 'qwen' | null }>(
+      '/platform/settings/default-agent', { method: 'PUT', body: { agent } }),
   endImpersonation: () => request<void>('/impersonation/end', { method: 'POST' }),
   platformCompanyAccess: (id: string) => request<{ ok: boolean }>(`/platform/companies/${id}/access`, { method: 'POST' }),
   endCompanyAccess: () => request<void>('/company-access/end', { method: 'POST' }),
