@@ -409,6 +409,7 @@ class BuiltinContext(BaseModel):
     tool: BuiltinTool
     task: str
     message: str
+    public_posts_only: bool = Field(default=False, exclude=True)
     bot: BotProfile | None = None
     attachments: list[AttachmentText] = Field(default_factory=list)
     recent_files: list[AttachmentText] = Field(default_factory=list)
@@ -2598,10 +2599,15 @@ class ChatCompletionsProvider:
 
     def search_public_web(self, context: BuiltinContext, endpoint: httpx.URL) -> BuiltinResult:
         task = context.task.rpartition("Pedido: ")[-1]
+        query = f"(site:x.com OR site:twitter.com) {task}" if context.public_posts_only else task
         try:
-            hits = public_search.search(endpoint, task)
+            hits = public_search.search(endpoint, query)
         except public_pages.PageError as exc:
             raise ProviderError(f"Não consegui consultar a busca configurada. {exc}") from exc
+        if context.public_posts_only:
+            hits = [hit for hit in hits if self.is_public_post(hit.url)]
+            if not hits:
+                raise ProviderError("A busca configurada não encontrou links de posts públicos do X.")
         entries = [
             {"fonte": index, "titulo": item.title, "trecho_indexado": item.snippet, "data": item.published_at}
             for index, item in enumerate(hits, 1)
@@ -2612,6 +2618,8 @@ class ChatCompletionsProvider:
             "o pedido e indique a fonte pelo número entre colchetes. As URLs serão exibidas pelo app. "
             "Aponte lacunas quando os dados indexados não forem suficientes."
         )
+        if context.public_posts_only:
+            guidance += " Use apenas posts públicos do X e diferencie relatos de fatos confirmados."
         if self.json_mode:
             guidance += ' Responda em JSON com um único campo "text".'
         try:
@@ -2686,17 +2694,20 @@ class ChatCompletionsProvider:
             raise ProviderError("O provedor não confirmou a execução do código.")
         return result
 
+    @staticmethod
+    def is_public_post(url: str) -> bool:
+        endpoint = urlsplit(url)
+        return (endpoint.hostname in {"x.com", "www.x.com", "twitter.com", "www.twitter.com"}
+                and bool(re.search(r"/status/\d+", endpoint.path)))
+
     def search_public_posts(self, context: BuiltinContext) -> BuiltinResult:
         result = self.run_builtin(context.model_copy(update={
             "tool": "web_search",
+            "public_posts_only": True,
             "task": ("Pesquise apenas posts públicos indexados em site:x.com ou site:twitter.com. "
                      "Diferencie relatos de fatos confirmados. Pedido: " + context.task)[:2000],
         }))
-        sources = [
-            source for source in result.sources
-            if urlsplit(source.url).hostname in {"x.com", "www.x.com", "twitter.com", "www.twitter.com"}
-            and re.search(r"/status/\d+", urlsplit(source.url).path)
-        ]
+        sources = [source for source in result.sources if self.is_public_post(source.url)]
         if not result.text or not sources:
             raise ProviderError("A busca web do Qwen não encontrou links de posts públicos do X para este pedido.")
         return BuiltinResult(text=result.text, sources=sources)

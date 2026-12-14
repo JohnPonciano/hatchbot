@@ -56,3 +56,31 @@ def test_native_search_keeps_priority_and_falls_back_on_failure(monkeypatch):
     ])
     monkeypatch.setattr(ChatCompletionsProvider, 'complete', lambda self, guide, text, kind: 'Resumo.')
     assert provider.run_builtin(ctx).text == 'Resumo.'
+
+
+def test_x_search_fallback_filters_results_before_summarizing(monkeypatch):
+    monkeypatch.setenv('DOT_WEB_SEARCH_URL', 'https://busca.example/search')
+    provider = ChatCompletionsProvider(STUDIO, 'qwen3.7-plus', 'test-key')
+
+    def fail_native(self, path, *args, **kwargs):
+        assert path == '/responses' or path == '/chat/completions'
+        raise ProviderError('Busca nativa indisponível.')
+
+    def search(endpoint, query):
+        assert query == '(site:x.com OR site:twitter.com) anúncio de hoje'
+        return [
+            public_search.Hit('https://noticias.example/artigo', 'Artigo', 'Fonte fora do X.', ''),
+            public_search.Hit('https://x.com/zai/status/123', 'Post', 'Uma publicação.', ''),
+        ]
+
+    def synthesize(self, guidance, text, *, kind):
+        assert 'diferencie relatos de fatos confirmados' in guidance
+        assert [source['titulo'] for source in json.loads(text)['fontes']] == ['Post']
+        return 'Resumo de um post público.'
+
+    monkeypatch.setattr(ChatCompletionsProvider, 'request', fail_native)
+    monkeypatch.setattr(public_search, 'search', search)
+    monkeypatch.setattr(ChatCompletionsProvider, 'complete', synthesize)
+    context = BuiltinContext(tool='x_search', task='anúncio de hoje', message='procure no X')
+    result = provider.run_builtin(context)
+    assert [source.url for source in result.sources] == ['https://x.com/zai/status/123']
