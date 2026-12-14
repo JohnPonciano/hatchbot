@@ -2298,6 +2298,9 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                     steps.delta,
                     chat_turn=chat_turn,
                 )
+                # Consultas durante o turno podem abrir uma transação implícita; nela
+                # também ficam os cards e jobs produzidos pelo bot.
+                conn.commit()
             except TurnCancelled:
                 return None
             except ProviderError as exc:

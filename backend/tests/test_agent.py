@@ -187,14 +187,7 @@ def test_agent_mode_browses_live_and_reports(database, monkeypatch):  # noqa: F8
     )
     assert sent.status_code == 204, sent.text
     messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
-    if len(messages) < 2:
-        with database() as conn:
-            rows = conn.execute(
-                """SELECT c.bot_id, m.role, m.content FROM conversations c
-                   LEFT JOIN messages m ON m.conversation_id = c.id
-                   ORDER BY c.bot_id, m.id"""
-            ).fetchall()
-        pytest.fail(f"Chat do bot vazio: {messages!r}; conversas: {rows!r}")
+    assert len(messages) >= 2, messages
     assert messages[-2]["payload"] == {"plugins": ["WhatsApp"], "agent": True}
     card = messages[-1]
     assert card["kind"] == "browse" and card["payload"]["status"] == "queued"
