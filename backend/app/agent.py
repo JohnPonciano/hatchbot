@@ -267,6 +267,9 @@ class Run:
     def act(self, step: dict[str, Any], label: str) -> str | None:
         """Executa um passo; devolve 'stopped', 'paused' ou None."""
         self.update(step=label)
+        # Não segure a trava da conversa durante a chamada ao navegador: a pessoa
+        # precisa conseguir parar ou assumir o controle enquanto ela está em curso.
+        self.conn.commit()
         result = browser.agent_act(self.job.bot_id, step, label)
         if result.get("stopped") or result.get("gone"):
             return "stopped"
@@ -323,6 +326,9 @@ class Run:
             autonomy = self.autonomous()
             remaining = None if job.byok else Decimal(cap) - self.spent
             self.update(step="Pensando no próximo passo…")
+            # snapshot/autonomous abriram transação implícita; update seria apenas um
+            # savepoint e manteria a conversa travada enquanto a IA responde.
+            self.conn.commit()
             try:
                 with self.meter.reserve(job.tier, maximum=remaining) as plan:
                     if plan.econ:
