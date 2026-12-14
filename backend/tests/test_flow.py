@@ -536,6 +536,53 @@ def invite_member(admin, email="colega@empresa.local", role="member"):
     return response.json()["token"]
 
 
+def test_workspace_invite_emails_after_commit_and_keeps_manual_link(database, monkeypatch):
+    from types import SimpleNamespace
+
+    sent = []
+    monkeypatch.setattr(
+        "app.api.signups.welcome_mail",
+        lambda: SimpleNamespace(public_url="https://zaizai.example.test"),
+    )
+
+    def send_after_commit(_settings, email, company, role, link):
+        with database() as conn:
+            stored = conn.execute(
+                "SELECT token_hash FROM workspace_invites WHERE email = %s", (email,)
+            ).fetchone()
+        assert stored is not None
+        sent.append((email, company, role, link))
+        return True
+
+    monkeypatch.setattr("app.api.signups.send_member_invite", send_after_commit)
+    with client() as admin:
+        login(admin)
+        response = admin.post(
+            "/api/workspace/invitations", json={"email": "novo@empresa.local", "role": "member"}
+        )
+        assert response.status_code == 201, response.text
+        created = response.json()
+        assert created["emailed"] is True
+        assert sent == [(
+            "novo@empresa.local", "Estúdio Aurora", "member",
+            f"https://zaizai.example.test/#convite={created['token']}",
+        )]
+        monkeypatch.setattr("app.api.signups.send_member_invite", lambda *_args: False)
+        failed = admin.post(
+            "/api/workspace/invitations", json={"email": "outro@empresa.local"}
+        )
+        assert failed.status_code == 201
+        assert failed.json()["emailed"] is False
+        assert failed.json()["token"]
+        monkeypatch.setattr("app.api.signups.welcome_mail", lambda: None)
+        no_provider = admin.post(
+            "/api/workspace/invitations", json={"email": "sem-envio@empresa.local"}
+        )
+        assert no_provider.status_code == 201
+        assert no_provider.json()["emailed"] is False
+        assert no_provider.json()["token"]
+
+
 def accept_member(browser, token, name="Colega"):
     response = browser.post(
         "/api/auth/invitations/accept",

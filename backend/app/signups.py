@@ -196,6 +196,18 @@ def send_welcome(settings: Any, approved: dict[str, Any]) -> bool:
     )
 
 
+def send_member_invite(settings: Any, email: str, company: str, role: str, link: str) -> bool:
+    role_name = "administrador" if role == "admin" else "membro"
+    return send_mail(
+        settings, email, f"Convite para entrar em {company} no ZaiZai",
+        f"Você foi convidado para entrar em {company} como {role_name} no ZaiZai.\n\n"
+        "Abra o link para escolher seu nome e criar sua senha. Ele vale por 72 horas.\n\n"
+        f"{link}\n\n"
+        "Se não esperava este convite, pode ignorar esta mensagem.",
+        action_url=link,
+    )
+
+
 def send_received(settings: Any, email: str, name: str) -> bool:
     first = name.split()[0]
     return send_mail(

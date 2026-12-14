@@ -558,7 +558,20 @@ def workspace(conn: DB, user: WorkspaceAdmin) -> dict:
 def invite_member(payload: InviteInput, conn: DB, user: WorkspaceAdmin) -> NewInvite:
     with conn.transaction():
         lock_workspace_admin(conn, user.company_id, user.id)
-        return issue_invite(conn, user.company_id, user.id, payload)
+        created = issue_invite(conn, user.company_id, user.id, payload)
+        company = conn.execute(
+            "SELECT name FROM companies WHERE id = %s", (user.company_id,)
+        ).fetchone()
+    conn.commit()  # O link precisa estar disponível antes de enviar o convite.
+    mail = signups.welcome_mail()
+    if mail is None or company is None:
+        return created
+    link = f"{mail.public_url}/#convite={created.token}"
+    return created.model_copy(update={
+        "emailed": signups.send_member_invite(
+            mail, payload.email, company["name"], payload.role, link
+        )
+    })
 
 
 @router.post("/workspace/invitations/{invite_id}/revoke", status_code=204)

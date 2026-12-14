@@ -133,6 +133,10 @@ Com `DOT_SIGNUP_REQUESTS=1` (padrão), **Cadastrar** na rota `/` abre o formulá
 
 Ao **Aprovar**, o ZaiZai cria a empresa (dá para ajustar o nome antes) e um convite de administrador que vale 72 horas. Com a API SendGrid configurada, o convite vai por e-mail; sem envio de e-mail, a Plataforma mostra o link uma única vez para você copiar e mandar. **Recusar** só fecha o pedido, sem avisar a pessoa. As duas ações ficam no registro da Plataforma.
 
+Administradores de cada workspace também podem convidar membros em **Administração
+do workspace**. O convite é enviado por e-mail quando o provedor está configurado;
+a tela sempre oferece o link de uso único para encaminhamento manual caso não chegue.
+
 A resposta do formulário é sempre a mesma, tenha a pessoa conta ou não, e há limite de pedidos por IP e por e-mail. Esse modo tem prioridade sobre o cadastro automático por e-mail; para usar o cadastro automático, defina `DOT_SIGNUP_REQUESTS=0`.
 
 ### Cadastro pelo site

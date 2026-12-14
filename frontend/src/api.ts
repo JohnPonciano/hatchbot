@@ -867,7 +867,7 @@ export const api = {
     request<User>('/auth/invitations/accept', { method: 'POST', body: { token, name, password } }),
   workspace: (signal?: AbortSignal) => request<WorkspaceInfo>('/workspace', { signal }),
   issueInvite: (email: string, role: WorkspaceRole) =>
-    request<{ token: string; expires_at: string }>('/workspace/invitations', { method: 'POST', body: { email, role } }),
+    request<{ token: string; expires_at: string; emailed: boolean }>('/workspace/invitations', { method: 'POST', body: { email, role } }),
   revokeInvite: (id: string) => request<void>(`/workspace/invitations/${id}/revoke`, { method: 'POST' }),
   memberAccess: (id: string, enabled: boolean) =>
     request<void>(`/workspace/members/${id}/access`, { method: 'POST', body: { enabled } }),
