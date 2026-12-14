@@ -129,24 +129,6 @@ não confirma se um e-mail tem conta. A recuperação envia um link de uso únic
 por 30 minutos; redefinir a senha encerra todas as sessões anteriores. Sem envio
 configurado, o pedido ainda entra na Plataforma, mas **nenhum e-mail é enviado**.
 
-Para preencher essas variáveis pela API do Coolify no Windows, crie um token em
-**Keys & Tokens → API Tokens** (com acesso ao recurso) e use a URL HTTPS do painel,
-o UUID do recurso e a URL pública HTTPS do ZaiZai. Um Docker Compose conectado ao
-repositório costuma ser `applications`; para recursos do tipo serviço, use `services`.
-Teste os parâmetros sem alterar nada:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\configurar-sendgrid-coolify.ps1 `
-  -CoolifyUrl https://SEU-COOLIFY -ResourceUuid UUID-DO-RECURSO `
-  -ResourceType applications -PublicUrl https://SEU-ZAIZAI -DryRun
-```
-
-Retire `-DryRun` para salvar. O script pede o token do Coolify e **uma chave
-SendGrid nova** com entrada oculta, não imprime segredos e não faz deploy sozinho.
-Reimplante o recurso pelo painel após salvar.
-O remetente padrão é `noreply@xunseen.com`; para outro, passe `-FromEmail`.
-Em Coolify self-hosted, o acesso à API pode precisar ser ativado no painel.
-
 Com `DOT_SIGNUP_REQUESTS=1` (padrão), **Cadastrar** na rota `/` abre o formulário **Peça seu acesso**: e-mail, nome, telefone, nome da empresa (opcional) e como a pessoa conheceu o ZaiZai. O pedido cai na aba **Cadastros** da Plataforma, com um contador de pendentes.
 
 Ao **Aprovar**, o ZaiZai cria a empresa (dá para ajustar o nome antes) e um convite de administrador que vale 72 horas. Com a API SendGrid configurada, o convite vai por e-mail; sem envio de e-mail, a Plataforma mostra o link uma única vez para você copiar e mandar. **Recusar** só fecha o pedido, sem avisar a pessoa. As duas ações ficam no registro da Plataforma.
