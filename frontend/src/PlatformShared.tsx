@@ -18,6 +18,7 @@ export const actions: Record<string, string> = {
   'company.suspended': 'Suspendeu a empresa',
   'company.reactivated': 'Reativou a empresa',
   'company.plan': 'Mudou a franquia',
+  'company.access_started': 'Acessou a empresa como super admin',
   'credits.grant': 'Liberou créditos',
   'user.enabled': 'Reativou o usuário',
   'user.disabled': 'Desativou o usuário',

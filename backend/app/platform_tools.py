@@ -359,6 +359,38 @@ def end_user_sessions(conn: Connection, actor_id: UUID, user_id: UUID) -> int:
     return len(rows)
 
 
+# ------------------------------------------------------------------ acessar empresa
+
+ACCESS_SECONDS = IMPERSONATION_SECONDS
+
+
+def access_company(conn: Connection, actor_id: UUID, company_id: UUID, token_hash: str) -> None:
+    """Abre uma sessão de 1 h do super admin no contexto de outra empresa (sem virar membro)."""
+    actor = conn.execute(
+        "SELECT email, company_id, platform_admin, disabled_at FROM users WHERE id = %s",
+        (actor_id,),
+    ).fetchone()
+    if actor is None or not actor["platform_admin"]:
+        raise PlatformError(403, "Esta área é só para quem administra a plataforma.")
+    if actor["disabled_at"]:
+        raise PlatformError(403, "Sua conta de super admin está desativada.")
+    target = conn.execute(
+        "SELECT name, suspended_at FROM companies WHERE id = %s", (company_id,)
+    ).fetchone()
+    if target is None:
+        raise PlatformError(404, "Empresa não encontrada.")
+    if company_id == actor["company_id"]:
+        raise PlatformError(409, "Você já está na sua empresa.")
+    if target["suspended_at"]:
+        raise PlatformError(409, "Reative a empresa antes de acessá-la.")
+    conn.execute(
+        """INSERT INTO sessions (token_hash, user_id, expires_at, impersonator_id, active_company_id)
+           VALUES (%s, %s, clock_timestamp() + %s * interval '1 second', %s, %s)""",
+        (token_hash, actor_id, ACCESS_SECONDS, actor_id, company_id),
+    )
+    audit(conn, actor_id, company_id, "company.access_started", target["name"])
+
+
 # ------------------------------------------------------------------ entrar como
 
 

@@ -84,6 +84,52 @@ def test_suspending_a_company_logs_everyone_out(database):  # noqa: F811
     assert actions[:2] == ["company.reactivated", "company.suspended"]
 
 
+def test_superadmin_accesses_other_company_without_invite(database, monkeypatch):  # noqa: F811
+    ana = login(client())
+    target_company, _ = company_of(ana, "bruno@demo.local")
+    own_company, _ = company_of(ana, "ana@demo.local")
+    # Sem convite e sem virar membro: o mesmo e-mail continua uma conta só na empresa-casa.
+    response = ana.post(f"/api/platform/companies/{target_company}/access")
+    assert response.status_code == 200, response.text
+    me = ana.get("/api/me").json()
+    assert me["company_id"] == target_company and me["company"] == "Estúdio Horizonte"
+    assert me["home_company_id"] == own_company and me["active_company_id"] == target_company
+    assert me["company_access"] is True and me["role"] == "admin" and me["platform_admin"] is True
+    assert me["impersonated_by"] is None
+    workspace = ana.get("/api/workspace").json()
+    assert {m["email"] for m in workspace["members"]} == {"bruno@demo.local"}
+    assert ana.post(f"/api/platform/companies/{own_company}/access").status_code == 409
+    # Empresa demo fora do modo demo: a sessão de acesso continua válida, login comum não.
+    monkeypatch.setenv("DOT_DEMO_MODE", "0")
+    assert ana.get("/api/me").status_code == 200
+    assert client().post(
+        "/api/login", json={"email": "bruno@demo.local", "password": PASSWORD}
+    ).status_code == 401
+    monkeypatch.setenv("DOT_DEMO_MODE", "1")
+    # Sair restaura a sessão original do super admin.
+    assert ana.post("/api/company-access/end").status_code == 204
+    restored = ana.get("/api/me").json()
+    assert restored["company_id"] == own_company and restored["company_access"] is False
+    with database() as conn:
+        assert conn.execute(
+            "SELECT count(*) AS total FROM users WHERE email = %s", ("ana@demo.local",)
+        ).fetchone()["total"] == 1
+    actions = [row["action"] for row in ana.get("/api/platform/audit").json()]
+    assert "company.access_started" in actions
+
+
+def test_company_access_guards(database):  # noqa: F811
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    target_company, _ = company_of(ana, "bruno@demo.local")
+    own_company, _ = company_of(ana, "ana@demo.local")
+    assert bruno.post(f"/api/platform/companies/{own_company}/access").status_code == 403
+    assert ana.post(f"/api/platform/companies/{own_company}/access").status_code == 409
+    assert ana.post("/api/platform/companies/00000000-0000-4000-8000-000000000099/access").status_code == 404
+    assert ana.post(f"/api/platform/companies/{target_company}", json={"suspended": True}).status_code == 204
+    assert ana.post(f"/api/platform/companies/{target_company}/access").status_code == 409
+
+
 def test_plan_and_courtesy_credits(database):  # noqa: F811
     ana = login(client())
     bruno = login(client(), "bruno@demo.local")
