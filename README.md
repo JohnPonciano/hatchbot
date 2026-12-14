@@ -211,6 +211,12 @@ A interface mostra o provedor, o modelo e se existe uma chave salva. A chave fic
 
 O Google Gemini usa a chave da API do Google AI Studio. Para detalhes dos formatos, consulte a [API Gemini](https://ai.google.dev/api/generate-content), a [API de mensagens do Claude](https://platform.claude.com/docs/en/api/messages/create) e a [documentação da API xAI](https://docs.x.ai/developers).
 
+### Google pessoal (Gmail, Agenda e Drive)
+
+Cada pessoa conecta a própria conta Google em **Plugins → Google → Conectar Google** e escolhe quais Zaibots podem acessá-la. O OAuth usa um **Web application** do Google Cloud, com a URI de redirecionamento `https://SEU-DOMINIO/api/plugins/google/callback` registrada também em `GOOGLE_REDIRECT_URI`. No servidor, configure `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` apenas nos secrets da implantação e ative as APIs Gmail, Google Calendar e Google Drive no mesmo projeto.
+
+Os escopos solicitados são `openid`, `email`, `gmail.modify`, `gmail.compose`, `calendar.events` e `drive`. A leitura roda imediatamente; toda alteração — criar rascunho, organizar um e-mail, criar evento, editar ou enviar um arquivo de texto — aparece primeiro como cartão de aprovação. O Gmail **nunca envia** mensagens, a Agenda não convida participantes e o Drive não compartilha, apaga nem move arquivos. Conexões feitas com os escopos antigos de leitura precisam ser refeitas para conceder as novas permissões.
+
 ### Ollama no Docker ou IA em outro computador
 
 Para o Ollama do próprio Docker Compose, abra **Integrações → Ollama → Ollama no Docker do ZaiZai** e clique em **Buscar modelos instalados**. O backend acessa `http://ollama:11434/v1` pela rede do Compose. O serviço pode estar ativo sem aparecer em `localhost:11434`, pois o Compose mantém a porta interna. Para verificar os modelos, use `docker compose --profile ollama exec ollama ollama list`.

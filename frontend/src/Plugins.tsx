@@ -45,7 +45,7 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
     setError('')
     try {
       await api.disconnectGoogle()
-      setGoogle({ configured: google?.configured ?? false, connected: false, drive_enabled: false, email: null, bot_ids: [] })
+      setGoogle({ configured: google?.configured ?? false, connected: false, drive_enabled: false, write_enabled: false, email: null, bot_ids: [] })
     } catch (err) { setError(errorMessage(err)) }
     finally { setBusy('') }
   }
@@ -69,21 +69,22 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
     <div className="plugins-list">
       <section className="plugin-entry">
         <div className="plugin-entry-head"><span className="plugin-icon"><CalendarDays size={20} /></span>
-          <div><h3>Google</h3><p>Agenda, Gmail e Drive · somente leitura</p></div>
+          <div><h3>Google</h3><p>Agenda, Gmail e Drive · leitura e alterações com aprovação</p></div>
           {google?.connected && <span className="plugin-connected"><CheckCircle2 size={15} /> Conectado</span>}
         </div>
-        <p>Consulte compromissos dos próximos 7 dias, resumos de e-mails recentes e busque ou leia arquivos do Drive. <FolderOpen size={14} aria-hidden="true" /> O Drive dá acesso de leitura a arquivos da conta e compartilhados com ela. Nenhum arquivo é criado, editado ou apagado.</p>
+        <p>Consulte compromissos, e-mails e arquivos do Drive. Os Zaibots também podem criar rascunhos de e-mail (nunca enviar), organizar mensagens, criar eventos na agenda e editar ou criar arquivos de texto no seu Drive. <FolderOpen size={14} aria-hidden="true" /> Toda alteração pede sua aprovação antes de rodar; nada é compartilhado com terceiros nem enviado por e-mail.</p>
         {google?.connected ? <>
           <p className="plugin-account"><Mail size={15} /> {google.email}</p>
           {!google.drive_enabled && <p className="plugin-help">Sua conexão é anterior ao suporte a Drive. Reconecte e aceite a nova permissão para habilitar a leitura.</p>}
+          {!google.write_enabled && <p className="plugin-help">Sua conexão é anterior às alterações no Google. Reconecte e aceite as novas permissões para habilitar rascunhos, organização, eventos e edição no Drive.</p>}
           <fieldset className="plugin-bots"><legend>Permitir leitura para estes Zaibots</legend>
             {bots.length ? bots.map(bot => <label key={bot.id}><input type="checkbox"
               checked={google.bot_ids.includes(bot.id)} disabled={!!busy || !allowExternal}
               onChange={event => void toggle(bot, event.target.checked)} />{bot.name}</label>)
               : <p>Crie um Zaibot para usar o Google no chat.</p>}
           </fieldset>
-          {!google.drive_enabled && <button className="secondary" disabled={!allowExternal || !!busy || !google.configured}
-            onClick={() => void connect()}>Reconectar para habilitar Drive</button>}
+          {!google.write_enabled && <button className="secondary" disabled={!allowExternal || !!busy || !google.configured}
+            onClick={() => void connect()}>Reconectar para habilitar alterações</button>}
           <button className="text-button" disabled={!!busy} onClick={() => void disconnect()}>Desconectar Google</button>
         </> : <button className="secondary" disabled={!allowExternal || !google?.configured || !!busy}
           onClick={() => void connect()}>{busy === 'connect' ? 'Conectando…' : 'Conectar Google'}</button>}
