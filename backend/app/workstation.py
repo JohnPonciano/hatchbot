@@ -18,10 +18,13 @@ from .db import Connection
 from .integrations import IntegrationOwner, load_integration
 from .secret_store import decrypt_key, encrypt_key
 
-Agent = Literal["claude", "codex", "qwen", "demo"]
+Agent = Literal["opencode", "claude", "codex", "qwen", "demo"]
 REPO = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$")
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
-AGENT_LABELS = {"claude": "Claude Code", "codex": "Codex", "qwen": "Qwen Code", "demo": "Demonstração"}
+AGENT_LABELS = {"opencode": "OpenCode", "claude": "Claude Code", "codex": "Codex",
+                "qwen": "Qwen Code", "demo": "Demonstração"}
+# Agentes que falam com a API compatível com OpenAI do servidor (Alibaba por padrão).
+SERVER_ENDPOINT_AGENTS = {"opencode", "qwen"}
 # Sem repositório: a pasta de trabalho da empresa, um git local na máquina, sem GitHub.
 LOCAL_LABEL = "pasta de trabalho da empresa"
 # Provedor de IA do workspace cuja chave serve para cada agente quando a máquina não tem uma.
@@ -38,6 +41,18 @@ class SetupError(Exception):
 
 def demo_agent_allowed() -> bool:
     return os.getenv("WORKSTATION_DEMO", "") == "1"
+
+
+def default_agent() -> Agent:
+    """Agente padrão de máquina nova e da pasta da empresa.
+
+    O operador da instalação troca com WORKSTATION_DEFAULT_AGENT=opencode|qwen no
+    ambiente; sem isso, OpenCode quando o servidor tem endpoint de codificação.
+    """
+    configured = os.getenv("WORKSTATION_DEFAULT_AGENT", "").strip()
+    if configured in SERVER_ENDPOINT_AGENTS:
+        return configured  # type: ignore[return-value]
+    return "opencode" if server_coding_endpoint() is not None else "qwen"
 
 
 def valid_branch(name: str) -> bool:
@@ -59,7 +74,7 @@ class MachineInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     repo: Annotated[str, StringConstraints(max_length=300)]
     base_branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = "main"
-    agent: Agent = "qwen"
+    agent: Agent = Field(default_factory=default_agent)
     github_token: Annotated[SecretStr, Field(max_length=4096)] | None = None
     agent_key: Annotated[SecretStr, Field(max_length=4096)] | None = None
     clear_agent_key: bool = False
@@ -125,8 +140,8 @@ def scope(owner: IntegrationOwner, bot_id: UUID, what: str) -> str:
     return f"{owner.company_id}:{owner.user_id}:dev:{bot_id}:{what}"
 
 
-def server_agent() -> tuple[str, str, str] | None:
-    """Endereço, modelo e chave da IA do servidor para o Qwen Code (API compatível com OpenAI)."""
+def server_coding_endpoint() -> tuple[str, str, str] | None:
+    """Endereço, modelo e chave da IA do servidor para Qwen Code e OpenCode (API compatível com OpenAI)."""
     from .providers import tier_model
 
     base_url = os.getenv("LLM_BASE_URL", "").strip()
@@ -142,10 +157,10 @@ def server_agent() -> tuple[str, str, str] | None:
 
 
 def company_machine(owner: IntegrationOwner, bot_id: UUID) -> Machine | None:
-    """Máquina padrão de todo bot: a pasta de trabalho da empresa, com o Qwen Code do servidor."""
-    if not configured() or server_agent() is None:
+    """Máquina padrão de todo bot: a pasta de trabalho da empresa, com o agente padrão do servidor."""
+    if not configured() or server_coding_endpoint() is None:
         return None
-    return Machine(bot_id, "", "main", "qwen", None, None, company_id=owner.company_id)
+    return Machine(bot_id, "", "main", default_agent(), None, None, company_id=owner.company_id)
 
 
 def load(conn: Connection, owner: IntegrationOwner, bot_id: UUID) -> Machine | None:
@@ -176,7 +191,7 @@ def describe(conn: Connection, owner: IntegrationOwner, bot_id: UUID) -> dict[st
         return None
     shared = machine.encrypted_agent_key is None and (
         workspace_key(conn, owner, machine.agent) is not None
-        or (machine.agent == "qwen" and server_agent() is not None)
+        or (machine.agent in SERVER_ENDPOINT_AGENTS and server_coding_endpoint() is not None)
     )
     return machine.public(shared)
 
@@ -244,20 +259,23 @@ def secrets_for(conn: Connection, owner: IntegrationOwner, machine: Machine) -> 
         decrypt_key(scope(owner, machine.bot_id, "agent"), machine.encrypted_agent_key)
         if machine.encrypted_agent_key else workspace_key(conn, owner, machine.agent)
     )
-    if not key and machine.agent == "qwen":
-        server = server_agent()
+    if not key and machine.agent in SERVER_ENDPOINT_AGENTS:
+        server = server_coding_endpoint()
         key = server[2] if server else None
     if not key:
-        if machine.agent == "qwen":
-            raise SetupError("Configure a IA do servidor (LLM_BASE_URL e LLM_API_KEY) para o Qwen Code.")
+        if machine.agent in SERVER_ENDPOINT_AGENTS:
+            raise SetupError(
+                "Configure a IA do servidor (LLM_BASE_URL, LLM_MODEL_CODE/LLM_MODEL e "
+                f"LLM_API_KEY) para o {AGENT_LABELS[machine.agent]}."
+            )
         provider = "Anthropic" if machine.agent == "claude" else "OpenAI"
         raise SetupError(f"Falta a chave da {provider} para o {AGENT_LABELS[machine.agent]} desta máquina.")
     return github, key
 
 
 def endpoint_for(machine: Machine) -> dict[str, str]:
-    """Para o Qwen Code: o endereço e o modelo da API do servidor."""
-    server = server_agent() if machine.agent == "qwen" else None
+    """Para OpenCode e Qwen Code: o endereço e o modelo da API do servidor."""
+    server = server_coding_endpoint() if machine.agent in SERVER_ENDPOINT_AGENTS else None
     return {"agent_base_url": server[0], "agent_model": server[1]} if server else {}
 
 
