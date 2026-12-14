@@ -86,10 +86,13 @@ export function MachineSection({ botId }: { botId: string }) {
     api.machine(botId, controller.signal).then(result => {
       if (controller.signal.aborted) return
       setInfo(result)
-      if (result.config && !result.config.default) {
-        setRepo(result.config.repo)
-        setBase(result.config.base_branch)
+      if (result.config) {
+        // Nasce do padrão do servidor mesmo na máquina padrão; repo/base só na configurada.
         setAgent(result.config.agent)
+        if (!result.config.default) {
+          setRepo(result.config.repo)
+          setBase(result.config.base_branch)
+        }
       }
     }).catch(failure => { if (!controller.signal.aborted) setError(errorMessage(failure)) })
     return () => controller.abort()

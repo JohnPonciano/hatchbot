@@ -261,19 +261,35 @@ def workdir(key: str, repo: str) -> Path:
     return home(key) / (repo.split("/")[1] if repo else LOCAL)
 
 
+def _safe_dir(path: Path, uid: int) -> None:
+    """Diretório do bot sem seguir symlink: o agente roda antes e pode plantar um (chamado como root)."""
+    if path.is_symlink() or (path.exists() and not path.is_dir()):
+        path.unlink()
+    if not path.exists():
+        path.mkdir()
+    os.chown(path, uid, uid)
+
+
+def _safe_write(path: Path, uid: int, data: str) -> None:
+    """Escreve como root sem seguir symlink plantado pelo agente: remove o link e cria com O_EXCL."""
+    if path.is_symlink() or path.exists():
+        path.unlink()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(data)
+        os.fchown(handle.fileno(), uid, uid)
+
+
 def qwen_settings(folder: Path, uid: int) -> None:
     """Qwen Code sem perguntas: autenticação pela API compatível com OpenAI das variáveis."""
     config = folder / ".qwen"
-    config.mkdir(exist_ok=True)
-    path = config / "settings.json"
-    path.write_text(json.dumps({
+    _safe_dir(config, uid)
+    _safe_write(config / "settings.json", uid, json.dumps({
         "selectedAuthType": "openai",
         "security": {"auth": {"selectedType": "openai"}},
         "usageStatisticsEnabled": False,
         "privacy": {"usageStatisticsEnabled": False},
     }))
-    for item in (config, path):
-        os.chown(item, uid, uid)
 
 
 def opencode_settings(folder: Path, uid: int, base_url: str, model: str) -> None:
@@ -285,10 +301,11 @@ def opencode_settings(folder: Path, uid: int, base_url: str, model: str) -> None
     if not base or not model_id:
         raise Problem("Configure a IA do servidor (LLM_BASE_URL e LLM_MODEL_CODE/LLM_MODEL) "
                       "para o OpenCode.")
+    _safe_dir(folder / ".config", uid)
     config = folder / ".config" / "opencode"
-    config.mkdir(parents=True, exist_ok=True)
+    _safe_dir(config, uid)
     path = config / "opencode.json"
-    path.write_text(json.dumps({
+    _safe_write(path, uid, json.dumps({
         "$schema": "https://opencode.ai/config.json",
         "model": f"zaizai/{model_id}",
         "update": "disable",
@@ -310,9 +327,6 @@ def opencode_settings(folder: Path, uid: int, base_url: str, model: str) -> None
             {"action": "external_directory", "resource": "*", "effect": "deny"},
         ],
     }, ensure_ascii=False, indent=2))
-    for item in (folder / ".config", config, path):
-        os.chown(item, uid, uid)
-    path.chmod(0o600)
 
 
 def bot_git(uid: int, folder: Path, args: list[str], *, cwd: Path, log: "deque[str] | None" = None) -> str:

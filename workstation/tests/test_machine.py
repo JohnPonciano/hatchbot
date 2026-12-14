@@ -125,6 +125,15 @@ def test_opencode_settings_have_no_secret_and_deny_push(service, tmp_path):
     assert permissions[("shell", "git push *")] == "deny"
     assert permissions[("read", "*.env")] == "deny"
     assert oct(path.stat().st_mode)[-3:] == "600"
+    # Symlink plantado pelo agente é removido, não seguido, mesmo escrevendo como root.
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    path.unlink()
+    path.symlink_to(victim)
+    service.opencode_settings(folder, 0, "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+                              "qwen3-coder-plus")
+    assert victim.read_text() == "keep"
+    assert not path.is_symlink()
     with pytest.raises(service.Problem):
         service.opencode_settings(folder, 0, "", "qwen3-coder-plus")
 
