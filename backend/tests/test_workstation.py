@@ -185,5 +185,16 @@ def test_every_bot_gets_the_company_workspace_with_server_model(monkeypatch):
     monkeypatch.setenv("WORKSTATION_DEFAULT_AGENT", "qwen")
     assert ws.company_machine(owner, bot).agent == "qwen"
     assert ws.MachineInput(repo="", agent="claude").agent == "claude"
+    # Com chave do OpenCode no ambiente, o padrão do OpenCode é o Muse Ember Free;
+    # o Qwen continua no endpoint do chat (Alibaba).
+    monkeypatch.setenv("OPENCODE_API_KEY", "oc-test")
+    monkeypatch.delenv("WORKSTATION_MODEL_API_KEY", raising=False)
+    monkeypatch.delenv("WORKSTATION_MODEL", raising=False)
+    monkeypatch.delenv("WORKSTATION_MODEL_BASE_URL", raising=False)
+    assert ws.endpoint_for(ws.Machine(bot, "", "main", "opencode", None, None)) == {
+        "agent_base_url": "https://opencode.ai/inference/openai/v1",
+        "agent_model": "muse-ember-1.1-free"}
+    assert ws.endpoint_for(ws.Machine(bot, "", "main", "qwen", None, None))["agent_model"] == "qwen3-coder-plus"
     monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     assert ws.company_machine(owner, bot) is None

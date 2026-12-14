@@ -2130,7 +2130,11 @@ def _models_view(conn: Connection) -> dict:
         "models": {name: entry(name) for name in MODEL_SETTING_KEYS},
         "coding": {
             "provider": platform.get_setting(conn, "coding_provider")
-            or ("opencode" if os.getenv("WORKSTATION_MODEL", "").strip() else "server"),
+            or ("opencode" if (
+                os.getenv("WORKSTATION_MODEL", "").strip()
+                or os.getenv("WORKSTATION_MODEL_API_KEY", "").strip()
+                or os.getenv("OPENCODE_API_KEY", "").strip()
+            ) else "server"),
             "configured_provider": platform.get_setting(conn, "coding_provider"),
             "model": coding[1] if coding else None,
             "configured_model": platform.get_setting(conn, "coding_model"),

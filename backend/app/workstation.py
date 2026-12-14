@@ -158,8 +158,8 @@ def server_coding_endpoint(
     """Endereço, modelo e chave de codificação do servidor (API compatível com OpenAI).
 
     Para o OpenCode: Plataforma (coding_provider/coding_model) > WORKSTATION_MODEL_* >
-    LLM do chat. É assim que o operador aponta os bots para um modelo dedicado (ex.: o
-    Muse Ember 1.1 Free da OpenCode, via https://opencode.ai/inference/openai/v1).
+    chave OpenCode no ambiente (modelo padrão: Muse Ember 1.1 Free) > LLM do chat.
+    Sem nenhuma chave do OpenCode, o padrão continua sendo o endpoint do servidor.
     """
     from .providers import tier_model
 
@@ -182,6 +182,17 @@ def server_coding_endpoint(
         )
         if all(dedicated):
             return dedicated  # type: ignore[return-value]
+        # Chave do OpenCode configurada (sem provedor forçado no painel) => modelo padrão
+        # é o Muse Ember 1.1 Free pela inferência da OpenCode, não o Alibaba do chat.
+        opencode_key = (os.getenv("WORKSTATION_MODEL_API_KEY", "").strip()
+                        or os.getenv("OPENCODE_API_KEY", "").strip())
+        if provider_setting is None and opencode_key:
+            return (
+                os.getenv("WORKSTATION_MODEL_BASE_URL", "").strip()
+                or "https://opencode.ai/inference/openai/v1",
+                db_model or os.getenv("WORKSTATION_MODEL", "").strip() or "muse-ember-1.1-free",
+                opencode_key,
+            )
     base_url = os.getenv("LLM_BASE_URL", "").strip()
     key = os.getenv("LLM_API_KEY", "").strip()
     if os.getenv("LLM_PROVIDER", "mock") != "openai_compatible" or not base_url or not key:
