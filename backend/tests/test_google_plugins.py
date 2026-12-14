@@ -1,3 +1,4 @@
+import time
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -333,6 +334,17 @@ def test_google_write_waits_for_approval_then_runs(database, monkeypatch):  # no
             conn.execute(
                 "UPDATE companies SET allow_external_ai = false WHERE id = %s", (company,)
             )
-            assert jobs.process_one(conn)
+        # O worker de fundo pode pegar o job antes do process_one manual: espera o desfecho.
+        blocked = False
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not blocked:
+            with database() as conn:
+                jobs.process_one(conn)
+            blocked = any(
+                "desligou as integrações externas" in m["content"]
+                for m in chat(browser, str(bot_id))
+            )
+            if not blocked:
+                time.sleep(0.1)
+        assert blocked
         assert ran == [("agenda_criar", decision.arguments)]
-        assert any("desligou as integrações externas" in m["content"] for m in chat(browser, str(bot_id)))
