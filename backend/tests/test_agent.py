@@ -361,7 +361,8 @@ def test_scroll_preserves_findings_and_requested_capture(database, monkeypatch, 
 
 
 @needs_database
-def test_read_only_browser_resumes_with_evidence_after_worker_restart(database, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("control", [None, "pause", "stop"])
+def test_read_only_browser_resumes_with_evidence_after_worker_restart(database, monkeypatch, control):  # noqa: F811
     from psycopg.types.json import Jsonb
 
     site = "https://example.org/guia"
@@ -380,7 +381,8 @@ def test_read_only_browser_resumes_with_evidence_after_worker_restart(database, 
             assert "Preço coletado antes do reinício" in context.visited_pages[0].text
             return Finish(do="done", summary="Manual consultado.")
 
-    FakeBrowser().install(monkeypatch)
+    fake = FakeBrowser()
+    fake.install(monkeypatch)
     monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
     ana = login(client())
     bot_id = new_bot(ana)
@@ -393,15 +395,95 @@ def test_read_only_browser_resumes_with_evidence_after_worker_restart(database, 
     with database() as conn, conn.transaction():
         row = conn.execute(
             """UPDATE agent_jobs SET state = 'running', payload = payload || %s
-               RETURNING payload->>'read_only' AS readonly""", (Jsonb({"browse_checkpoint": checkpoint}),),
+               RETURNING id, payload->>'read_only' AS readonly""", (Jsonb({"browse_checkpoint": checkpoint}),),
         ).fetchone()
         assert row["readonly"] == "true"
+    if control:
+        fake.url = site
+        state = {"run_id": row["id"], "paused": control == "pause", "stopped": control == "stop"}
+        fake.states = [state, state]
+        if control == "pause":
+            resumed = False
+
+            def resume_after_pause(bot):
+                nonlocal resumed
+                if fake.states:
+                    return fake.state(bot)
+                if not resumed:
+                    page = ana.get("/api/chat", params={"bot_id": bot_id}).json()[1]
+                    assert page["payload"]["status"] == "paused"
+                    resumed = True
+                assert not fake.acts
+                return {"run_id": row["id"]}
+
+            monkeypatch.setattr("app.browser.agent_state", resume_after_pause)
     with database() as conn:
         assert jobs.process_one(conn)
         assert not jobs.process_one(conn)
     chat = ana.get("/api/chat", params={"bot_id": bot_id}).json()
-    assert chat[1]["payload"]["status"] == "done"
-    assert chat[-1]["content"] == "Usei o resultado da leitura retomada."
+    if control:
+        assert not fake.acts
+    if control == "stop":
+        assert chat[1]["payload"]["status"] == "stopped"
+        assert "Parei de usar o navegador" in chat[-1]["content"]
+    else:
+        assert chat[1]["payload"]["status"] == "done"
+        assert chat[-1]["content"] == "Usei o resultado da leitura retomada."
+
+
+@needs_database
+@pytest.mark.parametrize("rollback", [False, True])
+def test_read_only_browser_charges_and_checkpoints_in_the_same_transaction(database, monkeypatch, rollback):  # noqa: F811
+    from decimal import Decimal
+
+    from app.usage import UsageEvent, record
+
+    site = "https://example.org/guia"
+
+    class Provider(MockProvider):
+        def decide(self, context):
+            return Reply(text="Li o guia.") if context.tool_results else ReadPage(url=site)
+
+        def read_page(self, url):
+            raise PageNeedsBrowser("A página precisa de navegador.")
+
+        def browse_step(self, context):
+            record(UsageEvent("mock", "navegacao", 200, 1))
+            return Scroll(do="scroll", direction="down") if context.step == 0 else Finish(do="done", summary="Li o guia.")
+
+    class Browser(FakeBrowser):
+        def act(self, bot_id, instruction, label):
+            if instruction["do"] == "scroll":
+                with database() as other:
+                    row = other.execute(
+                        """SELECT payload->'browse_checkpoint' AS checkpoint,
+                                  (SELECT sum(credits) FROM credit_ledger WHERE kind = 'agent') AS charged
+                           FROM agent_jobs WHERE bot_id = %s""", (bot_id,),
+                    ).fetchone()
+                assert row["checkpoint"]["thought"] == 1
+                assert Decimal(row["checkpoint"]["spent"]) == row["charged"] > 0
+            return super().act(bot_id, instruction, label)
+
+    fake = Browser()
+    fake.install(monkeypatch)
+    if rollback:
+        original = agent.Run.save_checkpoint
+
+        def abort(self, thought):
+            original(self, thought)
+            raise RuntimeError("simula falha entre o débito e o commit")
+
+        monkeypatch.setattr(agent.Run, "save_checkpoint", abort)
+    monkeypatch.setattr("app.integrations.configured_provider", lambda _tier: Provider())
+    ana = login(client())
+    bot_id = new_bot(ana)
+    assert ana.post("/api/chat", json={"content": f"Leia {site}", "bot_id": bot_id, "agent": True}).status_code == 204
+    with database() as conn:
+        assert jobs.process_one(conn)
+        count = conn.execute("SELECT count(*) AS n FROM credit_ledger WHERE kind = 'agent'").fetchone()["n"]
+    assert count == (0 if rollback else 2)
+    card = ana.get("/api/chat", params={"bot_id": bot_id}).json()[1]
+    assert card["payload"]["status"] == ("error" if rollback else "done")
 
 
 @needs_database

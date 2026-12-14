@@ -309,14 +309,16 @@ def execute(conn: Connection, job: dict) -> None:
     data = job["payload"] or {}
     browser_result = data.get("result") if job["kind"] == "browse" else None
     interrupted = job["state"] == "running" and job["kind"] == "browse" and browser_result is None
+    reattach = False
     if interrupted:
         try:
             existing = browser.agent_state(job["bot_id"])
         except browser.BrowserUnavailable:
             existing = {}
-        if existing.get("run_id") == job["id"]:
-            browser.agent_finish(job["bot_id"])
-        if not data.get("read_only") or data.get("browse_retried"):
+        reattach = existing.get("run_id") == job["id"]
+        if not data.get("read_only") or (not reattach and data.get("browse_retried")):
+            if reattach:
+                browser.agent_finish(job["bot_id"])
             conclude(
                 conn, job, "error",
                 "A navegação foi interrompida por um reinício. Abra o navegador para conferir onde parou."
@@ -343,7 +345,7 @@ def execute(conn: Connection, job: dict) -> None:
             return
         integration = load_integration(conn, owner)
         conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
-        if interrupted:
+        if interrupted and not reattach:
             conn.execute(
                 "UPDATE agent_jobs SET payload = payload || '{\"browse_retried\": true}'::jsonb WHERE id = %s",
                 (job["id"],),
@@ -365,7 +367,7 @@ def execute(conn: Connection, job: dict) -> None:
                 read_only=(job["payload"] or {}).get("read_only") is True,
                 provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
                 capture_page=data.get("capture_page", False),
-            ), conn, chat_turn=chat_turn).run(job["id"], resume="turn" in data)
+            ), conn, chat_turn=chat_turn).run(job["id"], resume="turn" in data, reattach=reattach)
         if result is not None:
             resume_browse(conn, job, owner, bot, build, byok, result, chat_turn)
         return

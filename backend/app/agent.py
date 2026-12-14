@@ -271,7 +271,10 @@ class Run:
             if self.chat_turn is not None:
                 self.chat_turn.ensure(self.conn)
             state = browser.agent_state(self.job.bot_id)
-            if state.get("gone") or state.get("stopped"):
+            if state.get("gone") or state.get("run_id", self.run_id) != self.run_id:
+                self.started = False
+                return "stopped"
+            if state.get("stopped"):
                 return "stopped"
             if not state.get("paused"):
                 if paused_since is not None:
@@ -315,13 +318,17 @@ class Run:
         job = self.job
         if self.chat_turn is not None:
             self.chat_turn.ensure(self.conn)
-        browser.agent_start(job.bot_id, job.profile.name, job.goal, self.run_id)
-        self.started = True
+        if self.started:
+            if self.wait_while_paused() == "stopped":
+                return "stopped", ""
+        else:
+            browser.agent_start(job.bot_id, job.profile.name, job.goal, self.run_id)
+            self.started = True
+            if job.start_url and self.act(
+                {"do": "navigate", "url": job.start_url}, f"Abrindo {host_of(job.start_url)}"
+            ) == "stopped":
+                return "stopped", ""
         provider = job.provider_factory()
-        if job.start_url and self.act(
-            {"do": "navigate", "url": job.start_url}, f"Abrindo {host_of(job.start_url)}"
-        ) == "stopped":
-            return "stopped", ""
         thought = self.checkpoint.get("thought", 0)
         misses = 0
         last_scroll = None
@@ -345,7 +352,6 @@ class Run:
                 self.visited[page.url] = VisitedPage(url=page.url, title=page.title, text=excerpt)
                 if len(self.visited) > MAX_VISITED_PAGES:
                     del self.visited[next(iter(self.visited))]
-            self.save_checkpoint(thought)
             unavailable: list[Literal["up", "down"]] = []
             # A mudança de texto conta como progresso para páginas com carregamento dinâmico.
             scroll_position = (page.url, page.scroll_y, page.scroll_max_y, page.viewport_text, page.text)
@@ -362,6 +368,12 @@ class Run:
             cap = self.meter.snapshot().agent_task_cap
             autonomy = self.autonomous()
             remaining = None if job.byok else Decimal(cap) - self.spent
+            cap_message = (
+                f"Cheguei no teto de {cap} créditos desta tarefa e parei para não gastar "
+                "demais. Abra o navegador para ver onde parei ou me peça para continuar."
+            )
+            if remaining is not None and remaining <= 0:
+                return "limit", cap_message
             self.update(step="Pensando no próximo passo…")
             # snapshot/autonomous abriram transação implícita; update seria apenas um
             # savepoint e manteria a conversa travada enquanto a IA responde.
@@ -403,6 +415,7 @@ class Run:
                     thought += 1
                     spent = credits.credits_for(job.tier, self.calls[mark:], credits.TYPICAL_STEP)
                     self.spent += self.meter.charge(plan, spent, job.bot_id, "agent")
+                    self.save_checkpoint(thought)
             except credits.LimitReached as exc:
                 return "limit", str(exc)
             if step is None:
@@ -442,10 +455,7 @@ class Run:
             if outcome == "stopped":
                 return "stopped", ""
             if not job.byok and self.spent >= cap:
-                return "limit", (
-                    f"Cheguei no teto de {cap} créditos desta tarefa e parei para não gastar "
-                    "demais. Abra o navegador para ver onde parei ou me peça para continuar."
-                )
+                return "limit", cap_message
         if self.visited and (job.capture_page or any(item.text for item in self.visited.values())):
             # O PNG da página inteira independe da posição. Entregue-o mesmo se a leitura
             # de todas as seções não coube no orçamento de passos da navegação.
@@ -457,9 +467,10 @@ class Run:
             "ou me peça para continuar."
         )
 
-    def run(self, job_id: int, *, resume: bool = False) -> ToolResult | None:
+    def run(self, job_id: int, *, resume: bool = False, reattach: bool = False) -> ToolResult | None:
         job = self.job
         self.run_id = job_id
+        self.started = reattach
         status, text = "error", ""
         image = None
         with usage.recording() as calls:
