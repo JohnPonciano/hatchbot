@@ -123,7 +123,8 @@ DOT_MAIL_FROM=noreply@xunseen.com
 DOT_SENDGRID_API_KEY=<chave-SendGrid-privada>
 ```
 
-`DOT_MAIL_FROM` deve ser exatamente um endereço verificado, sem nome de exibição.
+`DOT_MAIL_FROM` aceita um endereço verificado, com nome de exibição opcional.
+A visão geral da Plataforma mostra o provedor configurado ou qual variável precisa ser ajustada.
 O app responde de forma neutra a pedidos de acesso e recuperação:
 não confirma se um e-mail tem conta. A recuperação envia um link de uso único, válido
 por 30 minutos; redefinir a senha encerra todas as sessões anteriores. Sem envio

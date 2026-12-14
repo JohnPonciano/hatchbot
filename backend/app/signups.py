@@ -21,7 +21,7 @@ from . import platform
 from .db import Connection
 from .enterprise import Email, EnterpriseInput, InviteInput, create_workspace, issue_invite
 from .enterprise import audit as workspace_audit
-from .registration import count_request, email_address, mail_settings, send_mail
+from .registration import MailSettings, count_request, email_address, mail_settings, send_mail
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +173,7 @@ def reject(conn: Connection, actor_id: UUID, request_id: UUID) -> None:
     platform.audit(conn, actor_id, None, "signup.rejected", row["email"])
 
 
-def welcome_mail() -> Any:
+def welcome_mail() -> MailSettings | None:
     """Configuração de e-mail, se houver. Sem provedor, o link fica só na Plataforma."""
     try:
         return mail_settings()
@@ -181,7 +181,7 @@ def welcome_mail() -> Any:
         return None
 
 
-def send_welcome(settings: Any, approved: dict[str, Any]) -> bool:
+def send_welcome(settings: MailSettings, approved: dict[str, Any]) -> bool:
     first = approved["name"].split()[0] if approved["name"].split() else approved["name"]
     return send_mail(
         settings,
@@ -196,7 +196,7 @@ def send_welcome(settings: Any, approved: dict[str, Any]) -> bool:
     )
 
 
-def send_member_invite(settings: Any, email: str, company: str, role: str, link: str) -> bool:
+def send_member_invite(settings: MailSettings, email: str, company: str, role: str, link: str) -> bool:
     role_name = "administrador" if role == "admin" else "membro"
     return send_mail(
         settings, email, f"Convite para entrar em {company} no ZaiZai",
@@ -208,7 +208,7 @@ def send_member_invite(settings: Any, email: str, company: str, role: str, link:
     )
 
 
-def send_received(settings: Any, email: str, name: str) -> bool:
+def send_received(settings: MailSettings, email: str, name: str) -> bool:
     first = name.split()[0]
     return send_mail(
         settings, email, "Recebemos seu pedido de acesso ao ZaiZai",

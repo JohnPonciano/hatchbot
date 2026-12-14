@@ -107,6 +107,7 @@ from .registration import (
     complete_registration,
     local_registration_available,
     mail_settings,
+    mail_status,
     registration_enabled,
     registration_settings,
     request_registration,
@@ -1859,6 +1860,7 @@ def platform_metrics(conn: DB, user: PlatformAdmin) -> dict:
     return {
         **data,
         "services": platform_tools.services(),
+        "mail": mail_status(),
         "primary_ai": {
             "provider": os.getenv("LLM_PROVIDER", "mock"),
             "model": os.getenv("LLM_MODEL", "").strip() or None,
@@ -1908,6 +1910,7 @@ def platform_create_company(
             )
     except platform.PlatformError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
+    conn.commit()
     return {**created, "emailed": send_invite_mail(created)}
 
 
@@ -1927,6 +1930,7 @@ def platform_company_invite(
             )
     except platform.PlatformError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
+    conn.commit()
     return {**created, "emailed": send_invite_mail(created)}
 
 

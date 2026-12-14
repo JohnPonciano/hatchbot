@@ -32,6 +32,31 @@ def test_only_platform_admins_reach_the_panel(database):  # noqa: F811
     )
 
 
+def test_platform_invites_are_committed_before_mail_delivery(database, monkeypatch):  # noqa: F811
+    calls = []
+
+    def send(settings, invite):
+        with database() as other:
+            assert other.execute(
+                "SELECT 1 FROM workspace_invites WHERE company_id = %s AND email = %s",
+                (invite["company_id"], invite["email"]),
+            ).fetchone()
+        calls.append(invite["email"])
+        return len(calls) == 1
+
+    monkeypatch.setenv("DOT_PUBLIC_URL", "https://zaizai.example.test")
+    monkeypatch.setattr("app.signups.welcome_mail", object)
+    monkeypatch.setattr("app.signups.send_welcome", send)
+    ana = login(client())
+    created = ana.post("/api/platform/companies", json={"name": "Nova empresa", "email": "owner@example.test"})
+    assert created.status_code == 201 and created.json()["emailed"] is True
+    company_id = created.json()["company_id"]
+    retry = ana.post(f"/api/platform/companies/{company_id}/invite", json={"email": "member@example.test"})
+    assert retry.status_code == 201 and retry.json()["emailed"] is False
+    assert retry.json()["link"].startswith("https://zaizai.example.test/#convite=")
+    assert calls == ["owner@example.test", "member@example.test"]
+
+
 def test_suspending_a_company_logs_everyone_out(database):  # noqa: F811
     ana = login(client())
     bruno = login(client(), "bruno@demo.local")
