@@ -17,6 +17,7 @@ from .leads import check_leads, check_summary
 from .providers import (
     HANNI_NAME,
     REPLY_LIMIT,
+    TASK_BUILTINS,
     BotProfile,
     Browse,
     CampaignFailures,
@@ -32,6 +33,7 @@ from .providers import (
     Review,
     RoutineRequest,
     Schedule,
+    Source,
     SuggestBot,
     Delegate,
     Builtin,
@@ -319,7 +321,8 @@ def builtin_reply(
 
 
 def builtin_card(
-    conn: Connection, conversation_id: UUID, decision: Builtin | ReadPage, made: Any, bot_name: str
+    conn: Connection, conversation_id: UUID, decision: Builtin | ReadPage, made: Any, bot_name: str,
+    *, show: bool = True,
 ) -> ToolResult:
     """Uma etapa do loop: mostra o que a ferramenta embutida fez (galeria, código) e devolve
     o resultado para o bot continuar e responder."""
@@ -336,7 +339,7 @@ def builtin_card(
         payload["code_runs"] = [run.model_dump() for run in made.code]
     if made.sources:
         payload["sources"] = [source.model_dump() for source in made.sources]
-    if made.images or made.code or made.sources:
+    if show and (made.images or made.code or made.sources):
         post(conn, conversation_id, BUILTIN_LABELS[tool], bot_name, "text", payload)
     details = [made.text] if made.text else []
     for run in made.code:
@@ -344,9 +347,9 @@ def builtin_card(
     if made.images:
         details.append(f"{len(made.images)} imagens já aparecem no chat para a pessoa.")
     if made.sources:
-        details.append("Fontes (já aparecem no chat): " + "; ".join(
+        details.append(("Fontes (já aparecem no chat): " if show else "Fontes: ") + "; ".join(
             f"{source.title or source.url} ({source.url})" for source in made.sources))
-    return ToolResult(server="ZaiZai", tool=tool, arguments=arguments,
+    return ToolResult(server="ZaiZai", tool=tool, arguments=arguments, sources=[item.url for item in made.sources],
                       result=public_pages.shorten("\n\n".join(details), 6000) or "A ferramenta rodou sem saída.")
 
 
@@ -426,6 +429,21 @@ def web_search_suggestion(provider: LLMProvider, context: ChatContext, decision:
     return decision
 
 
+@dataclass
+class TaskDelivery:
+    text: str
+    status: Literal["done", "partial", "error"] = "done"
+    payload: dict[str, Any] | None = None
+    quiet: bool = False
+
+
+@dataclass
+class TaskBrowse:
+    decision: Browse
+    steps: int
+    files: list[dict]
+
+
 def run_turn(
     conn: Connection,
     company_id: UUID,
@@ -443,7 +461,9 @@ def run_turn(
     on_delta: Callable[[str], None] | None = None,
     resumed_steps: int = 0,
     chat_turn: ChatTurn | None = None,
-) -> None:
+    task_mode: bool = False,
+    task_artifacts: list[dict] | None = None,
+) -> TaskDelivery | TaskBrowse | None:
     """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida.
 
     Com billing, cada bot responde com o modelo do próprio nível e o gasto vai para o extrato.
@@ -459,6 +479,23 @@ def run_turn(
     steps = resumed_steps
     again = bool(resumed_steps)
     initial_sandbox_files = list(context.sandbox_files)
+    task_files = list(task_artifacts or [])
+    task_sources = {
+        url: Source(url=url) for result in context.tool_results for url in result.sources
+    }
+
+    def delivery(text: str, *, failed: bool = False, reply: Reply | None = None) -> TaskDelivery:
+        payload: dict[str, Any] = {}
+        if reply and reply.suggestions:
+            payload["suggestions"] = reply.suggestions
+        if task_files:
+            payload["attachments"] = task_files
+        if task_sources:
+            payload["sources"] = [source.model_dump() for source in task_sources.values()]
+        partial = any(result.arguments.get("partial") is True for result in context.tool_results)
+        quiet = bool(reply and reply.quiet and context.last_result is not None and not (failed or partial or task_files))
+        status = "error" if failed else "partial" if partial else "done"
+        return TaskDelivery(text, status, payload or None, quiet)
 
     @contextmanager
     def publish(*, browsing: bool = False):
@@ -517,6 +554,18 @@ def run_turn(
         provider: LLMProvider, bot: BotProfile | None,
     ) -> tuple[Decision, FileContent | BuiltinResult | BrowserFallback | str | None]:
         decision = decide(provider)
+        if task_mode:
+            if isinstance(decision, (ReadPage, Browse)) or (
+                isinstance(decision, Builtin) and decision.tool != "code_interpreter"
+            ):
+                if WITHOUT_WEB.search(normalize(context.message)):
+                    raise ProviderError("A pesquisa foi desativada neste pedido.")
+            if not isinstance(decision, (Reply, ReadPage, Browse, MakeFile, Builtin)) or (
+                isinstance(decision, Builtin) and decision.tool not in TASK_BUILTINS
+            ):
+                raise ProviderError("Esta tarefa só pode consultar fontes, analisar dados e gerar arquivos.")
+            if context.last_step and isinstance(decision, (ReadPage, Browse, Builtin)):
+                raise ProviderError("Cheguei ao limite de etapas antes de terminar a tarefa.")
         if isinstance(decision, Reply) and chat_turn is not None:
             decision = web_search_suggestion(provider, context, decision)
         label = step_label(decision)
@@ -560,10 +609,14 @@ def run_turn(
                     provider = (provider_factory or configured_provider)()
                 decision, made = execute_decision(provider, bot)
         except LimitReached as exc:
+            if task_mode:
+                return delivery(str(exc), failed=True)
             with publish():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
             return
         except ProviderError as exc:
+            if task_mode:
+                return delivery(str(exc), failed=True)
             with publish():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
             raise
@@ -614,13 +667,33 @@ def run_turn(
         if isinstance(made, BrowserFallback):
             decision = made
 
+        if task_mode:
+            if isinstance(decision, Reply):
+                results = context.tool_results
+                failed = bool(results) and all(item.error for item in results)
+                return delivery(results[-1].result if failed else decision.text, failed=failed, reply=decision)
+            if isinstance(decision, Browse):
+                return TaskBrowse(decision, steps, task_files)
+            if isinstance(decision, MakeFile):
+                assert isinstance(made, (FileContent, str))
+                with publish():
+                    text, file = attachments.prepare_delivery(conn, company_id, conversation_id, decision, made)
+                if file:
+                    task_files.append(file)
+                return delivery(text, failed=file is None)
+
         if isinstance(decision, (Builtin, ReadPage)):
             with publish():
                 artifact_text = ""
                 if isinstance(made, BuiltinResult) and made.artifacts:
-                    artifact_text = attachments.deliver_artifacts(
-                        conn, company_id, conversation_id, made.artifacts, bot_name,
-                    )
+                    if task_mode:
+                        saved = attachments.save_artifacts(conn, company_id, conversation_id, made.artifacts)
+                        task_files.extend(saved)
+                        artifact_text = "Arquivos gerados: " + ", ".join(item["name"] for item in saved)
+                    else:
+                        artifact_text = attachments.deliver_artifacts(
+                            conn, company_id, conversation_id, made.artifacts, bot_name,
+                        )
                     if isinstance(decision, Builtin) and decision.tool == "code_interpreter":
                         inputs = {item.name: item for item in context.sandbox_files}
                         inputs.update({item.name: item for item in made.artifacts})
@@ -630,7 +703,10 @@ def run_turn(
                     isinstance(decision, Builtin) and decision.tool == "web_search"
                     and daily_news_request(context)
                 )
-                if context.last_step or direct_news or (
+                if task_mode:
+                    if isinstance(made, BuiltinResult):
+                        task_sources.update((item.url, item) for item in made.sources)
+                elif context.last_step or direct_news or (
                     isinstance(decision, Builtin) and decision.tool in {
                         "deep_research", "generate_image", "edit_image", "generate_video",
                     }
@@ -641,7 +717,7 @@ def run_turn(
                         ChatMessage(role="assistant", content=content, bot_name=bot_name)
                     )
                     continue
-                result = builtin_card(conn, conversation_id, decision, made, bot_name)
+                result = builtin_card(conn, conversation_id, decision, made, bot_name, show=not task_mode)
                 if artifact_text:
                     result.result = f"{artifact_text}\n\n{result.result}"
             keep_going(bot, result)
@@ -797,3 +873,4 @@ def run_turn(
         for teammate in mentioned(content, roster):
             if teammate is not bot and teammate not in answered and teammate not in queue:
                 queue.append(teammate)
+    return None

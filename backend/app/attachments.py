@@ -173,6 +173,15 @@ def deliver_artifacts(
 ) -> str:
     from .actions import post
 
+    items = save_artifacts(conn, company_id, conversation_id, artifacts)
+    text = f"Arquivo pronto: {items[0]['name']}." if len(items) == 1 else "Arquivos prontos para baixar."
+    post(conn, conversation_id, text, bot_name, "text", {"attachments": items})
+    return text
+
+
+def save_artifacts(
+    conn: Connection, company_id: UUID, conversation_id: UUID, artifacts: list[python_sandbox.SandboxFile],
+) -> list[dict]:
     owner = conn.execute(
         "SELECT user_id FROM conversations WHERE id = %s AND company_id = %s",
         (conversation_id, company_id),
@@ -183,9 +192,7 @@ def deliver_artifacts(
         mime = python_sandbox.MIME_TYPES[Path(artifact.name).suffix.lower()]
         info = save(conn, company_id, owner["user_id"], artifact.name, mime, artifact.data)
         items.append(info.model_dump(mode="json"))
-    text = f"Arquivo pronto: {items[0]['name']}." if len(items) == 1 else "Arquivos prontos para baixar."
-    post(conn, conversation_id, text, bot_name, "text", {"attachments": items})
-    return text
+    return items
 
 
 def public(rows: Sequence[dict]) -> list[dict]:
@@ -256,9 +263,19 @@ def deliver(
     """
     from .actions import post
 
+    text, info = prepare_delivery(conn, company_id, conversation_id, decision, content)
+    if info is None:
+        post(conn, conversation_id, text, bot_name)
+        return text
+    post(conn, conversation_id, text, bot_name, "text", {"attachments": [info]})
+    return f"{text} (arquivo {info['name']} entregue no chat)"
+
+
+def prepare_delivery(
+    conn: Connection, company_id: UUID, conversation_id: UUID, decision: MakeFile, content: FileContent | str,
+) -> tuple[str, dict | None]:
     if isinstance(content, str):
-        post(conn, conversation_id, content, bot_name)
-        return content
+        return content, None
     owner = conn.execute(
         "SELECT user_id FROM conversations WHERE id = %s", (conversation_id,)
     ).fetchone()
@@ -277,15 +294,9 @@ def deliver(
             )
         info = save(conn, company_id, owner["user_id"], name, mime, data)
     except (office.OfficeError, AttachmentError) as exc:
-        text = f"Não consegui gerar {name}: {exc}"
-        post(conn, conversation_id, text, bot_name)
-        return text
+        return f"Não consegui gerar {name}: {exc}", None
     except Exception:  # noqa: BLE001 - conteúdo que a biblioteca do formato recusou.
         logger.warning("Não consegui montar o arquivo %s", decision.format, exc_info=True)
-        text = f"Não consegui montar {name}. Tente pedir de novo com menos conteúdo."
-        post(conn, conversation_id, text, bot_name)
-        return text
+        return f"Não consegui montar {name}. Tente pedir de novo com menos conteúdo.", None
     text = content.message.strip() or f"Pronto! Gerei {info.name}."
-    post(conn, conversation_id, text, bot_name, "text",
-         {"attachments": [info.model_dump(mode="json")]})
-    return f"{text} (arquivo {info.name} entregue no chat)"
+    return text, info.model_dump(mode="json")

@@ -1,8 +1,11 @@
 """Trabalho aprovado no chat, executado de forma persistente fora do processo da API."""
 
 import logging
+import os
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+from threading import Event
 from typing import Any
 from functools import partial
 from uuid import UUID
@@ -10,10 +13,10 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, attachments, browser, chat_history, credits, google_plugins, heartbeat, mcp, memory, routines, usage, workstation
+from . import agent, attachments, browser, chat_history, credits, google_plugins, heartbeat, mcp, memory, python_sandbox, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
-from .chat import ToolHooks, memory_hooks, run_turn
+from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
 from .db import Connection, connect
 from .integrations import IntegrationOwner, load_integration, workspace_provider
 from .providers import (
@@ -23,6 +26,7 @@ from .providers import (
 from .turns import ChatTurn, TurnCancelled
 
 logger = logging.getLogger(__name__)
+BOT_JOB_LOCK = 27183
 
 
 def propose(
@@ -292,7 +296,10 @@ def conclude(
         update_card(conn, job["card_id"], status, step=None, **extra)
         if conn.execute(
             """UPDATE agent_jobs SET state = 'finished',
-                   payload = CASE WHEN kind = 'browse' THEN NULL ELSE payload END
+                   payload = CASE WHEN kind = 'browse' THEN NULL
+                                  WHEN kind IN ('routine', 'delegate')
+                                    THEN payload - 'task_browse' - 'result' - 'browse_checkpoint'
+                                  ELSE payload END
                WHERE id = %s AND state <> 'finished' RETURNING id""",
             (job["id"],),
         ).fetchone() and not quiet:
@@ -317,7 +324,7 @@ def execute(conn: Connection, job: dict) -> None:
         )
         return
 
-    if job["state"] == "running" and job["kind"] == "routine":
+    if job["state"] == "running" and job["kind"] == "routine" and not data.get("task_browse"):
         conclude(conn, job, "error", "Esta execução da rotina foi interrompida por um reinício. "
                  "Ela roda de novo no próximo horário, ou use Rodar agora em Tarefas.")
         return
@@ -358,8 +365,8 @@ def execute(conn: Connection, job: dict) -> None:
             resume_browse(conn, job, owner, bot, build, byok, result, chat_turn)
         return
 
-    if job["kind"] == "routine":
-        run_routine(conn, job, owner, bot, build, byok)
+    if job["kind"] in {"routine", "delegate"}:
+        run_background_task(conn, job, owner, bot, build, byok)
         return
     if job["kind"] == "mcp":
         run_tool(conn, job, owner, bot, build, byok)
@@ -371,20 +378,6 @@ def execute(conn: Connection, job: dict) -> None:
         push_work(conn, job, owner)
         return
 
-    meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
-    try:
-        with conn.transaction(), usage.recording() as calls:
-            with meter.reserve(bot.model_tier) as plan:
-                decision = build(plan.tier).decide(ChatContext(
-                    history=[], recent_checks=[], message=job["goal"], bot=bot, delegated=True,
-                ))
-                if not isinstance(decision, Reply):
-                    raise ProviderError("O bot não entregou uma resposta textual para a tarefa.")
-                meter.charge(plan, credits.credits_for(plan.tier, calls), job["bot_id"], "reply")
-            usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
-            conclude(conn, job, "done", decision.text)
-    except (credits.LimitReached, ProviderError) as exc:
-        conclude(conn, job, "error", str(exc))
 
 
 def resume_browse(
@@ -473,67 +466,136 @@ def last_result(conn: Connection, job: dict) -> str | None:
     row = conn.execute(
         """SELECT payload->>'result' AS result FROM messages
            WHERE conversation_id = %s AND kind = 'routine' AND id < %s
-               AND payload->>'routine_id' = %s AND payload ? 'result'
+               AND payload->>'routine_id' = %s AND payload->>'status' = 'done' AND payload ? 'result'
+               AND payload->>'quiet' IS DISTINCT FROM 'true'
            ORDER BY id DESC LIMIT 1""",
         (job["conversation_id"], job["card_id"], routine_id),
     ).fetchone()
     return row["result"] if row else None
 
 
-def run_routine(
+def run_background_task(
     conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
     build: Callable[[str], LLMProvider], byok: bool,
 ) -> None:
-    """Uma execução da rotina: o bot pesquisa e responde, ou usa o navegador se precisar."""
+    routine = job["kind"] == "routine"
+    data = job["payload"] or {}
+    pending = data.get("task_browse")
+    saved_result = data.get("result")
     with conn.transaction():
         update_card(conn, job["card_id"], "running", step="Trabalhando…")
+        last = last_result(conn, job) if routine else None
+        memories = memory.load(conn, owner.company_id, owner.user_id, query=job["goal"]) if routine else []
+
+    if pending:
+        context = ChatContext.model_validate(pending["context"])
+        context.memories = memories
+        context.think = routine
+        with conn.transaction():
+            try:
+                files = attachments.owned(conn, owner.company_id, owner.user_id, [UUID(item["id"]) for item in pending["files"]])
+            except attachments.AttachmentError as exc:
+                conclude(conn, job, "error", str(exc))
+                return
+        if sum(item["size"] for item in files) <= python_sandbox.MAX_INPUT:
+            context.sandbox_files = attachments.for_sandbox(files)
+    else:
+        context = ChatContext(
+            history=[], recent_checks=[], message=routines.run_message(job["goal"]) if routine else job["goal"],
+            bot=bot, routine=routine, delegated=not routine, agent_mode=True,
+            last_result=last, memories=memories, think=routine,
+        )
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
-    with conn.transaction():
-        last = last_result(conn, job)
-        memories = memory.load(conn, owner.company_id, owner.user_id, query=job["goal"])
-    try:
+    reattach = False
+    if pending and saved_result is None:
+        recovery = retry_task_browser(conn, job, pending)
+        if recovery is None:
+            return
+        reattach = recovery
+    while True:
+        if pending:
+            result = ToolResult.model_validate(saved_result) if saved_result else run_background_browser(
+                conn, job, owner, bot, build, byok, pending, reattach=reattach,
+            )
+            if result is None:
+                return
+            context.tool_results.append(result)
         with conn.transaction(), usage.recording() as calls:
-            with meter.reserve(bot.model_tier) as plan:
-                decision = build(plan.tier).decide(ChatContext(
-                    history=[], recent_checks=[], message=routines.run_message(job["goal"]),
-                    bot=bot, routine=True, agent_mode=True, last_result=last, memories=memories,
-                    think=True,
-                ))
-                meter.charge(plan, credits.credits_for(plan.tier, calls), job["bot_id"], "reply")
+            billing = credits.TurnBilling(meter, build, calls, {id(bot): job["bot_id"]})
+            outcome = run_turn(
+                conn, owner.company_id, job["conversation_id"], context, [bot], billing=billing, task_mode=True,
+                resumed_steps=pending["steps"] if pending else 0, task_artifacts=pending["files"] if pending else None,
+            )
             usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
-    except (credits.LimitReached, ProviderError) as exc:
-        conclude(conn, job, "error", f"Não consegui rodar a rotina: {exc}")
-        return
-    if isinstance(decision, Reply):
-        # Sem novidade desde a última vez: só o card registra, sem mensagem nova.
-        quiet = decision.quiet and last is not None
-        extras = {"suggestions": decision.suggestions} if decision.suggestions else None
-        conclude(conn, job, "done", decision.text, quiet=quiet, payload=extras)
-        return
-    if not isinstance(decision, Browse):
-        conclude(conn, job, "error", "Não consegui entregar o resultado desta rotina. "
-                 "Tento de novo no próximo horário.")
-        return
-    # Precisa de um site: o card do navegador mostra os passos ao vivo, como no chat.
+            if isinstance(outcome, TaskDelivery):
+                conclude(conn, job, outcome.status, outcome.text, quiet=outcome.quiet, payload=outcome.payload)
+                return
+            if not isinstance(outcome, TaskBrowse):
+                conclude(conn, job, "error", "Não consegui entregar o resultado desta tarefa.")
+                return
+            pending = save_task_browser(conn, job, context, outcome)
+            saved_result = None
+            reattach = False
+
+
+def retry_task_browser(conn: Connection, job: dict, pending: dict) -> bool | None:
+    """Devolve se a sessão continua viva, ou None quando a tarefa já encerrou."""
+    try:
+        existing = browser.agent_state(job["bot_id"])
+    except browser.BrowserUnavailable:
+        existing = {}
+    if existing.get("run_id") == job["id"]:
+        return True
+    if pending.get("retried"):
+        text = "A leitura foi interrompida. Execute a tarefa novamente para consultar o site."
+        with conn.transaction():
+            update_card(conn, pending["card_id"], "error", step=None)
+            conclude(conn, job, "error", text)
+        return None
     with conn.transaction():
-        update_card(conn, job["card_id"], "running", step="Usando o navegador…")
-        browse_card = post(conn, job["conversation_id"], f"Vou usar meu navegador para: {decision.goal}",
-                           job["bot_name"], "browse", {
-                               "bot_id": str(job["bot_id"]), "bot_name": job["bot_name"],
-                               "goal": decision.goal, "status": "queued",
-                               "step": "Abrindo o navegador…", "steps": [],
-                           })
+        conn.execute(
+            """UPDATE agent_jobs SET payload = jsonb_set(payload, '{task_browse,retried}', 'true') WHERE id = %s""",
+            (job["id"],),
+        )
+    return False
+
+
+def save_task_browser(conn: Connection, job: dict, context: ChatContext, outcome: TaskBrowse) -> dict:
+    choice = outcome.decision
+    update_card(conn, job["card_id"], "running", step="Usando o navegador…")
+    card_id = post(conn, job["conversation_id"], f"Vou usar meu navegador para: {choice.goal}", job["bot_name"], "browse", {
+        "bot_id": str(job["bot_id"]), "bot_name": job["bot_name"], "goal": choice.goal, "status": "queued",
+        "step": "Abrindo o navegador…", "steps": [], "silent_push": True,
+    })
+    pending = {
+        "card_id": card_id, "goal": choice.goal, "url": choice.url, "steps": outcome.steps, "files": outcome.files,
+        "context": context.model_dump(mode="json", exclude={"bot", "tools", "dev_repo", "memories"}),
+    }
+    conn.execute(
+        """UPDATE agent_jobs SET payload = (coalesce(payload, '{}'::jsonb) - 'result' - 'browse_checkpoint') || %s
+           WHERE id = %s""",
+        (Jsonb({"task_browse": pending}), job["id"]),
+    )
+    return pending
+
+
+def run_background_browser(
+    conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
+    build: Callable[[str], LLMProvider], byok: bool, pending: dict, *, reattach: bool = False,
+) -> ToolResult | None:
     run = agent.Run(agent.AgentJob(
         company_id=owner.company_id, user_id=owner.user_id,
         conversation_id=job["conversation_id"], conversation_bot_id=job["conversation_bot_id"],
-        bot_id=job["bot_id"], profile=bot, goal=decision.goal, start_url=decision.url,
-        card_id=browse_card, byok=byok, tier=credits.agent_tier(bot.model_tier),
+        bot_id=job["bot_id"], profile=bot, goal=pending["goal"], start_url=pending["url"],
+        card_id=pending["card_id"], byok=byok, tier=credits.agent_tier(bot.model_tier), read_only=True,
         provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
+        capture_page=agent.wants_screenshot(job["goal"]),
     ), conn)
-    run.run(job["id"])
-    # O card da rotina mostra como o navegador terminou: feito, pediu ação, limite, parado ou erro.
-    with conn.transaction():
-        update_card(conn, job["card_id"], routine_outcome(run.card.get("status")), step=None)
+    result = run.run(job["id"], resume=True, reattach=reattach)
+    if result is None:
+        with conn.transaction():
+            update_card(conn, job["card_id"], routine_outcome(run.card.get("status")), step=None)
+    return result
 
 
 BROWSE_OUTCOMES = {"done", "ask", "limit", "stopped"}
@@ -744,7 +806,7 @@ def push_work(conn: Connection, job: dict, owner: IntegrationOwner) -> None:
 def process_one(conn: Connection) -> bool:
     with conn.transaction():
         candidates = conn.execute(
-            """SELECT j.id FROM agent_jobs j JOIN conversations c ON c.id = j.conversation_id
+            """SELECT j.id, j.bot_id FROM agent_jobs j JOIN conversations c ON c.id = j.conversation_id
                JOIN users u ON u.company_id = c.company_id AND u.id = c.user_id
                JOIN companies company ON company.id = c.company_id
                WHERE j.state <> 'finished' AND (NOT company.is_demo OR %s)
@@ -754,10 +816,17 @@ def process_one(conn: Connection) -> bool:
     for candidate in candidates:
         # Namespace negativo e separado dos locks de franquia/migração.
         lock = -candidate["id"]
+        bot_id = candidate["bot_id"]
         with conn.transaction():
+            if bot_id is not None and not conn.execute(
+                "SELECT pg_try_advisory_lock(%s, hashtext(%s::text)) AS acquired", (BOT_JOB_LOCK, bot_id),
+            ).fetchone()["acquired"]:
+                continue
             acquired = conn.execute(
                 "SELECT pg_try_advisory_lock(%s) AS acquired", (lock,)
             ).fetchone()["acquired"]
+            if not acquired and bot_id is not None:
+                conn.execute("SELECT pg_advisory_unlock(%s, hashtext(%s::text))", (BOT_JOB_LOCK, bot_id))
         if not acquired:
             continue
         try:
@@ -785,21 +854,36 @@ def process_one(conn: Connection) -> bool:
         finally:
             with conn.transaction():
                 conn.execute("SELECT pg_advisory_unlock(%s)", (lock,))
+                if bot_id is not None:
+                    conn.execute("SELECT pg_advisory_unlock(%s, hashtext(%s::text))", (BOT_JOB_LOCK, bot_id))
     return False
+
+
+def run_worker(stop: Event) -> None:
+    while not stop.is_set():
+        try:
+            with connect() as conn:
+                while not stop.is_set():
+                    if not process_one(conn):
+                        stop.wait(1)
+        except Error:
+            logger.exception("Falha no worker de agentes. Nova tentativa em 2 segundos.")
+            stop.wait(2)
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
     heartbeat.start()
-    while True:
+    workers = min(8, max(1, int(os.getenv("AGENT_JOB_WORKERS") or "2")))
+    stop = Event()
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="agent-job") as pool:
+        futures = [pool.submit(run_worker, stop) for _ in range(workers)]
         try:
-            with connect() as conn:
-                while True:
-                    if not process_one(conn):
-                        time.sleep(1)
-        except Error:
-            logger.exception("Falha no worker de agentes. Nova tentativa em 2 segundos.")
-            time.sleep(2)
+            done, _ = wait(futures, return_when=FIRST_EXCEPTION)
+            for future in done:
+                future.result()
+        finally:
+            stop.set()
 
 
 if __name__ == "__main__":
