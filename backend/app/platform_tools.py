@@ -5,10 +5,14 @@ super admins; cada ação que muda algo fica no registro da Plataforma.
 """
 
 import logging
+import os
+import time
 import traceback
 from datetime import datetime
 from typing import Any
 from uuid import UUID
+
+import httpx
 
 from . import browser, workstation
 from .db import Connection, connect
@@ -357,6 +361,112 @@ def end_user_sessions(conn: Connection, actor_id: UUID, user_id: UUID) -> int:
     ).fetchall()
     audit(conn, actor_id, target["company_id"], "user.sessions_ended", target["email"])
     return len(rows)
+
+
+# ------------------------------------------------------------------ catálogo de modelos
+
+SUGGESTED_MODELS = [
+    ("opencode", "muse-ember-1.1-free"),
+    ("server", "qwen3-coder-plus"),
+    ("server", "qwen-audio-3.0-realtime-plus"),
+    ("server", "qwen-image-2.0-pro"),
+    ("server", "wan2.6-t2v"),
+]
+_catalog_cache: tuple[float, dict[str, Any]] | None = None
+
+
+def classify_model(model_id: str) -> list[str]:
+    """Categorias prováveis de um modelo pelo nome (heurística para montar os seletores)."""
+    name = model_id.lower()
+    categories: list[str] = []
+    if "image" in name:
+        categories.append("image")
+    if "wan" in name or "t2v" in name or "video" in name:
+        categories.append("video")
+    if "audio" in name or "realtime" in name or name.startswith("tts"):
+        categories.append("voice")
+    if "coder" in name or "ember" in name or "-code" in name:
+        categories.extend(["chat", "coder"])
+    elif not categories:
+        categories.append("chat")
+    return categories
+
+
+def _fetch_model_ids(base_url: str, api_key: str) -> list[str]:
+    with httpx.Client(timeout=10, trust_env=False) as client:
+        response = client.get(
+            f"{base_url.rstrip('/')}/models",
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
+        )
+        response.raise_for_status()
+        payload = response.json()
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return []
+    return [str(row["id"]) for row in rows if isinstance(row, dict) and row.get("id")]
+
+
+def model_catalog() -> dict[str, Any]:
+    """Modelos disponíveis nas APIs configuradas (servidor + OpenCode), com cache de 5 min."""
+    global _catalog_cache
+    now = time.monotonic()
+    if _catalog_cache is not None and _catalog_cache[0] > now:
+        return {**_catalog_cache[1], "cached": True}
+    sources: dict[str, str] = {}
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for source, model_id in SUGGESTED_MODELS:
+        found[(source, model_id)] = {
+            "id": model_id, "source": source, "categories": classify_model(model_id),
+        }
+    mode = os.getenv("LLM_PROVIDER", "mock").strip()
+    if mode == "openai_compatible":
+        base_url = os.getenv("LLM_BASE_URL", "").strip()
+        key = os.getenv("LLM_API_KEY", "").strip()
+        if base_url and key:
+            try:
+                for model_id in _fetch_model_ids(base_url, key):
+                    found.setdefault(("server", model_id), {
+                        "id": model_id, "source": "server", "categories": classify_model(model_id),
+                    })
+                sources["server"] = "ok"
+            except Exception:  # noqa: BLE001 - catálogo parcial vale mais que erro no painel
+                sources["server"] = "unavailable"
+        else:
+            sources["server"] = "not_configured"
+    elif mode in {"ollama", "lmstudio"}:
+        try:
+            from .integrations import list_local_models
+
+            for model_id in list_local_models(mode):
+                found.setdefault(("local", model_id), {
+                    "id": model_id, "source": "local", "categories": classify_model(model_id),
+                })
+            sources["local"] = "ok"
+        except Exception:  # noqa: BLE001
+            sources["local"] = "unavailable"
+    else:
+        sources["server"] = "not_configured"
+    opencode_key = (os.getenv("WORKSTATION_MODEL_API_KEY", "").strip()
+                    or os.getenv("OPENCODE_API_KEY", "").strip())
+    if opencode_key:
+        try:
+            base = (os.getenv("WORKSTATION_MODEL_BASE_URL", "").strip()
+                    or "https://opencode.ai/inference/openai/v1")
+            for model_id in _fetch_model_ids(base, opencode_key):
+                found.setdefault(("opencode", model_id), {
+                    "id": model_id, "source": "opencode", "categories": classify_model(model_id),
+                })
+            sources["opencode"] = "ok"
+        except Exception:  # noqa: BLE001
+            sources["opencode"] = "unavailable"
+    else:
+        sources["opencode"] = "not_configured"
+    result = {
+        "models": sorted(found.values(), key=lambda item: (item["source"], item["id"])),
+        "sources": sources, "cached": False,
+    }
+    _catalog_cache = (now + 300, result)
+    return result
 
 
 # ------------------------------------------------------------------ acessar empresa

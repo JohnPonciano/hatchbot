@@ -77,6 +77,8 @@ services:
       VOICE_ENABLED: ${VOICE_ENABLED:-0}
       VOICE_REALTIME_URL: ${VOICE_REALTIME_URL:-}
       VOICE_MODEL: ${VOICE_MODEL:-qwen-audio-3.0-realtime-plus}
+      IMAGE_MODEL: ${IMAGE_MODEL:-}
+      VIDEO_MODEL: ${VIDEO_MODEL:-}
       VOICE_MAX_SECONDS: ${VOICE_MAX_SECONDS:-120}
       VOICE_CALL_MAX_MINUTES: ${VOICE_CALL_MAX_MINUTES:-15}
       VOICE_VOICES: ${VOICE_VOICES:-}
@@ -120,6 +122,11 @@ services:
       WORKSTATION_DEFAULT_AGENT: ${WORKSTATION_DEFAULT_AGENT:-opencode}
       # Modelo de codificação do servidor para OpenCode/Qwen (vazio: qwen3-coder-plus no Alibaba).
       LLM_MODEL_CODE: ${LLM_MODEL_CODE:-}
+      # Modelo dedicado do OpenCode (opcional): base, modelo e chave próprios, sem trocar o chat.
+      WORKSTATION_MODEL_BASE_URL: ${WORKSTATION_MODEL_BASE_URL:-}
+      WORKSTATION_MODEL: ${WORKSTATION_MODEL:-}
+      WORKSTATION_MODEL_API_KEY: ${WORKSTATION_MODEL_API_KEY:-}
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
       WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
     extra_hosts:
       # Deixa o container falar com Ollama/LM Studio rodando na máquina host.
@@ -159,6 +166,8 @@ services:
       VOICE_ENABLED: ${VOICE_ENABLED:-0}
       VOICE_REALTIME_URL: ${VOICE_REALTIME_URL:-}
       VOICE_MODEL: ${VOICE_MODEL:-qwen-audio-3.0-realtime-plus}
+      IMAGE_MODEL: ${IMAGE_MODEL:-}
+      VIDEO_MODEL: ${VIDEO_MODEL:-}
       VOICE_MAX_SECONDS: ${VOICE_MAX_SECONDS:-120}
       VOICE_CALL_MAX_MINUTES: ${VOICE_CALL_MAX_MINUTES:-15}
       VOICE_VOICES: ${VOICE_VOICES:-}
@@ -197,6 +206,11 @@ services:
       WORKSTATION_DEFAULT_AGENT: ${WORKSTATION_DEFAULT_AGENT:-opencode}
       # Modelo de codificação do servidor para OpenCode/Qwen (vazio: qwen3-coder-plus no Alibaba).
       LLM_MODEL_CODE: ${LLM_MODEL_CODE:-}
+      # Modelo dedicado do OpenCode (opcional): base, modelo e chave próprios, sem trocar o chat.
+      WORKSTATION_MODEL_BASE_URL: ${WORKSTATION_MODEL_BASE_URL:-}
+      WORKSTATION_MODEL: ${WORKSTATION_MODEL:-}
+      WORKSTATION_MODEL_API_KEY: ${WORKSTATION_MODEL_API_KEY:-}
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
       WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
     extra_hosts:
       - host.docker.internal:host-gateway
@@ -237,6 +251,8 @@ services:
       VOICE_ENABLED: ${VOICE_ENABLED:-0}
       VOICE_REALTIME_URL: ${VOICE_REALTIME_URL:-}
       VOICE_MODEL: ${VOICE_MODEL:-qwen-audio-3.0-realtime-plus}
+      IMAGE_MODEL: ${IMAGE_MODEL:-}
+      VIDEO_MODEL: ${VIDEO_MODEL:-}
       VOICE_MAX_SECONDS: ${VOICE_MAX_SECONDS:-120}
       VOICE_CALL_MAX_MINUTES: ${VOICE_CALL_MAX_MINUTES:-15}
       VOICE_VOICES: ${VOICE_VOICES:-}

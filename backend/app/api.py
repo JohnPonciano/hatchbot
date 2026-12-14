@@ -96,6 +96,7 @@ from .providers import (
     ProviderError,
     Teammate,
     server_ai_is_local,
+    tier_model,
 )
 from .templates import BotInput
 from .turns import ChatTurn, TurnCancelled
@@ -2096,6 +2097,89 @@ def platform_default_agent_put(
     with conn.transaction():
         platform.set_setting(conn, "workstation_default_agent", payload.agent, user.id)
         return _default_agent_view(conn)
+
+
+MODEL_SETTING_KEYS = {
+    "chat_rapido": "chat_model_rapido", "chat_equilibrado": "chat_model_equilibrado",
+    "chat_avancado": "chat_model_avancado", "voice_model": "voice_model",
+    "image_model": "image_model", "video_model": "video_model",
+}
+MODEL_DEFAULTS = {
+    "voice_model": "qwen-audio-3.0-realtime-plus",
+    "image_model": "qwen-image-2.0-pro", "video_model": "wan2.6-t2v",
+}
+MODEL_ENV_NAMES = {
+    "chat_rapido": "LLM_MODEL_RAPIDO", "chat_equilibrado": "LLM_MODEL",
+    "chat_avancado": "LLM_MODEL_AVANCADO", "voice_model": "VOICE_MODEL",
+    "image_model": "IMAGE_MODEL", "video_model": "VIDEO_MODEL",
+}
+
+
+def _models_view(conn: Connection) -> dict:
+    def entry(name: str) -> dict:
+        stored = platform.get_setting(conn, MODEL_SETTING_KEYS[name])
+        environment = os.getenv(MODEL_ENV_NAMES[name], "").strip() or None
+        value = stored or environment or MODEL_DEFAULTS.get(name)
+        if name.startswith("chat_"):
+            tier = name.removeprefix("chat_")
+            value = stored or tier_model(tier, conn) or None
+        return {"value": value, "configured": stored, "environment": environment}
+
+    coding = workstation.server_coding_endpoint("opencode", conn)
+    return {
+        "models": {name: entry(name) for name in MODEL_SETTING_KEYS},
+        "coding": {
+            "provider": platform.get_setting(conn, "coding_provider")
+            or ("opencode" if os.getenv("WORKSTATION_MODEL", "").strip() else "server"),
+            "configured_provider": platform.get_setting(conn, "coding_provider"),
+            "model": coding[1] if coding else None,
+            "configured_model": platform.get_setting(conn, "coding_model"),
+            "environment_model": (
+                os.getenv("WORKSTATION_MODEL", "").strip()
+                or os.getenv("LLM_MODEL_CODE", "").strip() or None
+            ),
+        },
+    }
+
+
+class ModelSettingsInput(Payload):
+    chat_rapido: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=200, pattern=r"^[A-Za-z0-9._:/-]*$")] = None
+    chat_equilibrado: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=200, pattern=r"^[A-Za-z0-9._:/-]*$")] = None
+    chat_avancado: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=200, pattern=r"^[A-Za-z0-9._:/-]*$")] = None
+    voice_model: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=200, pattern=r"^[A-Za-z0-9._:/-]*$")] = None
+    image_model: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=200, pattern=r"^[A-Za-z0-9._:/-]*$")] = None
+    video_model: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=200, pattern=r"^[A-Za-z0-9._:/-]*$")] = None
+    coding_provider: Literal["server", "opencode"] | None = None
+    coding_model: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=200, pattern=r"^[A-Za-z0-9._:/-]*$")] = None
+
+
+@router.get("/platform/settings/models")
+def platform_models_get(conn: DB, user: PlatformAdmin) -> dict:
+    with conn.transaction():
+        return _models_view(conn)
+
+
+@router.put("/platform/settings/models")
+def platform_models_put(payload: ModelSettingsInput, conn: DB, user: PlatformAdmin) -> dict:
+    values = {name: (getattr(payload, name) or None) for name in MODEL_SETTING_KEYS}
+    values["coding_provider"] = payload.coding_provider
+    values["coding_model"] = payload.coding_model or None
+    with conn.transaction():
+        for name, value in values.items():
+            platform.set_setting(conn, MODEL_SETTING_KEYS.get(name, name), value, user.id)
+        return _models_view(conn)
+
+
+@router.get("/platform/settings/model-catalog")
+def platform_model_catalog(conn: DB, user: PlatformAdmin) -> dict:
+    return platform_tools.model_catalog()
 
 
 @router.get("/platform/announcements")

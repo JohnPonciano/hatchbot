@@ -58,7 +58,7 @@ def default_agent(conn: Connection | None = None) -> Agent:
     configured = os.getenv("WORKSTATION_DEFAULT_AGENT", "").strip()
     if configured in SERVER_ENDPOINT_AGENTS:
         return configured  # type: ignore[return-value]
-    return "opencode" if server_coding_endpoint() is not None else "qwen"
+    return "opencode" if server_coding_endpoint("opencode", conn) is not None else "qwen"
 
 
 def valid_branch(name: str) -> bool:
@@ -146,18 +146,51 @@ def scope(owner: IntegrationOwner, bot_id: UUID, what: str) -> str:
     return f"{owner.company_id}:{owner.user_id}:dev:{bot_id}:{what}"
 
 
-def server_coding_endpoint() -> tuple[str, str, str] | None:
-    """Endereço, modelo e chave da IA do servidor para Qwen Code e OpenCode (API compatível com OpenAI)."""
+def _model_setting(conn: Connection | None, key: str) -> str | None:
+    from .platform import get_setting, get_setting_cached
+
+    return get_setting(conn, key) if conn is not None else get_setting_cached(key)
+
+
+def server_coding_endpoint(
+    agent: Agent = "opencode", conn: Connection | None = None
+) -> tuple[str, str, str] | None:
+    """Endereço, modelo e chave de codificação do servidor (API compatível com OpenAI).
+
+    Para o OpenCode: Plataforma (coding_provider/coding_model) > WORKSTATION_MODEL_* >
+    LLM do chat. É assim que o operador aponta os bots para um modelo dedicado (ex.: o
+    Muse Ember 1.1 Free da OpenCode, via https://opencode.ai/inference/openai/v1).
+    """
     from .providers import tier_model
 
+    provider_setting = _model_setting(conn, "coding_provider") if agent == "opencode" else None
+    db_model = _model_setting(conn, "coding_model")
+    if agent == "opencode" and provider_setting == "opencode":
+        base_url = (os.getenv("WORKSTATION_MODEL_BASE_URL", "").strip()
+                    or "https://opencode.ai/inference/openai/v1")
+        model = db_model or os.getenv("WORKSTATION_MODEL", "").strip() or "muse-ember-1.1-free"
+        key = (os.getenv("WORKSTATION_MODEL_API_KEY", "").strip()
+               or os.getenv("OPENCODE_API_KEY", "").strip())
+        if base_url and model and key:
+            return base_url, model, key
+        # Sem chave dedicada configurada, cai para o endpoint do servidor abaixo.
+    if agent == "opencode":
+        dedicated = (
+            os.getenv("WORKSTATION_MODEL_BASE_URL", "").strip(),
+            db_model or os.getenv("WORKSTATION_MODEL", "").strip(),
+            os.getenv("WORKSTATION_MODEL_API_KEY", "").strip(),
+        )
+        if all(dedicated):
+            return dedicated  # type: ignore[return-value]
     base_url = os.getenv("LLM_BASE_URL", "").strip()
     key = os.getenv("LLM_API_KEY", "").strip()
     if os.getenv("LLM_PROVIDER", "mock") != "openai_compatible" or not base_url or not key:
         return None
     alibaba = "dashscope" in base_url or "aliyuncs.com" in base_url
     model = (
-        os.getenv("LLM_MODEL_CODE", "").strip()
-        or ("qwen3-coder-plus" if alibaba else tier_model("avancado"))
+        (db_model if agent in SERVER_ENDPOINT_AGENTS and provider_setting in (None, "server") else "")
+        or os.getenv("LLM_MODEL_CODE", "").strip()
+        or ("qwen3-coder-plus" if alibaba else tier_model("avancado", conn))
     )
     return (base_url, model, key) if model else None
 
@@ -165,7 +198,7 @@ def server_coding_endpoint() -> tuple[str, str, str] | None:
 def company_machine(owner: IntegrationOwner, bot_id: UUID,
                     conn: Connection | None = None) -> Machine | None:
     """Máquina padrão de todo bot: a pasta de trabalho da empresa, com o agente padrão global."""
-    if not configured() or server_coding_endpoint() is None:
+    if not configured() or server_coding_endpoint(default_agent(conn), conn) is None:
         return None
     return Machine(bot_id, "", "main", default_agent(conn), None, None, company_id=owner.company_id)
 
@@ -198,7 +231,9 @@ def describe(conn: Connection, owner: IntegrationOwner, bot_id: UUID) -> dict[st
         return None
     shared = machine.encrypted_agent_key is None and (
         workspace_key(conn, owner, machine.agent) is not None
-        or (machine.agent in SERVER_ENDPOINT_AGENTS and server_coding_endpoint() is not None)
+        or (machine.agent in SERVER_ENDPOINT_AGENTS
+            and (server_coding_endpoint(machine.agent, conn) is not None
+                 or server_coding_endpoint("opencode", conn) is not None))
     )
     return machine.public(shared)
 
@@ -267,7 +302,7 @@ def secrets_for(conn: Connection, owner: IntegrationOwner, machine: Machine) -> 
         if machine.encrypted_agent_key else workspace_key(conn, owner, machine.agent)
     )
     if not key and machine.agent in SERVER_ENDPOINT_AGENTS:
-        server = server_coding_endpoint()
+        server = server_coding_endpoint(machine.agent, conn) or server_coding_endpoint("opencode", conn)
         key = server[2] if server else None
     if not key:
         if machine.agent in SERVER_ENDPOINT_AGENTS:
@@ -280,9 +315,11 @@ def secrets_for(conn: Connection, owner: IntegrationOwner, machine: Machine) -> 
     return github, key
 
 
-def endpoint_for(machine: Machine) -> dict[str, str]:
-    """Para OpenCode e Qwen Code: o endereço e o modelo da API do servidor."""
-    server = server_coding_endpoint() if machine.agent in SERVER_ENDPOINT_AGENTS else None
+def endpoint_for(machine: Machine, conn: Connection | None = None) -> dict[str, str]:
+    """Para OpenCode e Qwen Code: o endereço e o modelo de codificação do servidor."""
+    if machine.agent not in SERVER_ENDPOINT_AGENTS:
+        return {}
+    server = server_coding_endpoint(machine.agent, conn) or server_coding_endpoint("opencode", conn)
     return {"agent_base_url": server[0], "agent_model": server[1]} if server else {}
 
 

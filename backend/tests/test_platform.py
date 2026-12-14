@@ -180,6 +180,57 @@ def test_platform_default_agent_setting(database, monkeypatch):  # noqa: F811
     assert "settings.workstation_default_agent" in actions
 
 
+def test_platform_model_settings(database, monkeypatch):  # noqa: F811
+    from uuid import UUID
+
+    from app import platform_tools, providers, voice
+    from app import workstation as ws
+
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    monkeypatch.setenv("LLM_MODEL", "env-equilibrado")
+    monkeypatch.setenv("LLM_MODEL_AVANCADO", "env-avancado")
+    monkeypatch.delenv("WORKSTATION_MODEL_API_KEY", raising=False)
+    view = ana.get("/api/platform/settings/models").json()
+    assert view["models"]["chat_avancado"] == {
+        "value": "env-avancado", "configured": None, "environment": "env-avancado"}
+    assert bruno.put("/api/platform/settings/models", json={}).status_code == 403
+    body = {
+        "chat_rapido": "qwen3.7-flash", "chat_equilibrado": None,
+        "chat_avancado": "qwen3.8-max", "voice_model": "qwen-audio-3.0-realtime-plus",
+        "image_model": "qwen-image-2.0-pro", "video_model": "wan2.6-t2v",
+        "coding_provider": "opencode", "coding_model": "muse-ember-1.1-free",
+    }
+    updated = ana.put("/api/platform/settings/models", json=body).json()
+    assert updated["models"]["chat_avancado"]["configured"] == "qwen3.8-max"
+    assert updated["coding"]["configured_provider"] == "opencode"
+    assert updated["coding"]["configured_model"] == "muse-ember-1.1-free"
+    # Sem conexão explícita, a leitura cacheada enxerga o que o painel gravou.
+    assert providers.tier_model("avancado") == "qwen3.8-max"
+    assert voice.model() == "qwen-audio-3.0-realtime-plus"
+    assert providers.image_model() == "qwen-image-2.0-pro"
+    assert providers.video_model() == "wan2.6-t2v"
+    monkeypatch.setenv("OPENCODE_API_KEY", "oc-test")
+    own_company, ana_id = company_of(ana, "ana@demo.local")
+    with database() as conn:
+        endpoint = ws.server_coding_endpoint("opencode", conn)
+        assert endpoint is not None and endpoint[1] == "muse-ember-1.1-free"
+        assert endpoint[0].endswith("opencode.ai/inference/openai/v1")
+        machine = ws.Machine(
+            UUID(ana_id), "", "main", "opencode", None, None, company_id=UUID(own_company))
+        assert ws.endpoint_for(machine, conn)["agent_model"] == "muse-ember-1.1-free"
+    assert "coder" in platform_tools.classify_model("muse-ember-1.1-free")
+    assert platform_tools.classify_model("qwen-image-2.0-pro") == ["image"]
+    assert platform_tools.classify_model("wan2.6-t2v") == ["video"]
+    assert "voice" in platform_tools.classify_model("qwen-audio-3.0-realtime-plus")
+    monkeypatch.setattr(platform_tools, "_catalog_cache", None)
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    catalog = ana.get("/api/platform/settings/model-catalog").json()
+    assert any(m["id"] == "muse-ember-1.1-free" for m in catalog["models"])
+    actions = [row["action"] for row in ana.get("/api/platform/audit").json()]
+    assert "settings.chat_model_avancado" in actions
+
+
 def test_plan_and_courtesy_credits(database):  # noqa: F811
     ana = login(client())
     bruno = login(client(), "bruno@demo.local")
