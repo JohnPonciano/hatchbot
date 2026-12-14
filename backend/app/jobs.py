@@ -308,14 +308,21 @@ def execute(conn: Connection, job: dict) -> None:
         return
     data = job["payload"] or {}
     browser_result = data.get("result") if job["kind"] == "browse" else None
-    if job["state"] == "running" and job["kind"] == "browse" and browser_result is None:
-        browser.agent_finish(job["bot_id"])
-        conclude(
-            conn, job, "error",
-            "A navegação foi interrompida por um reinício. Abra o navegador para conferir onde parou."
-            " Para continuar, inicie uma nova tarefa.",
-        )
-        return
+    interrupted = job["state"] == "running" and job["kind"] == "browse" and browser_result is None
+    if interrupted:
+        try:
+            existing = browser.agent_state(job["bot_id"])
+        except browser.BrowserUnavailable:
+            existing = {}
+        if existing.get("run_id") == job["id"]:
+            browser.agent_finish(job["bot_id"])
+        if not data.get("read_only") or data.get("browse_retried"):
+            conclude(
+                conn, job, "error",
+                "A navegação foi interrompida por um reinício. Abra o navegador para conferir onde parou."
+                " Para continuar, inicie uma nova tarefa.",
+            )
+            return
 
     if job["state"] == "running" and job["kind"] == "routine":
         conclude(conn, job, "error", "Esta execução da rotina foi interrompida por um reinício. "
@@ -336,6 +343,11 @@ def execute(conn: Connection, job: dict) -> None:
             return
         integration = load_integration(conn, owner)
         conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
+        if interrupted:
+            conn.execute(
+                "UPDATE agent_jobs SET payload = payload || '{\"browse_retried\": true}'::jsonb WHERE id = %s",
+                (job["id"],),
+            )
         if browser_result is None:
             update_card(conn, job["card_id"], "running")
     bot = BotProfile(**profile)
@@ -353,7 +365,9 @@ def execute(conn: Connection, job: dict) -> None:
                 read_only=(job["payload"] or {}).get("read_only") is True,
                 provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
                 capture_page=data.get("capture_page", False),
-            ), conn, chat_turn=chat_turn).run(job["id"], resume="turn" in data)
+            ), conn, chat_turn=chat_turn, checkpoint=data.get("browse_checkpoint")).run(
+                job["id"], resume="turn" in data,
+            )
         if result is not None:
             resume_browse(conn, job, owner, bot, build, byok, result, chat_turn)
         return
@@ -536,7 +550,7 @@ def run_routine(
         update_card(conn, job["card_id"], routine_outcome(run.card.get("status")), step=None)
 
 
-BROWSE_OUTCOMES = {"done", "ask", "limit", "stopped"}
+BROWSE_OUTCOMES = {"done", "partial", "ask", "limit", "stopped"}
 
 
 def routine_outcome(status: object) -> str:

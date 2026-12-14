@@ -29,6 +29,7 @@ export function scheduleLabel(minutes: number, at: string | null | undefined) {
 
 const runProblems: Record<string, string> = {
   ask: 'Precisei da sua ação no navegador. Veja abaixo.',
+  partial: 'A coleta ficou parcial. Veja o que consegui encontrar.',
   limit: 'Parei no limite desta execução. Veja abaixo onde parei.',
   stopped: 'O navegador foi parado antes de terminar.',
   error: 'Não deu certo desta vez.',

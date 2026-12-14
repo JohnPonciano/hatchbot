@@ -79,7 +79,7 @@ export interface UserExtras {
   edited?: boolean
 }
 
-export type BrowseStatus = 'queued' | 'running' | 'paused' | 'done' | 'ask' | 'stopped' | 'limit' | 'error'
+export type BrowseStatus = 'queued' | 'running' | 'paused' | 'done' | 'partial' | 'ask' | 'stopped' | 'limit' | 'error'
 
 /** Card do modo agente: o bot usando o próprio navegador, com os passos ao vivo. */
 export interface BrowsePayload {
@@ -134,7 +134,7 @@ export type WatchSource = 'leads' | 'campaign' | 'inbox'
 export interface RoutinePayload {
   action?: never
   stage: 'proposal' | 'run'
-  status: 'proposed' | 'active' | 'cancelled' | 'queued' | 'running' | 'done' | 'error' | 'ask' | 'limit' | 'stopped'
+  status: 'proposed' | 'active' | 'cancelled' | 'queued' | 'running' | 'done' | 'partial' | 'error' | 'ask' | 'limit' | 'stopped'
   goal: string
   schedule: string
   interval_minutes?: number
