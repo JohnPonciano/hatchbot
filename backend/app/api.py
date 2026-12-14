@@ -2367,6 +2367,9 @@ class StepNotifier:
         if self.conn is None:
             self.conn = connect()
             self.conn.autocommit = True
+            # O aviso usa uma conexão separada. Se o turno ainda segura o lock da
+            # conversa, não bloqueie a própria resposta esperando o heartbeat.
+            self.conn.execute("SET lock_timeout = '250ms'")
         return self.conn
 
     def publish(self, event: dict, heartbeat: bool) -> None:
