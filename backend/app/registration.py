@@ -340,11 +340,16 @@ def local_registration_available(conn: Connection, hostname: str | None) -> bool
 
 
 def create_workspace_owner(conn: Connection, payload: WorkspaceSignup, email: str) -> None:
+    # Unicidade global do cadastro público preservada por lock + checagem: o índice é
+    # por empresa (para a linha-sombra do super admin), então não dá para mirar nele.
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (email,))
+    if conn.execute("SELECT 1 FROM users WHERE email = %s", (email,)).fetchone():
+        raise WorkspaceError(409, "Este cadastro não pôde ser concluído. Tente entrar com seu e-mail.")
     company_id = create_workspace(conn, payload.company)
     user = conn.execute(
         """INSERT INTO users (id, company_id, email, name, password_hash, role)
            VALUES (gen_random_uuid(), %s, %s, %s, %s, 'admin')
-           ON CONFLICT (email) DO NOTHING RETURNING id""",
+           ON CONFLICT (company_id, email) DO NOTHING RETURNING id""",
         (company_id, email, payload.name, hash_password(payload.password)),
     ).fetchone()
     if not user:
