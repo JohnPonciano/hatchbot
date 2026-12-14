@@ -72,8 +72,8 @@ export function ApprovedNotice({ approved, onClose }: { approved: ApprovedSignup
   const [copied, setCopied] = useState(false)
   return <div className="platform-approved" role="status">
     <p><strong>{approved.company}</strong>: convite criado para {approved.email}. {approved.emailed
-      ? <>Ele já foi enviado por e-mail.</>
-      : <>O e-mail não está configurado, então mande este link para a pessoa.</>} Vale até {when.format(new Date(approved.expires_at))} e só aparece agora.</p>
+      ? <>O provedor de e-mail aceitou o convite.</>
+      : <>O envio por e-mail falhou ou está indisponível. Compartilhe este link com a pessoa.</>} Vale até {when.format(new Date(approved.expires_at))} e só aparece agora.</p>
     <div className="platform-approved-link">
       <input readOnly value={approved.link} aria-label="Link do convite" onFocus={event => event.target.select()} />
       <button className="secondary" type="button" onClick={() => {
