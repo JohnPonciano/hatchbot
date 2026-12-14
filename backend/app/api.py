@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from email.errors import HeaderParseError
 from ipaddress import ip_address
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, unquote, urlsplit
@@ -567,11 +568,14 @@ def invite_member(payload: InviteInput, conn: DB, user: WorkspaceAdmin) -> NewIn
     if mail is None or company is None:
         return created
     link = f"{mail.public_url}/#convite={created.token}"
-    return created.model_copy(update={
-        "emailed": signups.send_member_invite(
+    try:
+        emailed = signups.send_member_invite(
             mail, payload.email, company["name"], payload.role, link
         )
-    })
+    except (ValueError, HeaderParseError) as exc:
+        logger.warning("Convite criado, mas o e-mail não pôde ser montado: %s", type(exc).__name__)
+        emailed = False
+    return created.model_copy(update={"emailed": emailed})
 
 
 @router.post("/workspace/invitations/{invite_id}/revoke", status_code=204)
