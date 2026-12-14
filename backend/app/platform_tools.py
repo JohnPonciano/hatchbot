@@ -359,6 +359,55 @@ def end_user_sessions(conn: Connection, actor_id: UUID, user_id: UUID) -> int:
     return len(rows)
 
 
+# ------------------------------------------------------------------ acessar empresa
+
+ACCESS_SECONDS = IMPERSONATION_SECONDS
+
+
+def access_company(conn: Connection, actor_id: UUID, company_id: UUID, token_hash: str) -> None:
+    """Abre uma sessão de 1 h do super admin no contexto de outra empresa (sem virar membro).
+
+    A sessão roda como uma linha de usuário da empresa alvo com o e-mail do super admin:
+    é essa identidade que satisfaz as FKs (company_id, user_id) e o papel de admin do tenant.
+    A linha é reutilizada a cada acesso; o login continua caindo na conta-casa (ver login).
+    """
+    actor = conn.execute(
+        """SELECT email, name, password_hash, company_id, platform_admin, disabled_at
+           FROM users WHERE id = %s""",
+        (actor_id,),
+    ).fetchone()
+    if actor is None or not actor["platform_admin"]:
+        raise PlatformError(403, "Esta área é só para quem administra a plataforma.")
+    if actor["disabled_at"]:
+        raise PlatformError(403, "Sua conta de super admin está desativada.")
+    target = conn.execute(
+        "SELECT name, suspended_at FROM companies WHERE id = %s", (company_id,)
+    ).fetchone()
+    if target is None:
+        raise PlatformError(404, "Empresa não encontrada.")
+    if company_id == actor["company_id"]:
+        raise PlatformError(409, "Você já está na sua empresa.")
+    if target["suspended_at"]:
+        raise PlatformError(409, "Reative a empresa antes de acessá-la.")
+    shadow = conn.execute(
+        """INSERT INTO users (id, company_id, email, name, password_hash, role,
+               must_change_password, password_expires_at)
+           VALUES (gen_random_uuid(), %s, %s, %s, %s, 'admin', false, NULL)
+           ON CONFLICT (company_id, email) DO UPDATE SET
+               name = EXCLUDED.name, password_hash = EXCLUDED.password_hash,
+               role = 'admin', must_change_password = false,
+               password_expires_at = NULL, disabled_at = NULL
+           RETURNING id""",
+        (company_id, actor["email"], actor["name"], actor["password_hash"]),
+    ).fetchone()
+    conn.execute(
+        """INSERT INTO sessions (token_hash, user_id, expires_at, impersonator_id, active_company_id)
+           VALUES (%s, %s, clock_timestamp() + %s * interval '1 second', %s, %s)""",
+        (token_hash, shadow["id"], ACCESS_SECONDS, actor_id, company_id),
+    )
+    audit(conn, actor_id, company_id, "company.access_started", target["name"])
+
+
 # ------------------------------------------------------------------ entrar como
 
 
