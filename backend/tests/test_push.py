@@ -10,7 +10,9 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from app import push
 from app.actions import post
 from app.worker import process_one
+from tests.test_agent import new_bot
 from tests.test_flow import client, confirm, due_now, login, propose, send
+from tests.test_routines import work
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"),
@@ -111,6 +113,27 @@ def test_expired_push_removes_endpoint(database, subscription, monkeypatch):
             assert push.process_delivery(conn)
             assert not push.process_delivery(conn)
         assert not active(ana)
+
+
+def test_routine_push_depends_on_its_result(database, subscription):
+    ana = login(client())
+    bot_id = new_bot(ana)
+    routine = ana.post('/api/routines', json={
+        'bot_id': bot_id, 'action': 'run_goal', 'interval_minutes': 60, 'goal': 'Ver o preço do dólar',
+    })
+    assert routine.status_code == 201
+    assert ana.post('/api/push/subscribe', json=subscription).status_code == 204
+    run_url = f"/api/routines/{routine.json()['id']}/run"
+
+    for expected in (False, True):
+        assert ana.post(run_url).status_code == 202
+        work(database)
+        history = ana.get('/api/chat', params={'bot_id': bot_id}).json()
+        run = next(message['payload'] for message in reversed(history) if message['kind'] == 'routine')
+        assert run['status'] == 'done' and run.get('quiet', False) is expected
+        with database() as conn:
+            pending = conn.execute('SELECT kind FROM push_deliveries').fetchall()
+        assert pending == [{'kind': 'message'}]
 
 
 def test_web_push_encrypts_and_signs(subscription, monkeypatch):
