@@ -89,63 +89,95 @@ def registration_enabled() -> bool:
 
 def mail_settings() -> MailSettings:
     """Prefere a API SendGrid; SMTP continua disponível para instalações anteriores."""
-    public_url = os.environ["DOT_PUBLIC_URL"].strip().rstrip("/")
-    endpoint = urlsplit(public_url)
+    api_key = os.getenv("DOT_SENDGRID_API_KEY", "").strip()
+    host = os.getenv("DOT_SMTP_HOST", "").strip()
+    if not (api_key or host):
+        raise ValueError("Configure DOT_SENDGRID_API_KEY ou DOT_SMTP_HOST no servidor.")
+    public_url = os.getenv("DOT_PUBLIC_URL", "").strip().rstrip("/")
+    try:
+        endpoint = urlsplit(public_url)
+        endpoint.port
+    except ValueError:
+        raise ValueError("Configure DOT_PUBLIC_URL com o endereço público do ZaiZai.") from None
     if (
         not endpoint.hostname
+        or any(char.isspace() for char in public_url)
         or endpoint.username
         or endpoint.password
         or endpoint.path
         or endpoint.query
         or endpoint.fragment
     ):
-        raise ValueError("URL da aplicação inválida.")
+        raise ValueError("Configure DOT_PUBLIC_URL com o endereço público do ZaiZai.")
     if endpoint.scheme == "https":
         if os.getenv("COOKIE_SECURE") != "1" or demo_mode():
-            raise ValueError("Use cookies seguros e desative as contas de demo.")
+            raise ValueError("O envio em produção exige COOKIE_SECURE=1 e DOT_DEMO_MODE=0.")
     elif not (
         demo_mode()
         and endpoint.scheme == "http"
         and endpoint.hostname in {"127.0.0.1", "localhost", "::1"}
     ):
-        raise ValueError("Use HTTPS no cadastro.")
-    if api_key := os.getenv("DOT_SENDGRID_API_KEY", "").strip():
+        raise ValueError("Configure DOT_PUBLIC_URL com HTTPS.")
+    if api_key:
         if (not api_key.startswith("SG.") or not api_key.isascii()
                 or any(char.isspace() for char in api_key)):
-            raise ValueError("Chave SendGrid inválida.")
-        return SendGridSettings(
-            public_url, email_address(os.environ["DOT_MAIL_FROM"].strip()), api_key
-        )
-    host = os.environ["DOT_SMTP_HOST"].strip()
-    security_setting = os.getenv("DOT_SMTP_SECURITY", "starttls")
+            raise ValueError("Confira o formato de DOT_SENDGRID_API_KEY.")
+        return SendGridSettings(public_url, mail_sender("DOT_MAIL_FROM", "DOT_SMTP_FROM"), api_key)
+    security_setting = os.getenv("DOT_SMTP_SECURITY", "starttls").strip().lower()
     security: Literal["starttls", "tls"]
     if security_setting == "starttls":
         security = "starttls"
     elif security_setting == "tls":
         security = "tls"
     else:
-        raise ValueError("Modo SMTP inválido.")
-    port = int(os.getenv("DOT_SMTP_PORT") or ("465" if security == "tls" else "587"))
+        raise ValueError("Use starttls ou tls em DOT_SMTP_SECURITY.")
+    try:
+        port = int(os.getenv("DOT_SMTP_PORT", "").strip() or ("465" if security == "tls" else "587"))
+    except ValueError:
+        raise ValueError("Confira a porta em DOT_SMTP_PORT.") from None
     username = os.getenv("DOT_SMTP_USER", "")
     password = os.getenv("DOT_SMTP_PASSWORD", "")
     if (
-        not host
-        or not 1 <= port <= 65535
+        not 1 <= port <= 65535
         or bool(username) != bool(password)
         or not username.isascii()
         or not password.isascii()
         or any(char in username + password for char in "\r\n")
     ):
-        raise ValueError("Configuração SMTP inválida.")
+        raise ValueError("Confira DOT_SMTP_PORT, DOT_SMTP_USER e DOT_SMTP_PASSWORD.")
     return RegistrationSettings(
         public_url,
         host,
         port,
-        email_address(os.environ["DOT_SMTP_FROM"].strip()),
+        mail_sender("DOT_SMTP_FROM", "DOT_MAIL_FROM"),
         security,
         username,
         password,
     )
+
+
+def mail_sender(primary: str, legacy: str) -> Address:
+    raw = os.getenv(primary, "").strip() or os.getenv(legacy, "").strip()
+    try:
+        message = EmailMessage()
+        message["From"] = raw
+        header = message["From"]
+        if not header.defects and len(header.addresses) == 1:
+            sender = header.addresses[0]
+            if sender.username and sender.domain:
+                email_address(sender.addr_spec)
+                return sender
+    except (ValueError, HeaderParseError):
+        pass
+    raise ValueError(f"Configure um remetente verificado em {primary}.")
+
+
+def mail_status() -> dict[str, str | None]:
+    try:
+        settings = mail_settings()
+    except ValueError as exc:
+        return {"provider": None, "issue": str(exc)}
+    return {"provider": "SendGrid" if isinstance(settings, SendGridSettings) else "SMTP", "issue": None}
 
 
 def registration_settings() -> MailSettings:
@@ -164,9 +196,15 @@ def send_mail(
     settings: MailSettings, email: str, subject: str, body: str,
     action_url: str | None = None,
 ) -> bool:
+    try:
+        recipient = email_address(email)
+    except ValueError:
+        logger.warning("E-mail do ZaiZai ignorado: destinatário incompatível com o provedor.")
+        return False
+    subject = " ".join(subject.split())
     message = EmailMessage()
     message["From"] = settings.sender
-    message["To"] = email_address(email)
+    message["To"] = recipient
     message["Subject"] = subject
     message.set_content(body)
     paragraphs = "".join(
@@ -198,8 +236,8 @@ def send_mail(
                     "https://api.sendgrid.com/v3/mail/send",
                     headers={"Authorization": f"Bearer {settings.api_key}"},
                     json={
-                        "personalizations": [{"to": [{"email": email}], "subject": subject}],
-                        "from": {"email": settings.sender.addr_spec, "name": "ZaiZai"},
+                        "personalizations": [{"to": [{"email": recipient.addr_spec}], "subject": subject}],
+                        "from": {"email": settings.sender.addr_spec, "name": settings.sender.display_name or "ZaiZai"},
                         "content": [
                             {"type": "text/plain", "value": body},
                             {"type": "text/html", "value": message.get_body(

@@ -1,4 +1,4 @@
-import { Activity, AlertTriangle, Bot, Building2, CheckCircle2, Coins, Inbox, MessageSquare, Sparkles, Users, XCircle } from 'lucide-react'
+import { Activity, AlertTriangle, Bot, Building2, CheckCircle2, Coins, Inbox, Mail, MessageSquare, Sparkles, Users, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { signupSources } from './api'
@@ -117,6 +117,9 @@ export function PlatformOverviewView({ data, openCompany, openSignups }: {
       <Kpi icon={<Sparkles size={15} />} label="IA principal"
         value={data.primary_ai.model ?? data.primary_ai.provider}
         note={`${data.primary_ai.provider}${data.primary_ai.host ? ` · ${data.primary_ai.host}` : ''} · configuração atual do servidor`} />
+      {data.mail && <Kpi icon={<Mail size={15} />} label="Envio de e-mail"
+        value={data.mail.provider ?? 'Configuração pendente'}
+        note={data.mail.issue ?? 'Provedor configurado no servidor'} />}
       <Kpi icon={<Coins size={15} />} label="Créditos disponíveis (sua empresa)"
         value={data.own_credits.mode === 'byok' ? 'Chave própria' : number.format(
           Math.max(0, data.own_credits.month.limit - data.own_credits.month.used) + data.own_credits.packs_left

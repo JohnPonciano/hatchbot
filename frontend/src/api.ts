@@ -680,6 +680,7 @@ export interface DayPoint {
 }
 
 export interface PlatformMetrics {
+  mail?: { provider: string | null; issue: string | null }
   primary_ai: { provider: string; model: string | null; host: string | null }
   own_credits: { mode: CreditMode; month: CreditWindow; packs_left: number }
   kpis: {

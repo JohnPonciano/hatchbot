@@ -6,7 +6,7 @@ from email.message import EmailMessage
 import httpx
 
 from app.registration import (
-    RegistrationSettings, SendGridSettings, mail_settings, send_mail, send_registration_email,
+    RegistrationSettings, SendGridSettings, mail_settings, mail_status, send_mail, send_registration_email,
 )
 from app.signups import send_member_invite
 
@@ -107,6 +107,25 @@ def test_sendgrid_settings_take_priority_over_legacy_smtp(monkeypatch):
     assert isinstance(settings, SendGridSettings)
     assert settings.sender.addr_spec == "noreply@xunseen.com"
     assert "SG.fake.key" not in repr(settings)
+
+
+def test_mail_status_accepts_legacy_sender_and_surfaces_configuration_errors(monkeypatch):
+    monkeypatch.setenv("DOT_PUBLIC_URL", "https://zaizai.example.test/")
+    monkeypatch.setenv("DOT_DEMO_MODE", "0")
+    monkeypatch.setenv("COOKIE_SECURE", "1")
+    monkeypatch.setenv("DOT_SENDGRID_API_KEY", "SG.fake.key")
+    monkeypatch.setenv("DOT_MAIL_FROM", "")
+    monkeypatch.setenv("DOT_SMTP_FROM", "ZaiZai <noreply@xunseen.com>")
+    assert mail_settings().sender == Address("ZaiZai", addr_spec="noreply@xunseen.com")
+    assert mail_status() == {"provider": "SendGrid", "issue": None}
+
+    monkeypatch.setenv("DOT_MAIL_FROM", "no-reply@one.test, no-reply@two.test")
+    result = mail_status()
+    assert result == {"provider": None, "issue": "Configure um remetente verificado em DOT_MAIL_FROM."}
+    monkeypatch.setenv("DOT_PUBLIC_URL", "")
+    assert "DOT_PUBLIC_URL" in str(mail_status()["issue"])
+    monkeypatch.setenv("DOT_PUBLIC_URL", "https://zaizai.example.test:invalid")
+    assert "DOT_PUBLIC_URL" in str(mail_status()["issue"])
 
 
 def test_sendgrid_mail_send_uses_both_formats_and_disables_tracking(monkeypatch):
