@@ -328,6 +328,8 @@ class Memory(BaseModel):
 
 class AgentChatExcerpt(BaseModel):
     agent: str
+    bot_id: str | None = None
+    message_id: int | None = None
     role: Literal["user", "assistant"]
     text: str
 

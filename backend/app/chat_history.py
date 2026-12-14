@@ -79,7 +79,7 @@ def related_chats(
     if not keywords:
         return []
     rows = conn.execute(
-        """SELECT b.name, recent.id, recent.role, recent.content
+        """SELECT b.id AS bot_id, b.name, recent.id, recent.role, recent.content
            FROM conversations c JOIN bots b ON b.id = c.bot_id
            CROSS JOIN LATERAL (
                SELECT m.id, m.role, LEFT(m.content, 2400) AS content FROM messages m
@@ -92,6 +92,35 @@ def related_chats(
            ORDER BY recent.id DESC LIMIT 400""",
         (since, HISTORY_LIMIT, company_id, user_id, conversation_id),
     ).fetchall()
+    # Procure também fora da janela recente. Limpe a consulta antes de montar a expressão OR.
+    query_terms = " | ".join(sorted(keywords)[:24])
+    archived = conn.execute(
+        """WITH query AS (SELECT to_tsquery('portuguese', %s) AS words), matched AS (
+               SELECT b.id AS bot_id, b.name, m.id, m.role, LEFT(m.content, 12000) AS full_content,
+                      ts_rank(to_tsvector('portuguese', related_chat_terms(LEFT(m.content, 12000))), query.words) AS rank
+               FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                   JOIN bots b ON b.id = c.bot_id CROSS JOIN query
+               WHERE c.company_id = %s AND c.user_id = %s AND c.id <> %s
+                   AND m.id > c.cleared_through_message_id AND m.id <> ALL(%s::bigint[])
+                   AND m.kind = 'text' AND m.content <> ''
+                   AND m.created_at >= COALESCE(%s::timestamptz, '-infinity')
+                   AND to_tsvector('portuguese', related_chat_terms(LEFT(m.content, 12000))) @@ query.words
+               ORDER BY rank DESC, m.id DESC LIMIT 40
+           )
+           SELECT bot_id, name, id, role,
+                  CASE WHEN length(full_content) <= 1000 THEN full_content ELSE (
+                      SELECT excerpt.text
+                      FROM generate_series(1, length(full_content), 600) AS starts(position)
+                      CROSS JOIN LATERAL (SELECT substring(full_content FROM position FOR 950) AS text) excerpt
+                      ORDER BY ts_rank(to_tsvector('portuguese', related_chat_terms(excerpt.text)), query.words) DESC,
+                               length(excerpt.text) DESC, position
+                      LIMIT 1
+                  ) END AS content
+           FROM matched CROSS JOIN query ORDER BY rank DESC, id DESC""",
+        (query_terms, company_id, user_id, conversation_id, [row["id"] for row in rows], since),
+    ).fetchall()
+    indexed_ids = {row["id"] for row in archived}
+    rows.extend(archived)
     folded_query = normalize(query)
     named = {
         row["name"] for row in rows
@@ -101,7 +130,7 @@ def related_chats(
     for row in rows:
         matches = len(keywords & terms(row["content"]))
         explicit = row["name"] in named
-        if matches or explicit:
+        if matches or explicit or row["id"] in indexed_ids:
             ranked.append((explicit, matches, row["id"], row))
 
     per_bot: Counter[str] = Counter()
@@ -112,6 +141,7 @@ def related_chats(
         per_bot[row["name"]] += 1
         excerpts.append(AgentChatExcerpt(
             agent=row["name"], role=row["role"], text=clip(row["content"], RELATED_CHARS),
+            bot_id=str(row["bot_id"]), message_id=row["id"],
         ))
         if len(excerpts) == RELATED_LIMIT:
             break
