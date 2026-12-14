@@ -297,7 +297,8 @@ def conclude(
         if conn.execute(
             """UPDATE agent_jobs SET state = 'finished',
                    payload = CASE WHEN kind = 'browse' THEN NULL
-                                  WHEN kind IN ('routine', 'delegate') THEN payload - 'task_browse' - 'result'
+                                  WHEN kind IN ('routine', 'delegate')
+                                    THEN payload - 'task_browse' - 'result' - 'browse_checkpoint'
                                   ELSE payload END
                WHERE id = %s AND state <> 'finished' RETURNING id""",
             (job["id"],),
@@ -557,7 +558,8 @@ def save_task_browser(conn: Connection, job: dict, context: ChatContext, outcome
         "context": context.model_dump(mode="json", exclude={"bot", "tools", "dev_repo", "memories"}),
     }
     conn.execute(
-        """UPDATE agent_jobs SET payload = (coalesce(payload, '{}'::jsonb) - 'result') || %s WHERE id = %s""",
+        """UPDATE agent_jobs SET payload = (coalesce(payload, '{}'::jsonb) - 'result' - 'browse_checkpoint') || %s
+           WHERE id = %s""",
         (Jsonb({"task_browse": pending}), job["id"]),
     )
     return pending
