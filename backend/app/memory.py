@@ -3,6 +3,7 @@ conversas. Cada bot lê os itens mais recentes no contexto e guarda ou apaga com
 
 import re
 import unicodedata
+from datetime import datetime
 from uuid import UUID
 
 from .db import Connection
@@ -33,13 +34,14 @@ def terms(text: str) -> set[str]:
 
 def load(
     conn: Connection, company_id: UUID, user_id: UUID, limit: int = CONTEXT_LIMIT,
-    *, query: str = "",
+    *, query: str = "", since: datetime | None = None,
 ) -> list[Memory]:
     keywords = terms(query)
     rows = conn.execute(
         """SELECT id, content FROM bot_memories WHERE company_id = %s AND user_id = %s
+             AND created_at >= COALESCE(%s::timestamptz, '-infinity')
            ORDER BY created_at DESC, id LIMIT %s""",
-        (company_id, user_id, MEMORY_LIMIT if keywords else limit),
+        (company_id, user_id, since, MEMORY_LIMIT if keywords else limit),
     ).fetchall()
     selected = list(range(min(limit, len(rows))))
     if keywords and len(rows) > limit:

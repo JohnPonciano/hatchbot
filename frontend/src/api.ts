@@ -228,6 +228,20 @@ export interface WatchAlert {
   bot_name: string
 }
 
+export interface ChatContextUsage {
+  used: number
+  limit: number
+  chars_used: number
+  chars_limit: number
+  cleared_through: number
+}
+
+export interface ChatState {
+  busy: boolean
+  browsing?: boolean
+  context?: ChatContextUsage
+}
+
 export interface SendOptions {
   editId?: number
   attachmentIds?: string[]
@@ -899,7 +913,8 @@ export const api = {
     return request<Message[]>(`/chat?${query}`, { signal })
   },
   chatState: (botId?: string, signal?: AbortSignal) =>
-    request<{ busy: boolean; browsing?: boolean }>(botId ? `/chat/state?bot_id=${encodeURIComponent(botId)}` : '/chat/state', { signal }),
+    request<ChatState>(botId ? `/chat/state?bot_id=${encodeURIComponent(botId)}` : '/chat/state', { signal }),
+  clearChat: (botId?: string) => request<ChatContextUsage>('/chat/clear', { method: 'POST', body: { bot_id: botId } }),
   stopChat: (botId?: string) => request<void>('/chat/stop', { method: 'POST', body: { bot_id: botId } }),
   useWebSearchOffer: (offerId: number, botId?: string) => request<void>('/chat', {
     method: 'POST', body: { content: '', bot_id: botId, web_search_offer: offerId },

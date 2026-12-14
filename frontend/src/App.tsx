@@ -7,6 +7,8 @@ import {
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
 import { Markdown } from './Markdown'
+import { ClearContextDialog, ContextMeter } from './ChatContext'
+import type { ChatContextUsage, ChatState } from './api'
 import type { AlertPayload, VoiceConfig, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, ModelTier, Followup, McpCallPayload, Message, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { RoutineCard, RoutineDialog, RoutineForm, scheduleLabel } from './Routines'
@@ -233,6 +235,9 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   // O servidor ainda está respondendo (a resposta roda em segundo plano, mesmo com a janela fechada).
   const [serverBusy, setServerBusy] = useState(false)
   const [browserBusy, setBrowserBusy] = useState(false)
+  const [context, setContext] = useState<ChatContextUsage>()
+  const [clearOpen, setClearOpen] = useState(false)
+  const clearedThrough = useRef(0)
   const [routineDraft, setRoutineDraft] = useState<string>()
   const [messageMenu, setMessageMenu] = useState<MessageAnchor | null>(null)
   const [editing, setEditing] = useState<Message | null>(null)
@@ -296,44 +301,46 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const canSend = (!!draft.trim() || (!searchMode && readyFiles.length > 0)) && !uploading
   const [recording, setRecording] = useState(false)
 
-  const apply = useCallback((recent: Message[]) => {
+  const apply = useCallback((recent: Message[], state: ChatState) => {
+    const cutoff = state.context?.cleared_through ?? 0
+    if (cutoff < clearedThrough.current) return
+    const wasCleared = cutoff > clearedThrough.current
+    clearedThrough.current = cutoff
+    const visible = recent.filter(message => message.id > cutoff)
     setMessages(current => {
-      const oldest = recent[0]?.id
-      const pending = current.filter(message => message.id === Number.MAX_SAFE_INTEGER)
-      const synced = recent.some(message => message.role === 'user' && pending.some(item => item.content === message.content))
+      const oldest = visible[0]?.id
+      const pending = wasCleared ? [] : current.filter(message => message.id === Number.MAX_SAFE_INTEGER)
+      const synced = visible.some(message => message.role === 'user' && pending.some(item => item.content === message.content))
       return [
-        ...current.filter(message => oldest !== undefined && message.id < oldest),
-        ...recent,
+        ...current.filter(message => oldest !== undefined && message.id > cutoff && message.id < oldest),
+        ...visible,
         ...(synced ? [] : pending),
       ]
     })
+    if (wasCleared) {
+      setMessageMenu(null)
+      setEditing(null)
+      setRoutineDraft(undefined)
+    }
     setReady(true)
-    if (recent.length === 50) setHasMore(true)
+    if (wasCleared || visible.length === 50) setHasMore(visible.length === 50)
+    setServerBusy(state.busy)
+    setBrowserBusy(Boolean(state.browsing))
+    setContext(state.context)
   }, [])
 
   const refresh = useCallback(async () => {
     const [recent, state] = await Promise.all([api.chat(botId), api.chatState(botId)])
-    apply(recent)
-    setServerBusy(state.busy)
-    setBrowserBusy(Boolean(state.browsing))
+    apply(recent, state)
   }, [apply, botId])
 
   useEffect(() => {
     const controller = new AbortController()
-    // A cada aviso (ou ao voltar para a janela) confere com o servidor se o bot ainda trabalha:
-    // o aviso de fim pode ter chegado com o app em segundo plano.
-    void api.chatState(botId, controller.signal)
-      .then(state => {
-        if (!controller.signal.aborted) {
-          setServerBusy(state.busy)
-          setBrowserBusy(Boolean(state.browsing))
-        }
-      })
-      .catch(() => undefined)
-    void api.chat(botId, undefined, controller.signal)
-      .then(recent => {
+    // A cada aviso ou ao voltar para a janela, atualiza o histórico e o contexto juntos.
+    void Promise.all([api.chat(botId, undefined, controller.signal), api.chatState(botId, controller.signal)])
+      .then(([recent, state]) => {
         if (controller.signal.aborted) return
-        apply(recent)
+        apply(recent, state)
         if (!document.hidden && !(railOpen && matchMedia(mobileLayout).matches)) {
           return api.markRead(botId).then(onSent)
         }
@@ -473,12 +480,22 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     }
   }
 
+  async function clearContext() {
+    const next = await api.clearChat(botId)
+    apply([], { busy: false, context: next })
+    setHasMore(false)
+    onSent()
+  }
+
   async function loadOlder() {
     setLoadingOlder(true)
     try {
+      const cutoff = clearedThrough.current
       const previous = await api.chat(botId, messages[0]?.id)
-      setMessages(current => [...previous, ...current])
-      setHasMore(previous.length === 50)
+      if (cutoff !== clearedThrough.current) return
+      const visible = previous.filter(message => message.id > cutoff)
+      setMessages(current => [...visible, ...current])
+      setHasMore(visible.length === 50)
     } catch (error) {
       report(error)
     } finally {
@@ -729,7 +746,9 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       copy={() => void copy(messageMenu)} edit={() => { setEditing(messageMenu.message); dismissMessageMenu() }} />}
     {editing && <EditMessageDialog key={editing.id} message={editing} close={() => setEditing(null)}
       save={content => resend(editing.id, content)} />}
+    {clearOpen && <ClearContextDialog close={() => setClearOpen(false)} clear={clearContext} />}
     <div className="composer-area">
+      {context && <ContextMeter context={context} disabled={working === 'send'} clear={() => setClearOpen(true)} />}
       {copied && <p className="chat-copy-feedback" role="status">Texto copiado</p>}
       {creditNotice && creditHidden !== creditNotice && <div className={`credit-banner mode-${credit?.mode}`} role="status">
         <Leaf size={15} /><span>{creditNotice}</span>

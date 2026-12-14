@@ -2025,3 +2025,16 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 .attach-chip .preview-trigger:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 
 .web-search-chip { display: inline-flex; align-items: center; gap: 6px; }
+
+.chat-context {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 0 4px 5px; color: var(--muted); font-size: .76rem;
+}
+.chat-context-meter { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.chat-context-meter meter { width: clamp(34px, 12vw, 84px); height: 8px; }
+.chat-context-meter strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.chat-context-clear {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 2px 4px;
+  color: var(--muted); font-size: inherit; white-space: nowrap;
+}
+.chat-context-clear:hover { color: var(--text); }

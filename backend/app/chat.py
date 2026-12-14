@@ -3,6 +3,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -165,7 +166,9 @@ class MemoryHooks:
     forget: Callable[[BotProfile | None, Memory], str]
 
 
-def memory_hooks(conn: Connection, company_id: UUID, user_id: UUID, context: ChatContext) -> MemoryHooks:
+def memory_hooks(
+    conn: Connection, company_id: UUID, user_id: UUID, context: ChatContext, *, since: datetime | None = None,
+) -> MemoryHooks:
     def name(bot: BotProfile | None) -> str:
         return HANNI_NAME if bot is None else bot.name
 
@@ -175,13 +178,13 @@ def memory_hooks(conn: Connection, company_id: UUID, user_id: UUID, context: Cha
         with conn.transaction():
             # Em transação própria: um SELECT solto abriria uma implícita e o rollback do fim
             # do turno apagaria as respostas.
-            context.memories = bot_memory.load(conn, company_id, user_id, query=context.message)
+            context.memories = bot_memory.load(conn, company_id, user_id, query=context.message, since=since)
         return text
 
     def forget(bot: BotProfile | None, item: Memory) -> str:
         text = bot_memory.forget(conn, company_id, user_id, item)
         with conn.transaction():
-            context.memories = bot_memory.load(conn, company_id, user_id, query=context.message)
+            context.memories = bot_memory.load(conn, company_id, user_id, query=context.message, since=since)
         return text
 
     return MemoryHooks(remember, forget)
@@ -253,6 +256,7 @@ def write_file(
                 images=context.images,
                 sandbox_files=context.sandbox_files,
                 tool_results=context.tool_results,
+                related_chats=context.related_chats,
             ))
         except ProviderError as exc:
             if decision.tool == "web_search":
@@ -272,6 +276,7 @@ def write_file(
             attachments=context.attachments,
             recent_files=context.recent_files,
             tool_results=context.tool_results,
+            related_chats=context.related_chats,
         ))
     except ProviderError as exc:
         return f"Não consegui escrever o arquivo agora. {exc}"
