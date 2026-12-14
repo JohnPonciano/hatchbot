@@ -122,7 +122,9 @@ export interface BotMemory {
 /** Resposta com próximos passos sugeridos pelo bot (botões embaixo da última mensagem). */
 export interface ReplyPayload {
   action?: never
-  suggestions: string[]
+  suggestions?: string[]
+  web_search_message_id?: number
+  web_search_used?: boolean
 }
 
 export type WatchSource = 'leads' | 'campaign' | 'inbox'
@@ -914,6 +916,9 @@ export const api = {
     request<ChatState>(botId ? `/chat/state?bot_id=${encodeURIComponent(botId)}` : '/chat/state', { signal }),
   clearChat: (botId?: string) => request<ChatContextUsage>('/chat/clear', { method: 'POST', body: { bot_id: botId } }),
   stopChat: (botId?: string) => request<void>('/chat/stop', { method: 'POST', body: { bot_id: botId } }),
+  useWebSearchOffer: (offerId: number, botId?: string) => request<void>('/chat', {
+    method: 'POST', body: { content: '', bot_id: botId, web_search_offer: offerId },
+  }),
   send: (content: string, botId?: string, options: SendOptions = {}) =>
     request<void>('/chat', {
       method: 'POST',

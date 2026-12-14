@@ -2024,6 +2024,8 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 .attach-chip .preview-trigger { position: absolute; inset: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
 .attach-chip .preview-trigger:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 
+.web-search-chip { display: inline-flex; align-items: center; gap: 6px; }
+
 .chat-context {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   margin: 0 4px 5px; color: var(--muted); font-size: .76rem;
