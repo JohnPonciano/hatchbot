@@ -183,6 +183,31 @@ def chat_tools(
             if bot_id is None or not allow_external_ai:
                 return ToolResult(server=decision.server, tool=decision.tool,
                                   arguments=decision.arguments, error=True, result="Plugin não autorizado.")
+            available = {spec.name for spec in google_plugins.specs(
+                conn, owner.company_id, owner.user_id, bot_id)}
+            if decision.tool not in available:
+                return ToolResult(server=decision.server, tool=decision.tool,
+                                  arguments=decision.arguments, error=True,
+                                  result="Essa ferramenta Google não está ligada para este bot.")
+            if decision.tool in google_plugins.WRITE_TOOLS:
+                # Alteração no Google: só roda depois que a pessoa aprovar no cartão.
+                with conn.transaction():
+                    if chat_turn is not None:
+                        chat_turn.ensure(conn, lock=lock_turn)
+                    payload = {
+                        "server": google_plugins.SERVER, "tool": decision.tool,
+                        "arguments": decision.arguments, "why": decision.why, "bot_name": bot_name,
+                        "bot_id": str(bot_id), "action": "google_call", "status": "review",
+                        "read_only": False,
+                    }
+                    card_id = post(conn, conversation_id, f"Usar {decision.tool}", bot_name,
+                                   "approval", payload)
+                    conn.execute(
+                        """INSERT INTO approvals (conversation_id, message_id, action, payload)
+                           VALUES (%s, %s, 'google_call', %s)""",
+                        (conversation_id, card_id, Jsonb(payload)),
+                    )
+                return None
             with conn.transaction():
                 if chat_turn is not None:
                     chat_turn.ensure(conn, lock=lock_turn)
@@ -384,6 +409,9 @@ def execute(conn: Connection, job: dict) -> None:
         return
     if job["kind"] == "mcp":
         run_tool(conn, job, owner, bot, build, byok)
+        return
+    if job["kind"] == "google":
+        run_google_tool(conn, job, owner, bot, build, byok)
         return
     if job["kind"] == "dev":
         develop(conn, job, owner, bot)
@@ -661,6 +689,54 @@ def run_tool(
                 decision = build(plan.tier).decide(ChatContext(
                     history=[ChatMessage(**item) for item in reversed(history)], recent_checks=[],
                     message=f"A pessoa aprovou e a ferramenta {result.tool} rodou. Conte o resultado.",
+                    bot=bot, tool_results=[result],
+                ))
+                meter.charge(plan, credits.credits_for(plan.tier, calls), job["bot_id"], "reply")
+            usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
+        text = decision.text if isinstance(decision, Reply) else fallback
+    except (credits.LimitReached, ProviderError):
+        text = fallback
+    conclude(conn, job, status, text)
+
+
+def run_google_tool(
+    conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
+    build: Callable[[str], LLMProvider], byok: bool,
+) -> None:
+    """Ação no Google aprovada no chat: roda, mostra o resultado no cartão e o bot responde."""
+    data = job["payload"] or {}
+    if job["state"] == "running":
+        # Reinício no meio: a ação pode ter rodado. Não repete uma alteração com efeito.
+        conclude(conn, job, "error", f"A ação {data.get('tool')} foi interrompida por um "
+                 "reinício. Confira no Google antes de pedir de novo.")
+        return
+    if not job["allow_external_ai"]:
+        # A política é relida na execução: desligar depois da aprovação cancela a alteração.
+        conclude(conn, job, "error", "O administrador desligou as integrações externas; "
+                 f"a ação {data.get('tool')} no Google não foi executada.")
+        return
+    with conn.transaction():
+        conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
+    result = google_plugins.run(conn, owner.company_id, owner.user_id, job["bot_id"],
+                                str(data.get("tool")), data.get("arguments") or {})
+    status = "error" if result.error else "done"
+    with conn.transaction():
+        update_card(conn, job["card_id"], status, result=result.result[:1500])
+    meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
+    fallback = f"{'Deu erro ao usar' if result.error else 'Usei'} {result.tool}: {result.result[:900]}"
+    try:
+        with conn.transaction(), usage.recording() as calls:
+            with meter.reserve(bot.model_tier) as plan:
+                history = conn.execute(
+                    """SELECT m.role, m.content, m.bot_name FROM messages m
+                       JOIN conversations c ON c.id = m.conversation_id
+                       WHERE c.id = %s AND m.kind = 'text' AND m.id > c.cleared_through_message_id
+                       ORDER BY m.id DESC LIMIT 8""",
+                    (job["conversation_id"],),
+                ).fetchall()
+                decision = build(plan.tier).decide(ChatContext(
+                    history=[ChatMessage(**item) for item in reversed(history)], recent_checks=[],
+                    message=f"A pessoa aprovou e a ação {result.tool} no Google rodou. Conte o resultado.",
                     bot=bot, tool_results=[result],
                 ))
                 meter.charge(plan, credits.credits_for(plan.tier, calls), job["bot_id"], "reply")

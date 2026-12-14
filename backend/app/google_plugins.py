@@ -1,11 +1,13 @@
-"""Google Agenda, Gmail e Drive: OAuth por pessoa, leitura limitada e permissão por Zaibot."""
+"""Google Agenda, Gmail e Drive: OAuth por pessoa, leitura e alterações aprovadas por Zaibot."""
 
+import base64
 import hashlib
 import json
 import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
@@ -22,8 +24,13 @@ USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 GMAIL_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 CALENDAR_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 DRIVE_URL = "https://www.googleapis.com/drive/v3/files"
-DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
 MAX_DRIVE_BYTES = 6 * 1024 * 1024
+MAX_WRITE_BYTES = 1 * 1024 * 1024
+# Ferramentas que alteram dados: só rodam depois de aprovação explícita da pessoa.
+WRITE_TOOLS = {
+    "email_rascunho", "email_organizar", "agenda_criar", "drive_editar", "drive_upload",
+}
 DRIVE_EXPORTS = {
     "application/vnd.google-apps.document": "text/plain",
     "application/vnd.google-apps.spreadsheet": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -33,13 +40,19 @@ DRIVE_MIMES = {
     "text/plain", "text/markdown", "text/csv", "application/json", "application/pdf",
     office.DOCX, office.XLSX, office.PPTX,
 }
+# gmail.compose é exigido pela API para criar rascunhos; o código nunca chama o envio.
 SCOPES = (
     "openid", "email",
-    "https://www.googleapis.com/auth/gmail.readonly",
-    "https://www.googleapis.com/auth/calendar.events.readonly",
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/gmail.compose",
+    "https://www.googleapis.com/auth/calendar.events",
     DRIVE_SCOPE,
 )
 SERVER = "Google pessoal"
+GMAIL_DRAFTS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
+GMAIL_LABELS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/labels"
+DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
+EDITABLE_MIMES = {"text/plain", "text/markdown", "text/csv", "application/json"}
 
 
 class GooglePluginError(Exception):
@@ -104,7 +117,7 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
             response.raise_for_status()
             tokens = response.json()
             if not isinstance(tokens, dict) or not set(SCOPES).issubset(set(tokens.get("scope", "").split())):
-                raise GooglePluginError("O Google não concedeu as permissões de leitura solicitadas.")
+                raise GooglePluginError("O Google não concedeu as permissões solicitadas.")
             access = tokens.get("access_token")
             refresh = tokens.get("refresh_token")
             if not isinstance(access, str) or not isinstance(refresh, str) or not access or not refresh:
@@ -120,12 +133,12 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
     key_scope = scope(company_id, user_id)
     conn.execute(
         """INSERT INTO google_connections
-           (company_id, user_id, email, access_token, refresh_token, expires_at, drive_enabled)
-           VALUES (%s, %s, %s, %s, %s, %s, true)
+           (company_id, user_id, email, access_token, refresh_token, expires_at, drive_enabled, write_enabled)
+           VALUES (%s, %s, %s, %s, %s, %s, true, true)
            ON CONFLICT (company_id, user_id) DO UPDATE SET
              email = EXCLUDED.email, access_token = EXCLUDED.access_token,
              refresh_token = EXCLUDED.refresh_token, expires_at = EXCLUDED.expires_at,
-             drive_enabled = true,
+             drive_enabled = true, write_enabled = true,
              connected_at = clock_timestamp()""",
         (company_id, user_id, email, encrypt_key(key_scope + ":access", access),
          encrypt_key(key_scope + ":refresh", refresh), expires),
@@ -140,7 +153,8 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
 
 def status(conn: Connection, company_id: UUID, user_id: UUID) -> dict:
     row = conn.execute(
-        "SELECT email, drive_enabled FROM google_connections WHERE company_id = %s AND user_id = %s",
+        """SELECT email, drive_enabled, write_enabled FROM google_connections
+           WHERE company_id = %s AND user_id = %s""",
         (company_id, user_id),
     ).fetchone()
     access = conn.execute(
@@ -150,6 +164,7 @@ def status(conn: Connection, company_id: UUID, user_id: UUID) -> dict:
     return {"configured": configuration() is not None, "connected": row is not None,
             "email": row["email"] if row else None,
             "drive_enabled": bool(row and row["drive_enabled"]),
+            "write_enabled": bool(row and row.get("write_enabled")),
             "bot_ids": [str(item["bot_id"]) for item in access]}
 
 
@@ -210,11 +225,11 @@ def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> li
                  description="Leia até 10 compromissos da Agenda Google dos próximos 7 dias. Nunca crie eventos.",
                  input_schema={"type": "object", "properties": {}}),
         ToolSpec(server=SERVER, name="email_consultar", read_only=True,
-                 description="Leia assunto, remetente, data e resumo de até 10 e-mails recentes da caixa de entrada.",
+                 description="Leia id, assunto, remetente, data e resumo de até 10 e-mails recentes da caixa de entrada. Use o id em email_organizar.",
                  input_schema={"type": "object", "properties": {}}),
     ]
     drive = conn.execute(
-        """SELECT drive_enabled FROM google_connections
+        """SELECT drive_enabled, write_enabled FROM google_connections
            WHERE company_id = %s AND user_id = %s""",
         (company_id, user_id),
     ).fetchone()
@@ -231,7 +246,66 @@ def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> li
                          "file_id": {"type": "string", "minLength": 3, "maxLength": 200},
                      }, "required": ["file_id"], "additionalProperties": False}),
         ])
+    # Alterações: a pessoa aprova cada uma antes de rodar. Gmail nunca envia mensagens.
+    # Conexões antigas (só leitura) não veem as ferramentas de escrita até reconectar.
+    if drive and drive.get("write_enabled"):
+        available.extend([
+            ToolSpec(server=SERVER, name="email_rascunho", read_only=False,
+                     description="Crie um rascunho de e-mail no Gmail (para, assunto e texto). Nunca envia a mensagem; a pessoa revisa e envia manualmente.",
+                     input_schema={"type": "object", "properties": {
+                         "to": {"type": "string", "minLength": 3, "maxLength": 254},
+                         "subject": {"type": "string", "minLength": 1, "maxLength": 200},
+                         "body": {"type": "string", "minLength": 1, "maxLength": 8000},
+                     }, "required": ["to", "subject", "body"], "additionalProperties": False}),
+            ToolSpec(server=SERVER, name="email_organizar", read_only=False,
+                     description="Organize um e-mail do Gmail: arquivar, marcar como lido/não lido, ou adicionar/remover um marcador pelo nome. Nunca envia nem apaga mensagens.",
+                     input_schema={"type": "object", "properties": {
+                         "message_id": {"type": "string", "minLength": 1, "maxLength": 64},
+                         "action": {"type": "string",
+                                    "enum": ["arquivar", "marcar_lido", "marcar_nao_lido", "marcador"]},
+                         "label": {"type": "string", "minLength": 1, "maxLength": 100},
+                         "remove": {"type": "boolean"},
+                     }, "required": ["message_id", "action"], "additionalProperties": False}),
+            ToolSpec(server=SERVER, name="agenda_criar", read_only=False,
+                     description="Crie um evento na Agenda Google com título, início e fim (ISO 8601 com fuso). Não convida participantes nem envia notificações.",
+                     input_schema={"type": "object", "properties": {
+                         "summary": {"type": "string", "minLength": 1, "maxLength": 200},
+                         "start": {"type": "string", "minLength": 10, "maxLength": 40},
+                         "end": {"type": "string", "minLength": 10, "maxLength": 40},
+                         "description": {"type": "string", "maxLength": 2000},
+                         "location": {"type": "string", "maxLength": 200},
+                     }, "required": ["summary", "start", "end"], "additionalProperties": False}),
+        ])
+    if drive and drive["drive_enabled"] and drive.get("write_enabled"):
+        available.extend([
+            ToolSpec(server=SERVER, name="drive_editar", read_only=False,
+                     description="Substitua o conteúdo de um arquivo de texto do Drive (txt, markdown, csv, json) obtido em drive_buscar. Não edita Google Docs nem binários; não compartilha.",
+                     input_schema={"type": "object", "properties": {
+                         "file_id": {"type": "string", "minLength": 3, "maxLength": 200},
+                         "content": {"type": "string", "minLength": 1, "maxLength": 200000},
+                     }, "required": ["file_id", "content"], "additionalProperties": False}),
+            ToolSpec(server=SERVER, name="drive_upload", read_only=False,
+                     description="Crie um novo arquivo de texto no seu Google Drive (nome e conteúdo). Fica só na sua conta; não compartilha com ninguém.",
+                     input_schema={"type": "object", "properties": {
+                         "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                         "content": {"type": "string", "minLength": 1, "maxLength": 200000},
+                     }, "required": ["name", "content"], "additionalProperties": False}),
+        ])
     return available
+
+
+def _file_id(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{3,200}", value) is not None
+
+
+def _iso_instant(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
 
 
 def drive_arguments(name: str, arguments: dict) -> bool:
@@ -239,8 +313,53 @@ def drive_arguments(name: str, arguments: dict) -> bool:
         return (set(arguments) == {"query"} and isinstance(arguments["query"], str)
                 and 1 <= len(arguments["query"].strip()) <= 100)
     if name == "drive_ler":
-        return (set(arguments) == {"file_id"} and isinstance(arguments["file_id"], str)
-                and re.fullmatch(r"[A-Za-z0-9_-]{3,200}", arguments["file_id"]) is not None)
+        return set(arguments) == {"file_id"} and _file_id(arguments["file_id"])
+    if name == "email_rascunho":
+        if set(arguments) != {"to", "subject", "body"}:
+            return False
+        to, subject, body = arguments["to"], arguments["subject"], arguments["body"]
+        return (isinstance(to, str) and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", to) is not None
+                and len(to) <= 254
+                and isinstance(subject, str) and 1 <= len(subject.strip()) <= 200
+                and "\r" not in subject and "\n" not in subject
+                and isinstance(body, str) and 1 <= len(body.strip()) <= 8000)
+    if name == "email_organizar":
+        if not {"message_id", "action"} <= set(arguments) <= {"message_id", "action", "label", "remove"}:
+            return False
+        if (not isinstance(arguments["message_id"], str) or not arguments["message_id"].isalnum()
+                or len(arguments["message_id"]) > 64):
+            return False
+        action = arguments["action"]
+        if action not in {"arquivar", "marcar_lido", "marcar_nao_lido", "marcador"}:
+            return False
+        if action == "marcador":
+            label = arguments.get("label")
+            if not isinstance(label, str) or not 1 <= len(label.strip()) <= 100:
+                return False
+        if "remove" in arguments and not isinstance(arguments["remove"], bool):
+            return False
+        return True
+    if name == "agenda_criar":
+        if not {"summary", "start", "end"} <= set(arguments) <= {
+                "summary", "start", "end", "description", "location"}:
+            return False
+        summary = arguments["summary"]
+        if not isinstance(summary, str) or not 1 <= len(summary.strip()) <= 200:
+            return False
+        start, end = _iso_instant(arguments["start"]), _iso_instant(arguments["end"])
+        if start is None or end is None or end <= start:
+            return False
+        limits = {"description": 2000, "location": 200}
+        return all(key not in arguments or (isinstance(arguments[key], str)
+                                            and len(arguments[key]) <= limit)
+                   for key, limit in limits.items())
+    if name == "drive_editar":
+        return (set(arguments) == {"file_id", "content"} and _file_id(arguments["file_id"])
+                and isinstance(arguments["content"], str) and 1 <= len(arguments["content"]) <= 200000)
+    if name == "drive_upload":
+        return (set(arguments) == {"name", "content"}
+                and isinstance(arguments["name"], str) and 1 <= len(arguments["name"].strip()) <= 200
+                and isinstance(arguments["content"], str) and 1 <= len(arguments["content"]) <= 200000)
     return not arguments
 
 
@@ -301,6 +420,114 @@ def _drive_read(client: httpx.Client, headers: dict, file_id: str) -> str:
                        "url": info.get("webViewLink", ""), "content": text}, ensure_ascii=False)
 
 
+def _gmail_draft(client: httpx.Client, headers: dict, to: str, subject: str, body: str) -> str:
+    message = EmailMessage()
+    message["To"] = to
+    message["Subject"] = subject
+    message.set_content(body)
+    raw = base64.urlsafe_b64encode(message.as_bytes()).decode()
+    response = client.post(GMAIL_DRAFTS_URL, headers=headers, json={"message": {"raw": raw}})
+    response.raise_for_status()
+    draft = response.json()
+    return json.dumps({"draft_id": draft.get("id", ""), "to": to, "subject": subject,
+                       "status": "rascunho criado; não enviado"}, ensure_ascii=False)
+
+
+def _gmail_label_id(client: httpx.Client, headers: dict, name: str) -> str:
+    response = client.get(GMAIL_LABELS_URL, headers=headers)
+    response.raise_for_status()
+    wanted = name.strip().casefold()
+    for label in response.json().get("labels", []):
+        if isinstance(label, dict) and str(label.get("name", "")).casefold() == wanted:
+            label_id = label.get("id")
+            if isinstance(label_id, str) and label_id:
+                return label_id
+    raise GooglePluginError(f"Não encontrei o marcador '{name}' no Gmail.")
+
+
+def _gmail_organize(client: httpx.Client, headers: dict, arguments: dict) -> str:
+    message_id = arguments["message_id"]
+    action = arguments["action"]
+    add: list[str] = []
+    remove: list[str] = []
+    if action == "arquivar":
+        remove = ["INBOX"]
+    elif action == "marcar_lido":
+        remove = ["UNREAD"]
+    elif action == "marcar_nao_lido":
+        add = ["UNREAD"]
+    else:
+        label_id = _gmail_label_id(client, headers, arguments["label"])
+        if arguments.get("remove"):
+            remove = [label_id]
+        else:
+            add = [label_id]
+    response = client.post(f"{GMAIL_URL}/{message_id}/modify", headers=headers,
+                           json={"addLabelIds": add, "removeLabelIds": remove})
+    response.raise_for_status()
+    return json.dumps({"message_id": message_id, "action": action, "status": "ok"},
+                      ensure_ascii=False)
+
+
+def _calendar_create(client: httpx.Client, headers: dict, arguments: dict) -> str:
+    event: dict = {
+        "summary": arguments["summary"].strip(),
+        "start": {"dateTime": arguments["start"]},
+        "end": {"dateTime": arguments["end"]},
+    }
+    if arguments.get("description"):
+        event["description"] = arguments["description"]
+    if arguments.get("location"):
+        event["location"] = arguments["location"]
+    # sendUpdates=none: não dispara convites/notificações por e-mail.
+    response = client.post(CALENDAR_URL, headers=headers, params={"sendUpdates": "none"}, json=event)
+    response.raise_for_status()
+    created = response.json()
+    return json.dumps({"event_id": created.get("id", ""), "summary": event["summary"],
+                       "url": created.get("htmlLink", ""), "status": "evento criado"},
+                      ensure_ascii=False)
+
+
+def _drive_edit(client: httpx.Client, headers: dict, file_id: str, content: str) -> str:
+    if len(content.encode("utf-8")) > MAX_WRITE_BYTES:
+        raise GooglePluginError("Conteúdo maior que 1 MB.")
+    metadata = client.get(f"{DRIVE_URL}/{file_id}", headers=headers,
+                          params={"fields": "id,name,mimeType,trashed"})
+    metadata.raise_for_status()
+    info = metadata.json()
+    mime = info.get("mimeType")
+    if info.get("trashed"):
+        raise GooglePluginError("Arquivo não encontrado ou na lixeira.")
+    if mime not in EDITABLE_MIMES:
+        raise GooglePluginError("Só edito arquivos de texto (txt, markdown, csv, json). "
+                                "Google Docs e binários não são editáveis por aqui.")
+    response = client.patch(f"{DRIVE_UPLOAD_URL}/{file_id}",
+                            headers={**headers, "Content-Type": mime},
+                            params={"uploadType": "media"}, content=content.encode("utf-8"))
+    response.raise_for_status()
+    return json.dumps({"file_id": file_id, "name": info.get("name", ""), "status": "conteúdo atualizado"},
+                      ensure_ascii=False)
+
+
+def _drive_upload(client: httpx.Client, headers: dict, name: str, content: str) -> str:
+    data = content.encode("utf-8")
+    if len(data) > MAX_WRITE_BYTES:
+        raise GooglePluginError("Conteúdo maior que 1 MB.")
+    boundary = "zaizai" + secrets.token_hex(8)
+    metadata = json.dumps({"name": name.strip(), "mimeType": "text/plain"}).encode()
+    body = (f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n").encode() \
+        + metadata + f"\r\n--{boundary}\r\nContent-Type: text/plain\r\n\r\n".encode() \
+        + data + f"\r\n--{boundary}--".encode()
+    response = client.post(DRIVE_UPLOAD_URL, params={"uploadType": "multipart"},
+                           headers={**headers, "Content-Type": f"multipart/related; boundary={boundary}"},
+                           content=body)
+    response.raise_for_status()
+    created = response.json()
+    return json.dumps({"file_id": created.get("id", ""), "name": name.strip(),
+                       "url": created.get("webViewLink", ""), "status": "arquivo criado"},
+                      ensure_ascii=False)
+
+
 def _access_token(conn: Connection, company_id: UUID, user_id: UUID) -> str:
     row = conn.execute(
         """SELECT access_token, refresh_token, expires_at FROM google_connections
@@ -352,6 +579,19 @@ def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
                 return result.model_copy(update={"result": _drive_search(client, headers, arguments["query"])})
             if name == "drive_ler":
                 return result.model_copy(update={"result": _drive_read(client, headers, arguments["file_id"])})
+            if name == "email_rascunho":
+                return result.model_copy(update={"result": _gmail_draft(
+                    client, headers, arguments["to"], arguments["subject"], arguments["body"])})
+            if name == "email_organizar":
+                return result.model_copy(update={"result": _gmail_organize(client, headers, arguments)})
+            if name == "agenda_criar":
+                return result.model_copy(update={"result": _calendar_create(client, headers, arguments)})
+            if name == "drive_editar":
+                return result.model_copy(update={"result": _drive_edit(
+                    client, headers, arguments["file_id"], arguments["content"])})
+            if name == "drive_upload":
+                return result.model_copy(update={"result": _drive_upload(
+                    client, headers, arguments["name"], arguments["content"])})
             if name == "agenda_consultar":
                 now = datetime.now(timezone.utc)
                 response = client.get(CALENDAR_URL, headers=headers, params={
@@ -381,10 +621,11 @@ def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
                     meta = message.json()
                     fields = {h["name"].lower(): h["value"] for h in meta.get("payload", {}).get("headers", [])
                               if h.get("name", "").lower() in {"subject", "from", "date"}}
-                    data.append({"subject": fields.get("subject", ""), "from": fields.get("from", ""),
+                    data.append({"id": message_id, "subject": fields.get("subject", ""),
+                                 "from": fields.get("from", ""),
                                  "date": fields.get("date", ""), "snippet": meta.get("snippet", "")[:300]})
         return result.model_copy(update={"result": json.dumps(data, ensure_ascii=False)[:6000]})
     except (httpx.HTTPError, ValueError, KeyError, GooglePluginError, office.OfficeError) as exc:
         return result.model_copy(update={"error": True,
                                           "result": str(exc) if isinstance(exc, GooglePluginError)
-                                          else "Não consegui consultar o Google agora."})
+                                          else "Não consegui falar com o Google agora."})

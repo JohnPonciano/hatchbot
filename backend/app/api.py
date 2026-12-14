@@ -2792,6 +2792,19 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                      f"Combinado, não usei {data['tool']}.", data["bot_name"])
             jobs.update_card(conn, card_id, "queued" if approved else "rejected")
             return {"id": approval_id, "status": status}
+        if approval["action"] == "google_call":
+            card_id = approval["message_id"]
+            data = approval["payload"]
+            if approved:
+                target = UUID(data["bot_id"])
+                owned_bot(conn, user, target)
+                jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
+                             "google", f"{data['server']} · {data['tool']}", payload=data)
+            else:
+                post(conn, approval["conversation_id"],
+                     f"Combinado, não fiz {data['tool']} no Google.", data["bot_name"])
+            jobs.update_card(conn, card_id, "queued" if approved else "rejected")
+            return {"id": approval_id, "status": status}
         if approved:
             items = approval["payload"]["items"]
             for item in items:

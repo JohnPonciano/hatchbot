@@ -307,8 +307,8 @@ export interface McpServerInput {
 }
 
 export interface McpCallPayload {
-  action?: 'mcp_call'
-  server_id: string
+  action?: 'mcp_call' | 'google_call'
+  server_id?: string
   server: string
   tool: string
   arguments: Record<string, unknown>
@@ -823,6 +823,7 @@ export interface GooglePluginStatus {
   configured: boolean
   connected: boolean
   drive_enabled: boolean
+  write_enabled: boolean
   email: string | null
   bot_ids: string[]
 }
