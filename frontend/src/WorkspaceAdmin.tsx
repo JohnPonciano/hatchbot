@@ -69,6 +69,7 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
   const [role, setRole] = useState<WorkspaceRole>('member')
   const [link, setLink] = useState('')
   const [expires, setExpires] = useState('')
+  const [emailed, setEmailed] = useState(false)
   const [pendingMember, setPendingMember] = useState<string>()
   const [pendingPassword, setPendingPassword] = useState<string>()
   const [temporary, setTemporary] = useState<{ member: string; email: string; password: string; hours: number }>()
@@ -110,6 +111,7 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
       url.hash = new URLSearchParams({ convite: result.token }).toString()
       setLink(url.toString())
       setExpires(result.expires_at)
+      setEmailed(result.emailed)
       setEmail('')
     })
   }
@@ -142,8 +144,11 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
           <label>Papel<select value={role} onChange={event => setRole(event.target.value === 'admin' ? 'admin' : 'member')}>
             <option value="member">Membro</option><option value="admin">Administrador</option>
           </select></label>
-          <button className="primary" disabled={busy}><UserPlus size={17} />Gerar convite</button>
+          <button className="primary" disabled={busy}><UserPlus size={17} />Convidar pessoa</button>
           {link && <div className="invite-link">
+            <p role="status">{emailed
+              ? 'Convite aceito pelo provedor de e-mail. Se não chegar, confira o spam ou envie o link abaixo.'
+              : 'O e-mail não foi enviado. Copie o link abaixo e mande para a pessoa.'}</p>
             <label>Link de uso único<input value={link} readOnly onFocus={event => event.target.select()} /></label>
             <p className="muted">Válido até {format(expires)}.</p>
             <button className="secondary" type="button" onClick={() => void copyLink()} disabled={!navigator.clipboard}><Copy size={16} />Copiar link</button>
