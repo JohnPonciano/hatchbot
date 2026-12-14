@@ -254,6 +254,12 @@ mostrada no console da Alibaba. O endpoint de Coding Plan tem outro escopo e a
 documentação do Alibaba restringe seu uso em scripts automatizados e backends.
 [Documentação do Coding Plan](https://www.alibabacloud.com/help/en/model-studio/coding-plan)
 
+Para disponibilizar uma busca alternativa no Qwen, configure `DOT_WEB_SEARCH_URL` com
+um endpoint público HTTPS compatível com o JSON do SearXNG, como
+`https://busca.suaempresa.example/search`. O servidor de busca recebe a consulta e devolve os
+trechos indexados e os links. O Qwen sintetiza esses resultados. A busca nativa tem prioridade
+quando disponível. A instalação escolhe o servidor de busca.
+
 Para gastar pouco: o servidor limita o tamanho de cada resposta, manda o contexto sem campos vazios e encurta o histórico (20 mensagens, 600 caracteres cada). O prompt de sistema é sempre o mesmo e vai primeiro, então o cache implícito do Model Studio cobra só uma fração dele nas chamadas seguintes.
 
 ### Bot esperto: agente, raciocínio, roteador e memória
