@@ -196,7 +196,8 @@ def public(rows: Sequence[dict]) -> list[dict]:
 
 
 def recent_files(
-    conn: Connection, company_id: UUID, user_id: UUID, conversation_id: UUID, limit: int = 3
+    conn: Connection, company_id: UUID, user_id: UUID, conversation_id: UUID, limit: int = 3,
+    *, after_message_id: int = 0,
 ) -> list[AttachmentText]:
     """Os últimos arquivos (não imagens) que passaram pela conversa, para o bot ler ou editar."""
     rows = conn.execute(
@@ -208,9 +209,9 @@ def recent_files(
            ) WITH ORDINALITY AS item(value, position)
            JOIN attachments a ON a.id::text = item.value->>'id'
                AND a.company_id = %s AND a.user_id = %s
-           WHERE m.conversation_id = %s AND a.text_content IS NOT NULL
+           WHERE m.conversation_id = %s AND m.id > %s AND a.text_content IS NOT NULL
            ORDER BY m.id DESC, item.position DESC LIMIT %s""",
-        (company_id, user_id, conversation_id, limit),
+        (company_id, user_id, conversation_id, after_message_id, limit),
     ).fetchall()
     return [
         AttachmentText(name=row["name"], mime=row["mime"], attachment_id=row["id"],
