@@ -316,7 +316,7 @@ export interface McpCallPayload {
   status: 'review' | 'queued' | 'running' | 'done' | 'rejected' | 'error'
 }
 
-export type DevAgent = 'claude' | 'codex' | 'qwen' | 'demo'
+export type DevAgent = 'opencode' | 'claude' | 'codex' | 'qwen' | 'demo'
 
 export interface MachineConfig {
   repo: string

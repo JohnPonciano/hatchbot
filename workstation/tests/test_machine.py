@@ -106,6 +106,29 @@ def test_hook_in_bot_repo_never_runs_as_root(service, tmp_path):
     assert not marker.exists() or marker.read_text().strip() != "0"
 
 
+def test_opencode_settings_have_no_secret_and_deny_push(service, tmp_path):
+    import json as jsonlib
+
+    folder = tmp_path / "bot-home"
+    folder.mkdir()
+    service.opencode_settings(
+        folder, 0, "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+        "qwen3-coder-plus")
+    path = folder / ".config" / "opencode" / "opencode.json"
+    config = jsonlib.loads(path.read_text())
+    assert config["model"] == "zaizai/qwen3-coder-plus"
+    provider = config["providers"]["zaizai"]
+    assert provider["settings"]["baseURL"] == "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+    assert provider["env"] == ["ZAIZAI_API_KEY"]
+    assert "sk-" not in path.read_text()
+    permissions = {(p["action"], p["resource"]): p["effect"] for p in config["permissions"]}
+    assert permissions[("shell", "git push *")] == "deny"
+    assert permissions[("read", "*.env")] == "deny"
+    assert oct(path.stat().st_mode)[-3:] == "600"
+    with pytest.raises(service.Problem):
+        service.opencode_settings(folder, 0, "", "qwen3-coder-plus")
+
+
 def test_inputs_are_checked(service):
     for repo, branch in (("../x", "a"), ("a/b/c", "a"), ("a/b", "../main"), ("a/b", "-f"), ("a/b", "x.lock")):
         with pytest.raises(service.Problem):

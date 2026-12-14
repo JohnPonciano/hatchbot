@@ -161,7 +161,7 @@ def test_bad_repo_and_branch_are_refused(database, machine):  # noqa: F811
         assert configure(browser, bot_id, base_branch="-f").status_code == 422
 
 
-def test_every_bot_gets_the_company_workspace_with_server_qwen(monkeypatch):
+def test_every_bot_gets_the_company_workspace_with_server_model(monkeypatch):
     from uuid import uuid4
 
     from app import workstation as ws
@@ -173,11 +173,17 @@ def test_every_bot_gets_the_company_workspace_with_server_qwen(monkeypatch):
     monkeypatch.setenv("LLM_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
     monkeypatch.setenv("LLM_API_KEY", "k")
     monkeypatch.delenv("LLM_MODEL_CODE", raising=False)
+    monkeypatch.delenv("WORKSTATION_DEFAULT_AGENT", raising=False)
     bot = uuid4()
     machine = ws.company_machine(owner, bot)
-    assert machine is not None and machine.key == owner.company_id and machine.agent == "qwen"
+    assert machine is not None and machine.key == owner.company_id and machine.agent == "opencode"
     assert machine.label == ws.LOCAL_LABEL and machine.public(True)["default"]
+    assert ws.MachineInput(repo="").agent == "opencode"
     assert ws.endpoint_for(machine) == {
         "agent_base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "agent_model": "qwen3-coder-plus"}
+    # O operador troca o padrão pelo ambiente; máquina explícita continua valendo a dela.
+    monkeypatch.setenv("WORKSTATION_DEFAULT_AGENT", "qwen")
+    assert ws.company_machine(owner, bot).agent == "qwen"
+    assert ws.MachineInput(repo="", agent="claude").agent == "claude"
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     assert ws.company_machine(owner, bot) is None

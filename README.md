@@ -329,7 +329,7 @@ conhecimento hospedadas pela Alibaba requer uma base autorizada com ID próprio.
 A galeria carrega as imagens direto dos sites de origem. Por isso o Content-Security-Policy do
 `frontend/nginx.conf` libera imagens `https:`.
 
-**Máquina de desenvolvimento padrão.** Com a IA do servidor configurada, todo bot já tem uma máquina: a pasta de trabalho da empresa (um git local, sem GitHub), onde o **Qwen Code** cria e altera arquivos com a mesma chave do servidor (`LLM_MODEL_CODE`, padrão `qwen3-coder-plus`). Para programar num repositório do GitHub, configure a máquina do bot. Em produção, troque `WORKSTATION_TOKEN` por um segredo longo.
+**Máquina de desenvolvimento padrão.** Com a IA do servidor configurada, todo bot já tem uma máquina: a pasta de trabalho da empresa (um git local, sem GitHub), onde o agente padrão cria e altera arquivos com a mesma chave do servidor (`LLM_MODEL_CODE`, padrão `qwen3-coder-plus` no Alibaba). O padrão é o **OpenCode**; o operador troca com `WORKSTATION_DEFAULT_AGENT=qwen` no ambiente, e cada bot pode escolher o seu nas configurações. Para programar num repositório do GitHub, configure a máquina do bot. Em produção, troque `WORKSTATION_TOKEN` por um segredo longo.
 
 Use o endereço da região em que a chave foi criada: `dashscope-intl` (Singapura), `dashscope-us` (Virgínia) ou `dashscope` (Pequim). Com a região errada, o provedor responde HTTP 401. Os modelos citados leem só texto: para anexos com imagem, aponte um nível para um modelo com visão, como `qwen-vl-plus`.
 
@@ -510,10 +510,14 @@ A pessoa precisa ter conta antes. Ninguém consegue suspender a própria empresa
 ### Máquina de desenvolvimento (ZaiBot dev)
 
 Um bot pode ter um computador de desenvolvimento: um ambiente Linux com git, Node 22,
-Python 3, ripgrep e os agentes [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
-e [Codex](https://github.com/openai/codex), além do [Qwen Code](https://github.com/QwenLM/qwen-code).
-O serviço `workstation` sobe junto com o resto (`docker compose up --build -d`). Para desligar,
-deixe `WORKSTATION_URL=` vazio.
+Python 3, ripgrep e os agentes [OpenCode](https://opencode.ai/docs),
+[Claude Code](https://docs.anthropic.com/en/docs/claude-code),
+[Codex](https://github.com/openai/codex) e [Qwen Code](https://github.com/QwenLM/qwen-code)
+(versões pinadas no `workstation/Dockerfile`). OpenCode e Qwen Code falam com a API
+compatível com OpenAI do servidor (Alibaba por padrão): a config gerada por bot usa a
+chave só por variável de ambiente e nega `git push` — quem sobe código é o manager,
+depois da aprovação. O serviço `workstation` sobe junto com o resto
+(`docker compose up --build -d`). Para desligar, deixe `WORKSTATION_URL=` vazio.
 
 Defina também `WORKSTATION_TOKEN` com um valor aleatório. Nas configurações do bot,
 em **Máquina de desenvolvimento**, preencha:

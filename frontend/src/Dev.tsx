@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, errorMessage } from './api'
 import type { DevAgent, DevPayload, MachineInfo } from './api'
 
-const agentNames: Record<DevAgent, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code', demo: 'Demonstração' }
+const agentNames: Record<DevAgent, string> = { opencode: 'OpenCode', claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code', demo: 'Demonstração' }
 
 const statusText: Record<DevPayload['status'], string> = {
   queued: 'Na fila da máquina',
@@ -74,7 +74,7 @@ export function MachineSection({ botId }: { botId: string }) {
   const [info, setInfo] = useState<MachineInfo | null>(null)
   const [repo, setRepo] = useState('')
   const [base, setBase] = useState('main')
-  const [agent, setAgent] = useState<DevAgent>('qwen')
+  const [agent, setAgent] = useState<DevAgent>('opencode')
   const [github, setGithub] = useState('')
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState('')
@@ -138,20 +138,22 @@ export function MachineSection({ botId }: { botId: string }) {
     <p className="muted">{error || 'Carregando…'}</p></div>
   const usingDefault = !!info.config?.default
   const config = usingDefault ? null : info.config
-  const serverQwen = !!info.config?.default || (info.config?.agent === 'qwen' && info.config.uses_workspace_key)
-  const needsKey = agent !== 'demo' && !(agent === 'qwen' && serverQwen) && !(config?.agent === agent && (config.has_agent_key || config.uses_workspace_key))
+  const serverModel = agent === 'opencode' || agent === 'qwen'
+  const serverQwen = !!info.config?.default || (serverModel && info.config?.agent === agent && info.config.uses_workspace_key)
+  const needsKey = agent !== 'demo' && !(serverModel && serverQwen) && !(config?.agent === agent && (config.has_agent_key || config.uses_workspace_key))
   // Fica dentro do formulário do bot: por isso uma div, com botão próprio que não envia o formulário.
   return <div className="drawer-section dev-machine">
     <span className="drawer-label">Máquina de desenvolvimento</span>
     <p className="muted dev-intro"><TerminalSquare size={14} /> Um computador só deste bot, com git, Node, Python e um agente de código.
       Ele programa numa branch nova e pergunta antes de subir qualquer coisa.</p>
-    {usingDefault && <p className="dev-saved"><Check size={14} /> Pronta: este bot trabalha na pasta de trabalho da empresa com o Qwen Code do servidor.
+    {usingDefault && <p className="dev-saved"><Check size={14} /> Pronta: este bot trabalha na pasta de trabalho da empresa com o {info.config?.agent_label ?? 'agent'} do servidor.
       Peça no chat “cria…” ou “implementa…”. Para programar num repositório do GitHub, preencha abaixo.</p>}
     {!info.configured && <p className="dev-warning"><TriangleAlert size={14} /> O servidor está com a máquina de desenvolvimento desligada (WORKSTATION_URL vazio). Dá para salvar a configuração agora.</p>}
     <label>Repositório no GitHub<input value={repo} placeholder="minha-empresa/site" onChange={event => setRepo(event.target.value)} /></label>
     <div className="dev-row">
       <label>Branch base<input value={base} placeholder="main" onChange={event => setBase(event.target.value)} /></label>
       <label>Agente<select value={agent} onChange={event => setAgent(event.target.value as DevAgent)}>
+        <option value="opencode">OpenCode</option>
         <option value="qwen">Qwen Code</option>
         <option value="claude">Claude Code</option>
         <option value="codex">Codex</option>
@@ -162,9 +164,9 @@ export function MachineSection({ botId }: { botId: string }) {
       <input type="password" autoComplete="off" value={github} placeholder={config?.has_github_token ? '••••••••' : 'github_pat_…'}
         onChange={event => setGithub(event.target.value)} /></label>
     <p className="muted dev-hint">Use um token fine-grained só deste repositório, com permissão de Contents (leitura e escrita). Só o gerenciador da máquina usa o token, no clone e no envio. O agente nunca vê.</p>
-    {agent !== 'demo' && <label>{agent === 'qwen' ? 'Chave da API compatível com OpenAI' : `Chave da ${agent === 'claude' ? 'Anthropic' : 'OpenAI'}`} {config?.has_agent_key && config.agent === agent ? <small>(salva)</small>
-      : config?.uses_workspace_key && config.agent === agent ? <small>(usando a de Integrações)</small> : null}
-      <input type="password" autoComplete="off" value={key} placeholder={needsKey ? 'Obrigatória se Integrações não tiver uma' : agent === 'qwen' && serverQwen && !config?.has_agent_key ? 'Opcional: usa a do servidor' : '••••••••'}
+    {agent !== 'demo' && <label>{serverModel ? 'Chave da API compatível com OpenAI' : `Chave da ${agent === 'claude' ? 'Anthropic' : 'OpenAI'}`} {config?.has_agent_key && config.agent === agent ? <small>(salva)</small>
+      : config?.uses_workspace_key && config.agent === agent ? <small>(usando a do servidor)</small> : null}
+      <input type="password" autoComplete="off" value={key} placeholder={needsKey ? 'Obrigatória se Integrações não tiver uma' : serverModel && serverQwen && !config?.has_agent_key ? 'Opcional: usa a do servidor' : '••••••••'}
         onChange={event => setKey(event.target.value)} /></label>}
     {(config || usingDefault) && info.status.exists && <p className="muted dev-disk"><HardDrive size={13} /> {info.status.disk_mb} MB em uso{info.status.repos.length ? ` · ${info.status.repos.join(', ')}` : ''}{info.status.busy ? ' · trabalhando agora' : ''}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}

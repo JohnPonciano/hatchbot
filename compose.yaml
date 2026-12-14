@@ -116,7 +116,9 @@ services:
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
       # Máquina de desenvolvimento dos bots: ligada por padrão; deixe vazio para desligar.
       WORKSTATION_URL: ${WORKSTATION_URL:-http://workstation:9100}
-      # Modelo do Qwen Code na pasta de trabalho da empresa (vazio: qwen3-coder-plus no Alibaba).
+      # Agente padrão de máquina nova/pasta da empresa: opencode ou qwen (operador troca aqui).
+      WORKSTATION_DEFAULT_AGENT: ${WORKSTATION_DEFAULT_AGENT:-opencode}
+      # Modelo de codificação do servidor para OpenCode/Qwen (vazio: qwen3-coder-plus no Alibaba).
       LLM_MODEL_CODE: ${LLM_MODEL_CODE:-}
       WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
     extra_hosts:
@@ -191,7 +193,9 @@ services:
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
       # Máquina de desenvolvimento dos bots: ligada por padrão; deixe vazio para desligar.
       WORKSTATION_URL: ${WORKSTATION_URL:-http://workstation:9100}
-      # Modelo do Qwen Code na pasta de trabalho da empresa (vazio: qwen3-coder-plus no Alibaba).
+      # Agente padrão de máquina nova/pasta da empresa: opencode ou qwen (operador troca aqui).
+      WORKSTATION_DEFAULT_AGENT: ${WORKSTATION_DEFAULT_AGENT:-opencode}
+      # Modelo de codificação do servidor para OpenCode/Qwen (vazio: qwen3-coder-plus no Alibaba).
       LLM_MODEL_CODE: ${LLM_MODEL_CODE:-}
       WORKSTATION_TOKEN: ${WORKSTATION_TOKEN:-dot-workstation-local}
     extra_hosts:

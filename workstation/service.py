@@ -51,6 +51,8 @@ AGENTS = {
               "{prompt}"],
     # Qwen Code: fala com qualquer API compatível com OpenAI (o Alibaba Model Studio do servidor).
     "qwen": ["qwen", "-p", "{prompt}", "--yolo"],
+    # OpenCode headless: servidor privado por job, permissões negadas na config gerada por bot.
+    "opencode": ["opencode", "run", "--standalone", "--auto", "{prompt}"],
 }
 # Espaço de trabalho sem GitHub: um repositório git local na pasta da máquina, que fica guardado.
 LOCAL = "workspace"
@@ -274,6 +276,45 @@ def qwen_settings(folder: Path, uid: int) -> None:
         os.chown(item, uid, uid)
 
 
+def opencode_settings(folder: Path, uid: int, base_url: str, model: str) -> None:
+    """OpenCode sem perguntas e sem push: provider do servidor, chave só pela env, modelo travado."""
+    base = base_url.strip().rstrip("/")
+    if base.endswith("/chat/completions"):
+        base = base.removesuffix("/chat/completions")
+    model_id = model.strip()
+    if not base or not model_id:
+        raise Problem("Configure a IA do servidor (LLM_BASE_URL e LLM_MODEL_CODE/LLM_MODEL) "
+                      "para o OpenCode.")
+    config = folder / ".config" / "opencode"
+    config.mkdir(parents=True, exist_ok=True)
+    path = config / "opencode.json"
+    path.write_text(json.dumps({
+        "$schema": "https://opencode.ai/config.json",
+        "model": f"zaizai/{model_id}",
+        "update": "disable",
+        "snapshots": False,
+        "providers": {
+            "zaizai": {
+                "name": "ZaiZai (servidor)",
+                "env": ["ZAIZAI_API_KEY"],
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": base},
+                "models": {model_id: {}},
+            }
+        },
+        "permissions": [
+            {"action": "shell", "resource": "git push *", "effect": "deny"},
+            {"action": "read", "resource": "*.env", "effect": "deny"},
+            {"action": "read", "resource": "*.env.*", "effect": "deny"},
+            {"action": "read", "resource": "*.env.example", "effect": "allow"},
+            {"action": "external_directory", "resource": "*", "effect": "deny"},
+        ],
+    }, ensure_ascii=False, indent=2))
+    for item in (folder / ".config", config, path):
+        os.chown(item, uid, uid)
+    path.chmod(0o600)
+
+
 def bot_git(uid: int, folder: Path, args: list[str], *, cwd: Path, log: "deque[str] | None" = None) -> str:
     return run(as_bot(uid, ["git", *args]), env=sandbox_env(folder), cwd=cwd, log=log)
 
@@ -287,7 +328,7 @@ class JobInput(BaseModel):
     base: str = Field(max_length=100)
     branch: str = Field(max_length=100)
     goal: str = Field(min_length=1, max_length=4000)
-    agent: Literal["claude", "codex", "qwen", "demo"]
+    agent: Literal["opencode", "claude", "codex", "qwen", "demo"]
     agent_key: str = Field(default="", max_length=4096, repr=False)
     # Qwen Code: endereço e modelo da API compatível com OpenAI.
     agent_base_url: str = Field(default="", max_length=300)
@@ -423,6 +464,9 @@ def execute(job: Job) -> None:
                     extra = {"OPENAI_API_KEY": key, "OPENAI_BASE_URL": payload.agent_base_url,
                              "OPENAI_MODEL": payload.agent_model, "NO_UPDATE_NOTIFIER": "1",
                              "NO_BROWSER": "1"}
+                elif payload.agent == "opencode":
+                    opencode_settings(folder, uid, payload.agent_base_url, payload.agent_model)
+                    extra = {"ZAIZAI_API_KEY": key}
                 else:
                     extra = {"OPENAI_API_KEY": key, "CODEX_API_KEY": key}
             job.log.append(f"$ {payload.agent} …")
@@ -538,10 +582,27 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+def agent_info() -> dict[str, dict[str, Any]]:
+    """Binário e versão de cada agente instalado (o build já falha se o binário não responder)."""
+    info: dict[str, dict[str, Any]] = {}
+    for name in AGENTS:
+        binary = shutil.which(name)
+        version = None
+        if binary:
+            try:
+                out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=5)
+                version = (out.stdout or out.stderr).strip().splitlines()[0][:80] if (out.stdout or out.stderr) else None
+            except (OSError, subprocess.SubprocessError):
+                version = None
+        info[name] = {"installed": binary is not None, "version": version, "path": binary}
+    return info
+
+
 @app.get("/health")
 def health() -> dict[str, Any]:
     busy = sum(job.state == "running" for job in jobs.values())
-    return {"status": "ok", "running": busy, "max": MAX_JOBS, "agents": [*AGENTS, *(["demo"] if DEMO else [])]}
+    return {"status": "ok", "running": busy, "max": MAX_JOBS,
+            "agents": [*AGENTS, *(["demo"] if DEMO else [])], "agent_info": agent_info()}
 
 
 @app.get("/machines/{bot_id}")
