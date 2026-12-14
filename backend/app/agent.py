@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 
 MAX_STEPS = 15
 MAX_VISITED_PAGES = 6
+PAGE_EVIDENCE_LIMIT = 1800
 # Passos seguidos que a IA pode errar antes de desistir e pedir ajuda.
 MAX_MISSES = 3
 # Quanto tempo o agente espera a pessoa devolver o controle antes de desistir.
@@ -192,7 +193,7 @@ def describe(step: BrowseStep, page: PageSnapshot) -> str:
 
 
 def collected_excerpt(reason: str, url: str, excerpt: str) -> str:
-    return f"{reason} A coleta pode estar incompleta.\n\nTrecho visível na página {url}\n\n{excerpt[:3300]}"
+    return f"{reason} A coleta está parcial.\n\nTrechos coletados em {url}\n\n{excerpt[:3300]}"
 
 
 class Run:
@@ -203,10 +204,40 @@ class Run:
         self.run_id: int | None = None
         self.card = card_payload(job)
         self.started = False
+        self.checkpoint: dict[str, Any] = {}
         self.visited: dict[str, VisitedPage] = {}
         self.meter = credits.Meter(conn, job.company_id, job.user_id, job.byok)
         self.calls: list[usage.UsageEvent] = []
         self.spent = Decimal(0)
+
+    def load_checkpoint(self) -> None:
+        if not self.job.read_only:
+            return
+        with self.conn.transaction():
+            row = self.conn.execute(
+                "SELECT payload->'browse_checkpoint' AS checkpoint FROM agent_jobs WHERE id = %s AND state = 'running'",
+                (self.run_id,),
+            ).fetchone()
+        if row is not None and row["checkpoint"]:
+            self.checkpoint = row["checkpoint"]
+            self.visited = {item["url"]: VisitedPage.model_validate(item) for item in self.checkpoint["pages"]}
+            self.spent = Decimal(self.checkpoint["spent"])
+
+    def save_checkpoint(self, thought: int) -> None:
+        if not self.job.read_only:
+            return
+        checkpoint = {
+            "pages": [page.model_dump() for page in self.visited.values()],
+            "thought": thought, "spent": str(self.spent),
+        }
+        with self.conn.transaction():
+            if self.chat_turn is not None:
+                self.chat_turn.ensure(self.conn, lock=True)
+            self.conn.execute(
+                """UPDATE agent_jobs SET payload = coalesce(payload, '{}'::jsonb) || %s
+                   WHERE id = %s AND state = 'running'""",
+                (Jsonb({"browse_checkpoint": checkpoint}), self.run_id),
+            )
 
     def update(self, **changes: Any) -> None:
         self.card.update(changes)
@@ -298,7 +329,7 @@ class Run:
             {"do": "navigate", "url": job.start_url}, f"Abrindo {host_of(job.start_url)}"
         ) == "stopped":
             return "stopped", ""
-        thought = 0
+        thought = self.checkpoint.get("thought", 0)
         misses = 0
         last_scroll = None
         blocked_scroll = None
@@ -309,11 +340,16 @@ class Run:
             if raw.get("gone"):
                 return "stopped", ""
             page = PageSnapshot.model_validate(raw)
-            prior_pages = [item for url, item in self.visited.items() if url != page.url]
+            prior_pages = list(self.visited.values())
             if page.url.startswith(("https://", "http://")):
-                self.visited.pop(page.url, None)
-                excerpt = page.viewport_text or page.text
-                self.visited[page.url] = VisitedPage(url=page.url, title=page.title, text=excerpt[:1500])
+                previous = self.visited.pop(page.url, None)
+                existing = previous.text if previous else ""
+                current = page.viewport_text or page.text
+                excerpt = "\n".join(dict.fromkeys(line for line in (existing + "\n" + current).splitlines() if line.strip()))
+                if len(excerpt) > PAGE_EVIDENCE_LIMIT:
+                    half = PAGE_EVIDENCE_LIMIT // 2 - 2
+                    excerpt = f"{excerpt[:half]}\n…\n{excerpt[-half:]}"
+                self.visited[page.url] = VisitedPage(url=page.url, title=page.title, text=excerpt)
                 if len(self.visited) > MAX_VISITED_PAGES:
                     del self.visited[next(iter(self.visited))]
             unavailable: list[Literal["up", "down"]] = []
@@ -332,6 +368,12 @@ class Run:
             cap = self.meter.snapshot().agent_task_cap
             autonomy = self.autonomous()
             remaining = None if job.byok else Decimal(cap) - self.spent
+            cap_message = (
+                f"Cheguei no teto de {cap} créditos desta tarefa e parei para não gastar "
+                "demais. Abra o navegador para ver onde parei ou me peça para continuar."
+            )
+            if remaining is not None and remaining <= 0:
+                return "limit", cap_message
             self.update(step="Pensando no próximo passo…")
             # snapshot/autonomous abriram transação implícita; update seria apenas um
             # savepoint e manteria a conversa travada enquanto a IA responde.
@@ -373,6 +415,7 @@ class Run:
                     thought += 1
                     spent = credits.credits_for(job.tier, self.calls[mark:], credits.TYPICAL_STEP)
                     self.spent += self.meter.charge(plan, spent, job.bot_id, "agent")
+                    self.save_checkpoint(thought)
             except credits.LimitReached as exc:
                 return "limit", str(exc)
             if step is None:
@@ -397,9 +440,10 @@ class Run:
             if isinstance(step, Scroll) and step.direction in unavailable:
                 blocked = (step.direction, *scroll_position[:3])
                 if blocked_scroll == blocked:
-                    if page.text.strip():
-                        return "done", collected_excerpt(
-                            "A rolagem parou de avançar.", page.url, page.viewport_text or page.text,
+                    found = self.visited.get(page.url)
+                    if found and found.text:
+                        return "partial", collected_excerpt(
+                            "A rolagem parou de avançar.", found.url, found.text,
                         )
                     return "limit", "A rolagem não avançou e não consegui ler o conteúdo da página."
                 blocked_scroll = blocked
@@ -411,15 +455,13 @@ class Run:
             if outcome == "stopped":
                 return "stopped", ""
             if not job.byok and self.spent >= cap:
-                return "limit", (
-                    f"Cheguei no teto de {cap} créditos desta tarefa e parei para não gastar "
-                    "demais. Abra o navegador para ver onde parei ou me peça para continuar."
-                )
-        if job.capture_page and self.visited:
+                return "limit", cap_message
+        if self.visited and (job.capture_page or any(item.text for item in self.visited.values())):
             # O PNG da página inteira independe da posição. Entregue-o mesmo se a leitura
             # de todas as seções não coube no orçamento de passos da navegação.
-            latest = next(reversed(self.visited.values()))
-            return "done", collected_excerpt("Cheguei ao limite de leitura.", latest.url, latest.text)
+            latest = next((item for item in reversed(self.visited.values()) if item.text), None)
+            latest = latest or next(reversed(self.visited.values()))
+            return "partial", collected_excerpt("Cheguei ao limite de leitura.", latest.url, latest.text)
         return "limit", (
             f"Usei {MAX_STEPS} passos e ainda não terminei. Abra o navegador para ver onde parei "
             "ou me peça para continuar."
@@ -434,12 +476,14 @@ class Run:
         with usage.recording() as calls:
             self.calls = calls
             try:
+                self.load_checkpoint()
                 status, text = self.drive()
-                if status == "done" and job.capture_page:
+                if status in {"done", "partial"} and job.capture_page:
                     self.update(step="Capturando a página inteira…")
                     try:
                         image = browser.agent_screenshot(job.bot_id)
                     except browser.BrowserUnavailable as exc:
+                        status = "partial"
                         text += f"\n\n{exc}"
             except TurnCancelled:
                 return None
@@ -467,10 +511,13 @@ class Run:
                     post(self.conn, job.conversation_id, "Captura da página inteira", job.profile.name, "text",
                          {"attachments": [info.model_dump(mode="json")]})
                     text += "\n\nA captura da página inteira foi anexada ao chat."
-                if resume and status == "done":
+                if resume and status in {"done", "partial"}:
+                    if status == "partial":
+                        text = f"Coleta parcial. Use somente os trechos confirmados.\n\n{text}"
                     result = ToolResult(
                         server="ZaiZai", tool="browse", result=text,
-                        arguments={"goal": job.goal, "url": job.start_url, "screenshot": image is not None},
+                        arguments={"goal": job.goal, "url": job.start_url, "screenshot": image is not None,
+                                   "partial": status == "partial"},
                         sources=list(self.visited),
                     )
                     self.conn.execute(

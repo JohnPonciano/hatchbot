@@ -241,6 +241,7 @@ const titles: Record<BrowsePayload['status'], (name: string) => string> = {
   running: name => `${name} está usando o navegador`,
   paused: () => 'Você assumiu o controle',
   done: name => `${name} terminou de navegar`,
+  partial: name => `${name} coletou parte das informações`,
   ask: name => `${name} precisa de você`,
   stopped: () => 'Navegação interrompida',
   limit: name => `${name} pausou depois de muitos passos`,
