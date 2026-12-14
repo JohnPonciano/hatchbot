@@ -189,6 +189,7 @@ BuiltinTool = Literal[
     "deep_research", "x_search", "generate_image", "edit_image", "generate_video",
 ]
 BUILTIN_TOOLS: tuple[BuiltinTool, ...] = ("web_search", "code_interpreter", "web_search_image", "image_search")
+TASK_BUILTINS: frozenset[BuiltinTool] = frozenset({"web_search", "deep_research", "code_interpreter"})
 
 
 class Builtin(Action):
@@ -1634,8 +1635,8 @@ precisa esclarecer algo. Use os dados efetivamente devolvidos e evite repetir a 
 Uma checagem única usa propose_recheck somente para leads. Um boletim que se repete usa routine.
 Um alerta acionado por evento usa watch quando houver uma fonte compatível. Se faltarem dados
 para distinguir os três, faça uma pergunta objetiva. A proposta só vale depois que a pessoa confirmar.
-Quando delegated for verdadeiro, entregue o resultado solicitado como action reply. O trabalho
-é textual, sem uso de ferramentas, navegador ou nova delegação. Informe quaisquer limitações.
+Quando delegated for verdadeiro, faça a tarefa aprovada com as ferramentas de consulta e criação
+de arquivos disponíveis. Entregue o resultado ou informe a limitação. Não proponha outra delegação.
 Quando routine for verdadeiro, você está rodando sozinho uma rotina que a pessoa já confirmou e
 message traz o objetivo. Faça o trabalho agora e entregue o resultado pronto com reply, sem
 perguntas, sem propor outra rotina e sem repetir o pedido. last_result traz o que você entregou
@@ -2103,15 +2104,18 @@ THINK_TIMEOUT = 120.0
 
 def available_actions(context: ChatContext) -> set[str]:
     """As ações que fazem sentido agora: menos funções, escolhas melhores e menos tokens."""
-    if context.delegated:
-        return {"reply"}
     if context.last_step:
         has_browse_result = any(
             result.tool == "browse" and result.server == "ZaiZai" for result in context.tool_results
         )
-        return {"reply", "make_file"} if has_browse_result and not context.routine else {"reply"}
-    if context.routine:
-        return {"reply", "browse"} if context.agent_mode and context.bot else {"reply"}
+        return {"reply", "make_file"} if has_browse_result else {"reply"}
+    if context.routine or context.delegated:
+        names = {"reply", "read_page", "make_file"}
+        if context.agent_mode and context.bot:
+            names.add("browse")
+        if TASK_BUILTINS.intersection(context.builtin_tools):
+            names.add("builtin_tool")
+        return names
     names = {
         "reply", "check_missing_leads", "recall_check", "review_check", "check_campaign_failures",
         "propose_recheck", "watch", "routine", "read_page", "make_file", "remember",
@@ -2159,7 +2163,7 @@ def public_mcp_tools(specs: list[ToolSpec]) -> dict[str, ToolSpec]:
 
 def visible_builtins(context: ChatContext) -> list[BuiltinTool]:
     """A galeria fica disponível para pedidos visuais e a busca reversa exige foto."""
-    if context.last_step or context.delegated or context.routine:
+    if context.last_step:
         return []
     text = normalize(context.message)
     images = r"(fotos?|imagens?|ilustrac\w*|referencias? visuais|galeria)"
@@ -2180,6 +2184,7 @@ def visible_builtins(context: ChatContext) -> list[BuiltinTool]:
     return [
         tool for tool in context.builtin_tools
         if tool not in failed
+        and (not (context.routine or context.delegated) or tool in TASK_BUILTINS)
         and (tool != "web_search_image" or visual) and (tool != "image_search" or bool(context.images))
         and (tool != "generate_image" or create_image)
         and (tool != "edit_image" or edit_image)

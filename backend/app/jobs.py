@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from . import agent, attachments, browser, chat_history, credits, google_plugins, heartbeat, mcp, memory, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
-from .chat import ToolHooks, memory_hooks, run_turn
+from .chat import TaskDelivery, ToolHooks, memory_hooks, run_turn
 from .db import Connection, connect
 from .integrations import IntegrationOwner, load_integration, workspace_provider
 from .providers import (
@@ -358,8 +358,8 @@ def execute(conn: Connection, job: dict) -> None:
             resume_browse(conn, job, owner, bot, build, byok, result, chat_turn)
         return
 
-    if job["kind"] == "routine":
-        run_routine(conn, job, owner, bot, build, byok)
+    if job["kind"] in {"routine", "delegate"}:
+        run_background_task(conn, job, owner, bot, build, byok)
         return
     if job["kind"] == "mcp":
         run_tool(conn, job, owner, bot, build, byok)
@@ -371,20 +371,6 @@ def execute(conn: Connection, job: dict) -> None:
         push_work(conn, job, owner)
         return
 
-    meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
-    try:
-        with conn.transaction(), usage.recording() as calls:
-            with meter.reserve(bot.model_tier) as plan:
-                decision = build(plan.tier).decide(ChatContext(
-                    history=[], recent_checks=[], message=job["goal"], bot=bot, delegated=True,
-                ))
-                if not isinstance(decision, Reply):
-                    raise ProviderError("O bot não entregou uma resposta textual para a tarefa.")
-                meter.charge(plan, credits.credits_for(plan.tier, calls), job["bot_id"], "reply")
-            usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
-            conclude(conn, job, "done", decision.text)
-    except (credits.LimitReached, ProviderError) as exc:
-        conclude(conn, job, "error", str(exc))
 
 
 def resume_browse(
@@ -480,40 +466,40 @@ def last_result(conn: Connection, job: dict) -> str | None:
     return row["result"] if row else None
 
 
-def run_routine(
+def run_background_task(
     conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
     build: Callable[[str], LLMProvider], byok: bool,
 ) -> None:
-    """Uma execução da rotina: o bot pesquisa e responde, ou usa o navegador se precisar."""
+    routine = job["kind"] == "routine"
     with conn.transaction():
         update_card(conn, job["card_id"], "running", step="Trabalhando…")
+        last = last_result(conn, job) if routine else None
+        memories = memory.load(conn, owner.company_id, owner.user_id, query=job["goal"]) if routine else []
+
+    context = ChatContext(
+        history=[], recent_checks=[], message=routines.run_message(job["goal"]) if routine else job["goal"],
+        bot=bot, routine=routine, delegated=not routine, agent_mode=True,
+        last_result=last, memories=memories, think=routine,
+    )
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
-    with conn.transaction():
-        last = last_result(conn, job)
-        memories = memory.load(conn, owner.company_id, owner.user_id, query=job["goal"])
-    try:
-        with conn.transaction(), usage.recording() as calls:
-            with meter.reserve(bot.model_tier) as plan:
-                decision = build(plan.tier).decide(ChatContext(
-                    history=[], recent_checks=[], message=routines.run_message(job["goal"]),
-                    bot=bot, routine=True, agent_mode=True, last_result=last, memories=memories,
-                    think=True,
-                ))
-                meter.charge(plan, credits.credits_for(plan.tier, calls), job["bot_id"], "reply")
-            usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
-    except (credits.LimitReached, ProviderError) as exc:
-        conclude(conn, job, "error", f"Não consegui rodar a rotina: {exc}")
-        return
-    if isinstance(decision, Reply):
-        # Sem novidade desde a última vez: só o card registra, sem mensagem nova.
-        quiet = decision.quiet and last is not None
-        extras = {"suggestions": decision.suggestions} if decision.suggestions else None
-        conclude(conn, job, "done", decision.text, quiet=quiet, payload=extras)
-        return
-    if not isinstance(decision, Browse):
-        conclude(conn, job, "error", "Não consegui entregar o resultado desta rotina. "
-                 "Tento de novo no próximo horário.")
-        return
+    with conn.transaction(), usage.recording() as calls:
+        billing = credits.TurnBilling(meter, build, calls, {id(bot): job["bot_id"]})
+        outcome = run_turn(conn, owner.company_id, job["conversation_id"], context, [bot],
+                           billing=billing, task_mode=True)
+        usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
+        if isinstance(outcome, TaskDelivery):
+            conclude(conn, job, outcome.status, outcome.text, quiet=outcome.quiet, payload=outcome.payload)
+            return
+        if not isinstance(outcome, Browse):
+            conclude(conn, job, "error", "Não consegui entregar o resultado desta tarefa.")
+            return
+    run_background_browser(conn, job, owner, bot, build, byok, outcome)
+
+
+def run_background_browser(
+    conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
+    build: Callable[[str], LLMProvider], byok: bool, decision: Browse,
+) -> None:
     # Precisa de um site: o card do navegador mostra os passos ao vivo, como no chat.
     with conn.transaction():
         update_card(conn, job["card_id"], "running", step="Usando o navegador…")
@@ -528,10 +514,10 @@ def run_routine(
         conversation_id=job["conversation_id"], conversation_bot_id=job["conversation_bot_id"],
         bot_id=job["bot_id"], profile=bot, goal=decision.goal, start_url=decision.url,
         card_id=browse_card, byok=byok, tier=credits.agent_tier(bot.model_tier),
-        provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
+        provider_factory=partial(build, credits.agent_tier(bot.model_tier)), read_only=True,
     ), conn)
     run.run(job["id"])
-    # O card da rotina mostra como o navegador terminou: feito, pediu ação, limite, parado ou erro.
+    # O card da tarefa mostra como o navegador terminou: feito, pediu ação, limite, parado ou erro.
     with conn.transaction():
         update_card(conn, job["card_id"], routine_outcome(run.card.get("status")), step=None)
 
