@@ -321,11 +321,20 @@ def test_google_write_waits_for_approval_then_runs(database, monkeypatch):  # no
         # Desligar a IA externa depois da aprovação cancela a próxima alteração antes do Google.
         with database() as conn:
             tools_again = jobs.chat_tools(conn, owner, True, conversation_id, {id(profile): bot_id})
+            known = {
+                row["id"] for row in conn.execute(
+                    "SELECT id FROM approvals WHERE conversation_id = %s", (conversation_id,)
+                ).fetchall()
+            }
             assert tools_again.run(profile, decision, "Assistente") is None
-            second = conn.execute(
-                "SELECT id FROM approvals WHERE conversation_id = %s ORDER BY id DESC LIMIT 1",
-                (conversation_id,),
-            ).fetchone()
+            # approvals.id é UUID: a segunda é a que não estava no conjunto anterior.
+            new_id = next(
+                row["id"] for row in conn.execute(
+                    "SELECT id FROM approvals WHERE conversation_id = %s", (conversation_id,)
+                ).fetchall()
+                if row["id"] not in known
+            )
+            second = {"id": new_id}
         # Com o lock do bot segurado, o worker de fundo não pega o job no meio do caminho:
         # a rechecagem é exercitada direto no executor, sem corrida.
         with database() as conn:
