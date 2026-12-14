@@ -29,7 +29,7 @@ export function SystemBanners({ user }: { user: User }) {
   }, [])
 
   const shown = items.filter(item => !hidden.includes(item.id))
-  if (!user.impersonated_by && shown.length === 0) return null
+  if (!user.impersonated_by && !user.company_access && shown.length === 0) return null
 
   return <div className="system-banners">
     {user.impersonated_by && <div className="system-banner impersonating" role="status">
@@ -38,6 +38,13 @@ export function SystemBanners({ user }: { user: User }) {
         setLeaving(true)
         void api.endImpersonation().finally(() => window.location.assign('/'))
       }}><LogOut size={15} /> Voltar para minha conta</button>
+    </div>}
+    {user.company_access && <div className="system-banner impersonating" role="status">
+      <span>Você está acessando a empresa <strong>{user.company}</strong> como super admin. Isso fica registrado.</span>
+      <button className="secondary" disabled={leaving} onClick={() => {
+        setLeaving(true)
+        void api.endCompanyAccess().finally(() => window.location.assign('/'))
+      }}><LogOut size={15} /> Voltar para minha empresa</button>
     </div>}
     {shown.map(item => <div key={item.id} className={`system-banner ${item.level}`} role={item.level === 'warning' ? 'alert' : 'status'}>
       {item.level === 'warning' ? <AlertTriangle size={16} aria-hidden /> : <Info size={16} aria-hidden />}

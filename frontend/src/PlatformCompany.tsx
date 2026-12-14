@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, Bot, LogIn, LogOut, Mail, RotateCcw, Send, X } from 'lucide-react'
+import { AlertTriangle, Ban, Bot, Building2, LogIn, LogOut, Mail, RotateCcw, Send, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from './api'
@@ -103,6 +103,13 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
             void run(() => api.platformEndCompanySessions(data.id), `Sessões de ${data.name} encerradas.`)
           }}><LogOut size={15} /> Desconectar todos</button>
           <button className="text-button" onClick={() => onShowErrors(data.id)}><AlertTriangle size={15} /> Ver erros</button>
+          {!own && <button className="text-button" disabled={suspended} onClick={() => {
+            if (!window.confirm(`Acessar ${data.name} como super admin por até 1 hora? Você entra com a sua conta, com papel de administradora da empresa, e isso fica registrado.`)) return
+            void run(async () => {
+              await api.platformCompanyAccess(data.id)
+              window.location.assign('/')
+            }, `Acessando ${data.name}…`)
+          }}><Building2 size={15} /> Acessar empresa</button>}
         </div>
 
         <section className="platform-drawer-section">

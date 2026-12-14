@@ -84,6 +84,67 @@ def test_suspending_a_company_logs_everyone_out(database):  # noqa: F811
     assert actions[:2] == ["company.reactivated", "company.suspended"]
 
 
+def test_superadmin_accesses_other_company_without_invite(database, monkeypatch):  # noqa: F811
+    ana = login(client())
+    target_company, _ = company_of(ana, "bruno@demo.local")
+    own_company, _ = company_of(ana, "ana@demo.local")
+    # Sem convite e sem virar membro: o mesmo e-mail continua uma conta só na empresa-casa.
+    response = ana.post(f"/api/platform/companies/{target_company}/access")
+    assert response.status_code == 200, response.text
+    me = ana.get("/api/me").json()
+    assert me["company_id"] == target_company and me["company"] == "Estúdio Horizonte"
+    assert me["home_company_id"] == own_company and me["active_company_id"] == target_company
+    assert me["company_access"] is True and me["role"] == "admin"
+    # A sessão roda como a linha-sombra do super admin na empresa alvo (não é platform_admin lá).
+    assert me["platform_admin"] is False
+    assert me["impersonated_by"] is None
+    workspace = ana.get("/api/workspace").json()
+    assert {m["email"] for m in workspace["members"]} >= {"ana@demo.local", "bruno@demo.local"}
+    # Escritas do tenant funcionam com a identidade-sombra: conversa e convite do workspace.
+    assert ana.post("/api/chat", json={"content": "oi"}).status_code == 204
+    assert ana.post(
+        "/api/workspace/invitations", json={"email": "novo@example.test"}
+    ).status_code == 201
+    # Nada de acesso aninhado a partir da sessão temporária.
+    assert ana.post(f"/api/platform/companies/{own_company}/access").status_code in (403, 409)
+    assert ana.post(f"/api/platform/users/{BRUNO}/impersonate").status_code in (403, 409)
+    assert ana.get("/api/me").json()["company_id"] == target_company
+    # Empresa demo fora do modo demo: a sessão de acesso continua válida, login comum não.
+    monkeypatch.setenv("DOT_DEMO_MODE", "0")
+    assert ana.get("/api/me").status_code == 200
+    assert client().post(
+        "/api/login", json={"email": "bruno@demo.local", "password": PASSWORD}
+    ).status_code == 401
+    monkeypatch.setenv("DOT_DEMO_MODE", "1")
+    # Sair restaura a sessão original do super admin.
+    assert ana.post("/api/company-access/end").status_code == 204
+    restored = ana.get("/api/me").json()
+    assert restored["company_id"] == own_company and restored["company_access"] is False
+    # Login novo continua caindo na empresa-casa, mesmo com a linha-sombra na outra empresa.
+    assert login(client()).get("/api/me").json()["company_id"] == own_company
+    with database() as conn:
+        rows = conn.execute(
+            "SELECT company_id, role FROM users WHERE email = %s ORDER BY created_at",
+            ("ana@demo.local",),
+        ).fetchall()
+        assert [(str(r["company_id"]), r["role"]) for r in rows] == [
+            (own_company, "admin"), (target_company, "admin")]
+    actions = [row["action"] for row in ana.get("/api/platform/audit").json()]
+    assert "company.access_started" in actions
+
+
+def test_company_access_guards(database):  # noqa: F811
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    target_company, _ = company_of(ana, "bruno@demo.local")
+    own_company, _ = company_of(ana, "ana@demo.local")
+    assert bruno.post(f"/api/platform/companies/{own_company}/access").status_code == 403
+    assert ana.post(f"/api/platform/companies/{own_company}/access").status_code == 409
+    assert ana.post("/api/platform/companies/00000000-0000-4000-8000-000000000099/access").status_code == 404
+    assert ana.post(f"/api/platform/companies/{target_company}", json={"suspended": True}).status_code == 204
+    assert ana.post(f"/api/platform/companies/{target_company}/access").status_code == 409
+
+
 def test_plan_and_courtesy_credits(database):  # noqa: F811
     ana = login(client())
     bruno = login(client(), "bruno@demo.local")

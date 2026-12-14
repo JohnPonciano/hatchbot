@@ -8,6 +8,10 @@ export interface User {
   allow_external_ai: boolean
   platform_admin?: boolean
   impersonated_by?: string | null
+  home_company_id?: string | null
+  active_company_id?: string | null
+  /** Super admin acessando outra empresa por sessão temporária. */
+  company_access?: boolean
   /** Entrou com senha temporária do administrador: precisa criar a própria. */
   must_change_password?: boolean
 }
@@ -316,7 +320,7 @@ export interface McpCallPayload {
   status: 'review' | 'queued' | 'running' | 'done' | 'rejected' | 'error'
 }
 
-export type DevAgent = 'claude' | 'codex' | 'qwen' | 'demo'
+export type DevAgent = 'opencode' | 'claude' | 'codex' | 'qwen' | 'demo'
 
 export interface MachineConfig {
   repo: string
@@ -1057,6 +1061,8 @@ export const api = {
   platformEndUserSessions: (id: string) => request<{ ended: number }>(`/platform/users/${id}/sessions/end`, { method: 'POST' }),
   platformImpersonate: (id: string) => request<{ ok: boolean }>(`/platform/users/${id}/impersonate`, { method: 'POST' }),
   endImpersonation: () => request<void>('/impersonation/end', { method: 'POST' }),
+  platformCompanyAccess: (id: string) => request<{ ok: boolean }>(`/platform/companies/${id}/access`, { method: 'POST' }),
+  endCompanyAccess: () => request<void>('/company-access/end', { method: 'POST' }),
   announcements: (signal?: AbortSignal) => request<Announcement[]>('/announcements', { signal }),
   platformAnnouncements: (signal?: AbortSignal) => request<PlatformAnnouncement[]>('/platform/announcements', { signal }),
   platformCreateAnnouncement: (body: { message: string; level: 'info' | 'warning'; company_id: string | null; days: number }) =>
