@@ -2120,6 +2120,9 @@ def chat(
 def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     stopped_browsers: list[tuple[UUID, int]] = []
     owner = IntegrationOwner(user.company_id, user.id)
+    # A autenticação abriu uma transação de leitura. Sem encerrá-la, o bloco abaixo
+    # vira um savepoint e o rollback de segurança no fim do turno apaga a mensagem.
+    conn.commit()
     with conn.transaction():
         if payload.edit_id is not None:
             original = conn.execute(
@@ -2295,6 +2298,9 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                     steps.delta,
                     chat_turn=chat_turn,
                 )
+                # Consultas durante o turno podem abrir uma transação implícita; nela
+                # também ficam os cards e jobs produzidos pelo bot.
+                conn.commit()
             except TurnCancelled:
                 return None
             except ProviderError as exc:
@@ -2361,6 +2367,9 @@ class StepNotifier:
         if self.conn is None:
             self.conn = connect()
             self.conn.autocommit = True
+            # O aviso usa uma conexão separada. Se o turno ainda segura o lock da
+            # conversa, não bloqueie a própria resposta esperando o heartbeat.
+            self.conn.execute("SET lock_timeout = '250ms'")
         return self.conn
 
     def publish(self, event: dict, heartbeat: bool) -> None:

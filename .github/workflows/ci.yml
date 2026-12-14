@@ -48,7 +48,7 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
       - run: pip install -r requirements-dev.txt
       - run: python -m ruff check app tests
-      - run: python -m pytest -q
+      - run: python -u -m pytest -vv
       - name: Verificar sandbox Python
         run: |
           python install_python_wasi.py "$RUNNER_TEMP/python-wasi"
