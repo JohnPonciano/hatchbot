@@ -37,6 +37,7 @@ from starlette.requests import Request
 from . import (
     attachments, browser, computer, credits, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
     signups,
+    password_recovery,
     templates, usage, voice, watch, workstation,
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
@@ -105,6 +106,7 @@ from .registration import (
     complete_local_registration,
     complete_registration,
     local_registration_available,
+    mail_settings,
     registration_enabled,
     registration_settings,
     request_registration,
@@ -465,14 +467,43 @@ def client_ip(request: Request) -> str:
 
 
 @router.post("/auth/registration/access", status_code=202)
-def request_access(payload: signups.SignupRequest, request: Request, conn: DB) -> Response:
+def request_access(
+    payload: signups.SignupRequest, request: Request, conn: DB, background: BackgroundTasks
+) -> Response:
     if not signups.requests_enabled():
         raise WorkspaceError(404, "Pedidos de cadastro fechados no momento.")
     try:
-        signups.submit(conn, payload, client_ip(request))
+        newly_created = signups.submit(conn, payload, client_ip(request))
     except signups.SignupError as exc:
         raise WorkspaceError(exc.status, exc.detail) from exc
+    if newly_created:
+        mail = signups.welcome_mail()
+        if mail is not None:
+            conn.commit()
+            background.add_task(signups.send_received, mail, payload.email, payload.name)
     return Response(status_code=202)
+
+
+@router.post("/auth/password/reset/request", status_code=202)
+def request_password_reset(
+    payload: password_recovery.ResetRequest, request: Request, conn: DB,
+    background: BackgroundTasks,
+) -> Response:
+    try:
+        settings = mail_settings()
+    except (KeyError, ValueError) as exc:
+        raise WorkspaceError(503, "Recuperação de senha indisponível no momento.") from exc
+    token = password_recovery.request(conn, payload, client_ip(request))
+    if token is not None:
+        conn.commit()
+        background.add_task(password_recovery.send_reset, settings, payload.email, token)
+    return Response(status_code=202)
+
+
+@router.post("/auth/password/reset/accept", status_code=204)
+def accept_password_reset(payload: password_recovery.ResetAcceptance, conn: DB) -> Response:
+    password_recovery.accept(conn, payload)
+    return Response(status_code=204)
 
 
 @router.post("/auth/registration/local", status_code=201)
@@ -2009,13 +2040,14 @@ class SignupApproval(Payload):
 def platform_approve_signup(
     request_id: UUID, payload: SignupApproval, request: Request, conn: DB, user: PlatformAdmin
 ) -> dict:
-    base_url = public_base(request)
+    mail = signups.welcome_mail()
+    base_url = mail.public_url if mail is not None else public_base(request)
     try:
         with conn.transaction():
             approved = signups.approve(conn, user.id, request_id, payload.company, base_url)
     except signups.SignupError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
-    mail = signups.welcome_mail()
+    conn.commit()  # O convite precisa existir antes de enviar um link que já pode ser aberto.
     emailed = mail is not None and signups.send_welcome(mail, approved)
     return {**approved, "emailed": emailed}
 

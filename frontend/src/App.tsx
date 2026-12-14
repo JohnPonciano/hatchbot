@@ -33,7 +33,7 @@ import { BotSuggestion } from './BotSuggestion'
 import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
 import { PasswordGate, ProfileView } from './Profile'
 import { checkTargetLabel, focuses, modelTiers, tierOptions } from './catalog'
-import { AuthModes, ConfirmRegistration, InviteOnlyRegistration, RequestAccess, RequestRegistration } from './CompanyRegistration'
+import { AuthModes, ConfirmRegistration, InviteOnlyRegistration, RequestAccess, RequestRegistration, RequestPasswordRecovery, ResetPassword } from './CompanyRegistration'
 import { UsageView } from './Usage'
 import { Marketplace } from './Marketplace'
 import type { SignupMode } from './CompanyRegistration'
@@ -115,7 +115,9 @@ function Feedback({ children }: { children: ReactNode }) {
   return <div className="feedback" role="alert">{children}</div>
 }
 
-function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSignup: (mode: SignupMode) => void }) {
+function LoginView({ onLogin, onSignup, onForgot }: {
+  onLogin: (user: User) => void; onSignup: (mode: SignupMode) => void; onForgot: () => void;
+}) {
   const [email, setEmail] = useState('')
   const [demo, setDemo] = useState(false)
   const [registration, setRegistration] = useState<SignupMode>()
@@ -161,6 +163,7 @@ function LoginView({ onLogin, onSignup }: { onLogin: (user: User) => void; onSig
       <form onSubmit={submit} className="login-form">
         <label>E-mail<input value={email} type="email" autoComplete="username" onChange={e => setEmail(e.target.value)} required /></label>
         <label>Senha<input ref={passwordInput} value={password} type="password" autoComplete="current-password" onChange={e => setPassword(e.target.value)} required /></label>
+        <button type="button" className="text-button" onClick={onForgot}>Esqueci minha senha</button>
         {error && <Feedback>{error}</Feedback>}
         <button className="primary full" disabled={busy}>{busy ? 'Entrando…' : 'Entrar no ZaiZai'}<ArrowRight size={17} /></button>
       </form>
@@ -1456,12 +1459,14 @@ export function App() {
   const [attempt, setAttempt] = useState(0)
   const [invite, setInvite] = useState(() => new URLSearchParams(location.hash.slice(1)).get('convite'))
   const [confirmation, setConfirmation] = useState(() => new URLSearchParams(location.hash.slice(1)).get('cadastro'))
+  const [resetToken, setResetToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get('redefinir'))
+  const [recovering, setRecovering] = useState(false)
   const [signup, setSignup] = useState<SignupMode | null>(null)
   const [newWorkspace, setNewWorkspace] = useState(false)
   const logout = useCallback(() => { setUser(null); setNewWorkspace(false) }, [])
 
   useEffect(() => {
-    if (invite || confirmation) return
+    if (invite || confirmation || resetToken) return
     const controller = new AbortController()
     void api.me(controller.signal).then(setUser).catch(error => {
       if (controller.signal.aborted) return
@@ -1469,7 +1474,7 @@ export function App() {
       else setError(errorMessage(error))
     })
     return () => controller.abort()
-  }, [attempt, invite, confirmation])
+  }, [attempt, invite, confirmation, resetToken])
 
   useEffect(() => {
     if (user || invite || confirmation || !('serviceWorker' in navigator)) return
@@ -1494,8 +1499,11 @@ export function App() {
     window.history.replaceState(null, '', location.pathname + location.search)
     setInvite(null)
     setConfirmation(null)
+    setResetToken(null)
   }
 
+  if (resetToken) return <ResetPassword token={resetToken} onExit={leaveInvitation}
+    onDone={() => { leaveInvitation(); setUser(null) }} />
   if (confirmation) return <ConfirmRegistration token={confirmation} onExit={leaveInvitation}
     onAccept={accepted => { setNewWorkspace(true); setUser(accepted); leaveInvitation() }} />
   if (invite) return <InvitationView token={invite} onExit={leaveInvitation}
@@ -1505,12 +1513,13 @@ export function App() {
     ? <><Feedback>{error}</Feedback><button className="secondary" onClick={() => { setError(''); setAttempt(value => value + 1) }}><CircleHelp size={16} /> Tentar novamente</button></>
     : <p role="status">Abrindo o ZaiZai…</p>}</main>
   if (user === null) {
+    if (recovering) return <RequestPasswordRecovery onExit={() => setRecovering(false)} />
     if (signup === 'local') return <ConfirmRegistration onExit={() => setSignup(null)}
       onAccept={accepted => { setNewWorkspace(true); setUser(accepted); setSignup(null) }} />
     if (signup === 'access') return <RequestAccess onExit={() => setSignup(null)} />
     if (signup === 'email') return <RequestRegistration onExit={() => setSignup(null)} />
     if (signup === 'invite') return <InviteOnlyRegistration onExit={() => setSignup(null)} />
-    return <LoginView onLogin={setUser} onSignup={setSignup} />
+    return <LoginView onLogin={setUser} onSignup={setSignup} onForgot={() => setRecovering(true)} />
   }
   if (user.must_change_password) return <PasswordGate user={user} onDone={setUser} onLogout={logout} />
   return <Workspace key={user.id} user={user} onLogout={logout} onUser={setUser} initialPage={newWorkspace ? 'workspace' : null} />

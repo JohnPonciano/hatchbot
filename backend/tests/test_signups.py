@@ -8,6 +8,7 @@ pytestmark = needs_database
 ASK = {
     "email": "Maria@Loja.example",
     "name": "Maria Souza",
+    "phone": "(11) 99999-1234",
     "company": "Loja da Maria",
     "source": "instagram",
 }
@@ -21,14 +22,22 @@ def pending(admin):
     return admin.get("/api/platform/signups").json()
 
 
-def test_request_lands_in_the_platform_queue(database):  # noqa: F811
+def test_request_lands_in_the_platform_queue(database, monkeypatch):  # noqa: F811
+    received = []
+    monkeypatch.setattr("app.signups.welcome_mail", lambda: object())
+    monkeypatch.setattr("app.signups.send_received", lambda *args: received.append(args))
     visitor = client()
     assert visitor.get("/api/auth/config").json()["signup_requests"] is True
     assert ask(visitor).status_code == 202
-    assert ask(visitor, name="Maria S.", company="", source="indicacao",
+    assert ask(visitor, name="Maria S.", phone="+55 11 98888-7777", company="", source="indicacao",
                source_detail="Pedro").status_code == 202
+    assert len(received) == 1
+    assert received[0][1:] == ("maria@loja.example", "Maria Souza")
     assert ask(visitor, source="tv").status_code == 422
     assert ask(visitor, name="").status_code == 422
+    assert ask(visitor, phone="abc").status_code == 422
+    assert visitor.post("/api/auth/registration/access", json={k: v for k, v in ASK.items()
+                                                          if k != "phone"}).status_code == 422
     # Quem já tem conta recebe a mesma resposta, mas nada entra na fila.
     assert ask(visitor, email="bruno@demo.local").status_code == 202
 
@@ -41,19 +50,31 @@ def test_request_lands_in_the_platform_queue(database):  # noqa: F811
     assert len(queue) == 1
     row = queue[0]
     assert row["email"] == "maria@loja.example" and row["name"] == "Maria S."
+    assert row["phone"] == "+55 11 98888-7777"
     assert row["company"] is None and row["source"] == "indicacao"
     assert row["source_detail"] == "Pedro"
     assert ana.get("/api/platform/overview").json()["totals"]["signups_pending"] == 1
 
 
-def test_approving_creates_the_workspace_and_invite(database):  # noqa: F811
+def test_approving_creates_the_workspace_and_invite(database, monkeypatch):  # noqa: F811
+    sent = []
+    from app.registration import RegistrationSettings
+    from email.headerregistry import Address
+
+    settings = RegistrationSettings("https://zaizai.example.test", "smtp.example.test", 587,
+                                    Address(addr_spec="contato@example.test"), "starttls", "", "")
+    monkeypatch.setattr("app.signups.welcome_mail", lambda: settings)
+    monkeypatch.setattr("app.signups.send_received", lambda *_args: True)
+    monkeypatch.setattr("app.signups.send_welcome", lambda mail, approved: sent.append(approved) or True)
     assert ask(client()).status_code == 202
     ana = login(client())
     request_id = pending(ana)[0]["id"]
     approved = ana.post(f"/api/platform/signups/{request_id}/approve", json={"company": ""})
     assert approved.status_code == 200, approved.text
     body = approved.json()
-    assert body["company"] == "Loja da Maria" and body["emailed"] is False
+    assert body["company"] == "Loja da Maria" and body["emailed"] is True
+    assert body["link"].startswith("https://zaizai.example.test/#convite=")
+    assert len(sent) == 1 and sent[0]["link"] == body["link"]
     token = body["link"].split("#convite=")[1]
     assert ana.post(f"/api/platform/signups/{request_id}/approve", json={}).status_code == 409
     assert pending(ana) == []

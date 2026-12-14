@@ -1,6 +1,6 @@
 """Pedidos de cadastro com aprovação da equipe do ZaiZai.
 
-Na página inicial, quem quer usar o ZaiZai deixa e-mail, nome, empresa (opcional) e por onde
+Na página inicial, quem quer usar o ZaiZai deixa e-mail, nome, telefone, empresa (opcional) e por onde
 conheceu. O pedido entra na fila da Plataforma. Um super admin aprova ou recusa:
 
 - aprovar cria a empresa e o convite de administrador (vale 72 h). O link aparece na
@@ -45,6 +45,7 @@ def requests_enabled() -> bool:
 class SignupRequest(EnterpriseInput):
     email: Email
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    phone: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=25)]
     company: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
     source: Source
     source_detail: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
@@ -55,6 +56,15 @@ class SignupRequest(EnterpriseInput):
         email_address(value)
         return value
 
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, value: str) -> str:
+        if any(char not in "+()- 0123456789" for char in value) or not 8 <= sum(
+            char.isdigit() for char in value
+        ) <= 15 or value.count("+") > 1 or ("+" in value and not value.startswith("+")):
+            raise ValueError("Informe um telefone válido, com DDD.")
+        return value
+
 
 class SignupError(Exception):
     def __init__(self, status: int, detail: str) -> None:
@@ -63,33 +73,42 @@ class SignupError(Exception):
         self.detail = detail
 
 
-def submit(conn: Connection, payload: SignupRequest, client_ip: str) -> None:
+def submit(conn: Connection, payload: SignupRequest, client_ip: str) -> bool:
     """Guarda o pedido. Não diz se o e-mail já tem conta: a resposta é sempre igual."""
     with conn.transaction():
         conn.execute("DELETE FROM registration_limits WHERE expires_at <= clock_timestamp()")
         if not count_request(conn, f"signup-ip:{client_ip}", 10, 3600):
             raise SignupError(429, "Muitos pedidos daqui. Tente de novo mais tarde.")
         if not count_request(conn, f"signup-email:{payload.email}", 3, 3600):
-            return
+            return False
         if conn.execute("SELECT 1 FROM users WHERE email = %s", (payload.email,)).fetchone():
-            return
-        conn.execute(
-            """INSERT INTO signup_requests (email, name, company, source, source_detail)
-               VALUES (%s, %s, %s, %s, %s)
-               ON CONFLICT (email) WHERE status = 'pending' DO UPDATE SET
-                   name = excluded.name, company = excluded.company, source = excluded.source,
-                   source_detail = excluded.source_detail, created_at = clock_timestamp()""",
+            return False
+        inserted = conn.execute(
+            """INSERT INTO signup_requests (email, name, phone, company, source, source_detail)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               ON CONFLICT (email) WHERE status = 'pending' DO NOTHING RETURNING id""",
             (
                 payload.email,
                 payload.name,
+                payload.phone,
                 payload.company or None,
                 payload.source,
                 payload.source_detail or None,
             ),
+        ).fetchone()
+        if inserted:
+            return True
+        conn.execute(
+            """UPDATE signup_requests SET name = %s, phone = %s, company = %s,
+                   source = %s, source_detail = %s, created_at = clock_timestamp()
+               WHERE email = %s AND status = 'pending'""",
+            (payload.name, payload.phone, payload.company or None, payload.source,
+             payload.source_detail or None, payload.email),
         )
+        return False
 
 
-COLUMNS = """s.id, s.email, s.name, s.company, s.source, s.source_detail, s.status,
+COLUMNS = """s.id, s.email, s.name, s.phone, s.company, s.source, s.source_detail, s.status,
     s.created_at, s.decided_at, s.company_id, d.name AS decided_by"""
 
 
@@ -173,4 +192,16 @@ def send_welcome(settings: Any, approved: dict[str, Any]) -> bool:
         f"workspace {approved['company']}. Ele vale por 72 horas.\n\n"
         f"{approved['link']}\n\n"
         "Se você não pediu este acesso, pode ignorar esta mensagem.",
+        action_url=approved["link"],
+    )
+
+
+def send_received(settings: Any, email: str, name: str) -> bool:
+    first = name.split()[0]
+    return send_mail(
+        settings, email, "Recebemos seu pedido de acesso ao ZaiZai",
+        f"Oi, {first}!\n\nRecebemos seu pedido de acesso ao ZaiZai. "
+        "Nossa equipe vai avaliar as informações enviadas. "
+        "Se o pedido for aprovado, enviaremos outro e-mail com um convite para criar sua senha.\n\n"
+        "Você não precisa fazer nada enquanto aguarda. Se não pediu acesso, ignore esta mensagem.",
     )

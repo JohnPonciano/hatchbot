@@ -37,6 +37,7 @@ export function InviteOnlyRegistration({ onExit }: { onExit: () => void }) {
 export function RequestAccess({ onExit }: { onExit: () => void }) {
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
+  const [phone, setPhone] = useState('')
   const [company, setCompany] = useState('')
   const [source, setSource] = useState<SignupSource | ''>('')
   const [detail, setDetail] = useState('')
@@ -52,7 +53,7 @@ export function RequestAccess({ onExit }: { onExit: () => void }) {
     setBusy(true)
     try {
       await api.requestAccess({
-        email: email.trim(), name: name.trim(), company: company.trim(), source,
+        email: email.trim(), name: name.trim(), phone: phone.trim(), company: company.trim(), source,
         source_detail: askDetail ? detail.trim() : '',
       })
       setSent(true)
@@ -67,7 +68,7 @@ export function RequestAccess({ onExit }: { onExit: () => void }) {
     icon={sent ? <CheckCircle2 size={21} /> : <Building2 size={21} />} onExit={onExit}>
     {sent ? <div className="registration-status" role="status">
       <p>Obrigado, {name.trim().split(/\s+/)[0]}! Nossa equipe vai avaliar o pedido e mandar o convite para <strong>{email.trim()}</strong>.</p>
-      <p>Quando chegar, é só abrir o link para criar sua senha.</p>
+      <p>Se o endereço estiver disponível, você receberá um e-mail confirmando o recebimento. Quando o convite chegar, abra o link para criar sua senha.</p>
       <button className="secondary" type="button" onClick={onExit}>Voltar para o login</button>
     </div> : <form className="login-form" onSubmit={submit}>
       <p className="registration-intro">O ZaiZai está em acesso antecipado. Conte um pouco sobre você e liberamos seu workspace.</p>
@@ -75,6 +76,9 @@ export function RequestAccess({ onExit }: { onExit: () => void }) {
         onChange={event => setEmail(event.target.value)} disabled={busy} /></label>
       <label>Seu nome<input autoComplete="name" maxLength={80} required value={name}
         onChange={event => setName(event.target.value)} disabled={busy} /></label>
+      <label>Telefone com DDD<input type="tel" autoComplete="tel" inputMode="tel" minLength={8} maxLength={25}
+        placeholder="(11) 99999-9999" required value={phone}
+        onChange={event => setPhone(event.target.value)} disabled={busy} /></label>
       <label><span>Nome da empresa <small>(opcional)</small></span><input autoComplete="organization" maxLength={100} value={company}
         onChange={event => setCompany(event.target.value)} disabled={busy} /></label>
       <label>Como conheceu o ZaiZai?<select required value={source} disabled={busy}
@@ -85,10 +89,83 @@ export function RequestAccess({ onExit }: { onExit: () => void }) {
       {askDetail && <label><span>{source === 'indicacao' ? 'Quem indicou?' : source === 'evento' ? 'Qual evento?' : 'Conte onde'} <small>(opcional)</small></span>
         <input maxLength={200} value={detail} onChange={event => setDetail(event.target.value)} disabled={busy} /></label>}
       {error && <p className="feedback" role="alert">{error}</p>}
-      <button className="primary full" disabled={busy || !email.trim() || !name.trim() || !source}>
+      <button className="primary full" disabled={busy || !email.trim() || !name.trim() || !phone.trim() || !source}>
         {busy ? 'Enviando…' : 'Pedir acesso'} <ArrowRight size={16} />
       </button>
     </form>}
+  </RegistrationCard>
+}
+
+export function RequestPasswordRecovery({ onExit }: { onExit: () => void }) {
+  const [email, setEmail] = useState('')
+  const [sent, setSent] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await api.requestPasswordReset(email.trim())
+      setSent(true)
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <RegistrationCard title={sent ? 'Confira seu e-mail' : 'Recuperar senha'} icon={<Mail size={21} />} onExit={onExit}>
+    {sent ? <div className="registration-status" role="status">
+      <p>Se <strong>{email.trim()}</strong> tiver uma conta ativa, enviaremos um link para criar uma nova senha.</p>
+      <p>O link vale por 30 minutos. Confira também a pasta de spam.</p>
+      <button className="secondary" type="button" onClick={onExit}>Voltar para o login</button>
+    </div> : <form className="login-form" onSubmit={submit}>
+      <p className="registration-intro">Informe o e-mail da sua conta para receber um link de recuperação.</p>
+      <label>E-mail<input type="email" autoComplete="email" maxLength={254} required value={email}
+        onChange={event => setEmail(event.target.value)} disabled={busy} /></label>
+      {error && <p className="feedback" role="alert">{error}</p>}
+      <button className="primary full" disabled={busy || !email.trim()}>{busy ? 'Enviando…' : 'Enviar link'} <ArrowRight size={16} /></button>
+    </form>}
+  </RegistrationCard>
+}
+
+export function ResetPassword({ token, onDone, onExit }: {
+  token: string; onDone: () => void; onExit: () => void;
+}) {
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (password !== confirm) { setError('As senhas não coincidem.'); return }
+    setBusy(true)
+    setError('')
+    try {
+      await api.acceptPasswordReset(token, password)
+      onDone()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <RegistrationCard title="Crie uma nova senha" icon={<Mail size={21} />} onExit={onExit}>
+    <form className="login-form" onSubmit={submit}>
+      <label>Nova senha<input type="password" autoComplete="new-password" minLength={12} maxLength={256}
+        required value={password} onChange={event => setPassword(event.target.value)} disabled={busy} /></label>
+      <label>Repita a senha<input type="password" autoComplete="new-password" minLength={12} maxLength={256}
+        required value={confirm} onChange={event => setConfirm(event.target.value)} disabled={busy} /></label>
+      <p className="muted">Use pelo menos 12 caracteres. O link só pode ser usado uma vez.</p>
+      {error && <p className="feedback" role="alert">{error}</p>}
+      <button className="primary full" disabled={busy || password.length < 12 || !confirm}>
+        {busy ? 'Salvando…' : 'Redefinir senha'} <ArrowRight size={16} />
+      </button>
+    </form>
   </RegistrationCard>
 }
 
