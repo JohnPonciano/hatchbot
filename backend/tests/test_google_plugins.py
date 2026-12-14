@@ -218,6 +218,38 @@ def test_drive_edit_rejects_google_docs_and_updates_text():
             google_plugins._drive_edit(client, {}, "f2", "x")
 
 
+def test_email_consultar_includes_message_id(monkeypatch):
+    from app.providers import ToolSpec
+
+    monkeypatch.setattr(
+        "app.google_plugins.specs",
+        lambda *_args: [ToolSpec(server=google_plugins.SERVER, name="email_consultar",
+                                 read_only=True, description="", input_schema={})],
+    )
+    monkeypatch.setattr("app.google_plugins._access_token", lambda *_args: "tok")
+
+    def handler(request):
+        if request.url.path.endswith("/messages/abc123"):
+            return httpx.Response(200, json={
+                "snippet": "resumo",
+                "payload": {"headers": [
+                    {"name": "Subject", "value": "Oi"},
+                    {"name": "From", "value": "a@example.test"},
+                    {"name": "Date", "value": "hoje"},
+                ]},
+            })
+        return httpx.Response(200, json={"messages": [{"id": "abc123"}]})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        "app.google_plugins.httpx.Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    result = google_plugins.run(object(), uuid4(), uuid4(), uuid4(), "email_consultar", {})
+    assert not result.error
+    assert '"id": "abc123"' in result.result
+
+
 def test_google_write_waits_for_approval_then_runs(database, monkeypatch):  # noqa: F811
     from app import jobs
     from app.integrations import IntegrationOwner
@@ -285,3 +317,22 @@ def test_google_write_waits_for_approval_then_runs(database, monkeypatch):  # no
         assert ran == [("agenda_criar", decision.arguments)]
         messages = chat(browser, str(bot_id))
         assert any(m.get("payload", {}).get("status") == "done" for m in messages if m.get("payload"))
+
+        # Desligar a IA externa depois da aprovação cancela a próxima alteração antes do Google.
+        with database() as conn:
+            tools_again = jobs.chat_tools(conn, owner, True, conversation_id, {id(profile): bot_id})
+            assert tools_again.run(profile, decision, "Assistente") is None
+            second = conn.execute(
+                "SELECT id FROM approvals WHERE conversation_id = %s ORDER BY id DESC LIMIT 1",
+                (conversation_id,),
+            ).fetchone()
+        assert browser.post(
+            f"/api/approvals/{second['id']}/decide", json={"decision": "approve"}
+        ).status_code == 200
+        with database() as conn:
+            conn.execute(
+                "UPDATE companies SET allow_external_ai = false WHERE id = %s", (company,)
+            )
+            assert jobs.process_one(conn)
+        assert ran == [("agenda_criar", decision.arguments)]
+        assert any("desligou as integrações externas" in m["content"] for m in chat(browser, str(bot_id)))

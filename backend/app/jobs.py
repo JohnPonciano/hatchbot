@@ -710,6 +710,11 @@ def run_google_tool(
         conclude(conn, job, "error", f"A ação {data.get('tool')} foi interrompida por um "
                  "reinício. Confira no Google antes de pedir de novo.")
         return
+    if not job["allow_external_ai"]:
+        # A política é relida na execução: desligar depois da aprovação cancela a alteração.
+        conclude(conn, job, "error", "O administrador desligou as integrações externas; "
+                 f"a ação {data.get('tool')} no Google não foi executada.")
+        return
     with conn.transaction():
         conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
     result = google_plugins.run(conn, owner.company_id, owner.user_id, job["bot_id"],

@@ -225,7 +225,7 @@ def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> li
                  description="Leia até 10 compromissos da Agenda Google dos próximos 7 dias. Nunca crie eventos.",
                  input_schema={"type": "object", "properties": {}}),
         ToolSpec(server=SERVER, name="email_consultar", read_only=True,
-                 description="Leia assunto, remetente, data e resumo de até 10 e-mails recentes da caixa de entrada.",
+                 description="Leia id, assunto, remetente, data e resumo de até 10 e-mails recentes da caixa de entrada. Use o id em email_organizar.",
                  input_schema={"type": "object", "properties": {}}),
     ]
     drive = conn.execute(
@@ -621,7 +621,8 @@ def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
                     meta = message.json()
                     fields = {h["name"].lower(): h["value"] for h in meta.get("payload", {}).get("headers", [])
                               if h.get("name", "").lower() in {"subject", "from", "date"}}
-                    data.append({"subject": fields.get("subject", ""), "from": fields.get("from", ""),
+                    data.append({"id": message_id, "subject": fields.get("subject", ""),
+                                 "from": fields.get("from", ""),
                                  "date": fields.get("date", ""), "snippet": meta.get("snippet", "")[:300]})
         return result.model_copy(update={"result": json.dumps(data, ensure_ascii=False)[:6000]})
     except (httpx.HTTPError, ValueError, KeyError, GooglePluginError, office.OfficeError) as exc:
