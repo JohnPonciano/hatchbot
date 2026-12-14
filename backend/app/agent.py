@@ -318,17 +318,17 @@ class Run:
         job = self.job
         if self.chat_turn is not None:
             self.chat_turn.ensure(self.conn)
-        if self.started:
-            if self.wait_while_paused() == "stopped":
-                return "stopped", ""
-        else:
+        opening = not self.started
+        if opening:
             browser.agent_start(job.bot_id, job.profile.name, job.goal, self.run_id)
             self.started = True
-            if job.start_url and self.act(
-                {"do": "navigate", "url": job.start_url}, f"Abrindo {host_of(job.start_url)}"
-            ) == "stopped":
-                return "stopped", ""
+        elif self.wait_while_paused() == "stopped":
+            return "stopped", ""
         provider = job.provider_factory()
+        if opening and job.start_url and self.act(
+            {"do": "navigate", "url": job.start_url}, f"Abrindo {host_of(job.start_url)}"
+        ) == "stopped":
+            return "stopped", ""
         thought = self.checkpoint.get("thought", 0)
         misses = 0
         last_scroll = None
