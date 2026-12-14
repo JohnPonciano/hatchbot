@@ -139,6 +139,7 @@ services:
   agent-worker:
     build: ./backend
     environment:
+      AGENT_JOB_WORKERS: ${AGENT_JOB_WORKERS:-2}
       PGHOST: db
       PGUSER: dot
       PGDATABASE: dot

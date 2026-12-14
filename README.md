@@ -188,12 +188,13 @@ No HanniBOT, envie **Preciso de um bot para acompanhar os leads do CRM.**. Ele a
 
 Os bots e suas instruções ficam privados na conta que os criou. A conversa preserva o nome de cada bot na data da resposta. O modo mock executa comportamentos predefinidos para os focos Consulta, Análise e Acompanhamento. O provedor OpenAI-compatible recebe as instruções de cada perfil e as contribuições anteriores da rodada.
 
-Para delegar uma entrega de texto a outro bot, abra **+ → Delegar tarefa**, escolha o
+Para delegar uma entrega a outro bot, abra **+ → Delegar tarefa**, escolha o
 responsável e descreva a entrega. Um bot também pode sugerir a delegação na conversa.
 O cartão mostra o responsável e a tarefa antes de **Aprovar**. O serviço
-`agent-worker` processa a fila do PostgreSQL e devolve a resposta na conversa
-de origem, mesmo se a API reiniciar. Ele envia ao provedor a descrição aprovada
-e as instruções do bot responsável.
+`agent-worker` processa a fila do PostgreSQL e devolve na conversa de origem a
+resposta, as fontes e os arquivos que a tarefa gerar. As tarefas de bots distintos
+podem rodar em paralelo, respeitando os limites de créditos e do provedor. Ajuste
+`AGENT_JOB_WORKERS` no ambiente para controlar a concorrência (padrão 2).
 
 ## Marketplace de ZaiBots
 

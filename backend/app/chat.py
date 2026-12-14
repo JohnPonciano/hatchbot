@@ -432,9 +432,16 @@ def web_search_suggestion(provider: LLMProvider, context: ChatContext, decision:
 @dataclass
 class TaskDelivery:
     text: str
-    status: Literal["done", "error"] = "done"
+    status: Literal["done", "partial", "error"] = "done"
     payload: dict[str, Any] | None = None
     quiet: bool = False
+
+
+@dataclass
+class TaskBrowse:
+    decision: Browse
+    steps: int
+    files: list[dict]
 
 
 def run_turn(
@@ -455,7 +462,8 @@ def run_turn(
     resumed_steps: int = 0,
     chat_turn: ChatTurn | None = None,
     task_mode: bool = False,
-) -> TaskDelivery | Browse | None:
+    task_artifacts: list[dict] | None = None,
+) -> TaskDelivery | TaskBrowse | None:
     """Cada bot responde na ordem. Um bot que cita @Colega chama esse colega em seguida.
 
     Com billing, cada bot responde com o modelo do próprio nível e o gasto vai para o extrato.
@@ -471,7 +479,7 @@ def run_turn(
     steps = resumed_steps
     again = bool(resumed_steps)
     initial_sandbox_files = list(context.sandbox_files)
-    task_files: list[dict] = []
+    task_files = list(task_artifacts or [])
     task_sources = {
         url: Source(url=url) for result in context.tool_results for url in result.sources
     }
@@ -484,8 +492,10 @@ def run_turn(
             payload["attachments"] = task_files
         if task_sources:
             payload["sources"] = [source.model_dump() for source in task_sources.values()]
-        quiet = bool(reply and reply.quiet and context.last_result is not None and not (failed or task_files))
-        return TaskDelivery(text, "error" if failed else "done", payload or None, quiet)
+        partial = any(result.arguments.get("partial") is True for result in context.tool_results)
+        quiet = bool(reply and reply.quiet and context.last_result is not None and not (failed or partial or task_files))
+        status = "error" if failed else "partial" if partial else "done"
+        return TaskDelivery(text, status, payload or None, quiet)
 
     @contextmanager
     def publish(*, browsing: bool = False):
@@ -663,7 +673,7 @@ def run_turn(
                 failed = bool(results) and all(item.error for item in results)
                 return delivery(results[-1].result if failed else decision.text, failed=failed, reply=decision)
             if isinstance(decision, Browse):
-                return decision
+                return TaskBrowse(decision, steps, task_files)
             if isinstance(decision, MakeFile):
                 assert isinstance(made, (FileContent, str))
                 with publish():
