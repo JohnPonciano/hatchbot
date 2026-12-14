@@ -5,3 +5,9 @@ ALTER TABLE sessions
 
 CREATE INDEX sessions_active_company_idx ON sessions (active_company_id)
     WHERE active_company_id IS NOT NULL;
+
+-- O acesso cria uma linha de usuário da empresa alvo (mesmo e-mail do super admin):
+-- é ela que satisfaz as FKs compostas (company_id, user_id) das tabelas do tenant.
+-- Por isso o e-mail passa a ser único por empresa, e não no banco inteiro.
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_key;
+ALTER TABLE users ADD CONSTRAINT users_company_email_key UNIQUE (company_id, email);

@@ -375,17 +375,20 @@ def session_user(conn: Connection, dot_session: str | None) -> User:
     if not dot_session:
         raise HTTPException(401, "Entre para acessar o Dot.")
     row = conn.execute(
-        """SELECT u.id, u.company_id AS home_company_id, s.active_company_id,
+        """SELECT u.id,
+                  CASE WHEN s.active_company_id IS NOT NULL THEN i.company_id ELSE u.company_id END
+                      AS home_company_id,
+                  s.active_company_id,
                   COALESCE(ac.id, u.company_id) AS company_id,
                   u.email, u.name,
                   CASE WHEN s.active_company_id IS NOT NULL THEN 'admin' ELSE u.role END AS role,
                   COALESCE(ac.name, c.name) AS company,
                   COALESCE(ac.allow_external_ai, c.allow_external_ai) AS allow_external_ai,
                   u.platform_admin,
-                  CASE WHEN s.impersonator_id IS NOT NULL AND s.impersonator_id <> u.id
+                  CASE WHEN s.active_company_id IS NULL AND s.impersonator_id IS NOT NULL
+                            AND s.impersonator_id <> u.id
                        THEN i.name END AS impersonated_by,
-                  (s.active_company_id IS NOT NULL AND s.active_company_id <> u.company_id)
-                      AS company_access,
+                  (s.active_company_id IS NOT NULL) AS company_access,
                   u.must_change_password AND s.impersonator_id IS NULL AS must_change_password,
                   u.last_seen_at IS NULL OR u.last_seen_at < now() - interval '5 minutes'
                       AS stale
@@ -964,7 +967,8 @@ def login(payload: Login, response: Response, conn: DB, dot_session: SessionToke
                   coalesce(u.password_expires_at <= clock_timestamp(), false) AS password_expired
            FROM users u JOIN companies c ON c.id = u.company_id
            WHERE u.email = %s AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
-           FOR UPDATE OF u""",
+           ORDER BY u.platform_admin DESC, u.created_at ASC
+           LIMIT 1 FOR UPDATE OF u""",
         (payload.email.lower(), demo_mode()),
     ).fetchone()
     if not row or not verify_password(payload.password, row.pop("password_hash")):
@@ -1973,6 +1977,8 @@ def platform_impersonate(
     user_id: UUID, response: Response, conn: DB, user: PlatformAdmin,
     dot_session: SessionToken = None,
 ) -> dict:
+    if user.company_access or user.impersonated_by:
+        raise HTTPException(409, "Saia do acesso atual antes de entrar como outra pessoa.")
     token = secrets.token_urlsafe(32)
     try:
         with conn.transaction():

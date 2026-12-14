@@ -94,11 +94,21 @@ def test_superadmin_accesses_other_company_without_invite(database, monkeypatch)
     me = ana.get("/api/me").json()
     assert me["company_id"] == target_company and me["company"] == "Estúdio Horizonte"
     assert me["home_company_id"] == own_company and me["active_company_id"] == target_company
-    assert me["company_access"] is True and me["role"] == "admin" and me["platform_admin"] is True
+    assert me["company_access"] is True and me["role"] == "admin"
+    # A sessão roda como a linha-sombra do super admin na empresa alvo (não é platform_admin lá).
+    assert me["platform_admin"] is False
     assert me["impersonated_by"] is None
     workspace = ana.get("/api/workspace").json()
-    assert {m["email"] for m in workspace["members"]} == {"bruno@demo.local"}
-    assert ana.post(f"/api/platform/companies/{own_company}/access").status_code == 409
+    assert {m["email"] for m in workspace["members"]} >= {"ana@demo.local", "bruno@demo.local"}
+    # Escritas do tenant funcionam com a identidade-sombra: conversa e convite do workspace.
+    assert ana.post("/api/chat", json={"content": "oi"}).status_code == 204
+    assert ana.post(
+        "/api/workspace/invitations", json={"email": "novo@example.test"}
+    ).status_code == 201
+    # Nada de acesso aninhado a partir da sessão temporária.
+    assert ana.post(f"/api/platform/companies/{own_company}/access").status_code in (403, 409)
+    assert ana.post(f"/api/platform/users/{BRUNO}/impersonate").status_code in (403, 409)
+    assert ana.get("/api/me").json()["company_id"] == target_company
     # Empresa demo fora do modo demo: a sessão de acesso continua válida, login comum não.
     monkeypatch.setenv("DOT_DEMO_MODE", "0")
     assert ana.get("/api/me").status_code == 200
@@ -110,10 +120,15 @@ def test_superadmin_accesses_other_company_without_invite(database, monkeypatch)
     assert ana.post("/api/company-access/end").status_code == 204
     restored = ana.get("/api/me").json()
     assert restored["company_id"] == own_company and restored["company_access"] is False
+    # Login novo continua caindo na empresa-casa, mesmo com a linha-sombra na outra empresa.
+    assert login(client()).get("/api/me").json()["company_id"] == own_company
     with database() as conn:
-        assert conn.execute(
-            "SELECT count(*) AS total FROM users WHERE email = %s", ("ana@demo.local",)
-        ).fetchone()["total"] == 1
+        rows = conn.execute(
+            "SELECT company_id, role FROM users WHERE email = %s ORDER BY created_at",
+            ("ana@demo.local",),
+        ).fetchall()
+        assert [(str(r["company_id"]), r["role"]) for r in rows] == [
+            (own_company, "admin"), (target_company, "admin")]
     actions = [row["action"] for row in ana.get("/api/platform/audit").json()]
     assert "company.access_started" in actions
 
