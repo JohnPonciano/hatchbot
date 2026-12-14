@@ -139,6 +139,29 @@ def test_routine_push_depends_on_its_result(database, subscription):
         assert pending == [{'kind': 'message'}]
 
 
+def test_urgent_monitor_delivery_keeps_event_identity_across_retries(database, subscription, monkeypatch):
+    sent = []
+
+    def transport(device, payload, config):
+        sent.append(payload)
+        return 503 if len(sent) == 1 else 201
+
+    monkeypatch.setattr(push, 'deliver', transport)
+    ana = login(client())
+    bot = new_bot(ana)
+    assert ana.post('/api/chat', json={'bot_id': bot, 'content': 'Oi'}).status_code == 204
+    assert ana.post('/api/push/subscribe', json=subscription).status_code == 204
+    with database() as conn, conn.transaction():
+        conversation = conn.execute('SELECT id FROM conversations WHERE bot_id = %s', (bot,)).fetchone()
+        alert = post(conn, conversation['id'], 'O site está fora do ar.', 'Lia', payload={'push_urgent': True})
+    with database() as conn:
+        assert push.process_delivery(conn)
+        conn.execute('UPDATE push_deliveries SET next_attempt = created_at WHERE attempts = 1')
+        assert push.process_delivery(conn)
+        assert not push.process_delivery(conn)
+    assert sent == [{'kind': 'alert', 'bot': bot, 'event': str(alert)}] * 2
+
+
 def test_web_push_encrypts_and_signs(subscription, monkeypatch):
     def transport(session, url, *, data, headers, timeout, allow_redirects):
         assert url == ENDPOINT

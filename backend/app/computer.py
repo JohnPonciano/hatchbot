@@ -225,7 +225,7 @@ def verdict(triage: Triage | None, alert: Alert | None, *, draft: bool = True) -
 
 def app_report(
     conn: Connection, routine: dict, unread: int, items: list[tuple[str, int, str]], text: str
-) -> str:
+) -> tuple[str, bool]:
     name = label(routine["target"])
     plural = "item não lido" if unread == 1 else "itens não lidos"
     if routine["target"] == "whatsapp":
@@ -242,10 +242,10 @@ def app_report(
         lines.append(triage.summary)
     lines += verdict(triage, alert)
     lines.append(f"\nNão abri nada: continua tudo não lido no seu {name}.")
-    return "\n".join(lines)
+    return "\n".join(lines), bool(triage and triage.urgent)
 
 
-def site_report(conn: Connection, routine: dict, title: str, fresh: list[str]) -> str:
+def site_report(conn: Connection, routine: dict, title: str, fresh: list[str]) -> tuple[str, bool]:
     name = label(routine["target"])
     shown = fresh[:MAX_NEW_LINES]
     triage, alert = think(
@@ -265,7 +265,7 @@ def site_report(conn: Connection, routine: dict, title: str, fresh: list[str]) -
     # Num site não há a quem responder: vale o porquê, não um rascunho.
     lines += verdict(triage, alert, draft=False)
     lines.append(f"\nEndereço: {routine['target']}")
-    return "\n".join(lines)
+    return "\n".join(lines), bool(triage and triage.urgent)
 
 
 def apply(conn: Connection, routine: dict, previous: dict, result: dict) -> tuple[dict, str | None]:
@@ -306,12 +306,9 @@ def apply(conn: Connection, routine: dict, previous: dict, result: dict) -> tupl
         fresh = site_news(previous, lines)
         state: dict[str, Any] = {"status": "ok", "lines": [line_key(line) for line in lines]}
         if fresh:
-            post(
-                conn,
-                routine["conversation_id"],
-                site_report(conn, routine, str(result.get("title") or "")[:200], fresh),
-                routine["bot_name"],
-            )
+            report, urgent = site_report(conn, routine, str(result.get("title") or "")[:200], fresh)
+            post(conn, routine["conversation_id"], report, routine["bot_name"],
+                 payload={"push_urgent": True} if urgent else None)
         return state, None
 
     try:
@@ -323,12 +320,9 @@ def apply(conn: Connection, routine: dict, previous: dict, result: dict) -> tupl
     fresh_items = news(previous, unread, items)
     if fresh_items is not None:
         text = " ".join(str(result.get("text") or "").split())[:4000]
-        post(
-            conn,
-            routine["conversation_id"],
-            app_report(conn, routine, unread, fresh_items, text),
-            routine["bot_name"],
-        )
+        report, urgent = app_report(conn, routine, unread, fresh_items, text)
+        post(conn, routine["conversation_id"], report, routine["bot_name"],
+             payload={"push_urgent": True} if urgent else None)
     return state, None
 
 
