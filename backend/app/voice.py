@@ -112,7 +112,9 @@ def enabled() -> bool:
 
 
 def model() -> str:
-    return os.getenv("VOICE_MODEL", "").strip() or DEFAULT_MODEL
+    from .platform import get_setting_cached
+
+    return get_setting_cached("voice_model") or os.getenv("VOICE_MODEL", "").strip() or DEFAULT_MODEL
 
 
 def max_seconds() -> int:

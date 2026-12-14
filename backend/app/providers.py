@@ -18,6 +18,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
 
 from . import alibaba_tools, public_pages, public_search, python_sandbox, tool_catalog
+from .db import Connection
 from .usage import TIMEZONE, Timer, UsageEvent, rate_limits, read_tokens, record
 
 HANNI_NAME = "ZaiZai"
@@ -2729,7 +2730,7 @@ class ChatCompletionsProvider:
         content = [{"image": image.data_url()} for image in images or []]
         content.append({"text": task})
         payload = self.request("/api/v1/services/aigc/multimodal-generation/generation", {
-            "model": "qwen-image-2.0-pro",
+            "model": image_model(),
             "input": {"messages": [{"role": "user", "content": content}]},
             "parameters": {"n": 1},
         }, max(self.timeout, 120.0), dashscope=True)
@@ -2750,7 +2751,7 @@ class ChatCompletionsProvider:
         )
 
     def generate_alibaba_video(self, task: str) -> BuiltinResult:
-        model = "wan2.6-t2v"
+        model = video_model()
         pending = self.request("/api/v1/services/aigc/video-generation/video-synthesis", {
             "model": model, "input": {"prompt": task},
             "parameters": {"duration": 5, "size": "1280*720"},
@@ -3055,29 +3056,54 @@ def server_ai_is_local() -> bool:
 
 
 TIER_MODEL_ENV = {"rapido": "LLM_MODEL_RAPIDO", "avancado": "LLM_MODEL_AVANCADO"}
+TIER_SETTING_KEYS = {
+    "rapido": "chat_model_rapido", "equilibrado": "chat_model_equilibrado",
+    "avancado": "chat_model_avancado",
+}
 
 
-def tier_model(tier: str) -> str:
-    """Modelo do nível: LLM_MODEL_RAPIDO / LLM_MODEL_AVANCADO, ou LLM_MODEL (Equilibrado)."""
+def tier_model(tier: str, conn: Connection | None = None) -> str:
+    """Modelo do nível: Plataforma (super admin) > ambiente; Equilibrado cai para LLM_MODEL."""
+    from .platform import get_setting, get_setting_cached
+
+    key = TIER_SETTING_KEYS.get(tier)
+    stored = get_setting(conn, key) if conn is not None and key else (
+        get_setting_cached(key) if key else None)
+    if stored:
+        return stored
     env = TIER_MODEL_ENV.get(tier)
     return (os.getenv(env, "").strip() if env else "") or os.getenv("LLM_MODEL", "").strip()
 
 
-def configured_provider(tier: str = "equilibrado") -> LLMProvider:
+def image_model() -> str:
+    """Modelo de imagem do servidor: Plataforma > IMAGE_MODEL > padrão."""
+    from .platform import get_setting_cached
+
+    return get_setting_cached("image_model") or os.getenv("IMAGE_MODEL", "").strip() or "qwen-image-2.0-pro"
+
+
+def video_model() -> str:
+    """Modelo de vídeo do servidor: Plataforma > VIDEO_MODEL > padrão."""
+    from .platform import get_setting_cached
+
+    return get_setting_cached("video_model") or os.getenv("VIDEO_MODEL", "").strip() or "wan2.6-t2v"
+
+
+def configured_provider(tier: str = "equilibrado", conn: Connection | None = None) -> LLMProvider:
     mode = os.getenv("LLM_PROVIDER", "mock")
     if mode == "mock":
         return MockProvider()
     if mode == "ollama" or mode == "lmstudio":
         from .local_providers import LOCAL_MODEL_ID, local_provider
 
-        model = tier_model(tier)
+        model = tier_model(tier, conn)
         if not LOCAL_MODEL_ID.fullmatch(model):
             raise ProviderError("Configure LLM_MODEL com o modelo da IA local.")
         return local_provider(mode, model)
     if mode != "openai_compatible":
         raise ProviderError("LLM_PROVIDER deve ser mock, openai_compatible, ollama ou lmstudio.")
     base_url = os.getenv("LLM_BASE_URL", "").strip()
-    model = tier_model(tier)
+    model = tier_model(tier, conn)
     try:
         endpoint = urlsplit(base_url)
         valid = (

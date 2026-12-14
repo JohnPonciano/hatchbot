@@ -6,6 +6,7 @@ Quem é super admin fica em users.platform_admin. Para promover alguém:
 """
 
 import sys
+import time
 from typing import Any
 from uuid import UUID
 
@@ -51,7 +52,41 @@ def set_setting(conn: Connection, key: str, value: str | None, actor_id: UUID) -
             (key, value, actor_id),
         )
         subject = value
+    _setting_cache[_cache_key(key)] = (value, time.monotonic() + 30)
     audit(conn, actor_id, None, f"settings.{key}", subject)
+
+
+# Leitura sem conexão (provedor/voz/imagem): cache curto por processo; o PUT atualiza na hora
+# e os outros processos (worker) veem em até 30 s. Falha de banco não derruba a chamada.
+# A chave inclui DATABASE_URL/DB_SCHEMA para não vazar entre bancos no mesmo processo (testes).
+_setting_cache: dict[tuple[str, str, str], tuple[str | None, float]] = {}
+
+
+def _cache_key(key: str) -> tuple[str, str, str]:
+    import os
+
+    return (os.getenv("DATABASE_URL", ""), os.getenv("DB_SCHEMA", ""), key)
+
+
+def get_setting_cached(key: str) -> str | None:
+    now = time.monotonic()
+    cache_key = _cache_key(key)
+    hit = _setting_cache.get(cache_key)
+    if hit is not None and hit[1] > now:
+        return hit[0]
+    import os
+
+    if not (os.getenv("DATABASE_URL") or os.getenv("PGHOST") or os.getenv("PGDATABASE")):
+        return hit[0] if hit is not None else None
+    try:
+        with connect() as conn:
+            value = get_setting(conn, key)
+    except Exception:  # noqa: BLE001 - banco fora do ar cai para o ambiente, não para a chamada
+        value = hit[0] if hit is not None else None
+        _setting_cache[cache_key] = (value, now + 5)
+        return value
+    _setting_cache[cache_key] = (value, now + 30)
+    return value
 
 
 MONTH_START = "date_trunc('month', now() AT TIME ZONE %(tz)s) AT TIME ZONE %(tz)s"

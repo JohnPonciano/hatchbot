@@ -206,16 +206,45 @@ function AnnouncementsView({ list, companies, run }: { list: PlatformAnnouncemen
 }
 
 type DefaultAgentView = { agent: 'opencode' | 'qwen'; configured: 'opencode' | 'qwen' | null; environment: 'opencode' | 'qwen' | null }
+type ModelEntry = { value: string | null; configured: string | null; environment: string | null }
+type ModelsView = {
+  models: Record<'chat_rapido' | 'chat_equilibrado' | 'chat_avancado' | 'voice_model' | 'image_model' | 'video_model', ModelEntry>
+  coding: { provider: string; configured_provider: string | null; model: string | null; configured_model: string | null; environment_model: string | null }
+}
+type CatalogModel = { id: string; source: string; categories: string[] }
 
 function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown) => void }) {
   const [view, setView] = useState<DefaultAgentView | null>(null)
   const [agent, setAgent] = useState<'opencode' | 'qwen'>('opencode')
+  const [models, setModels] = useState<ModelsView | null>(null)
+  const [catalog, setCatalog] = useState<CatalogModel[]>([])
+  const [form, setForm] = useState({
+    chat_rapido: '', chat_equilibrado: '', chat_avancado: '', voice_model: '',
+    image_model: '', video_model: '', coding_provider: 'server', coding_model: '',
+  })
 
   useEffect(() => {
     const controller = new AbortController()
-    void api.platformDefaultAgent(controller.signal).then(next => {
+    void Promise.all([
+      api.platformDefaultAgent(controller.signal),
+      api.platformModels(controller.signal),
+      api.platformModelCatalog(controller.signal).catch(() => ({ models: [], sources: {}, cached: false })),
+    ]).then(([next, modelView, catalogView]) => {
+      if (controller.signal.aborted) return
       setView(next)
       setAgent(next.agent)
+      setModels(modelView)
+      setCatalog(catalogView.models)
+      setForm({
+        chat_rapido: modelView.models.chat_rapido.configured ?? '',
+        chat_equilibrado: modelView.models.chat_equilibrado.configured ?? '',
+        chat_avancado: modelView.models.chat_avancado.configured ?? '',
+        voice_model: modelView.models.voice_model.configured ?? '',
+        image_model: modelView.models.image_model.configured ?? '',
+        video_model: modelView.models.video_model.configured ?? '',
+        coding_provider: modelView.coding.provider,
+        coding_model: modelView.coding.configured_model ?? '',
+      })
     }).catch(failure => { if (!controller.signal.aborted) fail(failure) })
     return () => controller.abort()
   }, [fail])
@@ -228,24 +257,78 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
     }, next ? `Agente padrão dos bots: ${next === 'opencode' ? 'OpenCode' : 'Qwen Code'}.` : 'Agente padrão voltou ao valor do servidor.')
   }
 
-  return <section className="platform-drawer-section">
-    <h3>Agente padrão dos bots</h3>
-    {!view ? <p className="loading" role="status">Carregando…</p> : <>
-      <p>Vale para máquina nova e para a pasta de trabalho padrão de todos os bots.
-        Bot com máquina configurada explicitamente mantém o agente que foi escolhido nela.</p>
-      <form className="platform-inline-form" onSubmit={event => { event.preventDefault(); apply(agent) }}>
-        <label>Agente padrão<select value={agent} onChange={event => setAgent(event.target.value as 'opencode' | 'qwen')}>
-          <option value="opencode">OpenCode</option>
-          <option value="qwen">Qwen Code</option>
-        </select></label>
-        <button className="secondary">Salvar para todas as empresas</button>
-        {view.configured && <button type="button" className="text-button" onClick={() => apply(null)}>
-          Voltar ao padrão do servidor{view.environment ? ` (${view.environment === 'opencode' ? 'OpenCode' : 'Qwen Code'})` : ''}</button>}
-      </form>
-      <p className="muted">Agora: <strong>{view.agent === 'opencode' ? 'OpenCode' : 'Qwen Code'}</strong>
-        {view.configured ? ' (definido aqui)' : view.environment ? ' (definido no servidor)' : ' (padrão do app)'}.</p>
-    </>}
-  </section>
+  function saveModels(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const empty = (value: string) => value.trim() || null
+    void run(async () => {
+      const updated = await api.updatePlatformModels({
+        chat_rapido: empty(form.chat_rapido), chat_equilibrado: empty(form.chat_equilibrado),
+        chat_avancado: empty(form.chat_avancado), voice_model: empty(form.voice_model),
+        image_model: empty(form.image_model), video_model: empty(form.video_model),
+        coding_provider: form.coding_provider as 'server' | 'opencode',
+        coding_model: empty(form.coding_model),
+      })
+      setModels(updated)
+    }, 'Modelos padrão atualizados para todas as empresas.')
+  }
+
+  function options(category: string, current: string) {
+    const ids = [...new Set(catalog.filter(item => item.categories.includes(category)).map(item => item.id))]
+    if (current && !ids.includes(current)) ids.unshift(current)
+    return ids
+  }
+
+  function modelSelect(label: string, field: keyof typeof form, category: string, hint: string) {
+    const current = form[field]
+    return <label>{label}<select value={current} onChange={event => setForm(f => ({ ...f, [field]: event.target.value }))}>
+      <option value="">Usar o do servidor/ambiente</option>
+      {options(category, current).map(id => <option key={id} value={id}>{id}</option>)}
+    </select><small>{hint}</small></label>
+  }
+
+  return <>
+    <section className="platform-drawer-section">
+      <h3>Agente padrão dos bots</h3>
+      {!view ? <p className="loading" role="status">Carregando…</p> : <>
+        <p>Vale para máquina nova e para a pasta de trabalho padrão de todos os bots.
+          Bot com máquina configurada explicitamente mantém o agente que foi escolhido nela.</p>
+        <form className="platform-inline-form" onSubmit={event => { event.preventDefault(); apply(agent) }}>
+          <label>Agente padrão<select value={agent} onChange={event => setAgent(event.target.value as 'opencode' | 'qwen')}>
+            <option value="opencode">OpenCode</option>
+            <option value="qwen">Qwen Code</option>
+          </select></label>
+          <button className="secondary">Salvar para todas as empresas</button>
+          {view.configured && <button type="button" className="text-button" onClick={() => apply(null)}>
+            Voltar ao padrão do servidor{view.environment ? ` (${view.environment === 'opencode' ? 'OpenCode' : 'Qwen Code'})` : ''}</button>}
+        </form>
+        <p className="muted">Agora: <strong>{view.agent === 'opencode' ? 'OpenCode' : 'Qwen Code'}</strong>
+          {view.configured ? ' (definido aqui)' : view.environment ? ' (definido no servidor)' : ' (padrão do app)'}.</p>
+      </>}
+    </section>
+
+    <section className="platform-drawer-section">
+      <h3>Modelos padrão da plataforma</h3>
+      {!models ? <p className="loading" role="status">Carregando modelos…</p> : <>
+        <p>Lista montada a partir das APIs configuradas no servidor. Vazio volta ao valor do
+          ambiente. Os níveis de chat valem para quem usa a IA do servidor (sem chave própria em Integrações).</p>
+        <form className="platform-inline-form" onSubmit={saveModels}>
+          {modelSelect('Chat · rápido', 'chat_rapido', 'chat', `Agora: ${models.models.chat_rapido.value ?? '—'}`)}
+          {modelSelect('Chat · equilibrado', 'chat_equilibrado', 'chat', `Agora: ${models.models.chat_equilibrado.value ?? '—'}`)}
+          {modelSelect('Chat · avançado', 'chat_avancado', 'chat', `Agora: ${models.models.chat_avancado.value ?? '—'}`)}
+          <label>Provedor de codificação<select value={form.coding_provider}
+            onChange={event => setForm(f => ({ ...f, coding_provider: event.target.value }))}>
+            <option value="server">Servidor (LLM atual)</option>
+            <option value="opencode">OpenCode (inferência)</option>
+          </select><small>Chave dedicada continua no ambiente do servidor.</small></label>
+          {modelSelect('Modelo de codificação', 'coding_model', 'coder', `Agora: ${models.coding.model ?? '—'}`)}
+          {modelSelect('Voz (transcrição e ligação)', 'voice_model', 'voice', `Agora: ${models.models.voice_model.value ?? '—'}`)}
+          {modelSelect('Geração/edição de imagem', 'image_model', 'image', `Agora: ${models.models.image_model.value ?? '—'}`)}
+          {modelSelect('Geração de vídeo', 'video_model', 'video', `Agora: ${models.models.video_model.value ?? '—'}`)}
+          <button className="secondary">Salvar modelos para todas as empresas</button>
+        </form>
+      </>}
+    </section>
+  </>
 }
 
 export function PlatformView({ user, onExpired }: { user: User; onExpired: () => void }) {

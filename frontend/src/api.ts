@@ -1066,6 +1066,24 @@ export const api = {
   updatePlatformDefaultAgent: (agent: 'opencode' | 'qwen' | null) =>
     request<{ agent: 'opencode' | 'qwen'; configured: 'opencode' | 'qwen' | null; environment: 'opencode' | 'qwen' | null }>(
       '/platform/settings/default-agent', { method: 'PUT', body: { agent } }),
+  platformModels: (signal?: AbortSignal) => request<{
+    models: Record<'chat_rapido' | 'chat_equilibrado' | 'chat_avancado' | 'voice_model' | 'image_model' | 'video_model',
+      { value: string | null; configured: string | null; environment: string | null }>
+    coding: { provider: string; configured_provider: string | null; model: string | null; configured_model: string | null; environment_model: string | null }
+  }>('/platform/settings/models', { signal }),
+  updatePlatformModels: (body: {
+    chat_rapido: string | null; chat_equilibrado: string | null; chat_avancado: string | null
+    voice_model: string | null; image_model: string | null; video_model: string | null
+    coding_provider: 'server' | 'opencode'; coding_model: string | null
+  }) => request<{
+    models: Record<'chat_rapido' | 'chat_equilibrado' | 'chat_avancado' | 'voice_model' | 'image_model' | 'video_model',
+      { value: string | null; configured: string | null; environment: string | null }>
+    coding: { provider: string; configured_provider: string | null; model: string | null; configured_model: string | null; environment_model: string | null }
+  }>('/platform/settings/models', { method: 'PUT', body }),
+  platformModelCatalog: (signal?: AbortSignal) => request<{
+    models: { id: string; source: string; categories: string[] }[]
+    sources: Record<string, string>; cached: boolean
+  }>('/platform/settings/model-catalog', { signal }),
   endImpersonation: () => request<void>('/impersonation/end', { method: 'POST' }),
   platformCompanyAccess: (id: string) => request<{ ok: boolean }>(`/platform/companies/${id}/access`, { method: 'POST' }),
   endCompanyAccess: () => request<void>('/company-access/end', { method: 'POST' }),

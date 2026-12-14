@@ -773,7 +773,7 @@ def develop(conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfil
                 "repo": machine.repo, "base": machine.base_branch,
                 "branch": data["branch"] if machine.repo else machine.base_branch,
                 "goal": job["goal"], "agent": machine.agent, "agent_key": key, "github_token": github,
-                "author": bot.name, **workstation.endpoint_for(machine),
+                "author": bot.name, **workstation.endpoint_for(machine, conn),
             })
             data["job_id"] = started["id"]
             with conn.transaction():
