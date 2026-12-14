@@ -41,6 +41,7 @@ export const actions: Record<string, string> = {
   external_ai_disabled: 'Bloqueou IA externa',
   'credits.pack': 'Compra de créditos',
   'credits.settings': 'Ajuste de créditos',
+  'settings.workstation_default_agent': 'Mudou o agente padrão dos bots',
 }
 
 /** "há 5 min", "há 3 dias"... para a última atividade. */

@@ -30,6 +30,30 @@ def audit(
     )
 
 
+def get_setting(conn: Connection, key: str) -> str | None:
+    row = conn.execute(
+        "SELECT value FROM platform_settings WHERE key = %s", (key,)
+    ).fetchone()
+    return row["value"] if row else None
+
+
+def set_setting(conn: Connection, key: str, value: str | None, actor_id: UUID) -> None:
+    """Grava (ou limpa, com None) uma configuração global; a mudança fica no registro."""
+    if value is None:
+        conn.execute("DELETE FROM platform_settings WHERE key = %s", (key,))
+        subject = "(ambiente)"
+    else:
+        conn.execute(
+            """INSERT INTO platform_settings (key, value, updated_by)
+               VALUES (%s, %s, %s)
+               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value,
+                   updated_by = EXCLUDED.updated_by, updated_at = clock_timestamp()""",
+            (key, value, actor_id),
+        )
+        subject = value
+    audit(conn, actor_id, None, f"settings.{key}", subject)
+
+
 MONTH_START = "date_trunc('month', now() AT TIME ZONE %(tz)s) AT TIME ZONE %(tz)s"
 
 

@@ -145,6 +145,41 @@ def test_company_access_guards(database):  # noqa: F811
     assert ana.post(f"/api/platform/companies/{target_company}/access").status_code == 409
 
 
+def test_platform_default_agent_setting(database, monkeypatch):  # noqa: F811
+    from uuid import UUID
+
+    from app import workstation as ws
+    from app.integrations import IntegrationOwner
+
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    view = ana.get("/api/platform/settings/default-agent").json()
+    assert view["configured"] is None
+    assert bruno.get("/api/platform/settings/default-agent").status_code == 403
+    assert bruno.put(
+        "/api/platform/settings/default-agent", json={"agent": "qwen"}
+    ).status_code == 403
+    updated = ana.put(
+        "/api/platform/settings/default-agent", json={"agent": "opencode"}
+    ).json()
+    assert updated == {"agent": "opencode", "configured": "opencode", "environment": None}
+    # Banco vence o ambiente na máquina padrão de um bot novo.
+    monkeypatch.setenv("WORKSTATION_URL", "http://workstation:9100")
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("LLM_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
+    monkeypatch.setenv("LLM_API_KEY", "k")
+    monkeypatch.setenv("WORKSTATION_DEFAULT_AGENT", "qwen")
+    own_company, ana_id = company_of(ana, "ana@demo.local")
+    owner = IntegrationOwner(UUID(own_company), UUID(ana_id))
+    with database() as conn:
+        assert ws.default_agent(conn) == "opencode"
+        assert ws.company_machine(owner, UUID(ana_id), conn).agent == "opencode"
+    cleared = ana.put("/api/platform/settings/default-agent", json={"agent": None}).json()
+    assert cleared["configured"] is None and cleared["agent"] == "qwen"
+    actions = [row["action"] for row in ana.get("/api/platform/audit").json()]
+    assert "settings.workstation_default_agent" in actions
+
+
 def test_plan_and_courtesy_credits(database):  # noqa: F811
     ana = login(client())
     bruno = login(client(), "bruno@demo.local")

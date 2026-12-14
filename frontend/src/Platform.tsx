@@ -1,6 +1,6 @@
 import {
   AlertTriangle, Ban, Building2, Check, Coins, Crown, Download, FileText, History, Inbox, LayoutDashboard, LogIn, LogOut,
-  Megaphone, Plus, RotateCcw, Search, UserCheck, UserX, Users, X,
+  Megaphone, Plus, RotateCcw, Search, Settings2, UserCheck, UserX, Users, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -15,7 +15,7 @@ import { PlatformOverviewView } from './PlatformOverview'
 import { actions, ago, ApprovedNotice, day, downloadCsv, number, when } from './PlatformShared'
 import type { Run } from './PlatformShared'
 
-type Tab = 'overview' | 'signups' | 'companies' | 'users' | 'errors' | 'announcements' | 'audit'
+type Tab = 'overview' | 'signups' | 'companies' | 'users' | 'errors' | 'announcements' | 'audit' | 'settings'
 
 const statusNames: Record<SignupStatus, string> = { pending: 'Aguardando', approved: 'Aprovados', rejected: 'Recusados' }
 
@@ -205,6 +205,49 @@ function AnnouncementsView({ list, companies, run }: { list: PlatformAnnouncemen
   </>
 }
 
+type DefaultAgentView = { agent: 'opencode' | 'qwen'; configured: 'opencode' | 'qwen' | null; environment: 'opencode' | 'qwen' | null }
+
+function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown) => void }) {
+  const [view, setView] = useState<DefaultAgentView | null>(null)
+  const [agent, setAgent] = useState<'opencode' | 'qwen'>('opencode')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api.platformDefaultAgent(controller.signal).then(next => {
+      setView(next)
+      setAgent(next.agent)
+    }).catch(failure => { if (!controller.signal.aborted) fail(failure) })
+    return () => controller.abort()
+  }, [fail])
+
+  function apply(next: 'opencode' | 'qwen' | null) {
+    void run(async () => {
+      const updated = await api.updatePlatformDefaultAgent(next)
+      setView(updated)
+      setAgent(updated.agent)
+    }, next ? `Agente padrão dos bots: ${next === 'opencode' ? 'OpenCode' : 'Qwen Code'}.` : 'Agente padrão voltou ao valor do servidor.')
+  }
+
+  return <section className="platform-drawer-section">
+    <h3>Agente padrão dos bots</h3>
+    {!view ? <p className="loading" role="status">Carregando…</p> : <>
+      <p>Vale para máquina nova e para a pasta de trabalho padrão de todos os bots.
+        Bot com máquina configurada explicitamente mantém o agente que foi escolhido nela.</p>
+      <form className="platform-inline-form" onSubmit={event => { event.preventDefault(); apply(agent) }}>
+        <label>Agente padrão<select value={agent} onChange={event => setAgent(event.target.value as 'opencode' | 'qwen')}>
+          <option value="opencode">OpenCode</option>
+          <option value="qwen">Qwen Code</option>
+        </select></label>
+        <button className="secondary">Salvar para todas as empresas</button>
+        {view.configured && <button type="button" className="text-button" onClick={() => apply(null)}>
+          Voltar ao padrão do servidor{view.environment ? ` (${view.environment === 'opencode' ? 'OpenCode' : 'Qwen Code'})` : ''}</button>}
+      </form>
+      <p className="muted">Agora: <strong>{view.agent === 'opencode' ? 'OpenCode' : 'Qwen Code'}</strong>
+        {view.configured ? ' (definido aqui)' : view.environment ? ' (definido no servidor)' : ' (padrão do app)'}.</p>
+    </>}
+  </section>
+}
+
 export function PlatformView({ user, onExpired }: { user: User; onExpired: () => void }) {
   const [tab, setTab] = useState<Tab>('overview')
   const [metrics, setMetrics] = useState<PlatformMetrics | null>(null)
@@ -283,7 +326,7 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
 
   const tabs: [Tab, string, typeof Building2][] = [
     ['overview', 'Visão geral', LayoutDashboard], ['signups', 'Cadastros', Inbox], ['companies', 'Empresas', Building2],
-    ['users', 'Usuários', Users], ['errors', 'Erros', AlertTriangle], ['announcements', 'Avisos', Megaphone], ['audit', 'Registro', History],
+    ['users', 'Usuários', Users], ['errors', 'Erros', AlertTriangle], ['announcements', 'Avisos', Megaphone], ['audit', 'Registro', History], ['settings', 'Configurações', Settings2],
   ]
 
   return <section className="list-page platform-page">
@@ -359,6 +402,8 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
     {tab === 'errors' && <ErrorsView companies={companies} company={errorCompany} setCompany={setErrorCompany} openCompany={setDrawer} fail={fail} />}
 
     {tab === 'announcements' && <AnnouncementsView list={notices} companies={companies} run={run} />}
+
+    {tab === 'settings' && <DefaultAgentSetting run={run} fail={fail} />}
 
     {tab === 'audit' && <>
       <div className="platform-toolbar">

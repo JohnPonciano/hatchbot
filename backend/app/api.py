@@ -2070,6 +2070,34 @@ def announcements(conn: DB, user: CurrentUser) -> list[dict]:
         return platform_tools.live_announcements(conn, user.company_id)
 
 
+class DefaultAgentInput(Payload):
+    agent: Literal["opencode", "qwen"] | None = None
+
+
+def _default_agent_view(conn: Connection) -> dict:
+    env_agent = os.getenv("WORKSTATION_DEFAULT_AGENT", "").strip()
+    return {
+        "agent": workstation.default_agent(conn),
+        "configured": platform.get_setting(conn, "workstation_default_agent"),
+        "environment": env_agent if env_agent in workstation.SERVER_ENDPOINT_AGENTS else None,
+    }
+
+
+@router.get("/platform/settings/default-agent")
+def platform_default_agent_get(conn: DB, user: PlatformAdmin) -> dict:
+    with conn.transaction():
+        return _default_agent_view(conn)
+
+
+@router.put("/platform/settings/default-agent")
+def platform_default_agent_put(
+    payload: DefaultAgentInput, conn: DB, user: PlatformAdmin
+) -> dict:
+    with conn.transaction():
+        platform.set_setting(conn, "workstation_default_agent", payload.agent, user.id)
+        return _default_agent_view(conn)
+
+
 @router.get("/platform/announcements")
 def platform_announcements(conn: DB, user: PlatformAdmin) -> list[dict]:
     with conn.transaction():
