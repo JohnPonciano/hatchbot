@@ -36,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    attachments, browser, computer, credits, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
+    attachments, browser, chat_history, computer, credits, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
     signups,
     password_recovery,
     templates, usage, voice, watch, workstation,
@@ -88,7 +88,6 @@ from .providers import (
     BotProfile,
     BotShape,
     ChatContext,
-    ChatMessage,
     Browse,
     Delegate,
     DraftContext,
@@ -121,20 +120,6 @@ SESSION_COOKIE = "dot_session"
 # Sessão do super admin guardada enquanto ele usa "entrar como"; volta a valer ao sair.
 ADMIN_SESSION_COOKIE = "dot_admin_session"
 SESSION_SECONDS = 12 * 60 * 60
-
-
-# Histórico que vai para a IA: as últimas mensagens, cada uma encurtada. O começo de uma resposta
-# longa basta para dar contexto, e cada caractere a mais é pago em toda mensagem seguinte.
-HISTORY_CHARS = 600
-# Mensagens anteriores que vão no contexto de cada resposta.
-HISTORY_LIMIT = 20
-
-
-def short_message(row: dict) -> ChatMessage:
-    content = row["content"]
-    if len(content) > HISTORY_CHARS:
-        content = content[:HISTORY_CHARS].rstrip() + "…"
-    return ChatMessage(role=row["role"], content=content, bot_name=row["bot_name"])
 
 
 @app.exception_handler(RequestValidationError)
@@ -1114,9 +1099,11 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
                   COALESCE(EXISTS (
                       SELECT 1 FROM approvals a
                       WHERE a.conversation_id = c.id AND a.status = 'pending'
+                        AND a.message_id > c.cleared_through_message_id
                   ) OR EXISTS (
                       SELECT 1 FROM proposals p LEFT JOIN tasks t ON t.proposal_id = p.id
                       WHERE p.conversation_id = c.id AND t.id IS NULL
+                          AND p.message_id > c.cleared_through_message_id
                           AND p.run_at > clock_timestamp()
                   ), false) AS needs_you,
                   COALESCE(EXISTS (
@@ -1129,13 +1116,14 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
                   ), false) AS watching,
                   (SELECT count(*) FROM messages m
                    WHERE m.conversation_id = c.id AND m.role = 'assistant'
-                       AND m.kind <> 'status' AND m.id > c.read_message_id) AS unread
+                       AND m.kind <> 'status' AND m.id > GREATEST(c.read_message_id, c.cleared_through_message_id)) AS unread
            FROM bots b
            LEFT JOIN conversations c ON c.bot_id = b.id
                AND c.company_id = b.company_id AND c.user_id = b.user_id
            LEFT JOIN LATERAL (
                SELECT m.content, m.created_at, m.kind, m.payload FROM messages m
-               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1
+               WHERE m.conversation_id = c.id AND m.id > c.cleared_through_message_id
+               ORDER BY m.id DESC LIMIT 1
            ) last ON true
            WHERE b.company_id = %s AND b.user_id = %s
            ORDER BY b.pinned_at NULLS LAST, b.created_at, b.id""",
@@ -1185,6 +1173,7 @@ def create_suggested_bot(
             """SELECT m.payload->>'created_bot_id' AS created_bot_id, m.conversation_id
                FROM messages m JOIN conversations c ON c.id = m.conversation_id
                WHERE m.id = %s AND m.kind = 'bot_suggestion' AND c.bot_id IS NULL
+                   AND m.id > c.cleared_through_message_id
                    AND c.company_id = %s AND c.user_id = %s FOR UPDATE OF m""",
             (message_id, user.company_id, user.id),
         ).fetchone()
@@ -1484,6 +1473,7 @@ class VoiceCallSetup:
     instructions: str
     names: list[str]
     voice: str = ""
+    context_cleared_at: datetime | None = None
 
 
 GUIDE_VOICE = (
@@ -1515,11 +1505,17 @@ def voice_call_setup(
             if bot_id is not None and bot is None:
                 return "Bot não encontrado."
             conversation_id = conversation_for(conn, user, bot_id)
+            conversation = conn.execute(
+                """SELECT cleared_through_message_id, context_cleared_at FROM conversations
+                   WHERE id = %s FOR SHARE""",
+                (conversation_id,),
+            ).fetchone()
+            assert conversation is not None
             recent = conn.execute(
                 """SELECT role, content, bot_name FROM messages
-                   WHERE conversation_id = %s AND kind = 'text' AND content <> ''
+                   WHERE conversation_id = %s AND id > %s AND kind = 'text' AND content <> ''
                    ORDER BY id DESC LIMIT 8""",
-                (conversation_id,),
+                (conversation_id, conversation["cleared_through_message_id"]),
             ).fetchall()
             prefs = voice_prefs(conn, user, bot_id)
         meter = credits.Meter(conn, user.company_id, user.id, False)
@@ -1537,7 +1533,7 @@ def voice_call_setup(
     return VoiceCallSetup(
         user, bot_id, bot_name, conversation_id, plan,
         voice.call_instructions(bot_name, persona, history, prefs["style"]), [row["name"] for row in bots],
-        prefs["voice"],
+        prefs["voice"], conversation["context_cleared_at"],
     )
 
 
@@ -1548,14 +1544,19 @@ def voice_call_save(setup: VoiceCallSetup, result: voice.CallResult) -> None:
         result.reason, "Ligação encerrada")
     with connect() as conn:
         with conn.transaction():
-            tag = {"source": "voice", "call": True}
-            for line in result.spoken():
-                if line.role == "user":
-                    append_message(conn, setup.conversation_id, "user", line.text, payload=tag)
-                else:
-                    append_message(conn, setup.conversation_id, "assistant", line.text, setup.bot_name, tag)
-            post(conn, setup.conversation_id, f"{ended} · {seconds // 60}:{seconds % 60:02d}",
-                 setup.bot_name, "status", tag)
+            conversation = conn.execute(
+                "SELECT context_cleared_at FROM conversations WHERE id = %s FOR NO KEY UPDATE",
+                (setup.conversation_id,),
+            ).fetchone()
+            if conversation and conversation["context_cleared_at"] == setup.context_cleared_at:
+                tag = {"source": "voice", "call": True}
+                for line in result.spoken():
+                    if line.role == "user":
+                        append_message(conn, setup.conversation_id, "user", line.text, payload=tag)
+                    else:
+                        append_message(conn, setup.conversation_id, "assistant", line.text, setup.bot_name, tag)
+                post(conn, setup.conversation_id, f"{ended} · {seconds // 60}:{seconds % 60:02d}",
+                     setup.bot_name, "status", tag)
             usage.save(conn, setup.user.company_id, setup.user.id, setup.bot_id, [result.usage.event()])
         spent = credits.credits_for(setup.plan.tier, [result.usage.event()], credits.TYPICAL_VOICE)
         credits.Meter(conn, setup.user.company_id, setup.user.id, False).charge(
@@ -2154,6 +2155,7 @@ def chat(
                JOIN conversations c ON c.id = m.conversation_id
                WHERE c.company_id = %s AND c.user_id = %s
                    AND c.bot_id IS NOT DISTINCT FROM %s::uuid
+                   AND m.id > c.cleared_through_message_id
                    AND (%s::bigint IS NULL OR m.id < %s)
                ORDER BY m.id DESC LIMIT 50
            ) recent
@@ -2177,7 +2179,9 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             original = conn.execute(
                 """SELECT m.payload FROM messages m JOIN conversations c ON c.id = m.conversation_id
                    WHERE m.id = %s AND m.role = 'user' AND c.company_id = %s AND c.user_id = %s
-                     AND c.bot_id IS NOT DISTINCT FROM %s::uuid""",
+                     AND c.bot_id IS NOT DISTINCT FROM %s::uuid
+                     AND m.id > c.cleared_through_message_id
+                   FOR NO KEY UPDATE OF c""",
                 (payload.edit_id, user.company_id, user.id, payload.bot_id),
             ).fetchone()
             if original is None:
@@ -2230,25 +2234,36 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         elif not bots:
             bots = mentioned(payload.content, roster) or [None]
         conversation_id = conversation_for(conn, user, payload.bot_id)
-        conn.execute("SELECT id FROM conversations WHERE id = %s FOR NO KEY UPDATE", (conversation_id,))
+        conversation = conn.execute(
+            """SELECT cleared_through_message_id, context_cleared_at FROM conversations
+               WHERE id = %s FOR NO KEY UPDATE""",
+            (conversation_id,),
+        ).fetchone()
+        assert conversation is not None
+        cutoff = conversation["cleared_through_message_id"]
+        cleared_at = conversation["context_cleared_at"]
         history = conn.execute(
-            """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s
+            """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s AND id > %s
                AND (%s::bigint IS NULL OR id <> %s)
                ORDER BY id DESC LIMIT %s""",
-            (conversation_id, payload.edit_id, payload.edit_id, HISTORY_LIMIT),
+            (conversation_id, cutoff, payload.edit_id, payload.edit_id, chat_history.HISTORY_LIMIT),
         ).fetchall()
-        memories = memory.load(conn, user.company_id, user.id, query=payload.content)
+        memories = memory.load(conn, user.company_id, user.id, query=payload.content, since=cleared_at)
+        related_chats = chat_history.related_chats(
+            conn, user.company_id, user.id, conversation_id, payload.content, since=cleared_at,
+        )
         checks = conn.execute(
             """SELECT checked_at, missing FROM tool_results WHERE conversation_id = %s
+               AND checked_at >= COALESCE(%s::timestamptz, '-infinity')
                ORDER BY checked_at DESC, id DESC LIMIT 3""",
-            (conversation_id,),
+            (conversation_id, cleared_at),
         ).fetchall()
         try:
             files = attachments.owned(conn, user.company_id, user.id, payload.attachment_ids)
         except attachments.AttachmentError as exc:
             raise HTTPException(404, str(exc)) from exc
         # Antes de gravar a mensagem nova: os anexos dela já vão em attachments.
-        recent = attachments.recent_files(conn, user.company_id, user.id, conversation_id)
+        recent = attachments.recent_files(conn, user.company_id, user.id, conversation_id, after_message_id=cutoff)
         extras: dict = {}
         if files:
             extras["attachments"] = attachments.public(files)
@@ -2273,7 +2288,8 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     plan_route = route(payload.content, len(file_texts), len(images))
 
     context = ChatContext(
-        history=[short_message(row) for row in reversed(history)],
+        history=chat_history.messages(history),
+        related_chats=related_chats,
         recent_checks=[saved_check(**row) for row in checks],
         message=payload.content or "Veja os anexos.",
         team_focuses=[bot.focus for bot in bots if bot],
@@ -2342,7 +2358,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                         conn, IntegrationOwner(user.company_id, user.id), user.allow_external_ai,
                         conversation_id, bot_ids, chat_turn=chat_turn,
                     ),
-                    memory_hooks(conn, user.company_id, user.id, context),
+                    memory_hooks(conn, user.company_id, user.id, context, since=cleared_at),
                     steps,
                     steps.delta,
                     chat_turn=chat_turn,
@@ -2523,21 +2539,58 @@ def stop_chat(payload: ReadInput, conn: DB, user: CurrentUser) -> Response:
     return Response(status_code=204)
 
 
+@router.post("/chat/clear")
+def clear_chat(payload: ReadInput, conn: DB, user: CurrentUser) -> dict:
+    """Descarta o contexto do chat e preserva as referências usadas por tarefas já criadas."""
+    with conn.transaction():
+        if payload.bot_id is not None:
+            owned_bot(conn, user, payload.bot_id)
+        conversation_id = conversation_for(conn, user, payload.bot_id)
+        conn.execute("SELECT id FROM conversations WHERE id = %s FOR NO KEY UPDATE", (conversation_id,))
+        running = cancel_chat_work(conn, user, conversation_id, payload.bot_id)
+        row = conn.execute(
+            """WITH latest AS (
+                   SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE conversation_id = %s
+               )
+               UPDATE conversations SET context_cleared_at = clock_timestamp(),
+                   cleared_through_message_id = GREATEST(cleared_through_message_id, latest.id),
+                   read_message_id = GREATEST(read_message_id, latest.id)
+               FROM latest WHERE conversations.id = %s RETURNING cleared_through_message_id""",
+            (conversation_id, conversation_id),
+        ).fetchone()
+        assert row is not None
+        conn.execute(
+            """UPDATE approvals SET status = 'rejected', decided_at = clock_timestamp()
+               WHERE conversation_id = %s AND status = 'pending' AND message_id <= %s""",
+            (conversation_id, row["cleared_through_message_id"]),
+        )
+    for bot_id, run_id in running:
+        browser.stop_run(bot_id, run_id)
+    return chat_history.HistorySize(0, 0).public(row["cleared_through_message_id"])
+
+
 @router.get("/chat/state")
 def chat_state(conn: DB, user: CurrentUser, bot_id: UUID | None = None) -> dict:
     """Se o bot ainda está respondendo nesta conversa. A tela consulta ao voltar para a janela,
     porque o aviso de fim pode ter chegado enquanto ela estava em segundo plano."""
     with conn.transaction():
         row = conn.execute(
-            """SELECT COALESCE(busy_since > clock_timestamp() - %s::interval, false) AS busy,
+            """SELECT id, COALESCE(busy_since > clock_timestamp() - %s::interval, false) AS busy,
                       EXISTS (SELECT 1 FROM agent_jobs j WHERE j.conversation_id = conversations.id
-                              AND j.kind = 'browse' AND j.state <> 'finished') AS browsing
+                              AND j.kind = 'browse' AND j.state <> 'finished') AS browsing,
+                      cleared_through_message_id
                FROM conversations WHERE company_id = %s AND user_id = %s
                    AND bot_id IS NOT DISTINCT FROM %s::uuid
                ORDER BY created_at DESC LIMIT 1""",
             (BUSY_WINDOW, user.company_id, user.id, bot_id),
         ).fetchone()
-    return {"busy": bool(row and row["busy"]), **({"browsing": True} if row and row["browsing"] else {})}
+        cutoff = row["cleared_through_message_id"] if row else 0
+        size = chat_history.chat_sizes(conn, row["id"], cutoff) if row else chat_history.HistorySize(0, 0)
+    return {
+        "busy": bool(row and row["busy"]),
+        **({"browsing": True} if row and row["browsing"] else {}),
+        "context": size.public(cutoff),
+    }
 
 
 @router.post("/chat/read", status_code=204)
@@ -2585,6 +2638,7 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                FROM approvals a JOIN conversations c ON c.id = a.conversation_id
                LEFT JOIN bots b ON b.id = c.bot_id
                WHERE a.id = %s AND c.company_id = %s AND c.user_id = %s
+                   AND a.message_id > c.cleared_through_message_id
                FOR UPDATE OF a""",
             (approval_id, user.company_id, user.id),
         ).fetchone()
@@ -3066,6 +3120,7 @@ def confirm(proposal_id: UUID, conn: DB, user: CurrentUser) -> dict:
                FROM proposals p JOIN conversations c ON c.id = p.conversation_id
                LEFT JOIN bots b ON b.id = c.bot_id
                WHERE p.id = %s AND c.company_id = %s AND c.user_id = %s
+                   AND p.message_id > c.cleared_through_message_id
                FOR UPDATE OF p""",
             (proposal_id, user.company_id, user.id),
         ).fetchone()

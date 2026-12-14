@@ -164,6 +164,7 @@ def confirm(conn: Connection, company_id: UUID, user_id: UUID, message_id: int) 
         """SELECT m.id, m.payload, m.conversation_id, m.bot_name, c.bot_id FROM messages m
            JOIN conversations c ON c.id = m.conversation_id
            WHERE m.id = %s AND m.kind = 'routine' AND c.company_id = %s AND c.user_id = %s
+               AND m.id > c.cleared_through_message_id
            FOR UPDATE OF m""",
         (message_id, company_id, user_id),
     ).fetchone()

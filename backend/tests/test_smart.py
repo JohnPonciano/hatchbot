@@ -343,7 +343,7 @@ def test_chat_keeps_answering_after_the_window_closes(database, monkeypatch):  #
         if not ana.get("/api/chat/state").json()["busy"]:
             break
         time.sleep(0.1)
-    assert ana.get("/api/chat/state").json() == {"busy": False}
+    assert ana.get("/api/chat/state").json()["busy"] is False
     assert "30.5" in ana.get("/api/chat").json()[-1]["content"]
 
 

@@ -10,7 +10,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, attachments, browser, credits, google_plugins, heartbeat, mcp, memory, routines, usage, workstation
+from . import agent, attachments, browser, chat_history, credits, google_plugins, heartbeat, mcp, memory, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import ToolHooks, memory_hooks, run_turn
@@ -85,7 +85,7 @@ def queue_browse(
     update_card(conn, card_id, "queued", bot_id=str(bot_id))
     payload = {
         "turn": context.model_dump(
-            mode="json", exclude={"bot", "tools", "dev_repo", "memories", "attachments"},
+            mode="json", exclude={"bot", "tools", "dev_repo", "memories", "attachments", "related_chats"},
         ),
         "steps": steps,
         "request_message_id": chat_turn.message_id if chat_turn is not None else None,
@@ -412,7 +412,12 @@ def resume_browse(
             post(conn, conversation_id, str(exc), bot.name)
         else:
             context.attachments, context.images = attachments.for_context(files)
-            context.memories = memory.load(conn, owner.company_id, owner.user_id, query=context.message)
+            context.related_chats = chat_history.related_chats(
+                conn, owner.company_id, owner.user_id, conversation_id, context.message, since=job["context_cleared_at"],
+            )
+            context.memories = memory.load(
+                conn, owner.company_id, owner.user_id, query=context.message, since=job["context_cleared_at"],
+            )
             teammates = conn.execute(
                 """SELECT id, name, instructions, focus, tone, model_tier FROM bots
                    WHERE company_id = %s AND user_id = %s AND id <> %s AND name = ANY(%s)""",
@@ -446,7 +451,9 @@ def resume_browse(
                     tools=chat_tools(
                         conn, owner, allow_external_ai, conversation_id, bot_ids, chat_turn=chat_turn, lock_turn=False,
                     ),
-                    memory=memory_hooks(conn, owner.company_id, owner.user_id, context),
+                    memory=memory_hooks(
+                        conn, owner.company_id, owner.user_id, context, since=job["context_cleared_at"],
+                    ),
                     resumed_steps=data["steps"], chat_turn=chat_turn,
                 )
             except ProviderError:
@@ -569,8 +576,10 @@ def run_tool(
         with conn.transaction(), usage.recording() as calls:
             with meter.reserve(bot.model_tier) as plan:
                 history = conn.execute(
-                    """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s
-                       AND kind = 'text' ORDER BY id DESC LIMIT 8""",
+                    """SELECT m.role, m.content, m.bot_name FROM messages m
+                       JOIN conversations c ON c.id = m.conversation_id
+                       WHERE c.id = %s AND m.kind = 'text' AND m.id > c.cleared_through_message_id
+                       ORDER BY m.id DESC LIMIT 8""",
                     (job["conversation_id"],),
                 ).fetchall()
                 decision = build(plan.tier).decide(ChatContext(
@@ -755,7 +764,7 @@ def process_one(conn: Connection) -> bool:
             with conn.transaction():
                 job = conn.execute(
                     """SELECT j.*, c.company_id, c.user_id, c.bot_id AS conversation_bot_id,
-                              company.allow_external_ai, u.disabled_at, company.suspended_at
+                              c.context_cleared_at, company.allow_external_ai, u.disabled_at, company.suspended_at
                        FROM agent_jobs j JOIN conversations c ON c.id = j.conversation_id
                        JOIN users u ON u.company_id = c.company_id AND u.id = c.user_id
                        JOIN companies company ON company.id = c.company_id

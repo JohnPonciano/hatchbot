@@ -427,7 +427,7 @@ def test_stop_discards_the_next_browser_action(database, monkeypatch):  # noqa: 
     assert fake.acts == ["Abrindo example.com"] and fake.finished
     messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
     assert len(messages) == 2 and messages[-1]["payload"]["status"] == "stopped"
-    assert ana.get("/api/chat/state", params={"bot_id": bot_id}).json() == {"busy": False}
+    assert ana.get("/api/chat/state", params={"bot_id": bot_id}).json()["busy"] is False
 
 
 @needs_database
