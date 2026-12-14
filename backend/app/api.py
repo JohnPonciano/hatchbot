@@ -355,6 +355,10 @@ class User:
     impersonated_by: str | None = None
     # Entrou com senha temporária: precisa criar a própria antes de usar o app.
     must_change_password: bool = False
+    # Contexto efetivo: empresa-casa do usuário e, no acesso de super admin, a empresa ativa.
+    home_company_id: UUID | None = None
+    active_company_id: UUID | None = None
+    company_access: bool = False
 
 
 def db_session() -> Iterator[Connection]:
@@ -371,17 +375,32 @@ def session_user(conn: Connection, dot_session: str | None) -> User:
     if not dot_session:
         raise HTTPException(401, "Entre para acessar o Dot.")
     row = conn.execute(
-        """SELECT u.id, u.company_id, u.email, u.name, u.role, c.name AS company,
-                  c.allow_external_ai, u.platform_admin, i.name AS impersonated_by,
+        """SELECT u.id,
+                  CASE WHEN s.active_company_id IS NOT NULL THEN i.company_id ELSE u.company_id END
+                      AS home_company_id,
+                  s.active_company_id,
+                  COALESCE(ac.id, u.company_id) AS company_id,
+                  u.email, u.name,
+                  CASE WHEN s.active_company_id IS NOT NULL THEN 'admin' ELSE u.role END AS role,
+                  COALESCE(ac.name, c.name) AS company,
+                  COALESCE(ac.allow_external_ai, c.allow_external_ai) AS allow_external_ai,
+                  u.platform_admin,
+                  CASE WHEN s.active_company_id IS NULL AND s.impersonator_id IS NOT NULL
+                            AND s.impersonator_id <> u.id
+                       THEN i.name END AS impersonated_by,
+                  (s.active_company_id IS NOT NULL) AS company_access,
                   u.must_change_password AND s.impersonator_id IS NULL AS must_change_password,
                   u.last_seen_at IS NULL OR u.last_seen_at < now() - interval '5 minutes'
                       AS stale
            FROM sessions s JOIN users u ON u.id = s.user_id
            JOIN companies c ON c.id = u.company_id
+           LEFT JOIN companies ac ON ac.id = s.active_company_id
            LEFT JOIN users i ON i.id = s.impersonator_id
            WHERE s.token_hash = %s AND s.expires_at > clock_timestamp()
-             AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
-             AND (c.suspended_at IS NULL OR u.platform_admin)
+             AND u.disabled_at IS NULL
+             AND (NOT COALESCE(ac.is_demo, c.is_demo) OR %s OR s.active_company_id IS NOT NULL)
+             AND ((s.active_company_id IS NULL AND (c.suspended_at IS NULL OR u.platform_admin))
+                  OR (s.active_company_id IS NOT NULL AND ac.suspended_at IS NULL))
              AND (s.impersonator_id IS NULL OR i.platform_admin)""",
         (token_hash(dot_session), demo_mode()),
     ).fetchone()
@@ -948,7 +967,8 @@ def login(payload: Login, response: Response, conn: DB, dot_session: SessionToke
                   coalesce(u.password_expires_at <= clock_timestamp(), false) AS password_expired
            FROM users u JOIN companies c ON c.id = u.company_id
            WHERE u.email = %s AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
-           FOR UPDATE OF u""",
+           ORDER BY u.platform_admin DESC, u.created_at ASC
+           LIMIT 1 FOR UPDATE OF u""",
         (payload.email.lower(), demo_mode()),
     ).fetchone()
     if not row or not verify_password(payload.password, row.pop("password_hash")):
@@ -1957,6 +1977,8 @@ def platform_impersonate(
     user_id: UUID, response: Response, conn: DB, user: PlatformAdmin,
     dot_session: SessionToken = None,
 ) -> dict:
+    if user.company_access or user.impersonated_by:
+        raise HTTPException(409, "Saia do acesso atual antes de entrar como outra pessoa.")
     token = secrets.token_urlsafe(32)
     try:
         with conn.transaction():
@@ -1975,12 +1997,12 @@ def platform_impersonate(
     return {"ok": True}
 
 
-@router.post("/impersonation/end", status_code=204)
-def end_impersonation(
+def _restore_admin_session(
     conn: DB,
     dot_session: SessionToken = None,
     dot_admin_session: Annotated[str | None, Cookie(alias=ADMIN_SESSION_COOKIE)] = None,
 ) -> Response:
+    """Encerra a sessão temporária (entrar como / acessar empresa) e volta a sessão do super admin."""
     if dot_session:
         conn.execute(
             "DELETE FROM sessions WHERE token_hash = %s AND impersonator_id IS NOT NULL",
@@ -1997,6 +2019,49 @@ def end_impersonation(
     else:
         response.delete_cookie(SESSION_COOKIE)
     return response
+
+
+@router.post("/impersonation/end", status_code=204)
+def end_impersonation(
+    conn: DB,
+    dot_session: SessionToken = None,
+    dot_admin_session: Annotated[str | None, Cookie(alias=ADMIN_SESSION_COOKIE)] = None,
+) -> Response:
+    return _restore_admin_session(conn, dot_session, dot_admin_session)
+
+
+@router.post("/platform/companies/{company_id}/access")
+def platform_company_access(
+    company_id: UUID, response: Response, conn: DB, user: PlatformAdmin,
+    dot_session: SessionToken = None,
+) -> dict:
+    if user.company_access or user.impersonated_by:
+        raise HTTPException(409, "Saia do acesso atual antes de acessar outra empresa.")
+    token = secrets.token_urlsafe(32)
+    try:
+        with conn.transaction():
+            platform_tools.access_company(conn, user.id, company_id, token_hash(token))
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    secure = os.getenv("COOKIE_SECURE") == "1"
+    response.set_cookie(
+        ADMIN_SESSION_COOKIE, dot_session or "", max_age=SESSION_SECONDS,
+        httponly=True, samesite="strict", secure=secure,
+    )
+    response.set_cookie(
+        SESSION_COOKIE, token, max_age=platform_tools.ACCESS_SECONDS,
+        httponly=True, samesite="strict", secure=secure,
+    )
+    return {"ok": True}
+
+
+@router.post("/company-access/end", status_code=204)
+def end_company_access(
+    conn: DB,
+    dot_session: SessionToken = None,
+    dot_admin_session: Annotated[str | None, Cookie(alias=ADMIN_SESSION_COOKIE)] = None,
+) -> Response:
+    return _restore_admin_session(conn, dot_session, dot_admin_session)
 
 
 @router.get("/announcements")
