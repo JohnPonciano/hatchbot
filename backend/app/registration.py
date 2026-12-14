@@ -3,6 +3,7 @@ import os
 import secrets
 import smtplib
 import ssl
+from html import escape
 from dataclasses import dataclass, field
 from email.errors import HeaderParseError
 from email.headerregistry import Address
@@ -141,12 +142,37 @@ def registration_settings() -> RegistrationSettings:
         ) from exc
 
 
-def send_mail(settings: RegistrationSettings, email: str, subject: str, body: str) -> bool:
+def send_mail(
+    settings: RegistrationSettings, email: str, subject: str, body: str,
+    action_url: str | None = None,
+) -> bool:
     message = EmailMessage()
     message["From"] = settings.sender
     message["To"] = email_address(email)
     message["Subject"] = subject
     message.set_content(body)
+    paragraphs = "".join(
+        f"<p style='margin:0 0 18px;line-height:1.6'>{escape(part).replace(chr(10), '<br>')}</p>"
+        for part in body.split("\n\n")
+    )
+    action = (
+        f"<p><a href='{escape(action_url, quote=True)}' style='display:inline-block;"
+        "padding:13px 20px;background:#4e49cf;color:#fff;border-radius:9px;"
+        "text-decoration:none;font-weight:700'>Abrir no ZaiZai</a></p>"
+        if action_url and action_url.startswith(settings.public_url + "/#") else ""
+    )
+    message.add_alternative(
+        "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'></head>"
+        "<body style='margin:0;padding:28px 12px;background:#f5f6fa;color:#192235;"
+        "font-family:Arial,sans-serif'><main style='max-width:560px;margin:auto;"
+        "background:#fff;border:1px solid #e5e8ef;border-radius:16px;padding:32px'>"
+        "<div style='font-size:22px;font-weight:700;margin-bottom:26px'>ZaiZai</div>"
+        f"<h1 style='font-size:20px;margin:0 0 24px'>{escape(subject)}</h1>{paragraphs}{action}"
+        "<footer style='border-top:1px solid #e5e8ef;padding-top:18px;margin-top:28px;"
+        "color:#657086;font-size:12px'>Mensagem automática do ZaiZai. "
+        "Não responda a este e-mail.</footer></main></body></html>",
+        subtype="html",
+    )
     tls = ssl.create_default_context()
     try:
         smtp: smtplib.SMTP
@@ -174,6 +200,7 @@ def send_registration_email(settings: RegistrationSettings, email: str, token: s
         "Abra o link para criar seu workspace no Dot. Ele expira em uma hora.\n\n"
         f"{settings.public_url}/#cadastro={token}\n\n"
         "Se você não solicitou este cadastro, pode ignorar esta mensagem.",
+        action_url=f"{settings.public_url}/#cadastro={token}",
     )
 
 

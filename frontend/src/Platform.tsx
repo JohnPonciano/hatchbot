@@ -133,6 +133,7 @@ function SignupRow({ signup, run, onApproved }: { signup: PlatformSignup; run: R
     <div className="platform-user-info">
       <strong>{signup.name}</strong>
       <small>{signup.email}{signup.company ? ` · ${signup.company}` : ' · sem empresa informada'}</small>
+      {signup.phone && <small>Telefone: <a href={`tel:${signup.phone.replace(/[^+\d]/g, '')}`}>{signup.phone}</a></small>}
       <small>Conheceu por {source}{signup.source_detail ? ` (${signup.source_detail})` : ''} · pediu {ago(signup.created_at)}</small>
       {!pending && <small>{signup.status === 'approved' ? 'Aprovado' : 'Recusado'}{signup.decided_by ? ` por ${signup.decided_by}` : ''}
         {signup.decided_at ? ` em ${when.format(new Date(signup.decided_at))}` : ''}</small>}
@@ -308,8 +309,8 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
           <button key={key} type="button" className={signupStatus === key ? 'secondary active' : 'text-button'}
             aria-pressed={signupStatus === key} onClick={() => { setSignups(null); setSignupStatus(key) }}>{statusNames[key]}</button>)}
         {signups && signups.length > 0 && <button type="button" className="text-button platform-push" onClick={() => downloadCsv('cadastros',
-          ['Pedido em', 'Nome', 'E-mail', 'Empresa', 'Como conheceu', 'Detalhe', 'Situação'],
-          signups.map(row => [when.format(new Date(row.created_at)), row.name, row.email, row.company, signupSources[row.source] ?? row.source, row.source_detail, statusNames[row.status]]))}>
+          ['Pedido em', 'Nome', 'E-mail', 'Telefone', 'Empresa', 'Como conheceu', 'Detalhe', 'Situação'],
+          signups.map(row => [when.format(new Date(row.created_at)), row.name, row.email, row.phone, row.company, signupSources[row.source] ?? row.source, row.source_detail, statusNames[row.status]]))}>
           <Download size={15} /> Exportar CSV</button>}
       </div>
       {!signups ? <p className="loading" role="status">Carregando pedidos…</p>

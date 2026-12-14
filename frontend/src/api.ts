@@ -613,6 +613,7 @@ export type SignupStatus = 'pending' | 'approved' | 'rejected'
 export interface AccessRequest {
   email: string
   name: string
+  phone: string
   company: string
   source: SignupSource
   source_detail: string
@@ -622,6 +623,7 @@ export interface PlatformSignup {
   id: string
   email: string
   name: string
+  phone: string | null
   company: string | null
   source: SignupSource
   source_detail: string | null
@@ -849,6 +851,10 @@ export const api = {
   me: (signal: AbortSignal) => request<User>('/me', { signal }),
   publicConfig: (signal: AbortSignal) => request<{ demo: boolean; registration: boolean; local_registration: boolean; signup_requests?: boolean }>('/auth/config', { signal }),
   requestAccess: (payload: AccessRequest) => request<void>('/auth/registration/access', { method: 'POST', body: payload }),
+  requestPasswordReset: (email: string) =>
+    request<void>('/auth/password/reset/request', { method: 'POST', body: { email } }),
+  acceptPasswordReset: (token: string, password: string) =>
+    request<void>('/auth/password/reset/accept', { method: 'POST', body: { token, password } }),
   requestRegistration: (email: string) =>
     request<void>('/auth/registration/request', { method: 'POST', body: { email } }),
   registerLocally: (email: string, company: string, name: string, password: string) =>

@@ -111,6 +111,28 @@ Na rota `/`, escolha **Entrar** ou **Cadastrar**. Os instaladores ativam o cadas
 
 ### Pedido de acesso (aprovação pela equipe)
 
+Para enviar o aviso de recebimento, o convite após aprovação e os links de recuperação
+de senha pelo SendGrid, verifique o domínio/remetente no painel do SendGrid e configure
+**somente nos secrets da implantação** (ou no `.env` local, nunca no Git):
+
+```dotenv
+DOT_PUBLIC_URL=https://seu-dominio.example
+DOT_DEMO_MODE=0
+COOKIE_SECURE=1
+DOT_SMTP_HOST=smtp.sendgrid.net
+DOT_SMTP_PORT=587
+DOT_SMTP_SECURITY=starttls
+DOT_SMTP_FROM=contato@seu-dominio.example
+DOT_SMTP_USER=apikey
+DOT_SMTP_PASSWORD=<chave-SendGrid-privada>
+```
+
+`DOT_SMTP_FROM` deve ser exatamente um endereço verificado, sem nome de exibição.
+O app responde de forma neutra a pedidos de acesso e recuperação:
+não confirma se um e-mail tem conta. A recuperação envia um link de uso único, válido
+por 30 minutos; redefinir a senha encerra todas as sessões anteriores. Sem SMTP
+configurado, o pedido ainda entra na Plataforma, mas **nenhum e-mail é enviado**.
+
 Com `DOT_SIGNUP_REQUESTS=1` (padrão), **Cadastrar** na rota `/` abre o formulário **Peça seu acesso**: e-mail, nome, nome da empresa (opcional) e como a pessoa conheceu o ZaiZai. O pedido cai na aba **Cadastros** da Plataforma, com um contador de pendentes.
 
 Ao **Aprovar**, o ZaiZai cria a empresa (dá para ajustar o nome antes) e um convite de administrador que vale 72 horas. Com SMTP configurado (`DOT_PUBLIC_URL` e `DOT_SMTP_*`, como na seção abaixo), o convite vai por e-mail; sem SMTP, a Plataforma mostra o link uma única vez para você copiar e mandar. **Recusar** só fecha o pedido, sem avisar a pessoa. As duas ações ficam no registro da Plataforma.
