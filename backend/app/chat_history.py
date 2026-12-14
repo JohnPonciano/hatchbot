@@ -108,14 +108,17 @@ def related_chats(
                ORDER BY rank DESC, m.id DESC LIMIT 40
            )
            SELECT bot_id, name, id, role,
-                  CASE WHEN length(full_content) <= 1000 THEN full_content
-                       ELSE ts_headline('portuguese', full_content, query.words,
-                                        'MaxFragments=2, MaxWords=50, MinWords=18') END AS content
+                  CASE WHEN length(full_content) <= 1000 THEN full_content ELSE (
+                      SELECT excerpt.text
+                      FROM generate_series(1, length(full_content), 600) AS starts(position)
+                      CROSS JOIN LATERAL (SELECT substring(full_content FROM position FOR 950) AS text) excerpt
+                      ORDER BY ts_rank(to_tsvector('portuguese', related_chat_terms(excerpt.text)), query.words) DESC,
+                               length(excerpt.text) DESC, position
+                      LIMIT 1
+                  ) END AS content
            FROM matched CROSS JOIN query ORDER BY rank DESC, id DESC""",
         (query_terms, company_id, user_id, conversation_id, [row["id"] for row in rows], since),
     ).fetchall()
-    for row in archived:
-        row["content"] = re.sub(r"</?b>", "", row["content"])
     indexed_ids = {row["id"] for row in archived}
     rows.extend(archived)
     folded_query = normalize(query)

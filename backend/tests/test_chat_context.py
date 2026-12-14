@@ -162,7 +162,7 @@ def test_search_recovers_older_agent_reports_with_provenance(database, monkeypat
     ana = login(client())
     bot = new_bot(ana, "Lia")
     reviewer = new_bot(ana, "Radar")
-    original = "Relatório do contrato de renovação da Açucena. A tarifa ficou em R$ 138."
+    original = "Introdução sobre o estoque local. " * 42 + "A renovação da Açucena custou R$ 138."
     assert ana.post("/api/chat", json={"bot_id": bot, "content": original}).status_code == 204
     archive_id = ana.get("/api/chat", params={"bot_id": bot}).json()[0]["id"]
     with database() as conn, conn.transaction():
@@ -170,10 +170,10 @@ def test_search_recovers_older_agent_reports_with_provenance(database, monkeypat
         for _ in range(chat_history.HISTORY_LIMIT + 1):
             append_message(conn, conversation, "assistant", "Atualização de estoque.", "Lia")
 
-    question = {"bot_id": reviewer, "content": "Quanto ficou a tarifa da Acucena no contrato de renovacao?"}
+    question = {"bot_id": reviewer, "content": "Acucena?"}
     assert ana.post("/api/chat", json=question).status_code == 204
     hits = seen[-1].related_chats
-    assert any("R$ 138" in hit.text and hit.message_id == archive_id and hit.bot_id == bot for hit in hits)
+    assert any("Açucena custou R$ 138" in hit.text and hit.message_id == archive_id and hit.bot_id == bot for hit in hits)
 
     assert ana.post("/api/chat/clear", json={"bot_id": bot}).status_code == 200
     assert ana.post("/api/chat", json=question).status_code == 204
