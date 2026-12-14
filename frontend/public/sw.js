@@ -33,15 +33,16 @@ self.addEventListener('push', event => {
   const bot = typeof data.bot === 'string' && uuid.test(data.bot) ? data.bot : 'principal'
   const notice = data.kind === 'notice'
   const alert = data.kind === 'alert'
+  const alertId = typeof data.event === 'string' && /^\d{1,19}$/.test(data.event) ? data.event : null
   // O conteúdo não viaja no push: o texto fica no app, atrás do login.
   event.waitUntil(self.registration.showNotification(alert ? 'ZaiZai: urgente' : 'ZaiZai', {
-    body: alert ? 'Um vigia encontrou algo urgente. Toque para ver o resumo e o rascunho.'
+    body: alert ? 'O agente encontrou algo urgente. Toque para ver os detalhes.'
       : notice ? 'Você tem um novo aviso de checagem.' : 'Você recebeu uma resposta.',
     icon: '/icons/dot-192.png',
     badge: '/icons/dot-192.png',
-    tag: alert ? 'dot-alert-' + bot + '-' + Date.now() : notice ? 'dot-notices' : 'dot-chat-' + bot,
+    tag: alert ? 'dot-alert-' + bot + '-' + (alertId ?? Date.now()) : notice ? 'dot-notices' : 'dot-chat-' + bot,
     requireInteraction: alert,
-    renotify: alert,
+    renotify: alert && !alertId,
     vibrate: alert ? [200, 100, 200, 100, 400] : undefined,
     data: { url: notice ? '/?page=notifications' : '/?bot=' + bot },
   }))

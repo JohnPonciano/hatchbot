@@ -170,9 +170,12 @@ def process_delivery(conn: Connection) -> bool:
             return True
 
         try:
+            payload = {"kind": job["kind"], "bot": str(job["bot_id"]) if job["bot_id"] else None}
+            if job["alert_message_id"] is not None:
+                payload["event"] = str(job["alert_message_id"])
             status = deliver(
                 {"endpoint": job["endpoint"], "keys": {key: job[key] for key in ("p256dh", "auth")}},
-                {"kind": job["kind"], "bot": str(job["bot_id"]) if job["bot_id"] else None},
+                payload,
                 config,
             )
         except (requests.RequestException, VapidException, WebPushException, ValueError):
