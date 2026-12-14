@@ -64,6 +64,7 @@ class Reply(Action):
     ] = Field(default_factory=list)
     # Rotina sem novidade desde a última execução: termina sem mandar mensagem.
     quiet: bool = False
+    suggest_web_search: bool = False
 
 
 class Remember(Action):
@@ -701,7 +702,10 @@ def repair_decision(data: dict[str, Any], fields: set[str]) -> dict[str, Any]:
     if action == "reply":
         text = first_text(data, TEXT_KEYS) or ""
         suggestions = data.get("suggestions")
+        suggest_web_search = data.get("suggest_web_search") is True
         data = {"action": "reply", "text": text[:REPLY_LIMIT]} | ({"quiet": True} if data.get("quiet") is True else {})
+        if suggest_web_search:
+            data["suggest_web_search"] = True
         if isinstance(suggestions, list):
             data["suggestions"] = [str(item)[:80] for item in suggestions if str(item).strip()][:3]
     return {key: value for key, value in data.items() if key not in CHATTER or key in fields}
@@ -932,6 +936,9 @@ def normalize(value: str) -> str:
 
 
 class MockProvider:
+    def supports_web_search(self) -> bool:
+        return True
+
     def decide(self, context: ChatContext) -> Decision:
         timer = Timer()
         if not context.builtin_tools:
@@ -1639,6 +1646,10 @@ antes de criar qualquer tarefa.
 depois da quantidade inteira de minutos solicitada, entre 1 e 1440. Peça o prazo se faltar.
 {"action":"reply","text":"...","suggestions":["Montar uma planilha com isso","Criar uma rotina semanal"]}
 para responder à pessoa: saudações, respostas, explicações e o resultado final de um trabalho.
+Se o pedido precisar de informações atuais ou fontes da internet e você não conseguiu consultá-las,
+use reply com suggest_web_search verdadeiro para oferecer a busca no chat. Se a busca textual
+estiver disponível e puder resolver agora, use a ferramenta. Nunca afirme que verificou fontes
+ou apresente fatos recentes como confirmados sem dados que os sustentem.
 suggestions é opcional: até três próximos passos curtos (até 80 caracteres, no imperativo ou como
 pedido da pessoa) que você já sabe fazer e que fazem sentido agora. Quando a pessoa tocar num
 deles, ele chega como a próxima mensagem dela. Não sugira o que ela acabou de recusar.
@@ -2543,6 +2554,9 @@ class ChatCompletionsProvider:
         if family == "qwen3.8-omni-flash":
             return ["web_search"]
         return list(BUILTIN_TOOLS) if family in alibaba_tools.RESPONSES_QWEN else []
+
+    def supports_web_search(self) -> bool:
+        return "web_search" in self.builtin_tools() or web_search_on(self.base_url, self.model)
 
     def run_builtin(self, context: BuiltinContext) -> BuiltinResult:
         """Uma chamada à Responses API com a ferramenta embutida pedida."""

@@ -413,6 +413,21 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     }
   }
 
+  async function searchFromOffer(id: number) {
+    if (working || serverBusy || browserBusy) return
+    setWorking('send')
+    try {
+      await api.useWebSearchOffer(id, botId)
+      await refresh()
+      onSent()
+      loadCredit()
+    } catch (error) {
+      report(error)
+    } finally {
+      setWorking('')
+    }
+  }
+
   async function resend(id: number, content: string) {
     await api.send(content, botId, { editId: id })
     setServerBusy(true)
@@ -504,6 +519,11 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       void send(draft, true)
     }
   }
+
+  const latestReply = messages.at(-1)
+  const webSearchOffer = latestReply?.payload && 'web_search_message_id' in latestReply.payload
+    && latestReply.payload.web_search_message_id && !latestReply.payload.web_search_used ? latestReply.id : undefined
+  const suggestedReplies = suggestionsOf(latestReply)
 
   return <section className="chat" aria-label={`Conversa com ${bot.name}`}>
     <div className="chat-scroll" ref={scroll}>
@@ -686,8 +706,11 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                 <div className="typing" aria-label={`${bot.name} está escrevendo`}><span /><span /><span /></div>
                 {step && <span className="typing-step">{step}</span>}
               </div>}
-              {!working && !serverBusy && suggestionsOf(messages.at(-1)).length > 0 && <div className="suggestion-chips" aria-label="Próximos passos sugeridos">
-                {suggestionsOf(messages.at(-1)).map(text => <button key={text} className="suggestion-chip" onClick={() => void send(text)}>{text}</button>)}
+              {!working && !serverBusy && !browserBusy && (webSearchOffer || suggestedReplies.length > 0)
+                && <div className="suggestion-chips" aria-label="Próximos passos sugeridos">
+                {webSearchOffer && <button type="button" className="suggestion-chip web-search-chip"
+                  onClick={() => void searchFromOffer(webSearchOffer)}><Globe aria-hidden="true" size={15} /> Buscar na web</button>}
+                {suggestedReplies.map(text => <button key={text} className="suggestion-chip" onClick={() => void send(text)}>{text}</button>)}
               </div>}
             </div>
           </>}

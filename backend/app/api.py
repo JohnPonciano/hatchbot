@@ -264,6 +264,7 @@ class Message(Payload):
     # De onde veio o texto: "voice" quando a pessoa gravou uma mensagem de voz.
     source: Literal["voice"] | None = None
     edit_id: Annotated[int, Field(gt=0)] | None = None
+    web_search_offer: Annotated[int, Field(gt=0)] | None = None
 
 
 class AgentCommand(Payload):
@@ -2173,7 +2174,28 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     # vira um savepoint e o rollback de segurança no fim do turno apaga a mensagem.
     conn.commit()
     with conn.transaction():
-        if payload.edit_id is not None:
+        if payload.edit_id is not None and payload.web_search_offer is not None:
+            raise HTTPException(422, "Escolha editar a mensagem ou usar a sugestão de busca.")
+        original = None
+        if payload.web_search_offer is not None:
+            original = conn.execute(
+                """SELECT source.content, source.payload FROM messages offer
+                   JOIN conversations c ON c.id = offer.conversation_id
+                   JOIN messages source ON source.conversation_id = c.id
+                       AND source.id::text = offer.payload->>'web_search_message_id'
+                   WHERE offer.id = %s AND offer.role = 'assistant' AND source.role = 'user'
+                       AND offer.payload->>'web_search_used' IS DISTINCT FROM 'true'
+                       AND c.company_id = %s AND c.user_id = %s AND c.bot_id IS NOT DISTINCT FROM %s::uuid
+                       AND source.id > c.cancelled_through_message_id
+                   FOR NO KEY UPDATE OF c""",
+                (payload.web_search_offer, user.company_id, user.id, payload.bot_id),
+            ).fetchone()
+            if original is None:
+                raise HTTPException(404, "Esta sugestão de busca não está disponível nesta conversa.")
+            payload = payload.model_copy(update={
+                "content": original["content"], "search_web": True, "deep_research": False,
+            })
+        elif payload.edit_id is not None:
             original = conn.execute(
                 """SELECT m.payload FROM messages m JOIN conversations c ON c.id = m.conversation_id
                    WHERE m.id = %s AND m.role = 'user' AND c.company_id = %s AND c.user_id = %s
@@ -2182,6 +2204,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             ).fetchone()
             if original is None:
                 raise HTTPException(404, "Mensagem não encontrada nesta conversa.")
+        if original is not None:
             data = original["payload"] or {}
             plugin_names = data.get("plugins", [])
             payload = payload.model_copy(update={
@@ -2264,6 +2287,14 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             stopped_browsers = cancel_chat_work(conn, user, conversation_id, payload.bot_id)
             extras["edited"] = True
         message_id = append_message(conn, conversation_id, "user", payload.content, payload=extras or None)
+        if payload.web_search_offer is not None:
+            used = conn.execute(
+                """UPDATE messages SET payload = payload || '{"web_search_used": true}'::jsonb
+                   WHERE id = %s AND payload->>'web_search_used' IS DISTINCT FROM 'true' RETURNING id""",
+                (payload.web_search_offer,),
+            ).fetchone()
+            if used is None:
+                raise HTTPException(404, "Esta sugestão de busca já foi usada.")
         chat_turn = ChatTurn(conversation_id, message_id)
         set_busy(conn, user, conversation_id, payload.bot_id, True, message_id)
     for bot_id, run_id in stopped_browsers:

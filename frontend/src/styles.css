@@ -2023,3 +2023,5 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 .preview-mount { height: 100%; }
 .attach-chip .preview-trigger { position: absolute; inset: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
 .attach-chip .preview-trigger:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+
+.web-search-chip { display: inline-flex; align-items: center; gap: 6px; }

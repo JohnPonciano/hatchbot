@@ -315,3 +315,64 @@ def test_chat_search_web_and_thinking_apply_only_to_selected_turn(database, monk
     assert seen == [(True, True, None, 1)]
     assert ana.post("/api/chat", json={"content": "oi"}).status_code == 204
     assert seen[-1] == (False, False, "rapido", 0)
+
+
+@needs_database
+@pytest.mark.parametrize("with_file", [False, True])
+def test_chat_offers_to_repeat_the_original_request_with_web_search(database, monkeypatch, with_file):  # noqa: F811
+    question = "Qual é o preço do dólar hoje?"
+    searches = []
+    original_builtin = MockProvider.run_builtin
+
+    def decide(self, context):
+        if context.tool_results:
+            return Reply(text="Conferi os dados com as fontes.")
+        # Com anexo, o agente pode pedir confirmação explícita da busca.
+        return Reply(text="Preciso consultar fontes atuais.", suggest_web_search=with_file)
+
+    def search(self, context):
+        searches.append(context)
+        return original_builtin(self, context)
+
+    monkeypatch.setattr(MockProvider, "decide", decide)
+    monkeypatch.setattr(MockProvider, "run_builtin", search)
+    ana = login(client())
+    attachment = upload(ana).json() if with_file else None
+    original = ana.post("/api/chat", json={
+        "content": question, "attachment_ids": [attachment["id"]] if attachment else [],
+    })
+    assert original.status_code == 204
+    question_message, offer = ana.get("/api/chat").json()
+    assert offer["payload"]["web_search_message_id"] == question_message["id"]
+    assert not searches
+    request = {"content": "", "web_search_offer": offer["id"]}
+    bruno = login(client(), "bruno@demo.local")
+    assert bruno.post("/api/chat", json=request).status_code == 404
+    replay = ana.post("/api/chat", json=request)
+    assert replay.status_code == 204, replay.text
+    assert len(searches) == 1 and searches[0].task == question
+    assert [item.name for item in searches[0].attachments] == (["clientes.csv"] if attachment else [])
+    messages = ana.get("/api/chat").json()
+    assert messages[1]["payload"]["web_search_used"] is True
+    assert messages[-2]["payload"]["sources"]
+    assert messages[-1]["content"] == "Conferi os dados com as fontes."
+    assert ana.post("/api/chat", json=request).status_code == 404
+    assert len(searches) == 1
+
+
+@needs_database
+@pytest.mark.parametrize(("message", "supports", "asked"), [
+    ("Qual a cotação do dólar hoje?", False, True),
+    ("Explique dólar. Não use a internet.", True, True),
+    ("Oi, tudo bem?", True, False),
+])
+def test_chat_does_not_offer_an_unavailable_or_unnecessary_search(database, monkeypatch, message, supports, asked):  # noqa: F811
+    monkeypatch.setattr(MockProvider, "supports_web_search", lambda _self: supports)
+    monkeypatch.setattr(MockProvider, "decide", lambda _self, _context: Reply(
+        text="Resposta curta.", suggest_web_search=asked,
+    ))
+    ana = login(client())
+    assert ana.post("/api/chat", json={"content": message}).status_code == 204
+    reply = ana.get("/api/chat").json()[-1]
+    assert reply["content"] == "Resposta curta."
+    assert "web_search_message_id" not in (reply["payload"] or {})

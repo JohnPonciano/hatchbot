@@ -381,6 +381,46 @@ def web_watch(decision: WatchRequest, context: ChatContext) -> RoutineRequest | 
     return routine
 
 
+WEB_HINT = "Posso buscar na web para conferir as informações atuais e trazer os links das fontes."
+FRESH_DATA = re.compile(
+    r"\b(?:precos?|cotac\w*|dolar|euro|bitcoin|clima|previsao do tempo|placar|"
+    r"resultados? dos jogos|noticias?|manchetes?)\b"
+)
+CURRENT = re.compile(r"\b(?:hoje|agora|atuais?|atualmente|recente\w*|do dia)\b")
+EXPLICIT_WEB = re.compile(r"\b(?:busc\w*|pesquis\w*|consult\w*) (?:na internet|na web|no google)\b")
+LOCAL_REFERENCE = re.compile(r"\b(?:neste chat|no anexo|na planilha|que (?:mandei|enviei|mencionei|te falei))\b")
+WITHOUT_WEB = re.compile(
+    r"\b(?:sem (?:pesquisar|buscar|consultar|usar a (?:web|internet)|internet|pesquisa)|"
+    r"nao (?:pesquis[ae]|busque|consult[ae]|use a (?:web|internet)))\b"
+)
+
+
+def web_search_suggestion(provider: LLMProvider, context: ChatContext, decision: Reply) -> Reply:
+    text = normalize(context.message)
+    supports = getattr(provider, "supports_web_search", None)
+    eligible = (
+        callable(supports) and supports() and text and not WITHOUT_WEB.search(text)
+        and not requested_interval(context.message)
+        and not context.search_requested and not context.research_requested
+        and not context.routine and not context.delegated
+        and not any(result.tool in {"web_search", "deep_research", "x_search", "read_page", "browse"}
+                    for result in context.tool_results)
+    )
+    if not eligible:
+        return decision.model_copy(update={"suggest_web_search": False})
+    # Frases inequívocas ganham o botão mesmo quando o modelo devolve só texto.
+    fresh_request = (
+        not context.tool_results and not context.attachments and not context.images
+        and (
+            daily_news_request(context) or EXPLICIT_WEB.search(text)
+            or (FRESH_DATA.search(text) and CURRENT.search(text) and not LOCAL_REFERENCE.search(text))
+        )
+    )
+    if fresh_request and not re.search(r"https?://", decision.text):
+        return decision.model_copy(update={"text": WEB_HINT, "suggest_web_search": True})
+    return decision
+
+
 def run_turn(
     conn: Connection,
     company_id: UUID,
@@ -472,6 +512,8 @@ def run_turn(
         provider: LLMProvider, bot: BotProfile | None,
     ) -> tuple[Decision, FileContent | BuiltinResult | BrowserFallback | str | None]:
         decision = decide(provider)
+        if isinstance(decision, Reply) and chat_turn is not None:
+            decision = web_search_suggestion(provider, context, decision)
         label = step_label(decision)
         if label:
             step(bot, label)
@@ -731,6 +773,8 @@ def run_turn(
             if isinstance(decision, Reply) and decision.suggestions and kind == "text":
                 # Próximos passos: o chat mostra como botões que mandam o texto.
                 payload = {**(payload or {}), "suggestions": decision.suggestions}
+            if isinstance(decision, Reply) and decision.suggest_web_search and chat_turn and kind == "text":
+                payload = {**(payload or {}), "web_search_message_id": chat_turn.message_id}
             message_id = post(conn, conversation_id, content, bot_name, kind, payload)
             if browse and isinstance(decision, Browse) and bot is not None and on_browse:
                 on_browse(bot, decision, message_id, steps)
