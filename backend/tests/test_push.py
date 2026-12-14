@@ -124,6 +124,9 @@ def test_routine_push_depends_on_its_result(database, subscription):
     assert routine.status_code == 201
     assert ana.post('/api/push/subscribe', json=subscription).status_code == 204
     run_url = f"/api/routines/{routine.json()['id']}/run"
+    with database() as conn, conn.transaction():
+        conversation = conn.execute('SELECT id FROM conversations WHERE bot_id = %s', (bot_id,)).fetchone()
+        post(conn, conversation['id'], 'Preparando leitura em segundo plano', 'Lia', 'browse', {'silent_push': True})
 
     for expected in (False, True):
         assert ana.post(run_url).status_code == 202

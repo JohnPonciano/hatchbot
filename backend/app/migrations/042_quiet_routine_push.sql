@@ -1,7 +1,8 @@
 -- O card de progresso aparece em tempo real. O resultado é quem pode gerar push.
 CREATE OR REPLACE FUNCTION enqueue_message_push() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.kind = 'routine' AND NEW.payload->>'stage' = 'run' THEN
+    IF (NEW.kind = 'routine' AND NEW.payload->>'stage' = 'run')
+        OR (NEW.kind = 'browse' AND NEW.payload->'silent_push' = 'true'::jsonb) THEN
         RETURN NEW;
     END IF;
 
