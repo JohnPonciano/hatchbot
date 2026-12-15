@@ -2,12 +2,18 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Download, Expand, Shrink, X } from 'lucide-react'
 import { attachmentUrl, type Attachment } from './api'
+import { Markdown } from './Markdown'
 
 function DocumentView({ file }: { file: Attachment }) {
   const host = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState('Abrindo arquivo…')
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
+  const [textBody, setTextBody] = useState<string | null>(null)
+  const [rendered, setRendered] = useState(true)
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
+  const isMarkdown = ext === 'md' || ext === 'markdown' || file.mime === 'text/markdown'
+  const isHtml = ext === 'html' || ext === 'htm' || file.mime === 'text/html'
   const pdf = useRef<import('pdfjs-dist').PDFDocumentProxy | null>(null)
 
   useEffect(() => {
@@ -50,10 +56,8 @@ function DocumentView({ file }: { file: Attachment }) {
         const viewer = new Viewer(container)
         release = () => viewer.destroy()
         await viewer.load(bytes.buffer)
-      } else if (file.mime.startsWith('text/') || ['txt','md','json','xml','log','html','htm','py'].includes(ext)) {
-        const pre = document.createElement('pre')
-        pre.textContent = new TextDecoder().decode(bytes.slice(0, 500000)) + (bytes.length > 500000 ? '\n… Prévia parcial' : '')
-        container.append(pre)
+      } else if (file.mime.startsWith('text/') || ['txt','md','markdown','json','xml','log','html','htm','py'].includes(ext)) {
+        setTextBody(new TextDecoder().decode(bytes.slice(0, 500000)) + (bytes.length > 500000 ? '\n… Prévia parcial' : ''))
       } else throw new Error()
       if (!signal.aborted) setStatus('')
     }
@@ -83,10 +87,19 @@ function DocumentView({ file }: { file: Attachment }) {
   }, [page, total])
 
   return <>
-    <div className="preview-host">
+    {(isMarkdown || isHtml) && textBody !== null && <div className="preview-mode-toggle" role="group" aria-label="Modo de prévia">
+      <button type="button" className="secondary small" aria-pressed={rendered} onClick={() => setRendered(true)}>Renderizado</button>
+      <button type="button" className="secondary small" aria-pressed={!rendered} onClick={() => setRendered(false)}>Código</button>
+    </div>}
+    {textBody !== null && (rendered && isMarkdown
+      ? <div className="preview-surface file-markdown bubble"><Markdown text={textBody} /></div>
+      : rendered && isHtml
+        ? <iframe className="preview-html" sandbox="allow-scripts" srcDoc={textBody} title={`Prévia de ${file.name}`} />
+        : <div className="preview-surface"><pre>{textBody}</pre></div>)}
+    {textBody === null && <div className="preview-host">
       <div ref={host} className="preview-mount" />
       {status && <p role="status">{status}</p>}
-    </div>
+    </div>}
     {total > 1 && <div className="preview-pages">
       <button disabled={page === 1} onClick={() => setPage(page - 1)}>Anterior</button>
       {page} / {total}

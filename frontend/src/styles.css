@@ -1945,6 +1945,10 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 .skill-picker label span { display: grid; gap: 1px; }
 .skill-picker label small { color: var(--muted); font-size: .78rem; line-height: 1.4; }
 .skill-picker input[type=checkbox] { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.preview-mode-toggle { display: flex; gap: 8px; margin-bottom: 10px; }
+.preview-mode-toggle [aria-pressed="true"] { background: var(--raised); color: var(--text); border-color: #555; }
+.preview-html { width: 100%; height: min(68vh, 760px); border: 1px solid var(--line-strong); border-radius: 12px; background: #fff; }
+.file-markdown { white-space: normal; }
 .memory-list { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 8px; }
 .memory-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px;
   padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; }

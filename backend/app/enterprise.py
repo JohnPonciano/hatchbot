@@ -76,9 +76,11 @@ def audit(
 
 
 def create_workspace(conn: Connection, name: str) -> UUID:
+    # Empresa nova já nasce usando a IA do servidor (sem chave própria, usa o provedor da
+    # plataforma em vez do mock); desligar é escolha explícita nas configurações.
     row = conn.execute(
         """INSERT INTO companies (id, name, allow_external_ai)
-           VALUES (gen_random_uuid(), %s, false) RETURNING id""",
+           VALUES (gen_random_uuid(), %s, true) RETURNING id""",
         (name,),
     ).fetchone()
     assert row is not None
