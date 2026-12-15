@@ -101,6 +101,19 @@ def test_suggest_bot_keeps_only_known_skills():
     assert decision.skills == ["pesquisa-confiavel"]
 
 
+def test_with_explicit_skills_replaces_previous_block():
+    first = bot_skills.augment_instructions(
+        "Triagem", "Leia o WhatsApp.", "messages", explicit_ids=["triagem-caixa-de-entrada"],
+    )
+    assert "triagem-caixa-de-entrada" in first
+    replaced = bot_skills.with_explicit_skills(
+        "Triagem", first, "messages", ["pesquisa-confiavel"],
+    )
+    assert "pesquisa-confiavel" in replaced
+    assert "triagem-caixa-de-entrada" not in replaced
+    assert replaced.count("## Skills embutidas") == 1
+
+
 def test_augment_instructions_unrelated_bot_gets_only_universal():
     augmented = bot_skills.augment_instructions("Tito", "Desenhe imagens alegres.", "custom")
     assert "verificacao-e-parada" in augmented

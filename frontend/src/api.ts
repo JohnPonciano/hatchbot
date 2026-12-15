@@ -711,6 +711,27 @@ export interface DayPoint {
   credits: number
 }
 
+export interface PlatformCosts {
+  token_plan: {
+    calls_30d: number
+    tokens_in_30d: number
+    tokens_out_30d: number
+    estimated_usd_30d: number
+    models: { model: string; calls: number; tokens_in: number; tokens_out: number; estimated_usd: number }[]
+  }
+  sendgrid: {
+    provider: string | null
+    issue: string | null
+    status: 'ok' | 'unavailable' | 'not_configured'
+    requests_30d: number | null
+    delivered_30d: number | null
+  }
+  opencode_go: {
+    status: 'ok' | 'no_go' | 'unavailable' | 'not_configured'
+    usage: Record<string, { status: string; percent: number; resetsAt?: string }> | null
+  }
+}
+
 export interface PlatformMetrics {
   mail?: { provider: string | null; issue: string | null }
   primary_ai: { provider: string; model: string | null; host: string | null }
@@ -1090,6 +1111,8 @@ export const api = {
     request<Bot>(`/bots/${id}/autonomy`, { method: 'POST', body: { enabled } }),
   saveBot: (input: BotInput, id?: string) =>
     request<Bot>(id ? `/bots/${id}` : '/bots', { method: 'POST', body: input }),
+  installBotSkill: (botId: string, skillId: string) =>
+    request<Bot>(`/bots/${botId}/skills`, { method: 'POST', body: { skill_id: skillId } }),
   createSuggestedBot: (messageId: number, input: BotInput) =>
     request<Bot>(`/bot-suggestions/${messageId}/create`, { method: 'POST', body: input }),
   browser: (id: string, signal?: AbortSignal) => request<BrowserStatus>(`/bots/${id}/browser`, { signal }),
@@ -1113,6 +1136,7 @@ export const api = {
   platformErrors: (days: number, company: string, signal?: AbortSignal) =>
     request<PlatformErrors>(`/platform/errors?days=${days}${company ? `&company=${company}` : ''}`, { signal }),
   platformMetrics: (signal?: AbortSignal) => request<PlatformMetrics>('/platform/metrics', { signal }),
+  platformCosts: (signal?: AbortSignal) => request<PlatformCosts>('/platform/costs', { signal }),
   platformCompanyDetail: (id: string, signal?: AbortSignal) => request<PlatformCompanyDetail>(`/platform/companies/${id}`, { signal }),
   platformCreateCompany: (name: string, email: string) =>
     request<ApprovedSignup>('/platform/companies', { method: 'POST', body: { name, email } }),
