@@ -2110,3 +2110,48 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
   color: var(--muted); font-size: inherit; white-space: nowrap;
 }
 .chat-context-clear:hover { color: var(--text); }
+
+/* ===== Camada Grok: preto profundo, pills, cards minimalistas, toque generoso ===== */
+:root { --raised: #141414; --hover: #1c1c1c; }
+.primary { box-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
+.rail-row { border-radius: 14px; }
+.rail-row.active { background: #1e1e1e; }
+.rail-link { border-radius: 12px; }
+.rail-link.active { background: #1e1e1e; }
+.welcome h1 { font-size: clamp(1.9rem, 5vw, 2.8rem); font-weight: 650; letter-spacing: -.045em; }
+.prompts {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+  width: min(680px, 100%); margin-inline: auto; text-align: left;
+}
+.prompt {
+  justify-content: flex-start; padding: 16px 18px; border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, .008));
+  border: 1px solid var(--line); font-size: .92rem; line-height: 1.35;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .04);
+  transition: border-color .15s, background .15s, transform .15s var(--ease-out, ease);
+}
+.prompt:hover { border-color: #4a4a4a; transform: translateY(-1px); background: var(--hover); }
+.prompt svg { color: #d4d4d4; flex-shrink: 0; }
+.messenger .composer {
+  border-radius: 28px; border-color: #2e2e2e; padding: 10px 12px 10px 16px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+.messenger .composer:focus-within { border-color: #4a4a4a; }
+.template-card, .library-item, .plugin-entry { border-radius: 18px; }
+@keyframes msg-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.message-group { animation: msg-in .28s var(--ease-out, ease) backwards; }
+
+@media (max-width: 760px) {
+  .prompts { grid-template-columns: 1fr; }
+  .prompt { min-height: 52px; padding: 14px 16px; }
+  .icon-button, .send-button { min-width: 42px; min-height: 42px; }
+  .secondary.small { min-height: 40px; padding-inline: 14px; }
+  .magic-chip { min-height: 42px; padding: 10px 15px; font-size: .85rem; }
+  .model-chip { min-height: 38px; }
+  .messenger .composer { border-radius: 26px; padding: 9px 10px 9px 14px; }
+  .messenger .composer textarea { min-height: 44px; }
+  .plugins-dialog { margin: auto 10px; width: auto; }
+  .file-preview { width: calc(100vw - 16px) !important; max-width: none; max-height: 94dvh; border-radius: 20px; }
+  .list-page { padding-inline: 16px; }
+  .template-grid { grid-template-columns: 1fr; }
+}
