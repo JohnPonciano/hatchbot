@@ -749,6 +749,33 @@ def test_operator_provisions_enterprise_when_demo_is_disabled(database, monkeypa
         assert browser.get("/api/workspace").json()["name"] == "Empresa Piloto"
 
 
+def test_compact_context_summarizes_and_advances_cutoff(database):
+    with client() as browser:
+        login(browser)
+        assert browser.post("/api/chat", json={"content": "oi, tudo bem?"}).status_code == 204
+        assert browser.post("/api/chat", json={"content": "e a loja, abre quando?"}).status_code == 204
+        result = browser.post("/api/chat/compact", json={})
+        assert result.status_code == 200, result.text
+        body = result.json()
+        assert body["compacted"] is True and body["messages"] >= 3
+        # Só o aviso de compactação volta a contar depois do corte.
+        assert body["context"]["used"] == 1
+        with database() as conn:
+            row = conn.execute(
+                "SELECT context_summary, cleared_through_message_id FROM conversations LIMIT 1",
+            ).fetchone()
+        assert "Objetivo atual" in row["context_summary"]
+        assert row["cleared_through_message_id"] > 0
+        # Fato duradouro do resumo virou memória automática.
+        contents = [item["content"] for item in browser.get("/api/memories").json()]
+        assert "A loja abre às 9h" in contents
+        # E a conversa continua do resumo, sem erro.
+        assert browser.post("/api/chat", json={"content": "continua de onde paramos"}).status_code == 204
+        # Compactar de novo sem nada novo não quebra.
+        again = browser.post("/api/chat/compact", json={})
+        assert again.status_code == 200
+
+
 def test_bot_created_with_explicit_skills(database):
     with client() as browser:
         login(browser)

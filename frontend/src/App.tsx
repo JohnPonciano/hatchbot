@@ -513,6 +513,21 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
     onSent()
   }
 
+  async function compactContext() {
+    if (working) return
+    setWorking('send')
+    try {
+      const result = await api.compactChat(botId)
+      apply([], { busy: false, context: result.context })
+      setHasMore(false)
+      onSent()
+    } catch (error) {
+      report(error)
+    } finally {
+      setWorking('')
+    }
+  }
+
   async function loadOlder() {
     setLoadingOlder(true)
     try {
@@ -777,7 +792,8 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       save={content => resend(editing.id, content)} />}
     {clearOpen && <ClearContextDialog close={() => setClearOpen(false)} clear={clearContext} />}
     <div className="composer-area">
-      {context && <ContextMeter context={context} disabled={working === 'send'} clear={() => setClearOpen(true)} />}
+      {context && <ContextMeter context={context} disabled={working === 'send'} clear={() => setClearOpen(true)}
+        compact={() => void compactContext()} />}
       {copied && <p className="chat-copy-feedback" role="status">Texto copiado</p>}
       {creditNotice && creditHidden !== creditNotice && <div className={`credit-banner mode-${credit?.mode}`} role="status">
         <Leaf size={15} /><span>{creditNotice}</span>

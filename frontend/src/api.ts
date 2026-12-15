@@ -1010,6 +1010,8 @@ export const api = {
   chatState: (botId?: string, signal?: AbortSignal) =>
     request<ChatState>(botId ? `/chat/state?bot_id=${encodeURIComponent(botId)}` : '/chat/state', { signal }),
   clearChat: (botId?: string) => request<ChatContextUsage>('/chat/clear', { method: 'POST', body: { bot_id: botId } }),
+  compactChat: (botId?: string) => request<{ compacted: boolean; messages?: number; context: ChatContextUsage }>(
+    '/chat/compact', { method: 'POST', body: { bot_id: botId } }),
   stopChat: (botId?: string) => request<void>('/chat/stop', { method: 'POST', body: { bot_id: botId } }),
   useWebSearchOffer: (offerId: number, botId?: string) => request<void>('/chat', {
     method: 'POST', body: { content: '', bot_id: botId, web_search_offer: offerId },

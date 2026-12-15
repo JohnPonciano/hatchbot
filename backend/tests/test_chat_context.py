@@ -28,9 +28,10 @@ def test_context_meter_caps_at_the_history_used_by_the_bot(database, monkeypatch
 
     assert ana.get("/api/chat/state").json()["context"]["used"] == chat_history.HISTORY_LIMIT
     assert ana.post("/api/chat", json={"content": "Depois de encher"}).status_code == 204
-    assert len(seen[-1].history) == chat_history.HISTORY_LIMIT
-    assert seen[-1].history[0].content == "Histórico 5"
-    assert seen[-1].history[-1].content == "Histórico 84"
+    # Ao encher, o envio compacta antes de responder: o histórico vira resumo + recentes.
+    assert "Objetivo atual" in seen[-1].context_summary
+    assert len(seen[-1].history) == 1
+    assert "Contexto compactado" in seen[-1].history[0].content
 
     with database() as conn, conn.transaction():
         for _ in range(25):
@@ -39,8 +40,9 @@ def test_context_meter_caps_at_the_history_used_by_the_bot(database, monkeypatch
     assert context["chars_used"] == context["chars_limit"] == chat_history.HISTORY_CHAR_LIMIT
     assert context["used"] == 20
     assert ana.post("/api/chat", json={"content": "Depois de atingir o limite de texto"}).status_code == 204
-    assert len(seen[-1].history) == 20
-    assert sum(len(message.content) for message in seen[-1].history) == chat_history.HISTORY_CHAR_LIMIT
+    # De novo no teto: compacta outra vez em vez de estourar a janela.
+    assert "Objetivo atual" in seen[-1].context_summary
+    assert len(seen[-1].history) < 20
 
 
 def test_clearing_one_chat_resets_its_context_and_preserves_automations(database, monkeypatch):  # noqa: F811
