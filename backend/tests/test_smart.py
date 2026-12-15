@@ -314,6 +314,32 @@ def test_memory_is_saved_used_and_deleted(database):  # noqa: F811
 
 
 @needs_database
+def test_agent_docs_round_trip_and_context_budget(database):  # noqa: F811
+    ana = login(client())
+    assert ana.get("/api/me/agent-docs").json() == {
+        "agents": "", "memory": "", "history_limit": 80, "history_chars": 48_000,
+    }
+    saved = ana.put("/api/me/agent-docs", json={
+        "agents": "Responda direto ao ponto.", "memory": "A loja abre às 9h.",
+        "history_limit": 20, "history_chars": 16_000,
+    })
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["agents"] == "Responda direto ao ponto."
+    assert saved.json()["history_limit"] == 20
+    # Parcial: só o limite muda; os documentos ficam.
+    partial = ana.put("/api/me/agent-docs", json={"history_limit": 160})
+    assert partial.json()["history_limit"] == 160
+    assert partial.json()["history_chars"] == 16_000
+    assert partial.json()["memory"] == "A loja abre às 9h."
+    # Fora da faixa é recusado.
+    assert ana.put("/api/me/agent-docs", json={"history_limit": 5}).status_code == 422
+    # O medidor de contexto reflete o orçamento escolhido.
+    state = ana.get("/api/chat/state").json()
+    assert state["context"]["limit"] == 160
+    assert state["context"]["chars_limit"] == 16_000
+
+
+@needs_database
 def test_trivial_message_is_charged_at_the_fast_tier(database):  # noqa: F811
     ana = login(client())
     bot = ana.post("/api/bots", json={

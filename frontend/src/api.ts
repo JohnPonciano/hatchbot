@@ -115,6 +115,14 @@ export interface EconPayload {
   suggestions?: string[]
 }
 
+/** Documentos editáveis da pessoa: instruções gerais, memória curada e orçamento de contexto. */
+export interface AgentDocs {
+  agents: string
+  memory: string
+  history_limit: number
+  history_chars: number
+}
+
 /** Um fato que os bots guardaram na memória longa da pessoa. */
 export interface BotMemory {
   id: string
@@ -937,6 +945,8 @@ export const api = {
   memberTemporaryPassword: (id: string) =>
     request<{ password: string; expires_in_hours: number }>(`/workspace/members/${id}/temporary-password`, { method: 'POST' }),
   memories: (signal?: AbortSignal) => request<BotMemory[]>('/memories', { signal }),
+  agentDocs: (signal?: AbortSignal) => request<AgentDocs>('/me/agent-docs', { signal }),
+  updateAgentDocs: (body: Partial<AgentDocs>) => request<AgentDocs>('/me/agent-docs', { method: 'PUT', body }),
   forgetMemory: (id: string) => request<void>(`/memories/${id}`, { method: 'DELETE' }),
   forgetAllMemories: () => request<void>('/memories', { method: 'DELETE' }),
   updateProfile: (name: string) => request<User>('/me/profile', { method: 'POST', body: { name } }),

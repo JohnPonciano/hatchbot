@@ -1,6 +1,7 @@
 """Memória longa dos bots, por pessoa: o que ela contou ou confirmou e vale para as próximas
 conversas. Cada bot lê os itens mais recentes no contexto e guarda ou apaga com remember/forget."""
 
+import json
 import re
 import unicodedata
 from datetime import datetime
@@ -13,6 +14,57 @@ from .providers import Memory
 MEMORY_LIMIT = 200
 # Limite total por chamada, incluindo as lembranças recuperadas pelo assunto.
 CONTEXT_LIMIT = 40
+# Documentos editáveis da pessoa (AGENTS.md / MEMORY.md) e orçamento de contexto.
+DOC_LIMIT = 20_000
+DOC_KINDS = ("agents", "memory", "context")
+DEFAULT_HISTORY_LIMIT = 80
+DEFAULT_HISTORY_CHARS = 48_000
+HISTORY_LIMIT_RANGE = (20, 400)
+HISTORY_CHARS_RANGE = (8_000, 400_000)
+
+
+def parse_context_limits(raw: str) -> tuple[int, int]:
+    """Lê o JSON do orçamento de contexto; campo inválido volta ao padrão daquele campo."""
+    try:
+        data = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+
+    def bounded(name: str, default: int, low: int, high: int) -> int:
+        try:
+            value = int(data.get(name))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return default
+        return min(max(value, low), high)
+
+    return (
+        bounded("history_limit", DEFAULT_HISTORY_LIMIT, *HISTORY_LIMIT_RANGE),
+        bounded("history_chars", DEFAULT_HISTORY_CHARS, *HISTORY_CHARS_RANGE),
+    )
+
+
+def load_docs(conn: Connection, company_id: UUID, user_id: UUID) -> dict[str, str]:
+    rows = conn.execute(
+        "SELECT kind, content FROM agent_docs WHERE company_id = %s AND user_id = %s",
+        (company_id, user_id),
+    ).fetchall()
+    return {row["kind"]: row["content"] for row in rows}
+
+
+def save_doc(conn: Connection, company_id: UUID, user_id: UUID, kind: str, content: str) -> None:
+    if kind not in DOC_KINDS:
+        raise ValueError("Documento desconhecido.")
+    content = content[:DOC_LIMIT]
+    with conn.transaction():
+        conn.execute(
+            """INSERT INTO agent_docs (company_id, user_id, kind, content)
+               VALUES (%s, %s, %s, %s)
+               ON CONFLICT (company_id, user_id, kind)
+               DO UPDATE SET content = EXCLUDED.content, updated_at = clock_timestamp()""",
+            (company_id, user_id, kind, content),
+        )
 
 
 def normal(text: str) -> str:
