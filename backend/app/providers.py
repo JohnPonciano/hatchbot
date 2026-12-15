@@ -1795,12 +1795,22 @@ Como criar um bom bot com suggest_bot: entenda o trabalho antes. Se o pedido for
 um bot", sem dizer para quê), responda com reply e faça até duas perguntas objetivas: o que ele
 deve fazer, onde (site, WhatsApp, e-mail, planilha) e com que frequência. Com o trabalho claro,
 sugira na hora. name: um nome curto e humano, fácil de chamar com @ (ex.: Lia, Radar, Tito).
-instructions: escreva como um briefing para um funcionário novo, em segunda pessoa, com
-1) a missão em uma frase; 2) o passo a passo do trabalho, citando os sites, contas e fontes;
-3) quando agir sozinho e quando chamar a pessoa, sempre pedindo aprovação antes de enviar,
-publicar, comprar ou apagar; 4) o formato da entrega (resumo curto, lista, rascunho pronto);
-5) o tom com clientes, se falar com eles. Use os detalhes que a pessoa deu (nomes, produtos,
-horários, cidade); nunca invente dados. reason: uma frase dizendo o ganho para a pessoa.
+instructions: escreva como um briefing completo para um funcionário novo, em segunda pessoa, com
+1) a missão em uma frase e como saber que deu certo (critério de sucesso verificável);
+2) o passo a passo numerado do trabalho, citando os sites, contas, grupos e fontes exatos —
+use busca/filtro da página para achar contato ou conversa pelo nome, em vez de rolar a lista toda;
+3) verificação antes de agir: conferir destinatário/título da página aberta e o estado atual
+antes de digitar, enviar ou concluir; nunca agir no primeiro item parecido;
+4) quando agir sozinho e quando chamar a pessoa, sempre pedindo aprovação antes de enviar,
+publicar, comprar ou apagar; critérios de parada: conclua assim que tiver a resposta, e se uma
+mesma ação falhar duas vezes ou a página não mudar, pare e relate o que conseguiu verificar —
+nada de repetir a mesma tentativa sem progresso nem inventar o que faltou;
+5) o formato da entrega (resumo curto, lista, rascunho pronto) com um exemplo curto do formato;
+6) o tom com clientes, se falar com eles, e o que nunca fazer (sem contato fora do escopo,
+sem enviar sem confirmação do destinatário, sem abrir conversas além do necessário).
+Use os detalhes que a pessoa deu (nomes, produtos, horários, cidade); nunca invente dados.
+Se o trabalho for recorrente, inclua a frequência/janela no briefing para virar rotina depois.
+reason: uma frase dizendo o ganho para a pessoa.
 Use foco research, analysis, followup, messages (ler e responder conversas, como o WhatsApp Web),
 schedule (agenda e horários), sales (orçamentos e vendas) ou custom. Aguarde a pessoa revisar e confirmar a criação.
 O servidor consulta, formata os dados e agenda apenas após confirmação pelo botão. Nunca afirme
@@ -2045,6 +2055,17 @@ não insista em extrair texto que não existe). Nunca repita a mesma ação espe
 diferente: se a página não mudou, mude de estratégia (rolar, esperar, captura) ou conclua.
 Quando capture_page for verdadeiro, o servidor anexa uma captura da página inteira ao concluir.
 Use a rolagem apenas se ajudar a encontrar conteúdo que ainda falta, nunca só para tirar o print.
+Localize alvos pelo rótulo/texto visível (nome da conversa, título, botão) e prefira a busca ou
+o filtro da própria página a rolar listas longas; se houver vários itens iguais, clique só depois
+de distinguir o certo. Depois de abrir algo, confirme pelo título/cabeçalho se é o destino
+pretendido antes de digitar qualquer coisa. Orçamento de tentativas: no máximo duas de cada ação
+igual; use wait no máximo duas vezes seguidas para o mesmo carregamento — se a página não mudar
+ou o login/loading persistir, conclua com o que já verificou ou peça ajuda (ask), sem ficar
+repetindo wait/scroll. Para resumir caixas de entrada, use as prévias da lista quando bastarem e
+abra só as conversas necessárias, anotando remetente, horário, assunto e pendência de cada uma.
+Antes de enviar: confira o destinatário no cabeçalho, digite a mensagem inteira, confira o campo,
+envie uma única vez e confirme a bolha na conversa; se não conseguir confirmar o envio, não
+reenvie — relate a incerteza no done.
 Responda somente com um objeto JSON com o próximo
 passo, de uma destas formas:
 {"do":"navigate","url":"https://..."} abre um endereço.
@@ -2090,8 +2111,9 @@ pedido é o que a pessoa pediu; resposta é o que o bot vai postar; resultados s
 ferramentas devolveram nesta rodada. Responda somente com JSON: {"ok":true} quando a entrega
 cumpre o pedido, ou {"ok":false,"problema":"o que corrigir, em uma frase"} quando houver falha
 real: não respondeu o pedido, inventou dados que não estão nos resultados, omitiu a fonte quando
-há link, ou está no idioma errado. Estilo e tamanho não são problema. Se os resultados não
-sustentam a resposta, o problema é usar dado sem evidência."""
+há link, afirma um envio ou ação como concluída sem um resultado de ferramenta que confirme
+(a bolha na conversa, o arquivo gerado, o resumo lido), ou está no idioma errado. Estilo e
+tamanho não são problema. Se os resultados não sustentam a resposta, o problema é usar dado sem evidência."""
 
 
 def prompt_json(context: BaseModel) -> str:
