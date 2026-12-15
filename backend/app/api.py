@@ -231,7 +231,7 @@ class Login(Payload):
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
     password: Annotated[str, StringConstraints(min_length=1, max_length=256)]
     # Mesmo e-mail em mais de uma empresa: o login devolve a lista e o segundo chamado fixa a empresa.
-    company_id: UUID | None = None
+    company_id: Annotated[UUID | None, Field(strict=False)] = None
 
 
 BotId = Annotated[UUID, Field(strict=False)]
