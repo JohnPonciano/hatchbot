@@ -177,6 +177,64 @@ def browse_chat_turn(conn: Connection, job: dict) -> ChatTurn | None:
     return ChatTurn(job["conversation_id"], message_id) if message_id is not None else None
 
 
+SEARCH_SERVER = "ZaiZai"
+# A partir daqui, o resto das ferramentas MCP espera atrás de search_tools: modelo
+# escolhe bem entre poucas opções; com dezenas na lista, erra o nome e o servidor.
+VISIBLE_MCP_LIMIT = 8
+SEARCH_LIMIT = 8
+
+
+def search_tools_spec() -> ToolSpec:
+    return ToolSpec(
+        server=SEARCH_SERVER, name="search_tools", read_only=True,
+        description="Procura entre as outras ferramentas MCP deste bot que não estão na lista. "
+                    "Use com query (palavras do que você procura) e chame as encontradas pelos nomes reais.",
+        input_schema={"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+    )
+
+
+def split_mcp_tools(specs: Sequence[ToolSpec]) -> tuple[list[ToolSpec], list[ToolSpec]]:
+    """(visíveis no prompt, adormecidas atrás de search_tools) a partir do limite."""
+    ordered = list(specs)
+    if len(ordered) <= VISIBLE_MCP_LIMIT:
+        return ordered, []
+    return ordered[:VISIBLE_MCP_LIMIT], ordered[VISIBLE_MCP_LIMIT:]
+
+
+def _fold(text: str) -> str:
+    import unicodedata
+
+    folded = unicodedata.normalize("NFD", text.casefold())
+    return "".join(c for c in folded if not unicodedata.combining(c))
+
+
+def search_specs(deferred: Sequence[ToolSpec], query: str, limit: int = SEARCH_LIMIT) -> list[ToolSpec]:
+    """Casa por palavras no servidor/nome/descrição; sem casar, devolve as primeiras."""
+    words = [word for word in _fold(query).split() if len(word) >= 3]
+    if not words:
+        return list(deferred[:limit])
+    scored = []
+    for index, spec in enumerate(deferred):
+        haystack = _fold(f"{spec.server} {spec.name} {spec.description}")
+        score = sum(1 for word in words if word in haystack)
+        if score:
+            scored.append((-score, index, spec))
+    scored.sort(key=lambda item: (item[0], item[1]))
+    return [spec for _, _, spec in scored[:limit]]
+
+
+def describe_specs(specs: Sequence[ToolSpec]) -> str:
+    lines = []
+    for spec in specs:
+        props = spec.input_schema.get("properties") if isinstance(spec.input_schema, dict) else None
+        args = ", ".join(props) if isinstance(props, dict) and props else "sem argumentos declarados"
+        lines.append(
+            f'- server="{spec.server}" tool="{spec.name}" read_only={spec.read_only} '
+            f"argumentos: {args} — {spec.description[:200]}"
+        )
+    return "\n".join(lines)
+
+
 def chat_tools(
     conn: Connection, owner: IntegrationOwner, allow_external_ai: bool,
     conversation_id: UUID, bot_ids: dict[int, UUID], *, chat_turn: ChatTurn | None = None,
@@ -207,10 +265,24 @@ def chat_tools(
         bot_id = bot_ids.get(id(bot)) if bot is not None else None
         personal = (google_plugins.specs(conn, owner.company_id, owner.user_id, bot_id)
                     if allow_external_ai and bot_id is not None else [])
-        return (tools.specs if tools else []) + personal
+        visible, deferred = split_mcp_tools(tools.specs if tools else [])
+        offered = visible + personal
+        if deferred:
+            offered.append(search_tools_spec())
+        return offered
 
     def run(bot: BotProfile | None, decision: UseTool, bot_name: str) -> ToolResult | None:
         bot_id = bot_ids.get(id(bot)) if bot is not None else None
+        if decision.server == SEARCH_SERVER and decision.tool == "search_tools":
+            tools = of(bot)
+            deferred = split_mcp_tools(tools.specs if tools else [])[1]
+            found = search_specs(deferred, str(decision.arguments.get("query") or ""))
+            text = describe_specs(found) if found else (
+                "Nenhuma ferramenta encontrada para essa busca. Tente palavras do nome "
+                "ou da descrição (ex.: nota, planilha, mensagem)."
+            )
+            return ToolResult(server=SEARCH_SERVER, tool="search_tools",
+                              arguments=decision.arguments, result=text)
         if decision.server == google_plugins.SERVER:
             if bot_id is None or not allow_external_ai:
                 return ToolResult(server=decision.server, tool=decision.tool,
