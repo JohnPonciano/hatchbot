@@ -14,7 +14,7 @@ from uuid import UUID
 import httpx
 
 from .db import Connection
-from . import office
+from . import google_workspace, office
 from .providers import ToolResult, ToolSpec
 from .secret_store import decrypt_key, encrypt_key
 
@@ -31,7 +31,7 @@ MAX_WRITE_BYTES = 1 * 1024 * 1024
 # Ferramentas que alteram dados: só rodam depois de aprovação explícita da pessoa.
 WRITE_TOOLS = {
     "email_rascunho", "email_organizar", "agenda_criar", "drive_editar", "drive_upload",
-}
+} | google_workspace.WRITE_TOOLS
 DRIVE_EXPORTS = {
     "application/vnd.google-apps.document": "text/plain",
     "application/vnd.google-apps.spreadsheet": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -48,6 +48,7 @@ SCOPES = (
     "https://www.googleapis.com/auth/gmail.compose",
     "https://www.googleapis.com/auth/calendar.events",
     DRIVE_SCOPE,
+    google_workspace.TASKS_SCOPE,
 )
 SERVER = "Google pessoal"
 GMAIL_DRAFTS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
@@ -134,12 +135,13 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
     key_scope = scope(company_id, user_id)
     conn.execute(
         """INSERT INTO google_connections
-           (company_id, user_id, email, access_token, refresh_token, expires_at, drive_enabled, write_enabled)
-           VALUES (%s, %s, %s, %s, %s, %s, true, true)
+           (company_id, user_id, email, access_token, refresh_token, expires_at, drive_enabled, write_enabled,
+            tasks_enabled)
+           VALUES (%s, %s, %s, %s, %s, %s, true, true, true)
            ON CONFLICT (company_id, user_id) DO UPDATE SET
              email = EXCLUDED.email, access_token = EXCLUDED.access_token,
              refresh_token = EXCLUDED.refresh_token, expires_at = EXCLUDED.expires_at,
-             drive_enabled = true, write_enabled = true,
+             drive_enabled = true, write_enabled = true, tasks_enabled = true,
              connected_at = clock_timestamp()""",
         (company_id, user_id, email, encrypt_key(key_scope + ":access", access),
          encrypt_key(key_scope + ":refresh", refresh), expires),
@@ -154,7 +156,7 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
 
 def status(conn: Connection, company_id: UUID, user_id: UUID) -> dict:
     row = conn.execute(
-        """SELECT email, drive_enabled, write_enabled FROM google_connections
+        """SELECT email, drive_enabled, write_enabled, tasks_enabled FROM google_connections
            WHERE company_id = %s AND user_id = %s""",
         (company_id, user_id),
     ).fetchone()
@@ -166,6 +168,7 @@ def status(conn: Connection, company_id: UUID, user_id: UUID) -> dict:
             "email": row["email"] if row else None,
             "drive_enabled": bool(row and row["drive_enabled"]),
             "write_enabled": bool(row and row.get("write_enabled")),
+            "tasks_enabled": bool(row and row.get("tasks_enabled")),
             "bot_ids": [str(item["bot_id"]) for item in access]}
 
 
@@ -230,7 +233,7 @@ def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> li
                  input_schema={"type": "object", "properties": {}}),
     ]
     drive = conn.execute(
-        """SELECT drive_enabled, write_enabled FROM google_connections
+        """SELECT drive_enabled, write_enabled, tasks_enabled FROM google_connections
            WHERE company_id = %s AND user_id = %s""",
         (company_id, user_id),
     ).fetchone()
@@ -292,6 +295,14 @@ def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> li
                          "content": {"type": "string", "minLength": 1, "maxLength": 200000},
                      }, "required": ["name", "content"], "additionalProperties": False}),
         ])
+    if drive:
+        # Docs, Sheets e Slides aceitam a permissão de Drive; Tarefas pede a sua.
+        for name in google_workspace.names(files=bool(drive["drive_enabled"]),
+                                           tasks=bool(drive.get("tasks_enabled"))):
+            tool = google_workspace.TOOLS[name]
+            if tool.read_only or drive.get("write_enabled"):
+                available.append(ToolSpec(server=SERVER, name=name, read_only=tool.read_only,
+                                          description=tool.description, input_schema=tool.schema))
     return available
 
 
@@ -310,6 +321,8 @@ def _iso_instant(value: object) -> datetime | None:
 
 
 def drive_arguments(name: str, arguments: dict) -> bool:
+    if name in google_workspace.TOOLS:
+        return google_workspace.arguments_ok(name, arguments)
     if name == "drive_buscar":
         return (set(arguments) == {"query"} and isinstance(arguments["query"], str)
                 and 1 <= len(arguments["query"].strip()) <= 100)
@@ -575,6 +588,10 @@ def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
     try:
         token = _access_token(conn, company_id, user_id)
         headers = {"Authorization": f"Bearer {token}"}
+        if name in google_workspace.TOOLS:
+            with httpx.Client(timeout=30, trust_env=False) as mcp_client:
+                return result.model_copy(update={"result": google_workspace.call(
+                    mcp_client, token, name, arguments)})
         with httpx.Client(timeout=12, trust_env=False, follow_redirects=True, max_redirects=3) as client:
             if name == "drive_buscar":
                 return result.model_copy(update={"result": _drive_search(client, headers, arguments["query"])})
@@ -626,7 +643,9 @@ def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
                                  "from": fields.get("from", ""),
                                  "date": fields.get("date", ""), "snippet": meta.get("snippet", "")[:300]})
         return result.model_copy(update={"result": json.dumps(data, ensure_ascii=False)[:6000]})
-    except (httpx.HTTPError, ValueError, KeyError, GooglePluginError, office.OfficeError) as exc:
+    except (httpx.HTTPError, ValueError, KeyError, GooglePluginError, office.OfficeError,
+            google_workspace.WorkspaceError) as exc:
         return result.model_copy(update={"error": True,
-                                          "result": str(exc) if isinstance(exc, GooglePluginError)
+                                          "result": str(exc) if isinstance(
+                                              exc, (GooglePluginError, google_workspace.WorkspaceError))
                                           else "Não consegui falar com o Google agora."})

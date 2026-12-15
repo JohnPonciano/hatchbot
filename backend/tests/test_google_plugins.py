@@ -180,16 +180,21 @@ def test_drive_rejects_unlisted_ids_and_old_oauth_scopes(monkeypatch):
         def fetchone(self):
             return {"ok": True} if self.calls == 1 else self.row
 
+    from app import google_workspace
+
+    def core(tools):
+        return {tool.name for tool in tools if tool.name not in google_workspace.TOOLS}
+
     # Conexão antiga, só de leitura: nenhuma ferramenta de escrita aparece.
     tools = google_plugins.specs(
         Connection({"drive_enabled": True, "write_enabled": False}), uuid4(), uuid4(), uuid4())
-    assert {tool.name for tool in tools} == {
+    assert core(tools) == {
         "agenda_consultar", "email_consultar", "drive_buscar", "drive_ler",
     }
     # Conexão nova, com escopos completos: escrita aparece marcada como não somente leitura.
     tools = google_plugins.specs(
         Connection({"drive_enabled": True, "write_enabled": True}), uuid4(), uuid4(), uuid4())
-    assert {tool.name for tool in tools} == {
+    assert core(tools) == {
         "agenda_consultar", "email_consultar", "drive_buscar", "drive_ler",
         "email_rascunho", "email_organizar", "agenda_criar", "drive_editar", "drive_upload",
     }
