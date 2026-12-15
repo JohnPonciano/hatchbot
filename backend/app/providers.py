@@ -3118,10 +3118,9 @@ def configured_provider(tier: str = "equilibrado", conn: Connection | None = Non
         valid = False
     if not valid or not model:
         raise ProviderError("Configure LLM_BASE_URL e LLM_MODEL para o provedor de IA.")
-    try:
-        timeout = min(300.0, max(5.0, float(os.getenv("LLM_TIMEOUT", "15"))))
-    except ValueError:
-        timeout = 15.0
+    from .platform import float_setting
+
+    timeout = float_setting("llm_timeout", "LLM_TIMEOUT", 15.0, 5.0, 300.0)
     native = os.getenv("LLM_NATIVE_TOOLS", "").strip().lower()
     return ChatCompletionsProvider(
         base_url, model, os.getenv("LLM_API_KEY", ""), timeout=timeout,

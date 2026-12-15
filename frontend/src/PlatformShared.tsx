@@ -42,6 +42,18 @@ export const actions: Record<string, string> = {
   'credits.pack': 'Compra de créditos',
   'credits.settings': 'Ajuste de créditos',
   'settings.workstation_default_agent': 'Mudou o agente padrão dos bots',
+  'settings.signup_requests_enabled': 'Mudou o pedido de acesso pelo site',
+  'settings.registration_enabled': 'Mudou o cadastro automático',
+  'settings.voice_enabled': 'Mudou a voz',
+  'settings.workstation_enabled': 'Mudou a máquina de desenvolvimento',
+  'settings.email_provider': 'Mudou o provedor de e-mail',
+  'settings.mail_from': 'Mudou o remetente de e-mail',
+  'settings.public_url': 'Mudou a URL pública do app',
+  'settings.voice_max_seconds': 'Mudou o limite de voz',
+  'settings.voice_call_max_minutes': 'Mudou o limite de ligação',
+  'settings.workstation_job_timeout': 'Mudou o timeout do agente de código',
+  'settings.llm_timeout': 'Mudou o timeout da IA',
+  'settings.credit_unit_usd': 'Mudou o custo por crédito',
 }
 
 /** "há 5 min", "há 3 dias"... para a última atividade. */

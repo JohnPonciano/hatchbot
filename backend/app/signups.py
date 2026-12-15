@@ -11,7 +11,6 @@ A resposta pública é sempre a mesma, exista conta ou não, para não revelar q
 """
 
 import logging
-import os
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -39,7 +38,9 @@ Source = Literal["instagram", "linkedin", "tiktok", "youtube", "google", "indica
 
 
 def requests_enabled() -> bool:
-    return os.getenv("DOT_SIGNUP_REQUESTS", "1") == "1"
+    from .platform import bool_setting
+
+    return bool_setting("signup_requests_enabled", "DOT_SIGNUP_REQUESTS", True)
 
 
 class SignupRequest(EnterpriseInput):

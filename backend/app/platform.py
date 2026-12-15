@@ -68,6 +68,46 @@ def _cache_key(key: str) -> tuple[str, str, str]:
     return (os.getenv("DATABASE_URL", ""), os.getenv("DB_SCHEMA", ""), key)
 
 
+def bool_setting(key: str, env_name: str, default: bool = False) -> bool:
+    """Painel > ambiente > padrão, para chaves ligadas/desligadas."""
+    import os
+
+    stored = get_setting_cached(key)
+    if stored is not None:
+        return stored == "1"
+    raw = os.getenv(env_name, "").strip().lower()
+    return raw in {"1", "true", "on"} if raw else default
+
+
+def int_setting(key: str, env_name: str, default: int, low: int, high: int) -> int:
+    """Inteiro limitado: painel > ambiente > padrão."""
+    import os
+
+    raw = get_setting_cached(key) or os.getenv(env_name, "").strip()
+    try:
+        return min(high, max(low, int(raw))) if raw else default
+    except ValueError:
+        return default
+
+
+def float_setting(key: str, env_name: str, default: float, low: float, high: float) -> float:
+    """Decimal limitado: painel > ambiente > padrão."""
+    import os
+
+    raw = get_setting_cached(key) or os.getenv(env_name, "").strip()
+    try:
+        return min(high, max(low, float(raw))) if raw else default
+    except ValueError:
+        return default
+
+
+def text_setting(key: str, env_name: str, default: str = "") -> str:
+    """Texto livre: painel > ambiente > padrão."""
+    import os
+
+    return get_setting_cached(key) or os.getenv(env_name, "").strip() or default
+
+
 def get_setting_cached(key: str) -> str | None:
     now = time.monotonic()
     cache_key = _cache_key(key)

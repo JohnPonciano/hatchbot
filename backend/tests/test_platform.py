@@ -231,6 +231,51 @@ def test_platform_model_settings(database, monkeypatch):  # noqa: F811
     assert "settings.chat_model_avancado" in actions
 
 
+def test_platform_total_settings(database, monkeypatch):  # noqa: F811
+    from app import credits, registration, signups, voice
+    from app import workstation as ws
+
+    ana = login(client())
+    bruno = login(client(), "bruno@demo.local")
+    monkeypatch.setenv("WORKSTATION_URL", "http://workstation:9100")
+    monkeypatch.delenv("DOT_SIGNUP_REQUESTS", raising=False)
+    view = ana.get("/api/platform/settings").json()
+    assert view["features"]["signup_requests"]["configured"] is None
+    assert view["mail"]["configured_provider"] is None
+    assert bruno.put("/api/platform/settings", json={}).status_code == 403
+    body = {
+        "signup_requests": False, "registration": True, "voice_enabled": True,
+        "workstation_enabled": False, "email_provider": "off",
+        "mail_from": "contato@example.test", "public_url": "https://painel.example.test",
+        "voice_max_seconds": 90, "voice_call_max_minutes": 30,
+        "workstation_job_timeout": 900, "llm_timeout": 42.5, "credit_unit_usd": 0.01,
+    }
+    updated = ana.put("/api/platform/settings", json=body).json()
+    assert updated["features"]["signup_requests"]["configured"] is False
+    assert updated["features"]["voice"]["value"] is True
+    assert updated["mail"]["configured_provider"] == "off"
+    assert updated["mail"]["public_url"] == "https://painel.example.test"
+    assert updated["limits"]["voice_max_seconds"]["configured"] == 90
+    assert updated["limits"]["credit_unit_usd"]["configured"] == "0.01"
+    # Os módulos enxergam o painel na hora (leitura cacheada no mesmo processo).
+    assert signups.requests_enabled() is False
+    assert registration.registration_enabled() is True
+    assert voice.enabled() is True and voice.max_seconds() == 90
+    assert credits.credit_unit_usd() == 0.01
+    assert ws.configured() is False
+    try:
+        registration.mail_settings()
+    except ValueError as exc:
+        assert "desligado" in str(exc)
+    else:
+        raise AssertionError("e-mail desligado no painel deveria bloquear o envio")
+    cleared = ana.put("/api/platform/settings", json={}).json()
+    assert cleared["features"]["signup_requests"]["configured"] is None
+    assert cleared["mail"]["configured_provider"] is None
+    assert signups.requests_enabled() is True
+    assert ws.configured() is True
+
+
 def test_plan_and_courtesy_credits(database):  # noqa: F811
     ana = login(client())
     bruno = login(client(), "bruno@demo.local")

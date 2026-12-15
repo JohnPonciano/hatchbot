@@ -1857,10 +1857,13 @@ def platform_audit(
 
 
 def public_base(request: Request) -> str:
-    """Endereço do app para links de convite: DOT_PUBLIC_URL, senão a origem do navegador."""
+    """Endereço do app para links de convite: painel (public_url), DOT_PUBLIC_URL, senão a origem."""
+    from .platform import get_setting_cached
+
     origin = urlsplit(request.headers.get("origin", ""))
     return (
-        os.getenv("DOT_PUBLIC_URL", "").strip()
+        (get_setting_cached("public_url") or "").strip().rstrip("/")
+        or os.getenv("DOT_PUBLIC_URL", "").strip()
         or (f"{origin.scheme}://{origin.netloc}" if origin.scheme in {"http", "https"} else "")
         or str(request.base_url)
     )
@@ -2184,6 +2187,120 @@ def platform_models_put(payload: ModelSettingsInput, conn: DB, user: PlatformAdm
 @router.get("/platform/settings/model-catalog")
 def platform_model_catalog(conn: DB, user: PlatformAdmin) -> dict:
     return platform_tools.model_catalog()
+
+
+def _feature_view(conn: Connection, key: str, env_name: str, default: bool) -> dict:
+    stored = platform.get_setting(conn, key)
+    env_raw = os.getenv(env_name, "").strip().lower()
+    environment = (env_raw in {"1", "true", "on"}) if env_raw else None
+    value = (stored == "1") if stored is not None else (environment if environment is not None else default)
+    return {"value": value, "configured": (stored == "1") if stored is not None else None,
+            "environment": environment}
+
+
+def _int_view(conn: Connection, key: str, env_name: str, default: int) -> dict:
+    def number(raw: str | None) -> float | None:
+        if not raw:
+            return None
+        try:
+            parsed = float(raw)
+        except ValueError:
+            return None
+        return int(parsed) if parsed.is_integer() else parsed
+
+    stored = platform.get_setting(conn, key)
+    environment = number(os.getenv(env_name, "").strip() or None)
+    value = number(stored)
+    if value is None:
+        value = environment if environment is not None else default
+    return {"value": value, "configured": number(stored), "environment": environment}
+
+
+def _settings_view(conn: Connection) -> dict:
+    mail = mail_status()
+    return {
+        "agent": _default_agent_view(conn),
+        "models": _models_view(conn),
+        "features": {
+            "signup_requests": _feature_view(conn, "signup_requests_enabled", "DOT_SIGNUP_REQUESTS", True),
+            "registration": _feature_view(conn, "registration_enabled", "DOT_SIGNUP_ENABLED", False),
+            "voice": _feature_view(conn, "voice_enabled", "VOICE_ENABLED", False),
+            "workstation": _feature_view(
+                conn, "workstation_enabled", "WORKSTATION_URL", bool(os.getenv("WORKSTATION_URL", "").strip())),
+        },
+        "mail": {
+            "provider": mail["provider"],
+            "issue": mail["issue"],
+            "configured_provider": platform.get_setting(conn, "email_provider"),
+            "mail_from": platform.get_setting(conn, "mail_from")
+            or os.getenv("DOT_MAIL_FROM", "").strip() or os.getenv("DOT_SMTP_FROM", "").strip() or None,
+            "configured_from": platform.get_setting(conn, "mail_from"),
+            "public_url": platform.get_setting(conn, "public_url")
+            or os.getenv("DOT_PUBLIC_URL", "").strip().rstrip("/") or None,
+            "configured_public_url": platform.get_setting(conn, "public_url"),
+        },
+        "limits": {
+            "voice_max_seconds": _int_view(conn, "voice_max_seconds", "VOICE_MAX_SECONDS", 120),
+            "voice_call_max_minutes": _int_view(conn, "voice_call_max_minutes", "VOICE_CALL_MAX_MINUTES", 15),
+            "workstation_job_timeout": _int_view(
+                conn, "workstation_job_timeout", "WORKSTATION_JOB_TIMEOUT", 1800),
+            "llm_timeout": {
+                **_int_view(conn, "llm_timeout", "LLM_TIMEOUT", 15),
+            },
+            "credit_unit_usd": {
+                "value": credits.credit_unit_usd(),
+                "configured": platform.get_setting(conn, "credit_unit_usd"),
+                "environment": os.getenv("CREDIT_UNIT_USD", "").strip() or None,
+            },
+        },
+    }
+
+
+class PlatformSettingsInput(Payload):
+    signup_requests: bool | None = None
+    registration: bool | None = None
+    voice_enabled: bool | None = None
+    workstation_enabled: bool | None = None
+    email_provider: Literal["auto", "sendgrid", "smtp", "off"] | None = None
+    mail_from: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")] = None
+    public_url: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=300, pattern=r"^https://[^\s/]+$")] = None
+    voice_max_seconds: Annotated[int | None, Field(ge=5, le=600)] = None
+    voice_call_max_minutes: Annotated[int | None, Field(ge=1, le=120)] = None
+    workstation_job_timeout: Annotated[int | None, Field(ge=60, le=3600)] = None
+    llm_timeout: Annotated[float | None, Field(ge=5, le=300)] = None
+    credit_unit_usd: Annotated[float | None, Field(gt=0, le=1)] = None
+
+
+@router.get("/platform/settings")
+def platform_settings_get(conn: DB, user: PlatformAdmin) -> dict:
+    with conn.transaction():
+        return _settings_view(conn)
+
+
+@router.put("/platform/settings")
+def platform_settings_put(
+    payload: PlatformSettingsInput, conn: DB, user: PlatformAdmin
+) -> dict:
+    values: dict[str, str | None] = {
+        "signup_requests_enabled": None if payload.signup_requests is None else str(int(payload.signup_requests)),
+        "registration_enabled": None if payload.registration is None else str(int(payload.registration)),
+        "voice_enabled": None if payload.voice_enabled is None else str(int(payload.voice_enabled)),
+        "workstation_enabled": None if payload.workstation_enabled is None else str(int(payload.workstation_enabled)),
+        "email_provider": payload.email_provider,
+        "mail_from": payload.mail_from or None,
+        "public_url": payload.public_url.rstrip("/") if payload.public_url else None,
+        "voice_max_seconds": str(payload.voice_max_seconds) if payload.voice_max_seconds is not None else None,
+        "voice_call_max_minutes": str(payload.voice_call_max_minutes) if payload.voice_call_max_minutes is not None else None,
+        "workstation_job_timeout": str(payload.workstation_job_timeout) if payload.workstation_job_timeout is not None else None,
+        "llm_timeout": str(payload.llm_timeout) if payload.llm_timeout is not None else None,
+        "credit_unit_usd": str(payload.credit_unit_usd) if payload.credit_unit_usd is not None else None,
+    }
+    with conn.transaction():
+        for key, value in values.items():
+            platform.set_setting(conn, key, value, user.id)
+        return _settings_view(conn)
 
 
 @router.get("/platform/announcements")

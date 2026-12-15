@@ -347,6 +347,7 @@ class JobInput(BaseModel):
     # Qwen Code: endereço e modelo da API compatível com OpenAI.
     agent_base_url: str = Field(default="", max_length=300)
     agent_model: str = Field(default="", max_length=120)
+    timeout: int | None = Field(default=None, ge=30, le=7200)
     github_token: str = Field(default="", max_length=4096, repr=False)
     author: str = Field(default="ZaiZai", max_length=60)
 
@@ -485,7 +486,7 @@ def execute(job: Job) -> None:
                     extra = {"OPENAI_API_KEY": key, "CODEX_API_KEY": key}
             job.log.append(f"$ {payload.agent} …")
             output = run(as_bot(uid, command), env=sandbox_env(folder, extra), cwd=code,
-                         timeout=JOB_TIMEOUT, log=job.log, check=False)
+                         timeout=payload.timeout or JOB_TIMEOUT, log=job.log, check=False)
 
             job.step = "Salvando o trabalho"
             bot_git(uid, folder, ["add", "-A"], cwd=code)
