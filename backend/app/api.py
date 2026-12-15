@@ -731,6 +731,7 @@ def google_disconnect(conn: DB, user: CurrentUser) -> Response:
 
 class GoogleBotPermission(Payload):
     enabled: bool
+    product: Literal["gmail", "agenda", "drive", "docs", "sheets", "slides", "tasks"] | None = None
 
 
 @router.post("/plugins/google/bots/{bot_id}", status_code=204)
@@ -740,7 +741,7 @@ def google_bot_permission(
     if not user.allow_external_ai:
         raise HTTPException(403, "Integrações externas estão desativadas neste workspace.")
     try:
-        google_plugins.grant(conn, user.company_id, user.id, bot_id, payload.enabled)
+        google_plugins.grant(conn, user.company_id, user.id, bot_id, payload.enabled, payload.product)
     except google_plugins.GooglePluginError as exc:
         raise HTTPException(404, str(exc)) from exc
     return Response(status_code=204)

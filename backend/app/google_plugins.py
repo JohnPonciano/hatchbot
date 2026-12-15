@@ -51,6 +51,14 @@ SCOPES = (
     google_workspace.TASKS_SCOPE,
 )
 SERVER = "Google pessoal"
+# Cada serviço é um plugin separado na tela: a pessoa escolhe quais bots usam qual.
+PRODUCTS = ("gmail", "agenda", "drive", "docs", "sheets", "slides", "tasks")
+TOOL_PRODUCTS = {
+    "email_consultar": "gmail", "email_rascunho": "gmail", "email_organizar": "gmail",
+    "agenda_consultar": "agenda", "agenda_criar": "agenda",
+    "drive_buscar": "drive", "drive_ler": "drive", "drive_editar": "drive", "drive_upload": "drive",
+    **{name: tool.product for name, tool in google_workspace.TOOLS.items()},
+}
 GMAIL_DRAFTS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
 GMAIL_LABELS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/labels"
 DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
@@ -161,7 +169,7 @@ def status(conn: Connection, company_id: UUID, user_id: UUID) -> dict:
         (company_id, user_id),
     ).fetchone()
     access = conn.execute(
-        "SELECT bot_id FROM google_bot_access WHERE company_id = %s AND user_id = %s",
+        "SELECT bot_id, products FROM google_bot_access WHERE company_id = %s AND user_id = %s",
         (company_id, user_id),
     ).fetchall() if row else []
     return {"configured": configuration() is not None, "connected": row is not None,
@@ -169,7 +177,9 @@ def status(conn: Connection, company_id: UUID, user_id: UUID) -> dict:
             "drive_enabled": bool(row and row["drive_enabled"]),
             "write_enabled": bool(row and row.get("write_enabled")),
             "tasks_enabled": bool(row and row.get("tasks_enabled")),
-            "bot_ids": [str(item["bot_id"]) for item in access]}
+            "bot_ids": [str(item["bot_id"]) for item in access],
+            "bot_products": {str(item["bot_id"]): [p for p in PRODUCTS if p in (item["products"] or [])]
+                             for item in access}}
 
 
 def disconnect(conn: Connection, company_id: UUID, user_id: UUID) -> None:
@@ -189,7 +199,11 @@ def disconnect(conn: Connection, company_id: UUID, user_id: UUID) -> None:
     conn.commit()
 
 
-def grant(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID, enabled: bool) -> None:
+def grant(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID, enabled: bool,
+          product: str | None = None) -> None:
+    """Liga/desliga um serviço (ou todos, sem product) do Google para um Zaibot."""
+    if product is not None and product not in PRODUCTS:
+        raise GooglePluginError("Serviço Google desconhecido.")
     owned = conn.execute(
         "SELECT 1 FROM bots WHERE company_id = %s AND user_id = %s AND id = %s",
         (company_id, user_id, bot_id),
@@ -197,18 +211,32 @@ def grant(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID, enabl
     if owned is None:
         raise GooglePluginError("Zaibot não encontrado nesta conta.")
     if enabled:
+        products = list(PRODUCTS) if product is None else [product]
         row = conn.execute(
-            """INSERT INTO google_bot_access (company_id, user_id, bot_id)
-               SELECT company_id, user_id, %s FROM google_connections
+            """INSERT INTO google_bot_access (company_id, user_id, bot_id, products)
+               SELECT company_id, user_id, %s, %s FROM google_connections
                WHERE company_id = %s AND user_id = %s
-               ON CONFLICT DO NOTHING RETURNING bot_id""",
-            (bot_id, company_id, user_id),
+               ON CONFLICT (company_id, user_id, bot_id) DO UPDATE SET products = ARRAY(
+                 SELECT DISTINCT unnest(google_bot_access.products || EXCLUDED.products))
+               RETURNING bot_id""",
+            (bot_id, products, company_id, user_id),
         ).fetchone()
         if row is None and not conn.execute(
             "SELECT 1 FROM google_connections WHERE company_id = %s AND user_id = %s",
             (company_id, user_id),
         ).fetchone():
             raise GooglePluginError("Conecte sua conta Google primeiro.")
+    elif product is not None:
+        conn.execute(
+            """UPDATE google_bot_access SET products = array_remove(products, %s)
+               WHERE company_id = %s AND user_id = %s AND bot_id = %s""",
+            (product, company_id, user_id, bot_id),
+        )
+        conn.execute(
+            """DELETE FROM google_bot_access WHERE company_id = %s AND user_id = %s
+               AND bot_id = %s AND cardinality(products) = 0""",
+            (company_id, user_id, bot_id),
+        )
     else:
         conn.execute(
             "DELETE FROM google_bot_access WHERE company_id = %s AND user_id = %s AND bot_id = %s",
@@ -219,11 +247,18 @@ def grant(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID, enabl
 
 def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> list[ToolSpec]:
     enabled = conn.execute(
-        "SELECT 1 FROM google_bot_access WHERE company_id = %s AND user_id = %s AND bot_id = %s",
+        """SELECT products FROM google_bot_access
+           WHERE company_id = %s AND user_id = %s AND bot_id = %s""",
         (company_id, user_id, bot_id),
     ).fetchone()
     if enabled is None:
         return []
+    allowed = set(enabled.get("products") or PRODUCTS)
+    return [spec for spec in _all_specs(conn, company_id, user_id)
+            if TOOL_PRODUCTS.get(spec.name) in allowed]
+
+
+def _all_specs(conn: Connection, company_id: UUID, user_id: UUID) -> list[ToolSpec]:
     available = [
         ToolSpec(server=SERVER, name="agenda_consultar", read_only=True,
                  description="Leia até 10 compromissos da Agenda Google dos próximos 7 dias. Nunca crie eventos.",
