@@ -65,6 +65,24 @@ def test_browse_step_attaches_look_screenshot_as_image(monkeypatch):
     assert seen["images"][0].data == "QUJD"
 
 
+def test_with_skills_applies_to_preexisting_bots():
+    old = BotProfile(
+        name="Triagem antiga", instructions="Leia o WhatsApp e resuma.", focus="messages",
+    )
+    enriched = old.with_skills()
+    assert enriched.instructions.startswith("Leia o WhatsApp e resuma.")
+    assert "Skills embutidas" in enriched.instructions
+    assert "triagem-caixa-de-entrada" in enriched.instructions
+    assert enriched.with_skills().instructions == enriched.instructions
+
+
+def test_with_skills_skips_primary_and_empty():
+    primary = BotProfile(name="ZaiZai", instructions="orquestre", focus="custom")
+    assert primary.with_skills() is primary
+    empty = BotProfile(name="Vazio", instructions="", focus="custom")
+    assert empty.with_skills() is empty
+
+
 def test_screenshot_stays_out_of_prompt_json():
     page = _page()
     page.screenshot = "QUJD" * 100

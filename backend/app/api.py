@@ -1786,7 +1786,7 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
             raise HTTPException(404, "Bot não encontrado.")
         owner = IntegrationOwner(user.company_id, user.id)
         integration = load_integration(conn, owner)
-    profile = BotProfile(**{k: v for k, v in row.items() if k != "id"})
+    profile = BotProfile(**{k: v for k, v in row.items() if k != "id"}).with_skills()
     try:
         page = browser.page_snapshot(bot_id)
     except browser.BrowserUnavailable as exc:
@@ -2550,7 +2550,8 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             (user.company_id, user.id),
         ).fetchall()
         team = {
-            row["id"]: BotProfile(**{k: v for k, v in row.items() if k != "id"}) for row in rows
+            row["id"]: BotProfile(**{k: v for k, v in row.items() if k != "id"}).with_skills()
+            for row in rows
         }
         roster: list[tuple[str, BotProfile | None]] = [(HANNI_NAME, None)]
         roster += [(bot.name, bot) for bot in team.values()]

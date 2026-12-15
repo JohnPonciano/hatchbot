@@ -281,6 +281,19 @@ class BotProfile(BaseModel):
     # Nível do modelo: decide qual modelo responde e quanto crédito gasta. Fora do prompt.
     model_tier: ModelTier = Field(default="equilibrado", exclude=True)
 
+    def with_skills(self) -> "BotProfile":
+        """Skills embutidas aplicadas no carregamento: vale para bots antigos e novos.
+
+        Só em memória (o briefing guardado continua o texto da pessoa); idempotente.
+        A ZaiZai principal não recebe: ela orquestra, quem executa são os especialistas.
+        """
+        if self.name.casefold() == HANNI_NAME.casefold() or not self.instructions.strip():
+            return self
+        augmented = bot_skills.augment_instructions(self.name, self.instructions, self.focus)
+        if augmented == self.instructions:
+            return self
+        return self.model_copy(update={"instructions": augmented})
+
 
 class Lead(BaseModel):
     lead_id: str

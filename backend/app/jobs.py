@@ -416,7 +416,7 @@ def execute(conn: Connection, job: dict) -> None:
             )
         if browser_result is None:
             update_card(conn, job["card_id"], "running")
-    bot = BotProfile(**profile)
+    bot = BotProfile(**profile).with_skills()
     build, byok = workspace_provider(owner, integration, job["allow_external_ai"])
     if job["kind"] == "browse":
         result: ToolResult | None
@@ -490,7 +490,7 @@ def resume_browse(
                    WHERE company_id = %s AND user_id = %s AND id <> %s AND name = ANY(%s)""",
                 (owner.company_id, owner.user_id, job["bot_id"], [mate.name for mate in context.team]),
             ).fetchall()
-            team = [(row["id"], BotProfile(**row)) for row in teammates]
+            team = [(row["id"], BotProfile(**row).with_skills()) for row in teammates]
             bot_ids = {id(profile): bot_id for bot_id, profile in team}
             bot_ids[id(bot)] = job["bot_id"]
             meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
