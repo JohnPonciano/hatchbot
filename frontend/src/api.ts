@@ -71,6 +71,9 @@ export interface Attachment {
   name: string
   mime: string
   size: number
+  created_at?: string
+  origin?: 'generated' | 'sent' | null
+  bot_name?: string | null
 }
 
 /** O que acompanhou a mensagem da pessoa: anexos, plugins e o modo agente. */
@@ -976,6 +979,10 @@ export const api = {
     request<{ password: string; expires_in_hours: number }>(`/workspace/members/${id}/temporary-password`, { method: 'POST' }),
   memories: (signal?: AbortSignal) => request<BotMemory[]>('/memories', { signal }),
   skills: (signal?: AbortSignal) => request<{ skills: SkillInfo[] }>('/skills', { signal }),
+  library: (params: { q?: string; kind?: string; limit?: number; offset?: number }, signal?: AbortSignal) =>
+    request<{ items: Attachment[]; total: number; limit: number; offset: number }>(
+      `/attachments/library?q=${encodeURIComponent(params.q ?? '')}&kind=${encodeURIComponent(params.kind ?? '')}`
+      + `&limit=${params.limit ?? 60}&offset=${params.offset ?? 0}`, { signal }),
   agentDocs: (signal?: AbortSignal) => request<AgentDocs>('/me/agent-docs', { signal }),
   updateAgentDocs: (body: Partial<AgentDocs>) => request<AgentDocs>('/me/agent-docs', { method: 'PUT', body }),
   forgetMemory: (id: string) => request<void>(`/memories/${id}`, { method: 'DELETE' }),

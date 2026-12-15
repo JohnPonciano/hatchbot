@@ -1666,6 +1666,19 @@ async def upload_attachment(
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.get("/attachments/library")
+def attachment_library(
+    conn: DB, user: CurrentUser, q: str = "", kind: str = "",
+    limit: int = 60, offset: int = 0,
+) -> dict:
+    """Biblioteca da pessoa: arquivos enviados e gerados, com busca, filtros e origem."""
+    with conn.transaction():
+        return attachments.library(
+            conn, user.company_id, user.id, query=q, kind=kind,
+            limit=min(max(limit, 1), 200), offset=max(offset, 0),
+        )
+
+
 @router.get("/attachments/{attachment_id}")
 def download_attachment(attachment_id: UUID, conn: DB, user: CurrentUser) -> Response:
     try:

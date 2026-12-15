@@ -107,6 +107,46 @@ def test_images_go_to_the_model_as_image_parts(monkeypatch):
 
 
 @needs_database
+def test_library_lists_sent_and_generated_files(database):  # noqa: F811
+    from app import attachments as attachments_module
+    from app.providers import python_sandbox
+
+    ana = login(client())
+    info = upload(ana).json()
+    assert ana.post(
+        "/api/chat", json={"content": "olha a planilha", "attachment_ids": [info["id"]]},
+    ).status_code == 204
+    with database() as conn:
+        conv = conn.execute(
+            """SELECT c.id, c.company_id FROM conversations c JOIN users u ON u.id = c.user_id
+               WHERE u.email = 'ana@demo.local' LIMIT 1"""
+        ).fetchone()
+        assert conv is not None
+        attachments_module.deliver_artifacts(
+            conn, conv["company_id"], conv["id"],
+            [python_sandbox.SandboxFile("resumo.md", b"# Resumo\n\n- item\n")], "ZaiZai",
+        )
+
+    library = ana.get("/api/attachments/library").json()
+    by_name = {item["name"]: item for item in library["items"]}
+    assert by_name["clientes.csv"]["origin"] == "sent"
+    assert by_name["resumo.md"]["origin"] == "generated"
+    assert by_name["resumo.md"]["created_at"]
+
+    sent_only = ana.get("/api/attachments/library", params={"kind": "sent"}).json()
+    assert [item["name"] for item in sent_only["items"]] == ["clientes.csv"]
+    sheets = ana.get("/api/attachments/library", params={"kind": "sheet"}).json()
+    assert [item["name"] for item in sheets["items"]] == ["clientes.csv"]
+    searched = ana.get("/api/attachments/library", params={"q": "resumo"}).json()
+    assert [item["name"] for item in searched["items"]] == ["resumo.md"]
+    paged = ana.get("/api/attachments/library", params={"limit": 1, "offset": 1}).json()
+    assert paged["total"] == 2 and len(paged["items"]) == 1
+
+    bruno = login(client(), "bruno@demo.local")
+    assert bruno.get("/api/attachments/library").json()["items"] == []
+
+
+@needs_database
 def test_attachments_reach_the_ai_and_stay_private(database):  # noqa: F811
     ana = login(client())
     response = upload(ana)
