@@ -891,9 +891,24 @@ export interface IntegrationInput {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public data?: { companies?: LoginCompanyChoice[] }) {
     super(message)
   }
+}
+
+export interface LoginCompanyChoice {
+  company_id: string
+  name: string
+  role: string | null
+}
+
+export interface MyCompany {
+  company_id: string
+  name: string
+  role: string | null
+  user_id: string | null
+  suspended: boolean
+  via_platform: boolean
 }
 
 async function request<T>(
@@ -914,6 +929,8 @@ async function request<T>(
     throw new ApiError(
       response.status,
       typeof error.detail === 'string' ? error.detail : 'A solicitação falhou. Tente de novo.',
+      typeof error.detail === 'object' && error.detail !== null
+        ? error.detail as { companies?: LoginCompanyChoice[] } : undefined,
     )
   }
   if (response.status === 204 || response.status === 202) return undefined as T
@@ -992,8 +1009,15 @@ export const api = {
     request<void>('/me/password', { method: 'POST', body: { current_password: current, new_password: next } }),
   aiPolicy: (allowed: boolean) =>
     request<void>('/workspace/ai-policy', { method: 'POST', body: { allow_external_ai: allowed } }),
-  login: (email: string, password: string) =>
-    request<User>('/login', { method: 'POST', body: { email, password } }),
+  login: (email: string, password: string, companyId?: string) =>
+    request<User>('/login', {
+      method: 'POST',
+      body: { email, password, ...(companyId ? { company_id: companyId } : {}) },
+    }),
+  myCompanies: (signal?: AbortSignal) =>
+    request<{ companies: MyCompany[]; platform_admin: boolean }>('/me/companies', { signal }),
+  switchCompany: (companyId: string) =>
+    request<User>('/me/switch-company', { method: 'POST', body: { company_id: companyId } }),
   logout: (endpoint?: string) => request<void>('/logout', { method: 'POST', body: { endpoint } }),
   pushStatus: (endpoint?: string, signal?: AbortSignal) =>
     request<{ public_key: string | null; active: boolean }>('/push/status', { method: 'POST', body: { endpoint }, signal }),

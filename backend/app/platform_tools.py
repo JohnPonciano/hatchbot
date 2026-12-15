@@ -293,8 +293,7 @@ def update_details(
 def create_company(
     conn: Connection, actor_id: UUID, name: str, email: str, base_url: str
 ) -> dict[str, Any]:
-    if conn.execute("SELECT 1 FROM users WHERE email = %s", (email,)).fetchone():
-        raise PlatformError(409, "Esse e-mail já tem conta no ZaiZai.")
+    # Empresa nova: o e-mail pode já existir em outra empresa (login escolhe a empresa).
     company_id = create_workspace(conn, name)
     workspace_audit(conn, company_id, None, "workspace_created", name)
     invite = issue_invite(conn, company_id, None, InviteInput(email=email, role="admin"))
@@ -313,8 +312,10 @@ def invite_admin(
     conn: Connection, actor_id: UUID, company_id: UUID, email: str, role: str, base_url: str
 ) -> dict[str, Any]:
     name = company_name(conn, company_id)
-    if conn.execute("SELECT 1 FROM users WHERE email = %s", (email,)).fetchone():
-        raise PlatformError(409, "Esse e-mail já tem conta no ZaiZai.")
+    if conn.execute(
+        "SELECT 1 FROM users WHERE email = %s AND company_id = %s", (email, company_id),
+    ).fetchone():
+        raise PlatformError(409, "Esse e-mail já tem conta nesta empresa.")
     conn.execute(
         """UPDATE workspace_invites SET revoked_at = clock_timestamp()
            WHERE company_id = %s AND email = %s AND accepted_at IS NULL AND revoked_at IS NULL""",

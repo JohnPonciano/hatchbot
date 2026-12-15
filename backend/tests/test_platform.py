@@ -322,6 +322,61 @@ def test_user_access_roles_and_super_admins(database):  # noqa: F811
     )
 
 
+def test_same_email_in_two_companies_chooses_at_login_and_switches(database):  # noqa: F811
+    ana = login(client())
+    created = ana.post(
+        "/api/platform/companies", json={"name": "Segunda Empresa", "email": "dono@segunda.test"},
+    )
+    assert created.status_code == 201, created.text
+    second_id = created.json()["company_id"]
+    invited = ana.post(
+        f"/api/platform/companies/{second_id}/invite", json={"email": "ana@demo.local"},
+    )
+    assert invited.status_code == 201, invited.text
+    link = invited.json().get("link") or ""
+    token = link.split("#convite=")[-1] if "#convite=" in link else invited.json().get("token")
+    assert token, invited.json()
+    guest = client()
+    accepted = guest.post("/api/auth/invitations/accept", json={
+        "token": token, "name": "Ana Segunda", "password": PASSWORD,
+    })
+    assert accepted.status_code == 201, accepted.text
+
+    # Mesmo e-mail e mesma senha em duas empresas: o login pede a escolha (409 com a lista).
+    fresh = client()
+    choice = fresh.post("/api/login", json={"email": "ana@demo.local", "password": PASSWORD})
+    assert choice.status_code == 409, choice.text
+    companies = choice.json()["detail"]["companies"]
+    assert {item["name"] for item in companies} == {"Estúdio Aurora", "Segunda Empresa"}
+
+    picked = fresh.post("/api/login", json={
+        "email": "ana@demo.local", "password": PASSWORD, "company_id": second_id,
+    })
+    assert picked.status_code == 200, picked.text
+    assert picked.json()["company"] == "Segunda Empresa"
+
+    listing = fresh.get("/api/me/companies").json()
+    # A conta da Segunda Empresa não é super admin: só as empresas dela mesma.
+    assert listing["platform_admin"] is False
+    names = {item["name"]: item for item in listing["companies"]}
+    assert names["Segunda Empresa"]["user_id"]
+    assert names["Estúdio Aurora"]["user_id"]
+    # Na sessão super admin, todas as empresas aparecem (Horizonte via plataforma).
+    admin_listing = ana.get("/api/me/companies").json()
+    assert admin_listing["platform_admin"] is True
+    admin_names = {item["name"]: item for item in admin_listing["companies"]}
+    assert admin_names["Estúdio Horizonte"]["via_platform"] is True
+
+    aurora_id = names["Estúdio Aurora"]["company_id"]
+    switched = fresh.post("/api/me/switch-company", json={"company_id": aurora_id})
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["company"] == "Estúdio Aurora"
+    # Empresa inexistente para a pessoa é recusada.
+    assert fresh.post("/api/me/switch-company", json={
+        "company_id": "00000000-0000-4000-8000-0000000000ff",
+    }).status_code == 404
+
+
 def test_promote_from_the_command_line(database):  # noqa: F811
     with database() as conn:
         assert platform.promote(conn, "Bruno@Demo.Local")

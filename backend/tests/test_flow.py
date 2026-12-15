@@ -55,6 +55,12 @@ def client():
 
 def login(browser, email="ana@demo.local"):
     response = browser.post("/api/login", json={"email": email, "password": PASSWORD})
+    if response.status_code == 409:
+        # Mesmo e-mail em mais de uma empresa: o helper escolhe a primeira (casa principal).
+        companies = response.json()["detail"]["companies"]
+        response = browser.post("/api/login", json={
+            "email": email, "password": PASSWORD, "company_id": companies[0]["company_id"],
+        })
     assert response.status_code == 200, response.text
     assert "HttpOnly" in response.headers["set-cookie"]
     return browser

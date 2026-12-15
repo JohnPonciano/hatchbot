@@ -230,6 +230,8 @@ class Payload(BaseModel):
 class Login(Payload):
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
     password: Annotated[str, StringConstraints(min_length=1, max_length=256)]
+    # Mesmo e-mail em mais de uma empresa: o login devolve a lista e o segundo chamado fixa a empresa.
+    company_id: Annotated[UUID | None, Field(strict=False)] = None
 
 
 BotId = Annotated[UUID, Field(strict=False)]
@@ -554,8 +556,11 @@ def preview_workspace_invite(payload: InviteToken, conn: DB) -> InvitePreview:
 def accept_workspace_invite(
     payload: InviteAcceptance, response: Response, conn: DB, dot_session: SessionToken = None
 ) -> User:
-    email = accept_invite(conn, payload)
-    return login(Login(email=email, password=payload.password), response, conn, dot_session)
+    email, company_id = accept_invite(conn, payload)
+    return login(
+        Login(email=email, password=payload.password, company_id=company_id),
+        response, conn, dot_session,
+    )
 
 
 @router.get("/workspace")
@@ -960,27 +965,67 @@ def health(conn: DB) -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.post("/login")
-def login(payload: Login, response: Response, conn: DB, dot_session: SessionToken = None) -> User:
-    row = conn.execute(
+def _login_candidates(conn: Connection, payload: Login) -> list[dict]:
+    """Contas (uma por empresa) cujo e-mail e senha batem, já sem senha expirada/suspensa."""
+    rows = conn.execute(
         """SELECT u.id, u.company_id, u.email, u.name, u.role, u.password_hash, c.name AS company,
                   c.allow_external_ai, u.platform_admin, c.suspended_at IS NOT NULL AS suspended,
                   u.must_change_password,
                   coalesce(u.password_expires_at <= clock_timestamp(), false) AS password_expired
            FROM users u JOIN companies c ON c.id = u.company_id
            WHERE u.email = %s AND u.disabled_at IS NULL AND (NOT c.is_demo OR %s)
-           ORDER BY u.platform_admin DESC, u.created_at ASC
-           LIMIT 1 FOR UPDATE OF u""",
-        (payload.email.lower(), demo_mode()),
-    ).fetchone()
-    if not row or not verify_password(payload.password, row.pop("password_hash")):
+             AND (%s::uuid IS NULL OR u.company_id = %s)
+           ORDER BY u.platform_admin DESC, u.created_at ASC""",
+        (payload.email.lower(), demo_mode(), payload.company_id, payload.company_id),
+    ).fetchall()
+    matched = []
+    expired = False
+    suspended_seen = False
+    for raw in rows:
+        row = dict(raw)
+        if not verify_password(payload.password, row.pop("password_hash")):
+            continue
+        is_expired = row.pop("password_expired")
+        suspended = row.pop("suspended")
+        if is_expired:
+            expired = True
+            continue
+        if suspended and not row["platform_admin"]:
+            suspended_seen = True
+            continue
+        matched.append(row)
+    if matched:
+        return matched
+    if suspended_seen:
+        return [{"_suspended": True}]
+    return [{"_expired": True}] if expired else []
+
+
+@router.post("/login")
+def login(payload: Login, response: Response, conn: DB, dot_session: SessionToken = None) -> User:
+    candidates = _login_candidates(conn, payload)
+    if not candidates:
         raise HTTPException(401, "E-mail ou senha inválidos.")
-    if row.pop("password_expired"):
+    if candidates[0].get("_expired"):
         raise HTTPException(
             401, "Essa senha temporária expirou. Peça uma nova ao administrador do workspace."
         )
-    if row.pop("suspended") and not row["platform_admin"]:
-        raise HTTPException(403, "O acesso desta empresa está suspenso. Fale com o suporte do ZaiZai.")
+    if candidates[0].get("_suspended"):
+        raise HTTPException(
+            403, "O acesso desta empresa está suspenso. Fale com o suporte do ZaiZai."
+        )
+    if payload.company_id is None and len(candidates) > 1:
+        raise HTTPException(409, detail={
+            "code": "company_choice",
+            "companies": [
+                {
+                    "company_id": str(row["company_id"]), "name": row["company"],
+                    "role": row["role"],
+                }
+                for row in candidates
+            ],
+        })
+    row = candidates[0]
     if dot_session:
         conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(dot_session),))
     conn.execute("DELETE FROM sessions WHERE expires_at <= clock_timestamp()")
@@ -1006,6 +1051,67 @@ def login(payload: Login, response: Response, conn: DB, dot_session: SessionToke
 @router.get("/me")
 def me(user: CurrentUser) -> User:
     return user
+
+
+@router.get("/me/companies")
+def my_companies(conn: DB, user: CurrentUser) -> dict:
+    """Empresas que a pessoa pode abrir: as dela (mesmo e-mail) e, para super admin, todas."""
+    with conn.transaction():
+        rows = conn.execute(
+            """SELECT c.id AS company_id, c.name, c.suspended_at IS NOT NULL AS suspended,
+                      u.id AS user_id, u.role
+               FROM companies c
+               LEFT JOIN users u ON u.company_id = c.id AND u.email = %s AND u.disabled_at IS NULL
+               WHERE u.id IS NOT NULL OR %s
+               ORDER BY c.name""",
+            (user.email, user.platform_admin),
+        ).fetchall()
+    companies = []
+    seen = set()
+    for row in rows:
+        if row["company_id"] in seen:
+            continue
+        seen.add(row["company_id"])
+        if row["suspended"] and not user.platform_admin:
+            continue
+        companies.append({
+            "company_id": str(row["company_id"]), "name": row["name"],
+            "role": row["role"], "user_id": str(row["user_id"]) if row["user_id"] else None,
+            "suspended": bool(row["suspended"]),
+            "via_platform": row["user_id"] is None,
+        })
+    return {"companies": companies, "platform_admin": user.platform_admin}
+
+
+class SwitchCompanyInput(Payload):
+    company_id: BotId
+
+
+@router.post("/me/switch-company")
+def switch_company(
+    payload: SwitchCompanyInput, conn: DB, user: CurrentUser, dot_session: SessionToken = None,
+) -> User:
+    """Troca a sessão para outra empresa da própria pessoa (mesmo e-mail), sem nova senha."""
+    if not dot_session or user.company_access or user.impersonated_by:
+        raise HTTPException(409, "Saia do acesso atual antes de trocar de empresa.")
+    with conn.transaction():
+        target = conn.execute(
+            """SELECT u.id FROM users u JOIN companies c ON c.id = u.company_id
+               WHERE u.email = %s AND u.company_id = %s AND u.disabled_at IS NULL
+                 AND c.suspended_at IS NULL""",
+            (user.email, payload.company_id),
+        ).fetchone()
+        if target is None:
+            raise HTTPException(404, "Empresa não encontrada para este usuário.")
+        changed = conn.execute(
+            """UPDATE sessions SET user_id = %s, active_company_id = NULL
+               WHERE token_hash = %s AND active_company_id IS NULL RETURNING token_hash""",
+            (target["id"], token_hash(dot_session)),
+        ).fetchone()
+        if changed is None:
+            raise HTTPException(409, "Sessão atual não permite trocar de empresa.")
+    conn.commit()
+    return session_user(conn, dot_session)
 
 
 def not_impersonating(user: User) -> None:

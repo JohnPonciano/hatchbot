@@ -141,8 +141,7 @@ def approve(
 ) -> dict[str, Any]:
     """Cria a empresa e o convite do administrador. Devolve o link (só desta vez)."""
     row = pending(conn, request_id)
-    if conn.execute("SELECT 1 FROM users WHERE email = %s", (row["email"],)).fetchone():
-        raise SignupError(409, "Esse e-mail já tem conta no ZaiZai.")
+    # Aprovar cria uma empresa nova: o e-mail pode já ter conta em outra (login escolhe).
     name = (company or row["company"] or f"Empresa de {row['name']}")[:100]
     company_id = create_workspace(conn, name)
     workspace_audit(conn, company_id, None, "workspace_created", name)

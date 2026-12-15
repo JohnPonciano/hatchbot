@@ -138,19 +138,14 @@ def find_invite(conn: Connection, token: str, *, lock: bool = False) -> dict:
     return row
 
 
-def accept_invite(conn: Connection, payload: InviteAcceptance) -> str:
+def accept_invite(conn: Connection, payload: InviteAcceptance) -> tuple[str, UUID]:
     password_hash = hash_password(payload.password)
     with conn.transaction():
         initial = find_invite(conn, payload.token)
         conn.execute("SELECT 1 FROM companies WHERE id = %s FOR UPDATE", (initial["company_id"],))
         invite = find_invite(conn, payload.token, lock=True)
-        # E-mail continua uma pessoa só fora do acesso de super admin: outra empresa com
-        # o mesmo e-mail (inclusive a linha-sombra dele) não aceita um segundo cadastro.
-        if conn.execute(
-            "SELECT 1 FROM users WHERE email = %s AND company_id <> %s",
-            (invite["email"], invite["company_id"]),
-        ).fetchone():
-            raise WorkspaceError(409, "Este convite não pôde ser aceito. Fale com o administrador.")
+        # O mesmo e-mail pode ter conta em mais de uma empresa: o login pede a escolha.
+        # A unicidade (empresa, e-mail) continua valendo dentro de cada empresa.
         row = conn.execute(
             """INSERT INTO users (id, company_id, email, name, password_hash, role)
                VALUES (gen_random_uuid(), %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
@@ -164,7 +159,7 @@ def accept_invite(conn: Connection, payload: InviteAcceptance) -> str:
             (invite["id"],),
         )
         audit(conn, invite["company_id"], row["id"], "invite_accepted", invite["email"])
-        return invite["email"]
+        return invite["email"], invite["company_id"]
 
 
 def revoke_invite(conn: Connection, company_id: UUID, actor_id: UUID, invite_id: UUID) -> None:
