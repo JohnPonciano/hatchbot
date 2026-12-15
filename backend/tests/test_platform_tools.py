@@ -56,10 +56,11 @@ def test_create_company_and_invite(database):  # noqa: F811
     assert created.status_code == 201, created.text
     body = created.json()
     assert body["emailed"] is False
+    # E-mail existente pode abrir outra empresa: o login escolhe entre as contas dele.
     again = ana.post(
         "/api/platform/companies", json={"name": "Outra", "email": "bruno@demo.local"}
     )
-    assert again.status_code == 409
+    assert again.status_code == 201, again.text
 
     owner = client()
     assert accept_member(owner, body["link"].split("#convite=")[1], "Dono")["role"] == "admin"
