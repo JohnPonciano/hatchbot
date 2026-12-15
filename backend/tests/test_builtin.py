@@ -19,6 +19,7 @@ from app.providers import (
     daily_news_request,
     parse_decision,
     parse_responses,
+    web_search_on,
 )
 from app.usage import read_tokens
 from tests.test_agent import upload
@@ -82,7 +83,10 @@ def test_responses_catalog_matches_model_and_model_override(monkeypatch):
     monkeypatch.setenv("LLM_TOOLS_MODEL", "qwen3.7-plus-2026-05-26")
     assert "image_search" in older.builtin_tools()
     plan = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
-    assert ChatCompletionsProvider(plan, "qwen3.8-max", "k").builtin_tools() == []
+    # Token-plan só anuncia web_search (Responses); Chat Completions agent só nos modelos da doc.
+    assert ChatCompletionsProvider(plan, "qwen3.8-max", "k").builtin_tools() == ["web_search"]
+    assert web_search_on(plan, "qwen3.7-plus") is True
+    assert web_search_on(plan, "qwen3.8-max") is False
 
 
 def test_run_builtin_calls_the_responses_api(monkeypatch):

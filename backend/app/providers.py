@@ -2110,7 +2110,7 @@ def alibaba(base_url: str) -> bool:
 def web_search_on(base_url: str, model: str) -> bool:
     """Busca de Chat Completions. A busca da Responses API tem opções próprias."""
     return (
-        alibaba_tools.model_studio(base_url)
+        alibaba_tools.media_studio(base_url)
         and alibaba_tools.chat_search_supported(model)
         and os.getenv("LLM_WEB_SEARCH", "1").strip().lower() not in {"0", "false", "off"}
     )
@@ -2603,14 +2603,18 @@ class ChatCompletionsProvider:
 
     def builtin_tools(self) -> list[BuiltinTool]:
         """Ferramentas da Responses API disponíveis no modelo que as vai executar."""
-        if not alibaba_tools.model_studio(self.base_url) or (
+        if not alibaba_tools.media_studio(self.base_url) or (
             os.getenv("LLM_BUILTIN_TOOLS", "1").strip().lower() in {"0", "false", "off"}
         ):
             return []
         family = alibaba_tools.model_family(self.tools_model())
         if family == "qwen3.8-omni-flash":
             return ["web_search"]
-        return list(BUILTIN_TOOLS) if family in alibaba_tools.RESPONSES_QWEN else []
+        if family not in alibaba_tools.RESPONSES_QWEN:
+            return []
+        # Host token-plan/coding-plan: só web_search via Responses é anunciado; o restante
+        # dos builtins segue restrito aos hosts Model Studio completos.
+        return list(BUILTIN_TOOLS) if alibaba_tools.model_studio(self.base_url) else ["web_search"]
 
     def supports_web_search(self) -> bool:
         return (
