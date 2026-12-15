@@ -12,7 +12,7 @@ from datetime import datetime
 from functools import partial
 from typing import Annotated, Any, Literal, Protocol
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -2561,6 +2561,8 @@ class ChatCompletionsProvider:
     lenient: bool = False
     # As ações vão como funções (function calling nativo) em vez de JSON escrito no prompt.
     native_tools: bool = False
+    # Cabeçalhos extras por instância (UA próprio + sessão, exigidos pelo OpenCode Go).
+    extra_headers: dict[str, str] = field(default_factory=dict)
 
     def request(
         self, path: str, body: dict[str, Any], timeout: float, *, method: str = "POST",
@@ -2579,6 +2581,7 @@ class ChatCompletionsProvider:
                     base = base.removesuffix("/compatible-mode/v1")
                 url = f"{base}{path}"
                 headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+                headers.update(self.extra_headers)
                 if async_job:
                     headers["X-DashScope-Async"] = "enable"
                 if body.get("stream"):
@@ -2845,6 +2848,20 @@ class ChatCompletionsProvider:
             raise ProviderError("A busca web do Qwen não encontrou links de posts públicos do X para este pedido.")
         return BuiltinResult(text=result.text, sources=sources)
 
+    def _media_client(self) -> "ChatCompletionsProvider":
+        """Cliente de mídia (DashScope): o servidor, mesmo com o chat em outro provedor.
+
+        Trocar o provedor de chat para OpenCode não pode quebrar imagem/vídeo: eles continuam
+        no Model Studio pelas variáveis do servidor (LLM_BASE_URL/LLM_API_KEY).
+        """
+        if alibaba_tools.media_studio(self.base_url):
+            return self
+        base_url = os.getenv("LLM_BASE_URL", "").strip()
+        key = os.getenv("LLM_API_KEY", "").strip()
+        if base_url and key and alibaba_tools.media_studio(base_url):
+            return ChatCompletionsProvider(base_url, self.model, key, timeout=self.timeout)
+        return self
+
     def generate_alibaba_image(self, task: str, images: list[ImageInput] | None = None) -> BuiltinResult:
         import io
 
@@ -2854,7 +2871,7 @@ class ChatCompletionsProvider:
             raise ProviderError("Envie até três imagens para editar de uma vez.")
         content = [{"image": image.data_url()} for image in images or []]
         content.append({"text": task})
-        payload = self.request("/api/v1/services/aigc/multimodal-generation/generation", {
+        payload = self._media_client().request("/api/v1/services/aigc/multimodal-generation/generation", {
             "model": image_model(),
             "input": {"messages": [{"role": "user", "content": content}]},
             "parameters": {"n": 1},
@@ -2878,7 +2895,8 @@ class ChatCompletionsProvider:
 
     def generate_alibaba_video(self, task: str) -> BuiltinResult:
         model = video_model()
-        pending = self.request("/api/v1/services/aigc/video-generation/video-synthesis", {
+        client = self._media_client()
+        pending = client.request("/api/v1/services/aigc/video-generation/video-synthesis", {
             "model": model, "input": {"prompt": task},
             "parameters": {"duration": 5, "size": "1280*720"},
         }, max(self.timeout, 30), dashscope=True, async_job=True)
@@ -2888,8 +2906,8 @@ class ChatCompletionsProvider:
             raise ProviderError("O Model Studio não devolveu o identificador da geração do vídeo.")
         deadline = time.monotonic() + 120
         while (remaining := deadline - time.monotonic()) > 0:
-            response = self.request(f"/api/v1/tasks/{task_id}", {"model": model},
-                                    min(15, remaining), method="GET", dashscope=True)
+            response = client.request(f"/api/v1/tasks/{task_id}", {"model": model},
+                                      min(15, remaining), method="GET", dashscope=True)
             output = response.get("output")
             status = output.get("task_status") if isinstance(output, dict) else None
             if isinstance(output, dict) and status == "SUCCEEDED":
@@ -3229,7 +3247,41 @@ def video_model() -> str:
     return get_setting_cached("video_model") or os.getenv("VIDEO_MODEL", "").strip() or "wan2.6-t2v"
 
 
+def _opencode_chat_key() -> str:
+    return (os.getenv("OPENCODE_API_KEY", "").strip()
+            or os.getenv("WORKSTATION_MODEL_API_KEY", "").strip())
+
+
+def opencode_chat_provider(tier: str, conn: Connection | None = None) -> LLMProvider | None:
+    """Provedor de chat via inferência do OpenCode, pronto para chave paga/Go.
+
+    Liga quando a Plataforma salva chat_provider=opencode (ou LLM_PROVIDER=opencode) E há
+    chave no ambiente. Endpoint padrão é o Console; com Go contratado, basta apontar
+    OPENCODE_CHAT_BASE_URL para https://opencode.ai/inference/go/openai/v1 — mídia e voz
+    continuam no servidor (Alibaba), pois não passam por este provedor.
+    """
+    from .platform import float_setting, get_setting_cached
+
+    if get_setting_cached("chat_provider") != "opencode" and (
+        os.getenv("LLM_PROVIDER", "").strip() != "opencode"
+    ):
+        return None
+    key = _opencode_chat_key()
+    if not key:
+        return None
+    base_url = (os.getenv("OPENCODE_CHAT_BASE_URL", "").strip()
+                or "https://opencode.ai/inference/openai/v1")
+    timeout = float_setting("llm_timeout", "LLM_TIMEOUT", 15.0, 5.0, 300.0)
+    return ChatCompletionsProvider(
+        base_url, tier_model(tier, conn), key, timeout=timeout, native_tools=False,
+        extra_headers={"User-Agent": "zaizai/1.0", "x-opencode-session": uuid4().hex},
+    )
+
+
 def configured_provider(tier: str = "equilibrado", conn: Connection | None = None) -> LLMProvider:
+    opencode = opencode_chat_provider(tier, conn)
+    if opencode is not None:
+        return opencode
     mode = os.getenv("LLM_PROVIDER", "mock")
     if mode == "mock":
         return MockProvider()

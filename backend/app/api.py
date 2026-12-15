@@ -2134,6 +2134,11 @@ def _models_view(conn: Connection) -> dict:
     coding = workstation.server_coding_endpoint("opencode", conn)
     return {
         "models": {name: entry(name) for name in MODEL_SETTING_KEYS},
+        "chat": {
+            "provider": platform.get_setting(conn, "chat_provider")
+            or ("opencode" if os.getenv("LLM_PROVIDER", "").strip() == "opencode" else "server"),
+            "configured_provider": platform.get_setting(conn, "chat_provider"),
+        },
         "coding": {
             "provider": platform.get_setting(conn, "coding_provider")
             or ("opencode" if (
@@ -2165,6 +2170,7 @@ class ModelSettingsInput(Payload):
         strip_whitespace=True, max_length=200, pattern=r"^[A-Za-z0-9._:/-]*$")] = None
     video_model: Annotated[str | None, StringConstraints(
         strip_whitespace=True, max_length=200, pattern=r"^[A-Za-z0-9._:/-]*$")] = None
+    chat_provider: Literal["server", "opencode"] | None = None
     coding_provider: Literal["server", "opencode"] | None = None
     coding_model: Annotated[str | None, StringConstraints(
         strip_whitespace=True, max_length=200, pattern=r"^[A-Za-z0-9._:/-]*$")] = None
@@ -2179,6 +2185,7 @@ def platform_models_get(conn: DB, user: PlatformAdmin) -> dict:
 @router.put("/platform/settings/models")
 def platform_models_put(payload: ModelSettingsInput, conn: DB, user: PlatformAdmin) -> dict:
     values = {name: (getattr(payload, name) or None) for name in MODEL_SETTING_KEYS}
+    values["chat_provider"] = payload.chat_provider
     values["coding_provider"] = payload.coding_provider
     values["coding_model"] = payload.coding_model or None
     with conn.transaction():
