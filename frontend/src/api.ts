@@ -146,6 +146,17 @@ export interface BotMemory {
   id: string
   content: string
   saved_by: string
+  status?: 'pending' | 'confirmed'
+  created_at: string
+}
+
+/** Uma permissão salva pela pessoa: ferramenta que roda sem perguntar de novo. */
+export interface ApprovalRule {
+  id: string
+  scope: 'conversation' | 'bot'
+  server_label: string
+  tool: string
+  bot_name: string
   created_at: string
 }
 
@@ -360,6 +371,11 @@ export interface McpCallPayload {
   bot_name: string
   bot_id?: string
   read_only?: boolean
+  autonomous?: boolean
+  /** Rodou sem cartão porque a pessoa já permitiu nesta conversa/neste agente. */
+  allowed_by?: 'conversation' | 'bot'
+  /** Escopo escolhido ao aprovar este cartão. */
+  scope?: 'conversation' | 'bot'
   result?: string
   status: 'review' | 'queued' | 'running' | 'done' | 'rejected' | 'error'
 }
@@ -1180,8 +1196,10 @@ export const api = {
   browser: (id: string, signal?: AbortSignal) => request<BrowserStatus>(`/bots/${id}/browser`, { signal }),
   resetBrowser: (id: string) => request<void>(`/bots/${id}/browser/reset`, { method: 'POST' }),
   markRead: (botId?: string) => request<void>('/chat/read', { method: 'POST', body: { bot_id: botId } }),
-  decide: (id: string, decision: 'approve' | 'reject', option?: 'base' | 'branch') =>
-    request<{ id: string; status: ApprovalStatus }>(`/approvals/${id}/decide`, { method: 'POST', body: option ? { decision, option } : { decision } }),
+  decide: (id: string, decision: 'approve' | 'reject', option?: 'base' | 'branch', scope?: 'once' | 'conversation' | 'bot') =>
+    request<{ id: string; status: ApprovalStatus }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision, option: option ?? 'base', scope: scope ?? 'once' } }),
+  approvalRules: (signal?: AbortSignal) => request<ApprovalRule[]>('/approval-rules', { signal }),
+  deleteApprovalRule: (id: string) => request<void>(`/approval-rules/${id}`, { method: 'DELETE' }),
   reviewMemory: (memoryId: string, approve: boolean) =>
     request<{ status: 'confirmed' | 'rejected' }>('/chat/memory-review', { method: 'POST', body: { memory_id: memoryId, approve } }),
   machine: (botId: string, signal?: AbortSignal) => request<MachineInfo>(`/bots/${botId}/machine`, { signal }),

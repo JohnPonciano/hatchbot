@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    attachments, bot_skills, browser, chat_history, computer, credits, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
+    approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
     signups,
     password_recovery,
     templates, usage, voice, watch, workstation,
@@ -293,6 +293,8 @@ class Decision(Payload):
     decision: Literal["approve", "reject"]
     # Máquina dev: subir para a branch base ou só enviar a branch do bot.
     option: Literal["base", "branch"] = "base"
+    # Aprovação de ferramenta: só esta vez, nesta conversa ou sempre para este agente.
+    scope: Literal["once", "conversation", "bot"] = "once"
 
 
 class RoutineInput(Payload):
@@ -3401,15 +3403,22 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
         if approval["action"] == "mcp_call":
             card_id = approval["message_id"]
             data = approval["payload"]
+            scope_note: dict = {}
             if approved:
                 target = UUID(data["bot_id"])
                 owned_bot(conn, user, target)
+                if payload.scope != "once":
+                    approval_rules.grant(
+                        conn, user.company_id, user.id, target, payload.scope,
+                        approval["conversation_id"], str(data["server_id"]), data["server"], data["tool"],
+                    )
+                    scope_note = {"scope": payload.scope}
                 jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
                              "mcp", f"{data['server']} · {data['tool']}", payload=data)
             else:
                 post(conn, approval["conversation_id"],
                      f"Combinado, não usei {data['tool']}.", data["bot_name"])
-            jobs.update_card(conn, card_id, "queued" if approved else "rejected")
+            jobs.update_card(conn, card_id, "queued" if approved else "rejected", **scope_note)
             return {"id": approval_id, "status": status}
         if approval["action"] == "install_mcp":
             card_id = approval["message_id"]
@@ -3443,15 +3452,22 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
         if approval["action"] == "google_call":
             card_id = approval["message_id"]
             data = approval["payload"]
+            scope_note: dict = {}
             if approved:
                 target = UUID(data["bot_id"])
                 owned_bot(conn, user, target)
+                if payload.scope != "once":
+                    approval_rules.grant(
+                        conn, user.company_id, user.id, target, payload.scope,
+                        approval["conversation_id"], google_plugins.SERVER, data["server"], data["tool"],
+                    )
+                    scope_note = {"scope": payload.scope}
                 jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
                              "google", f"{data['server']} · {data['tool']}", payload=data)
             else:
                 post(conn, approval["conversation_id"],
                      f"Combinado, não fiz {data['tool']} no Google.", data["bot_name"])
-            jobs.update_card(conn, card_id, "queued" if approved else "rejected")
+            jobs.update_card(conn, card_id, "queued" if approved else "rejected", **scope_note)
             return {"id": approval_id, "status": status}
         if approved:
             items = approval["payload"]["items"]
@@ -3882,6 +3898,21 @@ def delete_memory(memory_id: UUID, conn: DB, user: CurrentUser) -> Response:
         ).fetchone()
     if gone is None:
         raise HTTPException(404, "Esse item da memória não existe.")
+    return Response(status_code=204)
+
+
+@router.get("/approval-rules")
+def list_approval_rules(conn: DB, user: CurrentUser) -> list[dict]:
+    """Permissões salvas pela pessoa ("nesta conversa"/"sempre para este agente")."""
+    with conn.transaction():
+        return approval_rules.listing(conn, user.company_id, user.id)
+
+
+@router.delete("/approval-rules/{rule_id}", status_code=204)
+def delete_approval_rule(rule_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    with conn.transaction():
+        if not approval_rules.revoke(conn, user.company_id, user.id, rule_id):
+            raise HTTPException(404, "Essa permissão não existe.")
     return Response(status_code=204)
 
 

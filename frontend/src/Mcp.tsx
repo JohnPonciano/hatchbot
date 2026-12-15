@@ -25,13 +25,13 @@ function Arguments({ value }: { value: Record<string, unknown> }) {
 export function McpCallCard({ payload, approvalId, onChanged, report }: {
   payload: McpCallPayload; approvalId?: string | null; onChanged: () => void; report: (error: unknown) => void;
 }) {
-  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
 
-  async function decide(decision: 'approve' | 'reject') {
+  async function decide(decision: 'approve' | 'reject', scope: 'once' | 'conversation' | 'bot' = 'once') {
     if (!approvalId) return
-    setBusy(decision)
+    setBusy(scope === 'once' ? decision : `${decision}-${scope}`)
     try {
-      await api.decide(approvalId, decision)
+      await api.decide(approvalId, decision, undefined, scope)
       onChanged()
     } catch (error) {
       report(error)
@@ -41,6 +41,12 @@ export function McpCallCard({ payload, approvalId, onChanged, report }: {
   }
 
   const asking = payload.status === 'review' && !!approvalId
+  const statusText = payload.allowed_by
+    ? payload.allowed_by === 'bot' ? 'Rodou pela permissão salva: sempre para este agente'
+      : 'Rodou pela permissão salva: nesta conversa'
+    : payload.scope && payload.status !== 'review'
+      ? payload.scope === 'bot' ? 'Aprovado: sempre para este agente' : 'Aprovado: nesta conversa'
+      : callStatus[payload.status]
   return <div className={`card mcp-card ${payload.status}`}>
     <div className="card-heading">
       {payload.read_only ? <Eye size={16} /> : <Wrench size={16} />}
@@ -54,9 +60,11 @@ export function McpCallCard({ payload, approvalId, onChanged, report }: {
       <p className="mcp-warning"><ShieldCheck size={14} /> Esta ferramenta pode alterar dados em {payload.server}. Ela só roda se você aprovar.</p>
       <div className="card-actions">
         <button className="primary small" disabled={!!busy} onClick={() => void decide('approve')}><Check size={15} /> {busy === 'approve' ? 'Aprovando…' : 'Aprovar e rodar'}</button>
+        <button className="secondary small" disabled={!!busy} onClick={() => void decide('approve', 'conversation')}>{busy === 'approve-conversation' ? 'Aprovando…' : 'Nesta conversa'}</button>
+        <button className="secondary small" disabled={!!busy} onClick={() => void decide('approve', 'bot')}>{busy === 'approve-bot' ? 'Aprovando…' : 'Sempre para este agente'}</button>
         <button className="secondary small" disabled={!!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Recusando…' : 'Recusar'}</button>
       </div>
-    </> : <small role="status" className={`mcp-status ${payload.status}`}>{callStatus[payload.status]}</small>}
+    </> : <small role="status" className={`mcp-status ${payload.status}`}>{statusText}</small>}
   </div>
 }
 
