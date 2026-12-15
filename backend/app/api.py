@@ -1887,7 +1887,7 @@ def platform_metrics(conn: DB, user: PlatformAdmin) -> dict:
         "mail": mail_status(),
         "primary_ai": {
             "provider": os.getenv("LLM_PROVIDER", "mock"),
-            "model": os.getenv("LLM_MODEL", "").strip() or None,
+            "model": tier_model("equilibrado", conn) or None,
             "host": urlsplit(os.getenv("LLM_BASE_URL", "")).hostname,
         },
         "own_credits": {
@@ -2192,7 +2192,11 @@ def platform_model_catalog(conn: DB, user: PlatformAdmin) -> dict:
 def _feature_view(conn: Connection, key: str, env_name: str, default: bool) -> dict:
     stored = platform.get_setting(conn, key)
     env_raw = os.getenv(env_name, "").strip().lower()
-    environment = (env_raw in {"1", "true", "on"}) if env_raw else None
+    if env_name == "WORKSTATION_URL":
+        # Aqui o ambiente é uma URL: presença liga, ausência (ou vazio) desliga.
+        environment = bool(env_raw) if env_raw else None
+    else:
+        environment = (env_raw in {"1", "true", "on"}) if env_raw else None
     value = (stored == "1") if stored is not None else (environment if environment is not None else default)
     return {"value": value, "configured": (stored == "1") if stored is not None else None,
             "environment": environment}

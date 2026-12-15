@@ -207,6 +207,7 @@ def test_platform_model_settings(database, monkeypatch):  # noqa: F811
     assert updated["coding"]["configured_model"] == "muse-ember-1.1-free"
     # Sem conexão explícita, a leitura cacheada enxerga o que o painel gravou.
     assert providers.tier_model("avancado") == "qwen3.8-max"
+    assert ana.get("/api/platform/metrics").json()["primary_ai"]["model"] == "env-equilibrado"
     assert voice.model() == "qwen-audio-3.0-realtime-plus"
     assert providers.image_model() == "qwen-image-2.0-pro"
     assert providers.video_model() == "wan2.6-t2v"
@@ -241,6 +242,7 @@ def test_platform_total_settings(database, monkeypatch):  # noqa: F811
     monkeypatch.delenv("DOT_SIGNUP_REQUESTS", raising=False)
     view = ana.get("/api/platform/settings").json()
     assert view["features"]["signup_requests"]["configured"] is None
+    assert view["features"]["workstation"]["value"] is True
     assert view["mail"]["configured_provider"] is None
     assert bruno.put("/api/platform/settings", json={}).status_code == 403
     body = {
