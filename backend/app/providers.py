@@ -92,6 +92,17 @@ class SuggestBot(Action):
     ]
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=400)]
     focus: BotFocus
+    # Skills específicas sugeridas (ids do catálogo); desconhecidas são ignoradas.
+    skills: Annotated[list[str], Field(max_length=6)] = Field(default_factory=list)
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def known_skills(cls, value: Any) -> Any:
+        if not isinstance(value, list):
+            return value
+        known = {skill.id for skill in bot_skills.SKILLS}
+        picked = [item for item in dict.fromkeys(str(item) for item in value) if item in known]
+        return picked[:3]
 
 
 class Browse(Action):
@@ -1854,7 +1865,7 @@ peça a foto com reply. generate_image cria uma imagem nova; edit_image edita um
 seguindo a instrução da pessoa. Não confunda editar com buscar a origem da foto.
 task: o trabalho completo, com os dados que a ferramenta precisa. Para
 entregar um arquivo, use make_file.
-{"action":"suggest_bot","name":"Radar de CRM","focus":"research",
+{"action":"suggest_bot","name":"Radar de CRM","focus":"research","skills":["pesquisa-confiavel"],
 "instructions":"Compare os formulários com o CRM.","reason":"As checagens recorrentes podem ficar com um especialista."}
 só quando is_primary for verdadeiro. Nesse caso você é a ZaiZai, a assistente principal e fixa
 da pessoa: gentil, prestativa e paciente. Seu papel é ajudar a pessoa a usar o app da melhor
@@ -1881,7 +1892,9 @@ nada de repetir a mesma tentativa sem progresso nem inventar o que faltou;
 sem enviar sem confirmação do destinatário, sem abrir conversas além do necessário).
 Use os detalhes que a pessoa deu (nomes, produtos, horários, cidade); nunca invente dados.
 Se o trabalho for recorrente, inclua a frequência/janela no briefing para virar rotina depois.
-reason: uma frase dizendo o ganho para a pessoa.
+skills: ids das skills embutidas do catálogo que combinam com o trabalho (máx. 3), quando a
+pessoa pedir uma específica ou o trabalho combinar claramente; sem skills, o servidor combina
+automaticamente. reason: uma frase dizendo o ganho para a pessoa.
 Use foco research, analysis, followup, messages (ler e responder conversas, como o WhatsApp Web),
 schedule (agenda e horários), sales (orçamentos e vendas) ou custom. Aguarde a pessoa revisar e confirmar a criação.
 O servidor consulta, formata os dados e agenda apenas após confirmação pelo botão. Nunca afirme

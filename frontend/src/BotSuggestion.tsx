@@ -23,7 +23,7 @@ export function BotSuggestion({ suggestion, onCreate, onOpen }: {
     event.preventDefault()
     setBusy(true)
     try {
-      await onCreate({ name, instructions, focus: suggestion.focus, tone: 'friendly', ...lookFor(name) })
+      await onCreate({ name, instructions, focus: suggestion.focus, tone: 'friendly', skills: suggestion.skills ?? [], ...lookFor(name) })
     } finally {
       setBusy(false)
     }
@@ -32,11 +32,14 @@ export function BotSuggestion({ suggestion, onCreate, onOpen }: {
   return <div className="proposal bot-suggestion">
     <div className="proposal-heading"><BotIcon size={19} /><strong>{suggestion.name}</strong></div>
     <p className="muted">{focuses[suggestion.focus].label} · {suggestion.reason}</p>
+    {!!suggestion.skills?.length && <ul className="template-tools" aria-label="Skills sugeridas">
+      {suggestion.skills.map(skill => <li key={skill}><span className="status-pill soon">{skill}</span></li>)}
+    </ul>}
     {suggestion.created_bot_id ? <button className="secondary" onClick={() => onOpen(suggestion.created_bot_id!)}>
       Abrir bot
     </button> : editing ? <form className="login-form" onSubmit={submit}>
       <label>Nome<input maxLength={48} value={name} required onChange={event => setName(event.target.value)} /></label>
-      <label>Instruções<textarea rows={3} maxLength={1500} value={instructions} required
+      <label>Instruções<textarea rows={3} maxLength={4000} value={instructions} required
         onChange={event => setInstructions(event.target.value)} /></label>
       <div className="admin-actions">
         <button className="primary" disabled={busy || !name.trim() || !instructions.trim()}><Plus size={16} />{busy ? 'Criando…' : 'Criar bot'}</button>
