@@ -2411,10 +2411,14 @@ class _DeltaEmitter:
             self.sent = len(text)
 
 
-def read_stream(lines: Any, emit: Callable[[str], None] | None = None) -> dict[str, Any]:
+def read_stream(
+    lines: Any, emit: Callable[[str], None] | None = None, *, deadline: float | None = None
+) -> dict[str, Any]:
     """Junta os pedaços de uma resposta em streaming (SSE) numa resposta comum.
 
     Com `emit`, o texto de um reply vai saindo ao vivo enquanto o modelo escreve.
+    `deadline` (time.monotonic) limita o tempo TOTAL da leitura: sem ele, chunks de
+    raciocínio renovam o timeout de leitura do HTTP para sempre e o turno pendura.
     """
     import json
 
@@ -2425,6 +2429,8 @@ def read_stream(lines: Any, emit: Callable[[str], None] | None = None) -> dict[s
     deltas = _DeltaEmitter(emit) if emit is not None else None
     reply_calls: dict[int, _DeltaEmitter] = {}
     for line in lines:
+        if deadline is not None and time.monotonic() > deadline:
+            raise httpx.ReadTimeout("tempo total da resposta excedido")
         if not line.startswith("data:"):
             continue
         data = line[5:].strip()
@@ -2494,6 +2500,7 @@ class ChatCompletionsProvider:
     ) -> dict[str, Any]:
         """Uma chamada HTTP ao provedor; registra o uso e traduz as falhas em ProviderError."""
         timer = Timer()
+        started = time.monotonic()
         try:
             with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
                 base = self.base_url.rstrip("/")
@@ -2511,7 +2518,8 @@ class ChatCompletionsProvider:
                             response.read()
                         response.raise_for_status()
                         if "text/event-stream" in response.headers.get("content-type", ""):
-                            payload = read_stream(response.iter_lines(), emit)
+                            payload = read_stream(
+                                response.iter_lines(), emit, deadline=started + timeout)
                         else:
                             # Servidor ignorou o stream e respondeu JSON comum (ex.: IA local).
                             response.read()
