@@ -50,7 +50,9 @@ def test_marketplace_publishes_only_the_snapshot_and_installs_independent_copies
         assert result.status_code == 201, result.text
         bot = result.json()
         assert bot["id"] != source
-        assert bot["instructions"] == TEMPLATE["bot"]["instructions"]
+        # Instalação embute as skills aplicáveis ao briefing (bot_skills), sem perder o texto original.
+        assert bot["instructions"].startswith(TEMPLATE["bot"]["instructions"])
+        assert "Skills embutidas" in bot["instructions"]
         assert bot["default_plugins"] == ["whatsapp"]
         assert bot["pinned"] is False
         assert reader.get("/api/chat", params={"bot_id": bot["id"]}).json() == []
