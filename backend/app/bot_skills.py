@@ -177,11 +177,33 @@ def next_steps(name: str, instructions: str, focus: str) -> list[str]:
     return [step[:80] for step in steps[:3]]
 
 
-def augment_instructions(name: str, instructions: str, focus: str) -> str:
-    """Embute as skills combinantes no briefing do bot recém-criado (idempotente)."""
+def catalog_metadata() -> list[dict[str, object]]:
+    """Nível 1 para a tela: id, descrição e se é a universal (sempre ligada)."""
+    return [
+        {"id": skill.id, "description": skill.description, "universal": skill.id == UNIVERSAL.id}
+        for skill in SKILLS
+    ]
+
+
+def augment_instructions(
+    name: str, instructions: str, focus: str, explicit_ids: list[str] | None = None,
+) -> str:
+    """Embute as skills no briefing do bot (idempotente).
+
+    Com explicit_ids (escolha da pessoa no editor), valem exatamente essas (até 3, além da
+    universal); sem escolha, combina automaticamente pelo trabalho descrito.
+    """
     if "Skills embutidas" in instructions:
         return instructions
-    matched = matched_skills(f"{name} {instructions}", focus)
+    if explicit_ids is None:
+        matched = matched_skills(f"{name} {instructions}", focus)
+    else:
+        picked = []
+        for skill_id in explicit_ids:
+            skill = _BY_ID.get(skill_id)
+            if skill is not None and skill.id != UNIVERSAL.id and skill not in picked:
+                picked.append(skill)
+        matched = picked[:3]
     blocks = [UNIVERSAL, *matched]
     rendered = "\n".join(f"- ({skill.id}) {skill.body}" for skill in blocks)
     return f"{instructions}\n\n## Skills embutidas\n{rendered}"

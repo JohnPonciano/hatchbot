@@ -291,6 +291,9 @@ class BotProfile(BaseModel):
     tone: BotTone = "friendly"
     # Nível do modelo: decide qual modelo responde e quanto crédito gasta. Fora do prompt.
     model_tier: ModelTier = Field(default="equilibrado", exclude=True)
+    # Skills específicas escolhidas para este bot; vazio = combinação automática. Fora do prompt
+    # (o efeito vai embutido em instructions por with_skills).
+    skills: list[str] = Field(default_factory=list, exclude=True)
 
     def with_skills(self) -> "BotProfile":
         """Skills embutidas aplicadas no carregamento: vale para bots antigos e novos.
@@ -300,7 +303,10 @@ class BotProfile(BaseModel):
         """
         if self.name.casefold() == HANNI_NAME.casefold() or not self.instructions.strip():
             return self
-        augmented = bot_skills.augment_instructions(self.name, self.instructions, self.focus)
+        augmented = bot_skills.augment_instructions(
+            self.name, self.instructions, self.focus,
+            explicit_ids=list(self.skills) if self.skills else None,
+        )
         if augmented == self.instructions:
             return self
         return self.model_copy(update={"instructions": augmented})

@@ -9,6 +9,7 @@ TEMPLATE = {
         "name": "Organizador",
         "instructions": "Organize pedidos por prioridade.",
         "focus": "custom",
+        "skills": [],
         "tone": "direct",
         "color": "sky",
         "shape": "star",

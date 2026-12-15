@@ -61,6 +61,35 @@ def test_next_steps_match_the_bots_job():
     assert plain[-1].startswith("O que o Tito")
 
 
+def test_explicit_skills_override_automatic_match():
+    from app.providers import BotProfile
+
+    profile = BotProfile(
+        name="Triagem", instructions="Leia o WhatsApp e resuma quem chamou.", focus="messages",
+        skills=["pesquisa-confiavel"],
+    )
+    enriched = profile.with_skills()
+    assert "pesquisa-confiavel" in enriched.instructions
+    assert "fontes primárias" in enriched.instructions
+    assert "triagem-caixa-de-entrada" not in enriched.instructions
+    # Explícito vazio no augment = só a universal.
+    only_universal = bot_skills.augment_instructions(
+        "Triagem", "Leia o WhatsApp e resuma quem chamou.", "messages", explicit_ids=[],
+    )
+    assert "verificacao-e-parada" in only_universal
+    assert "triagem-caixa-de-entrada" not in only_universal
+
+
+def test_bot_input_rejects_unknown_skill():
+    from pydantic import ValidationError
+    import pytest
+
+    from app.templates import BotInput
+
+    with pytest.raises(ValidationError):
+        BotInput(name="X", instructions="faz algo", focus="custom", skills=["inventada"])
+
+
 def test_augment_instructions_unrelated_bot_gets_only_universal():
     augmented = bot_skills.augment_instructions("Tito", "Desenhe imagens alegres.", "custom")
     assert "verificacao-e-parada" in augmented

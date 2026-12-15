@@ -260,6 +260,7 @@ class AgentCommand(Payload):
 
 class Bot(BotProfile):
     id: UUID
+    skills: list[str] = Field(default_factory=list)
     external_autonomy: bool = False
     # No perfil o nível fica fora do prompt; na API ele aparece.
     model_tier: ModelTier = "equilibrado"
@@ -337,7 +338,7 @@ class HookEvent(BaseModel):
 
 
 BOT_COLUMNS = (
-    "id, name, instructions, focus, tone, color, shape, model_tier, default_plugins, "
+    "id, name, instructions, focus, tone, color, shape, model_tier, default_plugins, skills, "
     "external_autonomy, pinned_at IS NOT NULL AS pinned"
 )
 MAX_PINNED = 3
@@ -1160,20 +1161,24 @@ def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
         raise HTTPException(409, "Este nome é reservado para o bot principal.")
     row = conn.execute(
         f"""INSERT INTO bots
-                   (company_id, user_id, name, instructions, focus, tone, color, shape, model_tier, default_plugins)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
+                   (company_id, user_id, name, instructions, focus, tone, color, shape, model_tier, default_plugins, skills)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
                RETURNING {BOT_COLUMNS}""",
         (
             user.company_id,
             user.id,
             payload.name,
-            bot_skills.augment_instructions(payload.name, payload.instructions, payload.focus),
+            bot_skills.augment_instructions(
+                payload.name, payload.instructions, payload.focus,
+                explicit_ids=list(payload.skills) if payload.skills else None,
+            ),
             payload.focus,
             payload.tone,
             payload.color,
             payload.shape,
             payload.model_tier,
             payload.default_plugins,
+            list(payload.skills),
         ),
     ).fetchone()
     if row is None:
@@ -1289,7 +1294,8 @@ def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> 
             row = conn.execute(
                 f"""UPDATE bots SET name = %s, instructions = %s, focus = %s, tone = %s,
                        color = %s, shape = %s, model_tier = %s,
-                       default_plugins = COALESCE(%s, default_plugins)
+                       default_plugins = COALESCE(%s, default_plugins),
+                       skills = COALESCE(%s, skills)
                    WHERE id = %s AND company_id = %s AND user_id = %s
                    RETURNING {BOT_COLUMNS}""",
                 (
@@ -1301,6 +1307,7 @@ def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> 
                     payload.shape,
                     payload.model_tier,
                     payload.default_plugins if "default_plugins" in payload.model_fields_set else None,
+                    list(payload.skills) if "skills" in payload.model_fields_set else None,
                     bot_id,
                     user.company_id,
                     user.id,
@@ -3435,6 +3442,12 @@ def update_agent_docs(payload: AgentDocsInput, conn: DB, user: CurrentUser) -> d
                 }),
             )
         return _agent_docs_view(conn, user)
+
+
+@router.get("/skills")
+def list_skills(user: CurrentUser) -> dict:
+    """Catálogo de skills embutidas (metadados para o seletor por bot)."""
+    return {"skills": bot_skills.catalog_metadata()}
 
 
 @router.get("/memories")
