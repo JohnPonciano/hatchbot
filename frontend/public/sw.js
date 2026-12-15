@@ -34,11 +34,20 @@ self.addEventListener('push', event => {
   const notice = data.kind === 'notice'
   const alert = data.kind === 'alert'
   const alertId = typeof data.event === 'string' && /^\d{1,19}$/.test(data.event) ? data.event : null
-  // O conteúdo não viaja no push: o texto fica no app, atrás do login.
-  event.waitUntil(self.registration.showNotification(alert ? 'ZaiZai: urgente' : 'ZaiZai', {
-    body: alert ? 'O agente encontrou algo urgente. Toque para ver os detalhes.'
-      : notice ? 'Você tem um novo aviso de checagem.' : 'Você recebeu uma resposta.',
-    icon: '/icons/dot-192.png',
+  // O payload vai cifrado com as chaves da assinatura: título, prévia e ícone do agente
+  // viajam nele e só o aparelho da pessoa consegue ler.
+  const title = typeof data.title === 'string' && data.title.trim()
+    ? (alert ? data.title.trim() + ': urgente' : data.title.trim())
+    : (alert ? 'ZaiZai: urgente' : 'ZaiZai')
+  const body = typeof data.body === 'string' && data.body.trim()
+    ? data.body.trim().slice(0, 180)
+    : alert ? 'O agente encontrou algo urgente. Toque para ver os detalhes.'
+      : notice ? 'Você tem um novo aviso de checagem.' : 'Você recebeu uma resposta.'
+  const icon = typeof data.icon === 'string' && /^\/api\/bots\/[0-9a-f-]{36}\/icon\.png$/i.test(data.icon)
+    ? data.icon : '/icons/dot-192.png'
+  event.waitUntil(self.registration.showNotification(title, {
+    body,
+    icon,
     badge: '/icons/dot-192.png',
     tag: alert ? 'dot-alert-' + bot + '-' + (alertId ?? Date.now()) : notice ? 'dot-notices' : 'dot-chat-' + bot,
     requireInteraction: alert,

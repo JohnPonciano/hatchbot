@@ -9,7 +9,7 @@ import { api, ApiError, errorMessage } from './api'
 import { Markdown } from './Markdown'
 import { ClearContextDialog, ContextMeter } from './ChatContext'
 import type { ChatContextUsage, ChatState } from './api'
-import type { AlertPayload, VoiceConfig, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, Task, User, WatchProposal } from './api'
+import type { AlertPayload, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { RoutineCard, RoutineDialog, RoutineForm, scheduleLabel } from './Routines'
 import { InstallMcpCard, McpCallCard } from './Mcp'
@@ -142,6 +142,19 @@ function Feedback({ children }: { children: ReactNode }) {
   return <div className="feedback" role="alert">{children}</div>
 }
 
+const LOGIN_CREATURES: {
+  shape: BotShape; color: BotColor; size: number; top: string; left: string; delay: string; opacity: number
+}[] = [
+  { shape: 'flower', color: 'violet', size: 120, top: '14%', left: '10%', delay: '0s', opacity: .8 },
+  { shape: 'round', color: 'teal', size: 72, top: '22%', left: '84%', delay: '.8s', opacity: .7 },
+  { shape: 'star', color: 'gold', size: 92, top: '68%', left: '6%', delay: '1.6s', opacity: .65 },
+  { shape: 'bean', color: 'pink', size: 104, top: '76%', left: '88%', delay: '.4s', opacity: .75 },
+  { shape: 'square', color: 'sky', size: 64, top: '8%', left: '62%', delay: '2.1s', opacity: .55 },
+  { shape: 'clover', color: 'moss', size: 80, top: '86%', left: '34%', delay: '1.2s', opacity: .6 },
+  { shape: 'round', color: 'ember', size: 56, top: '40%', left: '94%', delay: '2.6s', opacity: .5 },
+  { shape: 'flower', color: 'pearl', size: 88, top: '48%', left: '3%', delay: '1s', opacity: .45 },
+]
+
 function LoginView({ onLogin, onSignup, onForgot }: {
   onLogin: (user: User) => void; onSignup: (mode: SignupMode) => void; onForgot: () => void;
 }) {
@@ -202,6 +215,14 @@ function LoginView({ onLogin, onSignup, onForgot }: {
   }
 
   return <main className="login-shell">
+    <div className="login-creatures" aria-hidden="true">
+      {LOGIN_CREATURES.map((creature, index) => (
+        <span key={index} className="login-creature"
+          style={{ top: creature.top, left: creature.left, animationDelay: creature.delay, opacity: creature.opacity }}>
+          <Creature shape={creature.shape} color={creature.color} size={creature.size} />
+        </span>
+      ))}
+    </div>
     <section className="login-card">
       <Brand />
       {!choices && <AuthModes mode="login" pending={!registration} change={() => onSignup(registration ?? 'invite')} />}

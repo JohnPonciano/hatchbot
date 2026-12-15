@@ -165,7 +165,7 @@ function SkillInstallDialog({ skill, bots, onClose, onDone, onError }: {
   }
 
   return <TemplateDialog title={`Skill: ${SKILL_LABELS[skill.id] ?? skill.id}`} close={onClose}>
-    <form className="login-form template-form" onSubmit={submit}>
+    <form className="login-form template-form skill-install-dialog" onSubmit={submit}>
       <p className="template-help">{skill.description}</p>
       <fieldset className="template-tool-picker"><legend>O que você quer fazer?</legend>
         <label><input type="radio" name="skill-mode" checked={mode === 'existing'} disabled={!bots.length}

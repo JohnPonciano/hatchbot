@@ -125,6 +125,16 @@ class PushSession(requests.Session):
         return super().post(url, allow_redirects=False, **kwargs)
 
 
+def preview_text(content: str, limit: int = 140) -> str:
+    """Prévia legível da resposta para a notificação: sem Markdown, em uma linha."""
+    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", content)
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"(?m)^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)", "", text)
+    text = re.sub(r"[`*_~]+", "", text)
+    text = " ".join(text.split())
+    return text[:limit - 1].rstrip() + "…" if len(text) > limit else text
+
+
 def deliver(subscription: dict, payload: dict, config: Settings) -> int:
     # Keep the request on the prevalidated browser push service.
     with PushSession() as session:
@@ -173,6 +183,31 @@ def process_delivery(conn: Connection) -> bool:
             payload = {"kind": job["kind"], "bot": str(job["bot_id"]) if job["bot_id"] else None}
             if job["alert_message_id"] is not None:
                 payload["event"] = str(job["alert_message_id"])
+            # Prévia da resposta e nome/ícone do agente: o payload vai cifrado com as chaves
+            # da assinatura, então só o aparelho da pessoa lê o texto.
+            preview_row = None
+            if job["alert_message_id"] is not None:
+                preview_row = conn.execute(
+                    "SELECT content, bot_name FROM messages WHERE id = %s",
+                    (job["alert_message_id"],),
+                ).fetchone()
+            elif job["kind"] == "message":
+                preview_row = conn.execute(
+                    """SELECT m.content, m.bot_name FROM messages m
+                       JOIN conversations c ON c.id = m.conversation_id
+                       WHERE c.user_id = %s AND c.bot_id IS NOT DISTINCT FROM %s::uuid
+                         AND m.role = 'assistant'
+                       ORDER BY m.id DESC LIMIT 1""",
+                    (job["owner_id"], job["bot_id"]),
+                ).fetchone()
+            if preview_row is not None:
+                text = preview_text(str(preview_row["content"]))
+                if text:
+                    payload["body"] = text
+                if preview_row["bot_name"]:
+                    payload["title"] = str(preview_row["bot_name"])
+            if job["bot_id"]:
+                payload["icon"] = f"/api/bots/{job['bot_id']}/icon.png"
             status = deliver(
                 {"endpoint": job["endpoint"], "keys": {key: job[key] for key in ("p256dh", "auth")}},
                 payload,

@@ -1558,6 +1558,64 @@ def unpublish_template(template_id: UUID, conn: DB, user: CurrentUser) -> Respon
     return Response(status_code=204)
 
 
+BOT_ICON_COLORS = {
+    "teal": "#4fb8a4", "violet": "#8b5cf6", "pink": "#ec4899", "sky": "#3b82f6",
+    "moss": "#4ade80", "ember": "#f97316", "gold": "#facc15", "pearl": "#e7e5e4",
+}
+
+
+def _bot_icon_png(name: str, color: str, shape: str) -> bytes:
+    import io
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    hex_color = BOT_ICON_COLORS.get(color, "#e7e5e4")
+    rgb = tuple(int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    image = Image.new("RGBA", (192, 192), (16, 16, 20, 255))
+    draw = ImageDraw.Draw(image)
+    if shape == "square":
+        draw.rounded_rectangle([28, 28, 164, 164], radius=36, fill=rgb)
+    elif shape == "bean":
+        draw.ellipse([18, 52, 174, 140], fill=rgb)
+    elif shape == "flower":
+        for cx, cy in ((96, 48), (144, 96), (96, 144), (48, 96)):
+            draw.ellipse([cx - 30, cy - 30, cx + 30, cy + 30], fill=rgb)
+        draw.ellipse([66, 66, 126, 126], fill=rgb)
+    else:
+        draw.ellipse([28, 28, 164, 164], fill=rgb)
+    initials = "".join(word[0] for word in name.split()[:2]).upper() or "Z"
+    try:
+        font = ImageFont.truetype("DejaVuSans-Bold.ttf", 72)
+    except OSError:
+        font = ImageFont.load_default(size=72)
+    luminance = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+    ink = (17, 17, 17) if luminance > 150 else (255, 255, 255)
+    box = draw.textbbox((0, 0), initials, font=font)
+    draw.text(
+        ((192 - (box[2] - box[0])) / 2 - box[0], (192 - (box[3] - box[1])) / 2 - box[1]),
+        initials, font=font, fill=ink,
+    )
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+@router.get("/bots/{bot_id}/icon.png")
+def bot_icon(bot_id: UUID, conn: DB) -> Response:
+    """Ícone do agente para notificações PWA: só nome/cores públicas do bot, sem segredos."""
+    with conn.transaction():
+        row = conn.execute(
+            "SELECT name, color, shape FROM bots WHERE id = %s", (bot_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Bot não encontrado.")
+    return Response(
+        _bot_icon_png(row["name"], row["color"], row["shape"]),
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
 @router.get("/bots/{bot_id}/browser")
 def bot_browser(bot_id: UUID, conn: DB, user: CurrentUser) -> browser.BrowserStatus:
     owned_bot(conn, user, bot_id)
