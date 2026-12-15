@@ -202,6 +202,89 @@ def public(rows: Sequence[dict]) -> list[dict]:
     ]
 
 
+LIBRARY_KINDS = {
+    "image": "a.mime LIKE 'image/%'",
+    "doc": "a.name ~* '\\.(pdf|docx?|odt)$'",
+    "sheet": "a.name ~* '\\.(xlsx?|ods|csv|tsv)$'",
+    "slides": "a.name ~* '\\.(pptx?|odp)$'",
+    "media": "a.mime LIKE 'audio/%' OR a.mime LIKE 'video/%'",
+    "text": "a.mime LIKE 'text/%' OR a.name ~* '\\.(md|json|xml|log|py|html?|txt)$'",
+}
+
+
+def library(
+    conn: Connection, company_id: UUID, user_id: UUID, *,
+    query: str = "", kind: str = "", limit: int = 60, offset: int = 0,
+) -> dict:
+    """Biblioteca da pessoa: todo arquivo enviado ou gerado, com origem e bot da conversa."""
+    conditions = ["a.company_id = %s", "a.user_id = %s"]
+    params: list = [company_id, user_id]
+    if query.strip():
+        conditions.append("a.name ILIKE %s")
+        params.append(f"%{query.strip()[:120]}%")
+    if kind in LIBRARY_KINDS:
+        conditions.append(LIBRARY_KINDS[kind])
+    origin_role = {"generated": "assistant", "sent": "user"}.get(kind)
+    latest = """LEFT JOIN LATERAL (
+        SELECT m.role, b.name AS bot_name FROM messages m
+        JOIN conversations c ON c.id = m.conversation_id
+        LEFT JOIN bots b ON b.id = c.bot_id
+        WHERE c.company_id = %s AND c.user_id = %s
+          AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements(
+                  CASE WHEN jsonb_typeof(m.payload->'attachments') = 'array'
+                       THEN m.payload->'attachments' ELSE '[]'::jsonb END
+              ) el WHERE el->>'id' = a.id::text
+          )
+        ORDER BY m.id DESC LIMIT 1
+    ) latest ON true"""
+    base_where = " AND ".join(conditions)
+    where = base_where
+    count_where = base_where
+    count_params = list(params)
+    if origin_role:
+        where += " AND latest.role = %s"
+        count_where = base_where + """ AND EXISTS (
+            SELECT 1 FROM messages m JOIN conversations c ON c.id = m.conversation_id
+            WHERE c.company_id = %s AND c.user_id = %s AND m.role = %s
+              AND EXISTS (
+                  SELECT 1 FROM jsonb_array_elements(
+                      CASE WHEN jsonb_typeof(m.payload->'attachments') = 'array'
+                           THEN m.payload->'attachments' ELSE '[]'::jsonb END
+                  ) el WHERE el->>'id' = a.id::text
+              ))"""
+        count_params = [*params, company_id, user_id, origin_role]
+    total_row = conn.execute(
+        f"SELECT count(*) AS n FROM attachments a WHERE {count_where}", count_params,
+    ).fetchone()
+    rows = conn.execute(
+        f"""SELECT a.id, a.name, a.mime, a.size, a.created_at,
+                   latest.role AS origin_role, latest.bot_name
+            FROM attachments a {latest}
+            WHERE {where}
+            ORDER BY a.created_at DESC, a.id DESC LIMIT %s OFFSET %s""",
+        # Ordem textual dos placeholders: lateral (empresa, pessoa) antes do WHERE.
+        [company_id, user_id, *params, *([origin_role] if origin_role else []), limit, offset],
+    ).fetchall()
+    return {
+        "items": [
+            {
+                "id": str(row["id"]), "name": row["name"], "mime": row["mime"],
+                "size": row["size"], "created_at": row["created_at"].isoformat(),
+                "origin": (
+                    "generated" if row["origin_role"] == "assistant"
+                    else "sent" if row["origin_role"] == "user" else None
+                ),
+                "bot_name": row["bot_name"],
+            }
+            for row in rows
+        ],
+        "total": int(total_row["n"]) if total_row else 0,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 def recent_files(
     conn: Connection, company_id: UUID, user_id: UUID, conversation_id: UUID, limit: int = 3,
     *, after_message_id: int = 0,
