@@ -158,11 +158,13 @@ def test_workers_run_distinct_bots_in_parallel_and_serialize_one_bot(database, m
     order = []
 
     def decide(self, context):
-        if context.message == 'Primeira tarefa.':
+        # A tarefa delegada pode vir acrescida de contexto/skills; a primeira linha é a tarefa.
+        message = context.message.split("\n")[0].strip()
+        if message == 'Primeira tarefa.':
             first_started.set()
             assert release_first.wait(7)
-        order.append(context.message)
-        return Reply(text=context.message)
+        order.append(message)
+        return Reply(text=message)
 
     def process():
         with database() as conn:
