@@ -3137,7 +3137,7 @@ class ChatCompletionsProvider:
         text = prompt_json(context)
         # "look": a captura vem como imagem; modelo só-texto recusaria, então cai para texto puro.
         images = (
-            [ImageInput(mime="image/jpeg", data=context.page.screenshot)]
+            [ImageInput(name="tela.jpg", mime="image/jpeg", data=context.page.screenshot)]
             if context.page.screenshot else None
         )
         try:

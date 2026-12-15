@@ -2,6 +2,9 @@
 
 from app.agent import describe, requires_handoff
 from app.providers import (
+    BotProfile,
+    BrowseContext,
+    ChatCompletionsProvider,
     ClickAt,
     Element,
     Look,
@@ -39,6 +42,27 @@ def test_describe_visual_steps():
     page = _page()
     assert "Clicando na tela" in describe(ClickAt(do="click_xy", x=0.97, y=0.88), page)
     assert "Olhando a tela" in describe(Look(do="look"), page)
+
+
+def test_browse_step_attaches_look_screenshot_as_image(monkeypatch):
+    seen = {}
+
+    def fake_complete(self, system, text, images=None, kind="browse", **kwargs):
+        seen["images"] = images
+        return '{"do":"done","summary":"vi a tela"}'
+
+    monkeypatch.setattr(ChatCompletionsProvider, "complete", fake_complete)
+    provider = ChatCompletionsProvider("https://ia.example/v1", "demo-model", "synthetic-token")
+    page = _page()
+    page.screenshot = "QUJD"
+    context = BrowseContext(
+        goal="olhe a tela", bot=BotProfile(name="Triagem", instructions="x", focus="messages"),
+        page=page, done_steps=[], step=0, max_steps=15,
+    )
+    step = provider.browse_step(context)
+    assert step.do == "done"
+    assert seen["images"] and seen["images"][0].name == "tela.jpg"
+    assert seen["images"][0].data == "QUJD"
 
 
 def test_screenshot_stays_out_of_prompt_json():
