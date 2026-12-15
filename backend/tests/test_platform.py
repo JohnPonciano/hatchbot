@@ -429,8 +429,8 @@ def test_plan_change_bot_and_seat_limits(database):  # noqa: F811
         ).fetchone()["n"]
         for index in range(5 - active):
             conn.execute(
-                """INSERT INTO users (company_id, email, name, password_hash, role)
-                   VALUES (%s, %s, %s, 'x', 'member')""",
+                """INSERT INTO users (id, company_id, email, name, password_hash, role)
+                   VALUES (gen_random_uuid(), %s, %s, %s, 'x', 'member')""",
                 (own_company, f"extra{index}@empresa.local", f"Extra {index}"),
             )
     invite = ana.post("/api/workspace/invitations", json={"email": "sexto@empresa.local"})
