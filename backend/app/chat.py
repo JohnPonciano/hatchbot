@@ -162,27 +162,58 @@ OnStep = Callable[[BotProfile | None, str], None]
 
 
 @dataclass
+class MemoryOutcome:
+    """Resultado de um remember: o texto para o modelo e, se virou cartão, o id pendente."""
+
+    text: str
+    pending_id: str | None = None
+    fact: str = ""
+
+
+@dataclass
 class MemoryHooks:
     """Memória longa dos bots: a API monta, com a pessoa e a empresa da conversa."""
 
-    remember: Callable[[BotProfile | None, str], str]
+    remember: Callable[[BotProfile | None, str], MemoryOutcome]
     forget: Callable[[BotProfile | None, Memory], str]
 
 
 def memory_hooks(
-    conn: Connection, company_id: UUID, user_id: UUID, context: ChatContext, *, since: datetime | None = None,
+    conn: Connection, company_id: UUID, user_id: UUID, context: ChatContext, *,
+    conversation_id: UUID | None = None, since: datetime | None = None,
 ) -> MemoryHooks:
     def name(bot: BotProfile | None) -> str:
         return HANNI_NAME if bot is None else bot.name
 
-    def remember(bot: BotProfile | None, fact: str) -> str:
-        text = bot_memory.remember(conn, company_id, user_id, name(bot), fact)
-        # A próxima etapa já vê o item novo.
-        with conn.transaction():
-            # Em transação própria: um SELECT solto abriria uma implícita e o rollback do fim
-            # do turno apagaria as respostas.
-            context.memories = bot_memory.load(conn, company_id, user_id, query=context.message, since=since)
-        return text
+    def remember(bot: BotProfile | None, fact: str) -> MemoryOutcome:
+        # Pedido explícito da pessoa confirma na hora; o que o bot forma por conta
+        # própria vira cartão de confirmação e não entra na memória antes do OK dela.
+        pending = conversation_id is not None and not bot_memory.asked_to_remember(context.message)
+        text, pending_id, stored = bot_memory.remember(
+            conn, company_id, user_id, name(bot), fact,
+            pending=pending, conversation_id=conversation_id,
+        )
+        if pending_id is not None and conversation_id is not None:
+            message_id = post(
+                conn, conversation_id, f"Posso guardar isto na memória? {stored}", name(bot),
+                "status",
+                {"action": "memory_proposal", "memory_id": pending_id,
+                 "fact": stored, "status": "pending"},
+            )
+            with conn.transaction():
+                conn.execute(
+                    "UPDATE bot_memories SET message_id = %s WHERE id = %s",
+                    (message_id, pending_id),
+                )
+        else:
+            # A próxima etapa já vê o item novo.
+            with conn.transaction():
+                # Em transação própria: um SELECT solto abriria uma implícita e o rollback do fim
+                # do turno apagaria as respostas.
+                context.memories = bot_memory.load(
+                    conn, company_id, user_id, query=context.message, since=since,
+                )
+        return MemoryOutcome(text=text, pending_id=pending_id, fact=stored)
 
     def forget(bot: BotProfile | None, item: Memory) -> str:
         text = bot_memory.forget(conn, company_id, user_id, item)
@@ -745,14 +776,19 @@ def run_turn(
         if isinstance(decision, (Remember, Forget)):
             step(bot, STEP_LABELS["remember" if isinstance(decision, Remember) else "forget"])
             with publish():
+                pending_card = False
                 if memory is None:
                     text = "A memória não está disponível nesta conversa."
                 elif isinstance(decision, Remember):
-                    text = memory.remember(bot, decision.fact)
+                    outcome = memory.remember(bot, decision.fact)
+                    text = outcome.text
+                    # Item pendente já virou cartão no chat; o status comum é só do confirmado.
+                    pending_card = outcome.pending_id is not None
                 else:
                     item = next((m for m in context.memories if m.n == decision.memory), None)
                     text = memory.forget(bot, item) if item else f"Não existe o item {decision.memory} na memória."
-                post(conn, conversation_id, text, bot_name, "status")
+                if not pending_card:
+                    post(conn, conversation_id, text, bot_name, "status")
             if context.last_step:
                 context.teammate_replies.append(
                     ChatMessage(role="assistant", content=text, bot_name=bot_name)

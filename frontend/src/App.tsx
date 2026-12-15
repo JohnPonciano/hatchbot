@@ -9,7 +9,7 @@ import { api, ApiError, errorMessage } from './api'
 import { Markdown } from './Markdown'
 import { ClearContextDialog, ContextMeter } from './ChatContext'
 import type { ChatContextUsage, ChatState } from './api'
-import type { AlertPayload, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, Task, User, WatchProposal } from './api'
+import type { AlertPayload, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, MemoryProposalPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { RoutineCard, RoutineDialog, RoutineForm, scheduleLabel } from './Routines'
 import { InstallMcpCard, McpCallCard } from './Mcp'
@@ -140,6 +140,44 @@ function Brand() {
 
 function Feedback({ children }: { children: ReactNode }) {
   return <div className="feedback" role="alert">{children}</div>
+}
+
+/** Cartão de memória proposta pelo agente: só entra na memória dos bots depois do OK da pessoa. */
+function MemoryProposalCard({ payload, report, onChanged }: {
+  payload: MemoryProposalPayload; report: (error: unknown) => void; onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
+
+  async function decide(approve: boolean) {
+    setBusy(approve ? 'approve' : 'reject')
+    try {
+      await api.reviewMemory(payload.memory_id, approve)
+      onChanged()
+    } catch (error) {
+      report(error)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const labels: Record<MemoryProposalPayload['status'], string> = {
+    pending: 'Esperando sua confirmação', confirmed: 'Guardado na memória', rejected: 'Não guardado',
+  }
+  return <div className={`card memory-card ${payload.status}`}>
+    <div className="card-heading">
+      <Brain size={16} />
+      <strong>Guardar na memória</strong>
+      <span className="status-pill soon">memória</span>
+    </div>
+    <p className="card-summary">{payload.fact}</p>
+    {payload.status === 'pending' ? <>
+      <p className="mcp-warning">O agente quer lembrar disto nas próximas conversas. Só entra na memória depois do seu OK.</p>
+      <div className="card-actions">
+        <button className="primary small" disabled={!!busy} onClick={() => void decide(true)}><Check size={15} /> {busy === 'approve' ? 'Guardando…' : 'Guardar'}</button>
+        <button className="secondary small" disabled={!!busy} onClick={() => void decide(false)}><X size={15} /> {busy === 'reject' ? 'Recusando…' : 'Não guardar'}</button>
+      </div>
+    </> : <small role="status" className={`memory-status ${payload.status}`}>{labels[payload.status]}</small>}
+  </div>
 }
 
 const LOGIN_CREATURES: {
@@ -719,6 +757,9 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                         report={report} onChanged={() => { void refresh(); onSent() }} />
                     : message.payload?.action === 'install_mcp' && message.payload && 'url' in message.payload
                       ? <InstallMcpCard payload={message.payload as InstallMcpPayload} approvalId={message.approval_id}
+                        report={report} onChanged={() => { void refresh(); onSent() }} />
+                    : message.payload?.action === 'memory_proposal' && message.payload && 'memory_id' in message.payload
+                      ? <MemoryProposalCard payload={message.payload as MemoryProposalPayload}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
                     : (message.kind === 'mcp' || message.payload?.action === 'mcp_call' || message.payload?.action === 'google_call') && message.payload && 'tool' in message.payload
                       ? <McpCallCard payload={message.payload as McpCallPayload} approvalId={message.approval_id}

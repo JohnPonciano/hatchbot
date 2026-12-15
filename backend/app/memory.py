@@ -84,6 +84,20 @@ def terms(text: str) -> set[str]:
     return set(re.findall(r"[^\W_]{4,}", plain)) - STOP_WORDS
 
 
+REMEMBER_WORDS = ("lembr", "guard", "anot", "salv", "esquec", "memoriz", "grava", "fixa")
+
+
+def asked_to_remember(message: str) -> bool:
+    """A pessoa pediu em palavras para guardar ("lembra que...", "anota aí")?
+
+    Pedido explícito confirma na hora; o resto do que o bot forma vira cartão de
+    confirmação e só entra no contexto dos bots depois da aprovação.
+    """
+    folded = unicodedata.normalize("NFD", message.casefold())
+    plain = "".join(c for c in folded if not unicodedata.combining(c))
+    return any(word in plain for word in REMEMBER_WORDS)
+
+
 def load(
     conn: Connection, company_id: UUID, user_id: UUID, limit: int = CONTEXT_LIMIT,
     *, query: str = "", since: datetime | None = None,
@@ -91,6 +105,7 @@ def load(
     keywords = terms(query)
     rows = conn.execute(
         """SELECT id, content FROM bot_memories WHERE company_id = %s AND user_id = %s
+             AND status = 'confirmed'
              AND created_at >= COALESCE(%s::timestamptz, '-infinity')
            ORDER BY created_at DESC, id LIMIT %s""",
         (company_id, user_id, since, MEMORY_LIMIT if keywords else limit),
@@ -112,35 +127,73 @@ def load(
 
 def listing(conn: Connection, company_id: UUID, user_id: UUID) -> list[dict]:
     return conn.execute(
-        """SELECT id, content, saved_by, created_at FROM bot_memories
+        """SELECT id, content, saved_by, status, created_at FROM bot_memories
            WHERE company_id = %s AND user_id = %s ORDER BY created_at DESC, id""",
         (company_id, user_id),
     ).fetchall()
 
 
-def remember(conn: Connection, company_id: UUID, user_id: UUID, saved_by: str, fact: str) -> str:
+def remember(
+    conn: Connection, company_id: UUID, user_id: UUID, saved_by: str, fact: str,
+    *, pending: bool = False, conversation_id: UUID | None = None,
+) -> tuple[str, str | None, str]:
+    """Guarda o item e devolve (texto, id do item pendente ou None, fato gravado).
+
+    pending=True: o item nasce aguardando confirmação da pessoa e fica fora da
+    memória que os bots leem até a revisão (review).
+    """
     fact = " ".join(fact.split())[:300]
     if len(fact) < 3:
-        return "Não guardei: o item ficou curto demais."
+        return "Não guardei: o item ficou curto demais.", None, fact
     with conn.transaction():
         known = conn.execute(
-            "SELECT content FROM bot_memories WHERE company_id = %s AND user_id = %s",
+            "SELECT id, content, status FROM bot_memories WHERE company_id = %s AND user_id = %s",
             (company_id, user_id),
         ).fetchall()
-        if any(normal(row["content"]) == normal(fact) for row in known):
-            return f"Isso já estava na memória: {fact}"
-        conn.execute(
-            """INSERT INTO bot_memories (company_id, user_id, saved_by, content)
-               VALUES (%s, %s, %s, %s)""",
-            (company_id, user_id, saved_by[:80], fact),
-        )
+        for row in known:
+            if normal(row["content"]) == normal(fact):
+                if row["status"] == "pending":
+                    return f"Isso já está aguardando sua confirmação: {fact}", None, fact
+                return f"Isso já estava na memória: {fact}", None, fact
+        inserted = conn.execute(
+            """INSERT INTO bot_memories (company_id, user_id, saved_by, content, status,
+                   conversation_id)
+               VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+            (company_id, user_id, saved_by[:80], fact,
+             "pending" if pending else "confirmed", conversation_id),
+        ).fetchone()
+        assert inserted is not None
         conn.execute(
             """DELETE FROM bot_memories WHERE id IN (
                    SELECT id FROM bot_memories WHERE company_id = %s AND user_id = %s
                    ORDER BY created_at DESC, id OFFSET %s)""",
             (company_id, user_id, MEMORY_LIMIT),
         )
-    return f"Guardei na memória: {fact}"
+    if pending:
+        return f"Pedi para confirmar antes de guardar: {fact}", str(inserted["id"]), fact
+    return f"Guardei na memória: {fact}", None, fact
+
+
+def review(
+    conn: Connection, company_id: UUID, user_id: UUID, memory_id: UUID, approve: bool,
+) -> tuple[str, int | None] | None:
+    """Aprova (o item entra na memória) ou recusa (o item sai). Devolve (status, message_id)."""
+    with conn.transaction():
+        if approve:
+            row = conn.execute(
+                """UPDATE bot_memories SET status = 'confirmed'
+                   WHERE id = %s AND company_id = %s AND user_id = %s AND status = 'pending'
+                   RETURNING message_id""",
+                (memory_id, company_id, user_id),
+            ).fetchone()
+            return ("confirmed", row["message_id"]) if row is not None else None
+        row = conn.execute(
+            """DELETE FROM bot_memories
+               WHERE id = %s AND company_id = %s AND user_id = %s AND status = 'pending'
+               RETURNING message_id""",
+            (memory_id, company_id, user_id),
+        ).fetchone()
+        return ("rejected", row["message_id"]) if row is not None else None
 
 
 def forget(conn: Connection, company_id: UUID, user_id: UUID, memory: Memory) -> str:

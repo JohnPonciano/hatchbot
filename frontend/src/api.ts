@@ -74,7 +74,7 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | MemoryProposalPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
@@ -341,6 +341,13 @@ export interface InstallMcpPayload {
   bot_name?: string
   result?: string
   status: 'review' | 'done' | 'rejected' | 'error'
+}
+
+export interface MemoryProposalPayload {
+  action: 'memory_proposal'
+  memory_id: string
+  fact: string
+  status: 'pending' | 'confirmed' | 'rejected'
 }
 
 export interface McpCallPayload {
@@ -1175,6 +1182,8 @@ export const api = {
   markRead: (botId?: string) => request<void>('/chat/read', { method: 'POST', body: { bot_id: botId } }),
   decide: (id: string, decision: 'approve' | 'reject', option?: 'base' | 'branch') =>
     request<{ id: string; status: ApprovalStatus }>(`/approvals/${id}/decide`, { method: 'POST', body: option ? { decision, option } : { decision } }),
+  reviewMemory: (memoryId: string, approve: boolean) =>
+    request<{ status: 'confirmed' | 'rejected' }>('/chat/memory-review', { method: 'POST', body: { memory_id: memoryId, approve } }),
   machine: (botId: string, signal?: AbortSignal) => request<MachineInfo>(`/bots/${botId}/machine`, { signal }),
   saveMachine: (botId: string, input: MachineInput) => request<MachineConfig>(`/bots/${botId}/machine`, { method: 'POST', body: input }),
   deleteMachine: (botId: string) => request<void>(`/bots/${botId}/machine`, { method: 'DELETE' }),
