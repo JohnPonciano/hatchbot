@@ -869,6 +869,36 @@ async function request<T>(
   return (text ? JSON.parse(text) : undefined) as T
 }
 
+export interface PlatformSettingsView {
+  agent: { agent: string; configured: string | null; environment: string | null }
+  models: {
+    models: Record<string, { value: string | null; configured: string | null; environment: string | null }>
+    coding: { provider: string; configured_provider: string | null; model: string | null; configured_model: string | null; environment_model: string | null }
+  }
+  features: Record<string, { value: boolean; configured: boolean | null; environment: boolean | null }>
+  mail: {
+    provider: string | null; issue: string | null; configured_provider: string | null
+    mail_from: string | null; configured_from: string | null
+    public_url: string | null; configured_public_url: string | null
+  }
+  limits: {
+    voice_max_seconds: { value: number; configured: number | null; environment: number | null }
+    voice_call_max_minutes: { value: number; configured: number | null; environment: number | null }
+    workstation_job_timeout: { value: number; configured: number | null; environment: number | null }
+    llm_timeout: { value: number; configured: number | null; environment: number | null }
+    credit_unit_usd: { value: number; configured: string | null; environment: string | null }
+  }
+}
+
+export interface PlatformSettingsInput {
+  signup_requests: boolean | null; registration: boolean | null
+  voice_enabled: boolean | null; workstation_enabled: boolean | null
+  email_provider: 'auto' | 'sendgrid' | 'smtp' | 'off' | null
+  mail_from: string | null; public_url: string | null
+  voice_max_seconds: number | null; voice_call_max_minutes: number | null
+  workstation_job_timeout: number | null; llm_timeout: number | null; credit_unit_usd: number | null
+}
+
 export const api = {
   me: (signal: AbortSignal) => request<User>('/me', { signal }),
   publicConfig: (signal: AbortSignal) => request<{ demo: boolean; registration: boolean; local_registration: boolean; signup_requests?: boolean }>('/auth/config', { signal }),
@@ -1084,6 +1114,9 @@ export const api = {
     models: { id: string; source: string; categories: string[] }[]
     sources: Record<string, string>; cached: boolean
   }>('/platform/settings/model-catalog', { signal }),
+  platformSettings: (signal?: AbortSignal) => request<PlatformSettingsView>('/platform/settings', { signal }),
+  updatePlatformSettings: (body: PlatformSettingsInput) =>
+    request<PlatformSettingsView>('/platform/settings', { method: 'PUT', body }),
   endImpersonation: () => request<void>('/impersonation/end', { method: 'POST' }),
   platformCompanyAccess: (id: string) => request<{ ok: boolean }>(`/platform/companies/${id}/access`, { method: 'POST' }),
   endCompanyAccess: () => request<void>('/company-access/end', { method: 'POST' }),

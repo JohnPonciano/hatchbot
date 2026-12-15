@@ -108,7 +108,9 @@ def run_call_tool(event: dict[str, Any]) -> str:
 
 
 def enabled() -> bool:
-    return os.getenv("VOICE_ENABLED", "0").strip() in {"1", "true", "on"}
+    from .platform import bool_setting
+
+    return bool_setting("voice_enabled", "VOICE_ENABLED", False)
 
 
 def model() -> str:
@@ -118,7 +120,9 @@ def model() -> str:
 
 
 def max_seconds() -> int:
-    return _bounded("VOICE_MAX_SECONDS", 120, 5, 600)
+    from .platform import int_setting
+
+    return int_setting("voice_max_seconds", "VOICE_MAX_SECONDS", 120, 5, 600)
 
 
 def voices() -> list[dict[str, str]]:
@@ -141,7 +145,9 @@ def style_text(style: str) -> str:
 
 
 def call_max_minutes() -> int:
-    return _bounded("VOICE_CALL_MAX_MINUTES", 15, 1, 120)
+    from .platform import int_setting
+
+    return int_setting("voice_call_max_minutes", "VOICE_CALL_MAX_MINUTES", 15, 1, 120)
 
 
 def _bounded(name: str, default: int, low: int, high: int) -> int:

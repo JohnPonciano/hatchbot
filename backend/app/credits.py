@@ -87,11 +87,9 @@ def pack_label(sku: str, credits: int) -> str:
 
 
 def credit_unit_usd() -> float:
-    try:
-        value = float(os.getenv("CREDIT_UNIT_USD", "0.003"))
-    except ValueError:
-        return 0.003
-    return value if value > 0 else 0.003
+    from .platform import float_setting
+
+    return float_setting("credit_unit_usd", "CREDIT_UNIT_USD", 0.003, 0.0001, 1.0)
 
 
 def tier_prices(tier: Tier) -> tuple[float, float]:

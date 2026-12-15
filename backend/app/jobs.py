@@ -769,11 +769,15 @@ def develop(conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfil
             return
     try:
         if not data.get("job_id"):
+            from .platform import int_setting
+
             started = workstation.start(machine.key, {
                 "repo": machine.repo, "base": machine.base_branch,
                 "branch": data["branch"] if machine.repo else machine.base_branch,
                 "goal": job["goal"], "agent": machine.agent, "agent_key": key, "github_token": github,
-                "author": bot.name, **workstation.endpoint_for(machine, conn),
+                "author": bot.name,
+                "timeout": int_setting("workstation_job_timeout", "WORKSTATION_JOB_TIMEOUT", 1800, 60, 3600),
+                **workstation.endpoint_for(machine, conn),
             })
             data["job_id"] = started["id"]
             with conn.transaction():

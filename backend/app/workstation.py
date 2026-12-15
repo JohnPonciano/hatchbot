@@ -344,6 +344,10 @@ def branch_for(goal: str) -> str:
 
 
 def configured() -> bool:
+    from .platform import get_setting_cached
+
+    if get_setting_cached("workstation_enabled") == "0":
+        return False
     return bool(os.getenv("WORKSTATION_URL", "").strip())
 
 

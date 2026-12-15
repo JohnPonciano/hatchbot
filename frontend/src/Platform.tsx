@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage, signupSources } from './api'
 import type {
-  ApprovedSignup, PlatformAnnouncement, PlatformCompany, PlatformEvent, PlatformMetrics, PlatformOverview, PlatformSignup,
+  ApprovedSignup, PlatformAnnouncement, PlatformCompany, PlatformEvent, PlatformMetrics, PlatformOverview, PlatformSettingsView, PlatformSignup,
   PlatformUser, SignupStatus, User,
 } from './api'
 import { CompanyDrawer } from './PlatformCompany'
@@ -222,6 +222,13 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
     chat_rapido: '', chat_equilibrado: '', chat_avancado: '', voice_model: '',
     image_model: '', video_model: '', coding_provider: 'server', coding_model: '',
   })
+  const [settings, setSettings] = useState<PlatformSettingsView | null>(null)
+  const [controls, setControls] = useState({
+    signup_requests: '', registration: '', voice_enabled: '', workstation_enabled: '',
+    email_provider: '', mail_from: '', public_url: '',
+    voice_max_seconds: '', voice_call_max_minutes: '', workstation_job_timeout: '',
+    llm_timeout: '', credit_unit_usd: '',
+  })
 
   useEffect(() => {
     const controller = new AbortController()
@@ -229,7 +236,8 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
       api.platformDefaultAgent(controller.signal),
       api.platformModels(controller.signal),
       api.platformModelCatalog(controller.signal).catch(() => ({ models: [], sources: {}, cached: false })),
-    ]).then(([next, modelView, catalogView]) => {
+      api.platformSettings(controller.signal).catch(() => null),
+    ]).then(([next, modelView, catalogView, settingsView]) => {
       if (controller.signal.aborted) return
       setView(next)
       setAgent(next.agent)
@@ -245,6 +253,24 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
         coding_provider: modelView.coding.provider,
         coding_model: modelView.coding.configured_model ?? '',
       })
+      if (settingsView) {
+        setSettings(settingsView)
+        const triState = (entry?: { configured: boolean | null }) => entry?.configured === null || entry?.configured === undefined ? '' : entry.configured ? '1' : '0'
+        setControls({
+          signup_requests: triState(settingsView.features.signup_requests),
+          registration: triState(settingsView.features.registration),
+          voice_enabled: triState(settingsView.features.voice),
+          workstation_enabled: triState(settingsView.features.workstation),
+          email_provider: settingsView.mail.configured_provider ?? '',
+          mail_from: settingsView.mail.configured_from ?? '',
+          public_url: settingsView.mail.configured_public_url ?? '',
+          voice_max_seconds: settingsView.limits.voice_max_seconds.configured?.toString() ?? '',
+          voice_call_max_minutes: settingsView.limits.voice_call_max_minutes.configured?.toString() ?? '',
+          workstation_job_timeout: settingsView.limits.workstation_job_timeout.configured?.toString() ?? '',
+          llm_timeout: settingsView.limits.llm_timeout.configured?.toString() ?? '',
+          credit_unit_usd: settingsView.limits.credit_unit_usd.configured ?? '',
+        })
+      }
     }).catch(failure => { if (!controller.signal.aborted) fail(failure) })
     return () => controller.abort()
   }, [fail])
@@ -270,6 +296,39 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
       })
       setModels(updated)
     }, 'Modelos padrão atualizados para todas as empresas.')
+  }
+
+  function saveControls(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const tri = (value: string) => value === '' ? null : value === '1'
+    const num = (value: string) => value.trim() === '' ? null : Number(value)
+    void run(async () => {
+      const updated = await api.updatePlatformSettings({
+        signup_requests: tri(controls.signup_requests), registration: tri(controls.registration),
+        voice_enabled: tri(controls.voice_enabled), workstation_enabled: tri(controls.workstation_enabled),
+        email_provider: (controls.email_provider || null) as 'auto' | 'sendgrid' | 'smtp' | 'off' | null,
+        mail_from: controls.mail_from.trim() || null, public_url: controls.public_url.trim() || null,
+        voice_max_seconds: num(controls.voice_max_seconds),
+        voice_call_max_minutes: num(controls.voice_call_max_minutes),
+        workstation_job_timeout: num(controls.workstation_job_timeout),
+        llm_timeout: num(controls.llm_timeout), credit_unit_usd: num(controls.credit_unit_usd),
+      })
+      setSettings(updated)
+    }, 'Configurações da plataforma atualizadas.')
+  }
+
+  function triSelect(label: string, field: keyof typeof controls, hint: string) {
+    return <label>{label}<select value={controls[field]}
+      onChange={event => setControls(c => ({ ...c, [field]: event.target.value }))}>
+      <option value="">Usar o do servidor/ambiente</option>
+      <option value="1">Ligado</option>
+      <option value="0">Desligado</option>
+    </select><small>{hint}</small></label>
+  }
+
+  function numberField(label: string, field: keyof typeof controls, hint: string, step?: string) {
+    return <label>{label}<input type="number" min="0" step={step ?? '1'} value={controls[field]}
+      onChange={event => setControls(c => ({ ...c, [field]: event.target.value }))} /><small>{hint}</small></label>
   }
 
   function options(category: string, current: string) {
@@ -325,6 +384,39 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
           {modelSelect('Geração/edição de imagem', 'image_model', 'image', `Agora: ${models.models.image_model.value ?? '—'}`)}
           {modelSelect('Geração de vídeo', 'video_model', 'video', `Agora: ${models.models.video_model.value ?? '—'}`)}
           <button className="secondary">Salvar modelos para todas as empresas</button>
+        </form>
+      </>}
+    </section>
+
+    <section className="platform-drawer-section">
+      <h3>Acesso, e-mail, voz e limites</h3>
+      {!settings ? <p className="loading" role="status">Carregando configurações…</p> : <>
+        <p>Vazio volta ao valor do ambiente do servidor. Chaves e senhas continuam só no
+          ambiente — aqui ficam apenas escolhas e limites.</p>
+        <form className="platform-inline-form" onSubmit={saveControls}>
+          {triSelect('Pedido de acesso pelo site', 'signup_requests', `Agora: ${settings.features.signup_requests.value ? 'ligado' : 'desligado'}`)}
+          {triSelect('Cadastro automático por e-mail', 'registration', `Agora: ${settings.features.registration.value ? 'ligado' : 'desligado'}`)}
+          <label>Provedor de e-mail<select value={controls.email_provider}
+            onChange={event => setControls(c => ({ ...c, email_provider: event.target.value }))}>
+            <option value="">Automático do servidor</option>
+            <option value="sendgrid">SendGrid (DOT_SENDGRID_API_KEY)</option>
+            <option value="smtp">SMTP (DOT_SMTP_*)</option>
+            <option value="off">Desligado</option>
+          </select><small>Estado atual: {settings.mail.provider
+            ? `${settings.mail.provider} configurado`
+            : `pendente — ${settings.mail.issue ?? 'configure no servidor'}`}</small></label>
+          <label>Remetente verificado<input type="email" maxLength={254} value={controls.mail_from} placeholder={settings.mail.mail_from ?? 'noreply@seudominio.com'}
+            onChange={event => setControls(c => ({ ...c, mail_from: event.target.value }))} /><small>Vazio usa DOT_MAIL_FROM/DOT_SMTP_FROM.</small></label>
+          <label>URL pública do app<input type="url" maxLength={300} value={controls.public_url} placeholder={settings.mail.public_url ?? 'https://seudominio.com'}
+            onChange={event => setControls(c => ({ ...c, public_url: event.target.value }))} /><small>Usada nos links de convite e recuperação.</small></label>
+          {triSelect('Voz (mensagens e ligações)', 'voice_enabled', `Agora: ${settings.features.voice.value ? 'ligado' : 'desligado'}`)}
+          {numberField('Máx. por mensagem de voz (seg)', 'voice_max_seconds', `Agora: ${settings.limits.voice_max_seconds.value}`)}
+          {numberField('Máx. por ligação (min)', 'voice_call_max_minutes', `Agora: ${settings.limits.voice_call_max_minutes.value}`)}
+          {triSelect('Máquina de desenvolvimento dos bots', 'workstation_enabled', `Agora: ${settings.features.workstation.value ? 'ligado' : 'desligado'}`)}
+          {numberField('Timeout do agente de código (seg)', 'workstation_job_timeout', `Agora: ${settings.limits.workstation_job_timeout.value}`)}
+          {numberField('Timeout da IA do servidor (seg)', 'llm_timeout', `Agora: ${settings.limits.llm_timeout.value}`, '0.1')}
+          {numberField('Custo por crédito (US$)', 'credit_unit_usd', `Agora: ${settings.limits.credit_unit_usd.value}`, '0.0001')}
+          <button className="secondary">Salvar configurações para todas as empresas</button>
         </form>
       </>}
     </section>

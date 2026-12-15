@@ -84,16 +84,31 @@ MailSettings = RegistrationSettings | SendGridSettings
 
 
 def registration_enabled() -> bool:
-    return os.getenv("DOT_SIGNUP_ENABLED", "0") == "1"
+    from .platform import bool_setting
+
+    return bool_setting("registration_enabled", "DOT_SIGNUP_ENABLED", False)
 
 
 def mail_settings() -> MailSettings:
-    """Prefere a API SendGrid; SMTP continua disponível para instalações anteriores."""
+    """Provedor definido na Plataforma (ou automático): SendGrid primeiro, SMTP legado.
+
+    Chaves/host continuam no ambiente; o painel só escolhe o provedor, o remetente
+    (mail_from) e a URL pública (public_url), com o ambiente como fallback.
+    """
+    from .platform import get_setting_cached
+
+    provider_pref = get_setting_cached("email_provider") or "auto"
+    if provider_pref == "off":
+        raise ValueError("Envio de e-mail desligado na Plataforma.")
     api_key = os.getenv("DOT_SENDGRID_API_KEY", "").strip()
     host = os.getenv("DOT_SMTP_HOST", "").strip()
-    if not (api_key or host):
+    if provider_pref == "sendgrid" and not api_key:
+        raise ValueError("Configure DOT_SENDGRID_API_KEY no servidor.")
+    if provider_pref == "smtp" and not host:
+        raise ValueError("Configure DOT_SMTP_HOST no servidor.")
+    if provider_pref == "auto" and not (api_key or host):
         raise ValueError("Configure DOT_SENDGRID_API_KEY ou DOT_SMTP_HOST no servidor.")
-    public_url = os.getenv("DOT_PUBLIC_URL", "").strip().rstrip("/")
+    public_url = (get_setting_cached("public_url") or os.getenv("DOT_PUBLIC_URL", "")).strip().rstrip("/")
     try:
         endpoint = urlsplit(public_url)
         endpoint.port
@@ -118,11 +133,15 @@ def mail_settings() -> MailSettings:
         and endpoint.hostname in {"127.0.0.1", "localhost", "::1"}
     ):
         raise ValueError("Configure DOT_PUBLIC_URL com HTTPS.")
-    if api_key:
+    if api_key and provider_pref in ("auto", "sendgrid"):
         if (not api_key.startswith("SG.") or not api_key.isascii()
                 or any(char.isspace() for char in api_key)):
             raise ValueError("Confira o formato de DOT_SENDGRID_API_KEY.")
-        return SendGridSettings(public_url, mail_sender("DOT_MAIL_FROM", "DOT_SMTP_FROM"), api_key)
+        return SendGridSettings(
+            public_url,
+            mail_sender("DOT_MAIL_FROM", "DOT_SMTP_FROM", get_setting_cached("mail_from")),
+            api_key,
+        )
     security_setting = os.getenv("DOT_SMTP_SECURITY", "starttls").strip().lower()
     security: Literal["starttls", "tls"]
     if security_setting == "starttls":
@@ -149,15 +168,15 @@ def mail_settings() -> MailSettings:
         public_url,
         host,
         port,
-        mail_sender("DOT_SMTP_FROM", "DOT_MAIL_FROM"),
+        mail_sender("DOT_SMTP_FROM", "DOT_MAIL_FROM", get_setting_cached("mail_from")),
         security,
         username,
         password,
     )
 
 
-def mail_sender(primary: str, legacy: str) -> Address:
-    raw = os.getenv(primary, "").strip() or os.getenv(legacy, "").strip()
+def mail_sender(primary: str, legacy: str, override: str | None = None) -> Address:
+    raw = (override or "").strip() or os.getenv(primary, "").strip() or os.getenv(legacy, "").strip()
     try:
         message = EmailMessage()
         message["From"] = raw
