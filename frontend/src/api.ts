@@ -921,6 +921,7 @@ export interface GooglePluginStatus {
   connected: boolean
   drive_enabled: boolean
   write_enabled: boolean
+  tasks_enabled: boolean
   email: string | null
   bot_ids: string[]
 }

@@ -211,11 +211,13 @@ A interface mostra o provedor, o modelo e se existe uma chave salva. A chave fic
 
 O Google Gemini usa a chave da API do Google AI Studio. Para detalhes dos formatos, consulte a [API Gemini](https://ai.google.dev/api/generate-content), a [API de mensagens do Claude](https://platform.claude.com/docs/en/api/messages/create) e a [documentação da API xAI](https://docs.x.ai/developers).
 
-### Google pessoal (Gmail, Agenda e Drive)
+### Google pessoal (Gmail, Agenda, Drive, Docs, Sheets, Slides e Tarefas)
 
 Cada pessoa conecta a própria conta Google em **Plugins → Google → Conectar Google** e escolhe quais Zaibots podem acessá-la. O OAuth usa um **Web application** do Google Cloud, com a URI de redirecionamento `https://SEU-DOMINIO/api/plugins/google/callback` registrada também em `GOOGLE_REDIRECT_URI`. No servidor, configure `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` apenas nos secrets da implantação e ative as APIs Gmail, Google Calendar e Google Drive no mesmo projeto.
 
 Os escopos solicitados são `openid`, `email`, `gmail.modify`, `gmail.compose`, `calendar.events` e `drive`. A leitura roda imediatamente; toda alteração — criar rascunho, organizar um e-mail, criar evento, editar ou enviar um arquivo de texto — aparece primeiro como cartão de aprovação. O Gmail **nunca envia** mensagens, a Agenda não convida participantes e o Drive não compartilha, apaga nem move arquivos. Conexões feitas com os escopos antigos de leitura precisam ser refeitas para conceder as novas permissões.
+
+Docs, Sheets, Slides e Tarefas usam os [servidores MCP oficiais do Google Workspace](https://developers.google.com/workspace/guides/configure-mcp-servers) (`docsmcp`, `sheetsmcp`, `slidesmcp` e `tasksmcp` em `googleapis.com/mcp/v1`) com o mesmo login: o token de acesso da pessoa vai no cabeçalho `Authorization` de cada chamada `tools/call` e nunca entra no contexto do modelo. Para habilitar, ative no mesmo projeto do Google Cloud as APIs **Google Docs**, **Google Sheets**, **Google Slides** e **Google Tasks** e também os serviços MCP correspondentes (`docsmcp.googleapis.com`, `sheetsmcp.googleapis.com`, `slidesmcp.googleapis.com` e `tasksmcp.googleapis.com`). Docs, Sheets e Slides aceitam o escopo `drive` já concedido; Tarefas pede o escopo `tasks`, então quem conectou antes precisa reconectar uma vez. As ferramentas são fixas e estreitas (ler documento, trocar ou acrescentar texto, ler e escrever intervalos de planilha, ler e trocar texto em slides, listar, criar e concluir tarefas); ficam atrás de `search_tools` para não lotar o prompt, e toda alteração passa pelo cartão de aprovação.
 
 ### Ollama no Docker ou IA em outro computador
 

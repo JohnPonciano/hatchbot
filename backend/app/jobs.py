@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, google_plugins, heartbeat, mcp, memory, python_sandbox, routines, usage, workstation
+from . import agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, google_plugins, google_workspace, heartbeat, mcp, memory, python_sandbox, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -260,13 +260,20 @@ def chat_tools(
                 loaded[bot_id] = mcp.tools_for_bot(conn, owner, bot_id, allow_external_ai)
         return loaded[bot_id]
 
-    def specs(bot: BotProfile | None) -> list[ToolSpec]:
+    def lists(bot: BotProfile | None) -> tuple[list[ToolSpec], list[ToolSpec]]:
+        """(no prompt, atrás de search_tools). Docs/Sheets/Slides/Tarefas do Google esperam
+        na busca: são muitas e só entram quando o pedido é sobre elas."""
         tools = of(bot)
         bot_id = bot_ids.get(id(bot)) if bot is not None else None
         personal = (google_plugins.specs(conn, owner.company_id, owner.user_id, bot_id)
                     if allow_external_ai and bot_id is not None else [])
+        workspace = [spec for spec in personal if spec.name in google_workspace.TOOLS]
+        core = [spec for spec in personal if spec.name not in google_workspace.TOOLS]
         visible, deferred = split_mcp_tools(tools.specs if tools else [])
-        offered = visible + personal
+        return visible + core, deferred + workspace
+
+    def specs(bot: BotProfile | None) -> list[ToolSpec]:
+        offered, deferred = lists(bot)
         if deferred:
             offered.append(search_tools_spec())
         return offered
@@ -274,8 +281,7 @@ def chat_tools(
     def run(bot: BotProfile | None, decision: UseTool, bot_name: str) -> ToolResult | None:
         bot_id = bot_ids.get(id(bot)) if bot is not None else None
         if decision.server == SEARCH_SERVER and decision.tool == "search_tools":
-            tools = of(bot)
-            deferred = split_mcp_tools(tools.specs if tools else [])[1]
+            deferred = lists(bot)[1]
             found = search_specs(deferred, str(decision.arguments.get("query") or ""))
             text = describe_specs(found) if found else (
                 "Nenhuma ferramenta encontrada para essa busca. Tente palavras do nome "
