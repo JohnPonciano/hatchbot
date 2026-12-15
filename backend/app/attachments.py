@@ -238,10 +238,13 @@ def library(
           )
         ORDER BY m.id DESC LIMIT 1
     ) latest ON true"""
-    where = " AND ".join(conditions)
+    base_where = " AND ".join(conditions)
+    where = base_where
+    count_where = base_where
+    count_params = list(params)
     if origin_role:
         where += " AND latest.role = %s"
-        count_where = where.replace("latest.role", """EXISTS (
+        count_where = base_where + """ AND EXISTS (
             SELECT 1 FROM messages m JOIN conversations c ON c.id = m.conversation_id
             WHERE c.company_id = %s AND c.user_id = %s AND m.role = %s
               AND EXISTS (
@@ -249,11 +252,8 @@ def library(
                       CASE WHEN jsonb_typeof(m.payload->'attachments') = 'array'
                            THEN m.payload->'attachments' ELSE '[]'::jsonb END
                   ) el WHERE el->>'id' = a.id::text
-              ))""")
+              ))"""
         count_params = [*params, company_id, user_id, origin_role]
-    else:
-        count_where = where
-        count_params = list(params)
     total_row = conn.execute(
         f"SELECT count(*) AS n FROM attachments a WHERE {count_where}", count_params,
     ).fetchone()
