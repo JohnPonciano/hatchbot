@@ -83,4 +83,5 @@ def send_reset(settings: MailSettings, email: str, token: str) -> bool:
         f"{settings.public_url}/#redefinir={token}\n\n"
         "Se você não fez este pedido, ignore esta mensagem. Sua senha atual continua válida.",
         action_url=f"{settings.public_url}/#redefinir={token}",
+        action_label="Redefinir senha",
     )

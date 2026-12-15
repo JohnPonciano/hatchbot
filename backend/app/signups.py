@@ -193,6 +193,7 @@ def send_welcome(settings: MailSettings, approved: dict[str, Any]) -> bool:
         f"{approved['link']}\n\n"
         "Se você não pediu este acesso, pode ignorar esta mensagem.",
         action_url=approved["link"],
+        action_label="Criar minha senha e entrar",
     )
 
 
@@ -205,6 +206,7 @@ def send_member_invite(settings: MailSettings, email: str, company: str, role: s
         f"{link}\n\n"
         "Se não esperava este convite, pode ignorar esta mensagem.",
         action_url=link,
+        action_label="Aceitar convite",
     )
 
 
