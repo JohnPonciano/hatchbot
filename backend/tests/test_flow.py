@@ -749,6 +749,27 @@ def test_operator_provisions_enterprise_when_demo_is_disabled(database, monkeypa
         assert browser.get("/api/workspace").json()["name"] == "Empresa Piloto"
 
 
+def test_bot_created_with_explicit_skills(database):
+    with client() as browser:
+        login(browser)
+        created = browser.post("/api/bots", json={
+            "name": "Montado à mão", "focus": "messages",
+            "instructions": "Leia o WhatsApp e resuma quem chamou.",
+            "skills": ["pesquisa-confiavel"],
+        })
+        assert created.status_code == 201, created.text
+        bot = created.json()
+        assert bot["skills"] == ["pesquisa-confiavel"]
+        assert "pesquisa-confiavel" in bot["instructions"]
+        assert "triagem-caixa-de-entrada" not in bot["instructions"]
+        assert browser.get("/api/skills").json()["skills"]
+        invalid = browser.post("/api/bots", json={
+            "name": "Inválido", "focus": "custom", "instructions": "faz algo",
+            "skills": ["inventada"],
+        })
+        assert invalid.status_code == 422
+
+
 def test_hanni_suggests_private_specialist_and_creates_it_once(database):
     with client() as owner, client() as colleague:
         login(owner)

@@ -2,7 +2,7 @@ import { Check, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
-import type { Bot, BotInput, ModelTier } from './api'
+import type { Bot, BotInput, ModelTier, SkillInfo } from './api'
 import { focusOptions, focuses, modelTiers, tierOptions, toneOptions, tones } from './catalog'
 import { BotMcpPicker } from './Mcp'
 
@@ -41,6 +41,35 @@ export function TierPicker({ value, onChange }: { value: ModelTier; onChange: (t
 import { Creature } from './Egg'
 import { LookPicker } from './Hatch'
 
+/** Escolha de skills específicas do bot; sem escolher, o ZaiZai combina pelas instruções. */
+export function SkillPicker({ value, onChange }: { value: string[]; onChange: (skills: string[]) => void }) {
+  const [catalog, setCatalog] = useState<SkillInfo[] | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    api.skills(controller.signal).then(view => { if (!controller.signal.aborted) setCatalog(view.skills) }).catch(() => undefined)
+    return () => controller.abort()
+  }, [])
+  const universal = catalog?.find(skill => skill.universal)
+  const specifics = catalog?.filter(skill => !skill.universal) ?? []
+  function toggle(id: string, on: boolean) {
+    const next = on ? [...value, id] : value.filter(item => item !== id)
+    onChange(next.slice(0, 3))
+  }
+  return <fieldset className="drawer-section skill-picker"><legend>Skills deste bot</legend>
+    {universal && <label><input type="checkbox" checked disabled />
+      <span><strong>Verificação e parada segura</strong><small>Sempre ligada, em todos os bots</small></span></label>}
+    {specifics.map(skill => <label key={skill.id}>
+      <input type="checkbox" checked={value.includes(skill.id)}
+        onChange={event => toggle(skill.id, event.target.checked)} />
+      <span><strong>{skill.id}</strong><small>{skill.description}</small></span>
+    </label>)}
+    {!catalog && <p className="muted">Carregando skills…</p>}
+    <p className="tier-hint">Escolha até 3 para montar este agente sob medida. Sem escolher nenhuma,
+      combinamos automaticamente pelo trabalho descrito nas instruções. As escolhidas entram no
+      briefing do bot e viajam junto se ele virar template no Marketplace.</p>
+  </fieldset>
+}
+
 /** Painel lateral com as configurações do bot: carinha, papel, tom, instruções e apps. */
 export function BotSettings({ bot, saving, save, close, onAutonomyChange }: {
   bot: Bot; saving: boolean; save: (input: BotInput, id?: string) => Promise<boolean>;
@@ -48,7 +77,7 @@ export function BotSettings({ bot, saving, save, close, onAutonomyChange }: {
 }) {
   const [profile, setProfile] = useState<BotInput>({
     name: bot.name, focus: bot.focus, tone: bot.tone, color: bot.color, shape: bot.shape, instructions: bot.instructions,
-    model_tier: bot.model_tier ?? 'equilibrado',
+    model_tier: bot.model_tier ?? 'equilibrado', skills: bot.skills ?? [],
   })
   const [autonomy, setAutonomy] = useState(bot.external_autonomy ?? false)
   const [autonomyBusy, setAutonomyBusy] = useState(false)
@@ -99,8 +128,9 @@ export function BotSettings({ bot, saving, save, close, onAutonomyChange }: {
         }}>
           {toneOptions.map(value => <option key={value} value={value}>{tones[value].label}</option>)}
         </select></label>
-        <label>Instruções<textarea value={profile.instructions} maxLength={1500} rows={4} required
+        <label>Instruções<textarea value={profile.instructions} maxLength={4000} rows={4} required
           onChange={event => setProfile({ ...profile, instructions: event.target.value })} /></label>
+        <SkillPicker value={profile.skills ?? []} onChange={skills => setProfile({ ...profile, skills })} />
         <TierPicker value={profile.model_tier ?? 'equilibrado'} onChange={model_tier => setProfile({ ...profile, model_tier })} />
         <fieldset className="drawer-section"><legend>Ações externas</legend>
           <p className="tier-hint">Escolha como {bot.name} usa navegador, ferramentas conectadas e publicação. A mudança é salva na hora e vale apenas para este Zaibot.</p>

@@ -34,11 +34,24 @@ class BotInput(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
     ]
     focus: BotFocus
+    # Skills específicas do catálogo embutido; vazio = combinação automática no uso.
+    skills: Annotated[list[str], Field(max_length=6)] = Field(default_factory=list)
     tone: BotTone = "friendly"
     color: BotColor = "pearl"
     shape: BotShape = "round"
     model_tier: ModelTier = "equilibrado"
     default_plugins: Annotated[list[str], Field(max_length=3)] = Field(default_factory=list)
+
+    @field_validator("skills")
+    @classmethod
+    def known_skills(cls, value: list[str]) -> list[str]:
+        from . import bot_skills
+
+        known = {skill.id for skill in bot_skills.SKILLS}
+        picked = [item for item in dict.fromkeys(value) if item in known]
+        if len(picked) != len(value):
+            raise ValueError("Escolha skills do catálogo do ZaiZai.")
+        return picked
 
     @field_validator("default_plugins")
     @classmethod

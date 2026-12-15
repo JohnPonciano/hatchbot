@@ -6,6 +6,7 @@ import type { Bot, BotInput, TemplateCatalog, TemplateListing, TemplatePackage }
 import { Creature } from './Egg'
 import { focuses, modelTiers, tones } from './catalog'
 import { starterBots } from './starterBots'
+import { SkillPicker } from './Bots'
 
 type Tool = TemplateCatalog['tools'][number]
 type TemplateSelection = { template: TemplatePackage; listing?: TemplateListing }
@@ -51,6 +52,7 @@ function TemplateEditor({ bot, tools, published, onError }: {
   const [instructions, setInstructions] = useState(bot.instructions)
   const [description, setDescription] = useState('')
   const [selected, setSelected] = useState(bot.default_plugins ?? [])
+  const [skills, setSkills] = useState(bot.skills ?? [])
   const [reviewed, setReviewed] = useState(false)
   const [busy, setBusy] = useState<'publish' | 'export' | null>(null)
   const [error, setError] = useState('')
@@ -65,6 +67,7 @@ function TemplateEditor({ bot, tools, published, onError }: {
       bot: {
         name: name.trim(), instructions: instructions.trim(), focus: bot.focus, tone: bot.tone,
         color: bot.color, shape: bot.shape, model_tier: bot.model_tier, default_plugins: selected,
+        skills,
       },
     }
     try {
@@ -101,6 +104,7 @@ function TemplateEditor({ bot, tools, published, onError }: {
         {tool.name}
       </label>)}
     </fieldset>
+    <SkillPicker value={skills} onChange={next => { setSkills(next); setReviewed(false) }} />
     <p className="template-help">Ao publicar, qualquer pessoa com conta neste servidor pode ver e copiar o template.</p>
     <label className="template-review-check">
       <input type="checkbox" checked={reviewed} disabled={!!busy} onChange={event => setReviewed(event.target.checked)} />
@@ -165,6 +169,9 @@ function TemplateReview({ selection, tools, installed, withdrawn, onError }: {
       </div>
     </div>
     <ToolLabels bot={bot} tools={tools} />
+    {!!bot.skills?.length && <ul className="template-tools" aria-label="Skills incluídas">
+      {bot.skills.map(skill => <li key={skill}><span className="status-pill soon">{skill}</span></li>)}
+    </ul>}
     <h3>Instruções do template</h3>
     <p className="template-instructions">{bot.instructions}</p>
     {!!bot.default_plugins?.length && <p className="template-help">Conecte suas contas no navegador do bot quando precisar usar essas ferramentas.</p>}

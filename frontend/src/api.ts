@@ -464,6 +464,14 @@ export interface BotInput {
   shape: BotShape
   model_tier?: ModelTier
   default_plugins?: string[]
+  /** Skills específicas escolhidas; vazio/ausente combina automaticamente. */
+  skills?: string[]
+}
+
+export interface SkillInfo {
+  id: string
+  description: string
+  universal: boolean
 }
 
 export interface BotSuggestion {
@@ -945,6 +953,7 @@ export const api = {
   memberTemporaryPassword: (id: string) =>
     request<{ password: string; expires_in_hours: number }>(`/workspace/members/${id}/temporary-password`, { method: 'POST' }),
   memories: (signal?: AbortSignal) => request<BotMemory[]>('/memories', { signal }),
+  skills: (signal?: AbortSignal) => request<{ skills: SkillInfo[] }>('/skills', { signal }),
   agentDocs: (signal?: AbortSignal) => request<AgentDocs>('/me/agent-docs', { signal }),
   updateAgentDocs: (body: Partial<AgentDocs>) => request<AgentDocs>('/me/agent-docs', { method: 'PUT', body }),
   forgetMemory: (id: string) => request<void>(`/memories/${id}`, { method: 'DELETE' }),
