@@ -1077,7 +1077,7 @@ def my_companies(conn: DB, user: CurrentUser) -> dict:
         companies.append({
             "company_id": str(row["company_id"]), "name": row["name"],
             "role": row["role"], "user_id": str(row["user_id"]) if row["user_id"] else None,
-            "suspended": bool(row["suspended_at"]),
+            "suspended": bool(row["suspended"]),
             "via_platform": row["user_id"] is None,
         })
     return {"companies": companies, "platform_admin": user.platform_admin}
