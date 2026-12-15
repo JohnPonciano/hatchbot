@@ -745,7 +745,7 @@ def test_operator_provisions_enterprise_when_demo_is_disabled(database, monkeypa
         )
         admin = accept_member(browser, token, "Operadora")
         assert admin["company"] == "Empresa Piloto" and admin["role"] == "admin"
-        assert admin["allow_external_ai"] is False
+        assert admin["allow_external_ai"] is True
         assert browser.get("/api/workspace").json()["name"] == "Empresa Piloto"
 
 
@@ -878,7 +878,7 @@ def test_public_registration_creates_workspace_and_team(database, registration_m
         created = owner.post("/api/auth/registration/accept", json=submitted)
         assert created.status_code == 201, created.text
         assert created.json()["role"] == "admin" and created.json()["company"] == "Acme"
-        assert created.json()["email"] == recipient and created.json()["allow_external_ai"] is False
+        assert created.json()["email"] == recipient and created.json()["allow_external_ai"] is True
         assert "Secure" in created.headers["set-cookie"]
         assert owner.get("/api/workspace").json()["members"][0]["email"] == recipient
         assert owner.post("/api/auth/registration/accept", json=submitted).status_code == 404
