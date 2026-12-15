@@ -977,6 +977,7 @@ def _login_candidates(conn: Connection, payload: Login) -> list[dict]:
     ).fetchall()
     matched = []
     expired = False
+    suspended_seen = False
     for raw in rows:
         row = dict(raw)
         if not verify_password(payload.password, row.pop("password_hash")):
@@ -987,9 +988,14 @@ def _login_candidates(conn: Connection, payload: Login) -> list[dict]:
             expired = True
             continue
         if suspended and not row["platform_admin"]:
+            suspended_seen = True
             continue
         matched.append(row)
-    return matched if matched else ([{"_expired": True}] if expired else [])
+    if matched:
+        return matched
+    if suspended_seen:
+        return [{"_suspended": True}]
+    return [{"_expired": True}] if expired else []
 
 
 @router.post("/login")
@@ -1000,6 +1006,10 @@ def login(payload: Login, response: Response, conn: DB, dot_session: SessionToke
     if candidates[0].get("_expired"):
         raise HTTPException(
             401, "Essa senha temporária expirou. Peça uma nova ao administrador do workspace."
+        )
+    if candidates[0].get("_suspended"):
+        raise HTTPException(
+            403, "O acesso desta empresa está suspenso. Fale com o suporte do ZaiZai."
         )
     if payload.company_id is None and len(candidates) > 1:
         raise HTTPException(409, detail={
