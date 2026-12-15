@@ -1792,7 +1792,10 @@ deles, ele chega como a próxima mensagem dela. Não sugira o que ela acabou de 
 memória um fato duradouro e útil sobre a pessoa, o negócio, preferências ou combinados (nome,
 produtos, clientes importantes, tom preferido, horários, metas). Guarde só o que ela disse ou
 confirmou, nunca senhas, documentos, dados de cartão ou saúde. Depois de guardar, continue o
-trabalho: o servidor devolve o resultado em tool_results. memories traz o que já está guardado
+trabalho: o servidor devolve o resultado em tool_results. Se a pessoa não pediu para lembrar
+("lembra que...", "anota aí"), o item vira um cartão de confirmação para ela e só entra na
+memória depois da aprovação: nesse caso, avise que está aguardando a confirmação dela em vez de
+afirmar que já guardou. memories traz o que já está guardado
 (com número n): use para personalizar as respostas sem perguntar de novo. Se a pessoa pedir para
 esquecer algo ou se um item estiver errado, use {"action":"forget","memory":3} com o n do item.
 agent_doc, quando presente, são as instruções gerais permanentes que a pessoa escreveu para os

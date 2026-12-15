@@ -16,6 +16,7 @@ from urllib.parse import quote, unquote, urlsplit
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -3038,7 +3039,10 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
                         conn, IntegrationOwner(user.company_id, user.id), user.allow_external_ai,
                         conversation_id, bot_ids, chat_turn=chat_turn,
                     ),
-                    memory_hooks(conn, user.company_id, user.id, context, since=cleared_at),
+                    memory_hooks(
+                        conn, user.company_id, user.id, context,
+                        conversation_id=conversation_id, since=cleared_at,
+                    ),
                     steps,
                     steps.delta,
                     chat_turn=chat_turn,
@@ -3846,6 +3850,27 @@ def clear_memories(conn: DB, user: CurrentUser) -> Response:
             (user.company_id, user.id),
         )
     return Response(status_code=204)
+
+
+class MemoryReview(Payload):
+    memory_id: UUID
+    approve: bool
+
+
+@router.post("/chat/memory-review")
+def review_memory_review(payload: MemoryReview, conn: DB, user: CurrentUser) -> dict:
+    """Cartão de memória do chat: aprovar põe o item na memória dos bots; recusar apaga."""
+    with conn.transaction():
+        reviewed = memory.review(conn, user.company_id, user.id, payload.memory_id, payload.approve)
+        if reviewed is None:
+            raise HTTPException(404, "Esse item já não está aguardando confirmação.")
+        status, message_id = reviewed
+        if message_id is not None:
+            conn.execute(
+                "UPDATE messages SET payload = payload || %s WHERE id = %s",
+                (Jsonb({"status": status}), message_id),
+            )
+    return {"status": status}
 
 
 @router.delete("/memories/{memory_id}", status_code=204)

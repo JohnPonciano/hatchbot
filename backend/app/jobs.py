@@ -539,7 +539,8 @@ def resume_browse(
                         conn, owner, allow_external_ai, conversation_id, bot_ids, chat_turn=chat_turn, lock_turn=False,
                     ),
                     memory=memory_hooks(
-                        conn, owner.company_id, owner.user_id, context, since=job["context_cleared_at"],
+                        conn, owner.company_id, owner.user_id, context,
+                        conversation_id=conversation_id, since=job["context_cleared_at"],
                     ),
                     resumed_steps=data["steps"], chat_turn=chat_turn,
                 )

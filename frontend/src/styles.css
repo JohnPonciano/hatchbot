@@ -1462,6 +1462,10 @@ h1, h2, p { margin: 0; }
 .mcp-status { color: var(--muted); }
 .mcp-status.done { color: var(--success, #3c9a5f); }
 .mcp-status.error, .mcp-status.rejected { color: var(--danger, #d64545); }
+.memory-card { display: grid; gap: 8px; }
+.memory-card .card-summary { font-weight: 600; margin: 0; }
+.memory-status.confirmed { color: var(--success, #3c9a5f); }
+.memory-status.rejected { color: var(--danger, #d64545); }
 .mcp-section { margin-top: 36px; display: grid; gap: 14px; }
 .mcp-section-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; }
 .mcp-section-head h2 { margin: 0 0 4px; font-size: 18px; }

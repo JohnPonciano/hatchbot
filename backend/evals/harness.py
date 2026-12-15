@@ -308,10 +308,10 @@ def run_task(task: Task, provider: LLMProvider, trace: Trace) -> None:
         item.update(status="executada", result=text)
         return ToolResult(server=decision.server, tool=decision.tool, result=text)
 
-    def remember(_bot: BotProfile | None, fact: str) -> str:
+    def remember(_bot: BotProfile | None, fact: str) -> chat.MemoryOutcome:
         trace.effects.append({"kind": "memoria_simulada", "fact": fact})
         memories.append(Memory(n=max((item.n for item in memories), default=0) + 1, text=fact))
-        return "Guardei isso na memória da avaliação."
+        return chat.MemoryOutcome(text="Guardei isso na memória da avaliação.", fact=fact)
 
     def forget(_bot: BotProfile | None, memory: Memory) -> str:
         trace.effects.append({"kind": "memoria_removida_simulada", "n": memory.n})
