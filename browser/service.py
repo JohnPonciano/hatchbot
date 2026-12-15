@@ -6,6 +6,7 @@ aceita chamadas da API, autenticadas por BROWSER_TOKEN; a API confere o dono do 
 """
 
 import asyncio
+import base64
 import contextlib
 import ipaddress
 import json
@@ -147,6 +148,8 @@ class Session:
         self.agent: dict[str, Any] | None = None
         # Último snapshot entregue ao agente: base para autocurar o locator na hora do clique.
         self.last_elements: list[dict[str, Any]] = []
+        # O próximo snapshot anexa uma captura (passo "look" do agente).
+        self.want_look = False
         # Verificação periódica em andamento: o reaper e o limite de sessões não fecham.
         self.checking = False
 
@@ -404,6 +407,8 @@ SNAPSHOT_JS = """() => {
       index, tag: el.tagName.toLowerCase(), kind: type || el.getAttribute('role') || null,
       label: String(raw).replace(/\\s+/g, ' ').trim().slice(0, 80),
       visible: box.top >= 0 && box.bottom <= innerHeight,
+      cx: Math.round((box.left + box.width / 2) / Math.max(1, innerWidth) * 1000) / 1000,
+      cy: Math.round((box.top + box.height / 2) / Math.max(1, innerHeight) * 1000) / 1000,
     })
   }
   let text = (document.body ? document.body.innerText : '')
@@ -486,6 +491,11 @@ async def snapshot(session: Session) -> dict[str, Any]:
                 if state:
                     result["app_state"] = state
                 session.last_elements = result.get("elements") or []
+                if session.want_look:
+                    session.want_look = False
+                    with contextlib.suppress(PlaywrightError, TimeoutError):
+                        shot = await page.screenshot(type="jpeg", quality=55, timeout=10_000)
+                        result["screenshot"] = base64.b64encode(shot).decode()
                 return result
         await asyncio.sleep(1)
     return {"url": page.url, "title": "", "text": "", "elements": []}
@@ -642,6 +652,17 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
             await asyncio.sleep(random.uniform(0.05, 0.12))
             await page.mouse.up()
             await wait_text_change(page, before)
+        elif kind == "click_xy":
+            x = number(step.get("x"), 0, 1) * VIEWPORT["width"]
+            y = number(step.get("y"), 0, 1) * VIEWPORT["height"]
+            before = await page_fingerprint(page)
+            await human_move(page, session, x, y)
+            await page.mouse.down()
+            await asyncio.sleep(random.uniform(0.05, 0.12))
+            await page.mouse.up()
+            await wait_text_change(page, before)
+        elif kind == "look":
+            session.want_look = True
         elif kind == "type":
             index = int(number(step.get("index"), 1, 500))
             target = await resolve_target(session, page, index)
