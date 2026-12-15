@@ -758,7 +758,8 @@ def test_compact_context_summarizes_and_advances_cutoff(database):
         assert result.status_code == 200, result.text
         body = result.json()
         assert body["compacted"] is True and body["messages"] >= 3
-        assert body["context"]["used"] == 0
+        # Só o aviso de compactação volta a contar depois do corte.
+        assert body["context"]["used"] == 1
         with database() as conn:
             row = conn.execute(
                 "SELECT context_summary, cleared_through_message_id FROM conversations LIMIT 1",
