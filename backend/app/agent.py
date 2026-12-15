@@ -4,6 +4,7 @@ Cada passo é escolhido pela IA a partir do texto da página e dos elementos num
 `browse` no chat mostra os passos ao vivo; a pessoa pode assumir o controle (pausa) ou parar.
 """
 
+import hashlib
 import json
 import logging
 import time
@@ -51,6 +52,10 @@ MAX_VISITED_PAGES = 6
 PAGE_EVIDENCE_LIMIT = 1800
 # Passos seguidos que a IA pode errar antes de desistir e pedir ajuda.
 MAX_MISSES = 3
+# Mesma ação repetida sem a página mudar: loop, não progresso. Para e entrega o parcial.
+MAX_REPEAT = 3
+# Teto de tempo de uma sessão de navegação (thinking longo não prende o turno para sempre).
+DRIVE_BUDGET_SECONDS = 15 * 60
 # Quanto tempo o agente espera a pessoa devolver o controle antes de desistir.
 PAUSE_LIMIT = 15 * 60
 PAUSE_POLL = 1.5
@@ -333,9 +338,24 @@ class Run:
         misses = 0
         last_scroll = None
         blocked_scroll = None
+        drive_started = time.monotonic()
+        last_signature: tuple[str, tuple[Any, ...]] | None = None
+        repeats = 0
         while thought < MAX_STEPS:
             if self.wait_while_paused() == "stopped":
                 return "stopped", ""
+            if time.monotonic() - drive_started > DRIVE_BUDGET_SECONDS:
+                latest = next(
+                    (item for item in reversed(self.visited.values()) if item.text), None,
+                )
+                if latest:
+                    return "partial", collected_excerpt(
+                        "Usei o tempo máximo desta leitura.", latest.url, latest.text,
+                    )
+                return "limit", (
+                    "Usei o tempo máximo desta leitura e parei. Abra o navegador para ver "
+                    "onde parei ou me peça para continuar."
+                )
             raw = browser.agent_snapshot(job.bot_id)
             if raw.get("gone"):
                 return "stopped", ""
@@ -451,6 +471,31 @@ class Run:
                 continue
             blocked_scroll = None
             last_scroll = (step.direction, scroll_position) if isinstance(step, Scroll) else None
+            fingerprint = (
+                page.url,
+                page.scroll_y,
+                hashlib.sha1((page.viewport_text or page.text or "").encode()).hexdigest()[:12],
+            )
+            signature = (
+                json.dumps(step.model_dump(), sort_keys=True, default=str),
+                fingerprint,
+            )
+            if signature == last_signature:
+                repeats += 1
+            else:
+                repeats = 0
+                last_signature = signature
+            if repeats >= MAX_REPEAT - 1 and not isinstance(step, Scroll):
+                self.update(step="Notei tentativas repetidas sem progresso. Encerrando…")
+                found = self.visited.get(page.url)
+                if found and found.text:
+                    return "partial", collected_excerpt(
+                        "A mesma ação se repetiu sem a página mudar.", found.url, found.text,
+                    )
+                return "limit", (
+                    "A mesma ação se repetiu sem a página mudar e parei para não ficar em "
+                    "loop. Abra o navegador para ver onde parei ou me peça para continuar."
+                )
             outcome = self.act(step.model_dump(), describe(step, page))
             if outcome == "stopped":
                 return "stopped", ""

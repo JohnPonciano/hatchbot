@@ -66,11 +66,35 @@ const HANNI: Bot = {
   external_autonomy: false,
   instructions: 'Oi! Eu sou a ZaiZai. Te ajudo a usar o app, dou dicas e sugiro bots para cada trabalho da sua rotina.',
 }
-const zaiPrompts = [
-  { icon: Plus, title: 'Sugerir um bot', content: 'Quero um bot para responder as mensagens do meu WhatsApp.' },
-  { icon: CircleHelp, title: 'Como funciona o @', content: 'Como eu chamo outro bot numa conversa?' },
-  { icon: Sparkles, title: 'Dicas para começar', content: 'Me dá umas dicas para usar melhor a minha equipe.' },
-]
+const greeting = () => {
+  const hour = new Date().getHours()
+  return hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite'
+}
+
+type MagicAction = { icon: typeof Sparkles; title: string; content: string; agent?: boolean; web?: boolean }
+
+/** Ações de um toque ("automágicas"): um clique envia, com modo agente/busca quando o trabalho pede. */
+function quickActions(bot: Bot, isPrimary: boolean): MagicAction[] {
+  if (isPrimary) return [
+    { icon: Sparkles, title: 'Briefing do meu dia', content: 'Me traz um briefing do meu dia: o que está pendente comigo, quem está esperando minha resposta e o que merece atenção primeiro. Use só o que você consegue verificar e me diga o que não deu para verificar.' },
+    { icon: Radar, title: 'Quem chamou?', content: 'Quem chamou nas minhas conversas recentes e o que está esperando resposta minha? Se precisar, use o Triagem de Mensagens para verificar.' },
+    { icon: Plus, title: 'Criar um bot sob medida', content: 'Quero um bot novo para um trabalho meu. Me faça até duas perguntas rápidas — o que ele faz, onde (site, WhatsApp, e-mail, planilha) e com que frequência — e depois sugira o bot pronto.' },
+  ]
+  const hay = `${bot.name} ${bot.instructions}`.toLowerCase()
+  if (/whats|mensag|triagem|inbox|e-mail|email/.test(hay)) return [
+    { icon: Radar, title: 'Resumo da semana no WhatsApp', agent: true, content: 'Verifique meu WhatsApp já conectado: leia as conversas recentes da última semana (sem enviar nada por enquanto) e me traga um resumo — quem chamou, assuntos principais e pendências.' },
+    { icon: ListChecks, title: 'Quem espera resposta?', agent: true, content: 'No meu WhatsApp já conectado, quem está esperando uma resposta minha agora? Mostre só quem realmente está esperando, sem enviar nada.' },
+  ]
+  if (/agenda|financ|calend/.test(hay)) return [
+    { icon: CalendarClock, title: 'Agenda de hoje', content: 'Como está minha agenda de hoje? Use apenas as fontes conectadas e me diga o que não consegui verificar.' },
+    { icon: ListChecks, title: 'Pendências da semana', content: 'Quais são minhas pendências desta semana? Liste por urgência, só com o que você consegue verificar nas fontes conectadas.' },
+  ]
+  if (/notícia|noticia|pesquis|news/.test(hay)) return [
+    { icon: Globe, title: 'Notícias de hoje', web: true, content: 'Busque na web as principais notícias de hoje sobre tecnologia e IA no Brasil e resuma em até 5 tópicos, com link e data de cada fonte.' },
+    { icon: Search, title: 'Resumo da semana em notícias', web: true, content: 'Busque na web um resumo das principais notícias da semana sobre tecnologia e IA no Brasil, com link e data de cada fonte.' },
+  ]
+  return prompts.map(prompt => ({ ...prompt }))
+}
 
 /** Destaca @Nome dos bots da equipe no texto. */
 const LINK = /https?:\/\/[^\s<>"'`]+/g
@@ -378,12 +402,13 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       : modeText(credit)
     : ''
 
-  async function send(content: string, withExtras = false, source?: 'voice') {
+  async function send(content: string, withExtras = false, source?: 'voice', magic?: { agent?: boolean; web?: boolean }) {
     const attachments = withExtras ? readyFiles.flatMap(item => item.attachment ? [item.attachment] : []) : []
     if ((!content.trim() && !attachments.length) || working || serverBusy || browserBusy || (withExtras && uploading)) return
     if (withExtras && searchMode && !content.trim()) return
+    if (magic?.agent) setAgentMode(true)
     const chosen = withExtras ? plugins : []
-    const agent = withExtras && agentMode
+    const agent = withExtras && (agentMode || magic?.agent)
     if (!source) setDraft('')
     if (withExtras) { uploads.clear(); if (!bot.default_plugins?.length) setPlugins([]) }
     setWorking('send')
@@ -398,7 +423,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
       await api.send(content.trim(), botId, {
         attachmentIds: attachments.map(item => item.id), plugins: chosen, agent, source,
         thinking: withExtras && thinking,
-        searchWeb: withExtras && searchMode === 'web',
+        searchWeb: withExtras && (searchMode === 'web' || magic?.web),
         deepResearch: withExtras && searchMode === 'research',
       })
       if (withExtras) {
@@ -548,10 +573,10 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
         {!ready ? <p className="loading">Carregando conversa…</p> : messages.length === 0
           ? <div className="welcome">
             <Creature shape={bot.shape} color={bot.color} size={88} className="bounce" mood={working ? 'working' : 'awake'} />
-            <h1>Fale com {bot.name}</h1>
-            <p>{bot.instructions}</p>
+            <h1>{isPrimary ? `${greeting()} — sou a ZaiZai` : `Fale com ${bot.name}`}</h1>
+            <p>{isPrimary ? 'Peça qualquer resultado: eu executo, delego para o bot certo ou crio um especialista sob medida. Um toque nos atalhos já começa.' : bot.instructions}</p>
             <div className="prompts">
-              {(isPrimary ? zaiPrompts : prompts).map(({ icon: Icon, title, content }) => <button key={title} onClick={() => void send(content)} className="prompt">
+              {quickActions(bot, isPrimary).map(({ icon: Icon, title, content, agent, web }) => <button key={title} onClick={() => void send(content, true, undefined, { agent, web })} className="prompt">
                 <Icon size={17} /><span>{title}</span>
               </button>)}
             </div>
@@ -762,6 +787,13 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
           </button>
         </li>)}
       </ul>}
+      {ready && messages.length > 0 && !draft.trim() && <div className="magic-chips" role="group" aria-label="Ações rápidas">
+        {quickActions(bot, isPrimary).map(({ icon: Icon, title, content, agent, web }) => <button key={title} type="button"
+          className="magic-chip" disabled={!!working}
+          onClick={() => void send(content, true, undefined, { agent, web })}>
+          <Icon size={14} /><span>{title}</span>
+        </button>)}
+      </div>}
       {plusOpen && <PlusMenu bot={bot} isPrimary={isPrimary} status={browserStatus} agent={agentMode} plugins={plugins}
         onImages={() => { setPlusOpen(false); imagePicker.current?.click() }}
         onCreateImage={() => { setPlusOpen(false); setDraft('Crie uma imagem de '); requestAnimationFrame(() => input.current?.focus()) }}

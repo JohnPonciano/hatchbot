@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, attachments, browser, chat_history, credits, google_plugins, heartbeat, mcp, memory, python_sandbox, routines, usage, workstation
+from . import agent, attachments, bot_skills, browser, chat_history, credits, google_plugins, heartbeat, mcp, memory, python_sandbox, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -29,6 +29,37 @@ logger = logging.getLogger(__name__)
 BOT_JOB_LOCK = 27183
 
 
+CONTEXT_LIMIT = 4000
+CONTEXT_MESSAGES = 8
+
+
+def conversation_context(conn: Connection, conversation_id: UUID) -> list[dict[str, Any]]:
+    """Foto recente da conversa de origem, para a tarefa delegada ser autossuficiente.
+
+    Sem isto, o bot delegado começava do zero e respondia que não tinha o conteúdo referenciado
+    ("o resumo acima") — a delegação morria na largada ao vivo.
+    """
+    rows = conn.execute(
+        """SELECT role, bot_name, content FROM messages
+           WHERE conversation_id = %s AND kind = 'text' AND role IN ('user', 'assistant')
+           ORDER BY id DESC LIMIT %s""",
+        (conversation_id, CONTEXT_MESSAGES),
+    ).fetchall()
+    context: list[dict[str, Any]] = []
+    total = 0
+    for row in reversed(rows):
+        content = str(row["content"])[:1200]
+        if total + len(content) > CONTEXT_LIMIT:
+            break
+        total += len(content)
+        context.append({
+            "role": row["role"],
+            "bot_name": row["bot_name"],
+            "content": content,
+        })
+    return context
+
+
 def propose(
     conn: Connection, conversation_id: UUID, bot_id: UUID, target: str, task: str, sender: str
 ) -> int:
@@ -38,6 +69,7 @@ def propose(
         "bot_name": target,
         "task": task,
         "status": "review",
+        "context": conversation_context(conn, conversation_id),
     }
     card_id = post(conn, conversation_id, f"Delegar para {target}", sender, "approval", payload)
     conn.execute(
@@ -542,8 +574,24 @@ def run_background_task(
         if sum(item["size"] for item in files) <= python_sandbox.MAX_INPUT:
             context.sandbox_files = attachments.for_sandbox(files)
     else:
+        history: list[ChatMessage] = []
+        goal = job["goal"]
+        if not routine:
+            # Delegação autossuficiente: histórico da origem + skill da tarefa entram no contexto.
+            history = [
+                ChatMessage.model_validate(item)
+                for item in (data.get("context") or [])
+                if isinstance(item, dict) and item.get("content")
+            ]
+            goal += bot_skills.skill_block_for(goal, bot.focus)
+            if history:
+                goal += (
+                    "\n\nO histórico acima é a conversa de origem desta tarefa: use-o como fonte "
+                    "do conteúdo referenciado; não diga que é o início da conversa."
+                )
         context = ChatContext(
-            history=[], recent_checks=[], message=routines.run_message(job["goal"]) if routine else job["goal"],
+            history=history, recent_checks=[],
+            message=routines.run_message(goal) if routine else goal,
             bot=bot, routine=routine, delegated=not routine, agent_mode=True,
             last_result=last, memories=memories, think=routine,
         )

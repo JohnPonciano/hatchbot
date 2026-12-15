@@ -36,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    attachments, browser, chat_history, computer, credits, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
+    attachments, bot_skills, browser, chat_history, computer, credits, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
     signups,
     password_recovery,
     templates, usage, voice, watch, workstation,
@@ -1167,7 +1167,7 @@ def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
             user.company_id,
             user.id,
             payload.name,
-            payload.instructions,
+            bot_skills.augment_instructions(payload.name, payload.instructions, payload.focus),
             payload.focus,
             payload.tone,
             payload.color,
@@ -2996,7 +2996,8 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                 target = UUID(data["bot_id"])
                 owned_bot(conn, user, target)
                 jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
-                             "delegate", data["task"])
+                             "delegate", data["task"],
+                             payload={"context": data.get("context") or []})
             jobs.update_card(conn, card_id, "queued" if approved else "rejected")
             return {"id": approval_id, "status": status}
         if approval["action"] == "dev_push":

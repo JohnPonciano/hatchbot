@@ -404,7 +404,9 @@ def test_bot_round_sends_profiles_and_teammate_context_to_provider(database, mon
     first, second = received
     assert first.bot.name == "Radar"
     assert not first.teammate_replies
-    assert second.bot.instructions == "Faça um resumo por origem."
+    # O briefing guardado começa com o texto da pessoa e ganha as skills embutidas na criação.
+    assert second.bot.instructions.startswith("Faça um resumo por origem.")
+    assert "Skills embutidas" in second.bot.instructions
     assert second.teammate_replies[0].bot_name == "Radar"
     assert second.turn_check.missing[0].lead_id == "FORM-102"
 
