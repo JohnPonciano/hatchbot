@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
-  ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, CalendarClock, Check, CircleHelp, Clock3, Crown,
+  ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, Building2, CalendarClock, Check, CircleHelp, Clock3, Crown,
   Database, Ellipsis, FolderOpen, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown, Cpu, Menu, Megaphone, Mic, Phone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search,
   ShieldCheck, Sparkles, Square, Store, Timer, Trash2, UserRound, X,
 } from 'lucide-react'
@@ -9,7 +9,7 @@ import { api, ApiError, errorMessage } from './api'
 import { Markdown } from './Markdown'
 import { ClearContextDialog, ContextMeter } from './ChatContext'
 import type { ChatContextUsage, ChatState } from './api'
-import type { AlertPayload, VoiceConfig, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, ModelTier, Followup, McpCallPayload, Message, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, Task, User, WatchProposal } from './api'
+import type { AlertPayload, VoiceConfig, Bot, BotInput, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { RoutineCard, RoutineDialog, RoutineForm, scheduleLabel } from './Routines'
 import { InstallMcpCard, McpCallCard } from './Mcp'
@@ -151,6 +151,7 @@ function LoginView({ onLogin, onSignup, onForgot }: {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [choices, setChoices] = useState<{ company_id: string; name: string; role: string | null }[] | null>(null)
   const passwordInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -166,12 +167,33 @@ function LoginView({ onLogin, onSignup, onForgot }: {
     return () => controller.abort()
   }, [])
 
+  function finish(user: User) {
+    sessionStorage.setItem('zz-company-picked', '1')
+    onLogin(user)
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setBusy(true)
     setError('')
     try {
-      onLogin(await api.login(email, password))
+      finish(await api.login(email, password))
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409 && error.data?.companies?.length) {
+        setChoices(error.data.companies)
+      } else {
+        setError(errorMessage(error))
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function chooseCompany(companyId: string) {
+    setBusy(true)
+    setError('')
+    try {
+      finish(await api.login(email, password, companyId))
     } catch (error) {
       setError(errorMessage(error))
     } finally {
@@ -182,7 +204,24 @@ function LoginView({ onLogin, onSignup, onForgot }: {
   return <main className="login-shell">
     <section className="login-card">
       <Brand />
-      <AuthModes mode="login" pending={!registration} change={() => onSignup(registration ?? 'invite')} />
+      {!choices && <AuthModes mode="login" pending={!registration} change={() => onSignup(registration ?? 'invite')} />}
+      {choices ? <>
+        <div className="login-heading">
+          <h1>Escolha a empresa</h1>
+          <p>Este e-mail existe em mais de um workspace. Escolha em qual você quer entrar.</p>
+        </div>
+        <div className="company-choices">
+          {choices.map(company => <button key={company.company_id} type="button" className="company-choice"
+            disabled={busy} onClick={() => void chooseCompany(company.company_id)}>
+            <strong>{company.name}</strong>
+            <small>{company.role === 'admin' ? 'Administrador' : 'Membro'}</small>
+          </button>)}
+        </div>
+        {error && <Feedback>{error}</Feedback>}
+        <button type="button" className="text-button" disabled={busy} onClick={() => { setChoices(null); setError('') }}>
+          Voltar
+        </button>
+      </> : <>
       <div className="login-heading">
         <h1>Entre no seu espaço</h1>
         <p>Entre com seu e-mail de trabalho ou abra o convite enviado pelo administrador.</p>
@@ -194,6 +233,7 @@ function LoginView({ onLogin, onSignup, onForgot }: {
         {error && <Feedback>{error}</Feedback>}
         <button className="primary full" disabled={busy}>{busy ? 'Entrando…' : 'Entrar no ZaiZai'}<ArrowRight size={17} /></button>
       </form>
+      </>}
       {demo && <div className="demo-accounts">
         <span>Contas de demonstração</span>
         <div>{demoEmails.map(account => <button className="text-button" type="button" key={account} onClick={() => {
@@ -203,6 +243,40 @@ function LoginView({ onLogin, onSignup, onForgot }: {
       </div>}
     </section>
     <p className="login-footer"><ShieldCheck size={16} />{demo ? 'Ambiente de demonstração' : 'Acesso privado ao workspace'}</p>
+  </main>
+}
+
+/** Seletor de empresa logo após o login: suas empresas e, para super admin, todas as demais. */
+function CompanyPicker({ user, companies, error, onPick, onDismiss }: {
+  user: User; companies: MyCompany[]; error: string;
+  onPick: (company: MyCompany) => void; onDismiss: () => void;
+}) {
+  return <main className="login-shell">
+    <section className="login-card">
+      <Brand />
+      <div className="login-heading">
+        <h1>Escolha a empresa</h1>
+        <p>{user.platform_admin
+          ? 'Você entrou como super admin. Escolha em qual empresa quer trabalhar agora.'
+          : 'Este e-mail existe em mais de um workspace. Escolha em qual quer entrar.'}</p>
+      </div>
+      <div className="company-choices">
+        {companies.map(company => {
+          const current = company.company_id === user.company_id
+          return <button key={company.company_id} type="button" className="company-choice"
+            disabled={company.suspended && !user.platform_admin} onClick={() => onPick(company)}>
+            <strong>{company.name} {current && <span className="status-pill ok">atual</span>}</strong>
+            <small>{company.via_platform
+              ? 'Acesso de super admin'
+              : company.role === 'admin' ? 'Administrador' : 'Membro'}
+              {company.suspended ? ' · suspensa' : ''}</small>
+          </button>
+        })}
+      </div>
+      {error && <Feedback>{error}</Feedback>}
+      <button type="button" className="text-button" onClick={onDismiss}>Continuar aqui mesmo</button>
+    </section>
+    <p className="login-footer"><ShieldCheck size={16} />{user.company}</p>
   </main>
 }
 
@@ -1057,6 +1131,9 @@ function RailMenu({ page, unread, alerts, user, busy, openPage, logout }: {
         onClick={() => go('workspace')}><ShieldCheck size={16} /><span>Workspace</span></button>}
       {user.platform_admin && <button role="menuitem" className={`rail-link ${page === 'platform' ? 'active' : ''}`}
         onClick={() => go('platform')}><Crown size={16} /><span>Plataforma</span></button>}
+      {user.platform_admin && <button role="menuitem" className="rail-link"
+        onClick={() => { setMenuOpen(false); sessionStorage.removeItem('zz-company-picked'); window.location.assign('/') }}>
+        <Building2 size={16} /><span>Trocar de empresa</span></button>}
       <hr />
       <button role="menuitem" className="rail-link" disabled={busy} onClick={() => { setMenuOpen(false); logout() }}>
         <LogOut size={16} /><span>Sair</span></button>
@@ -1558,6 +1635,9 @@ export function App() {
   const [recovering, setRecovering] = useState(false)
   const [signup, setSignup] = useState<SignupMode | null>(null)
   const [newWorkspace, setNewWorkspace] = useState(false)
+  const [companies, setCompanies] = useState<MyCompany[] | null>(null)
+  const [showPicker, setShowPicker] = useState(false)
+  const [pickerError, setPickerError] = useState('')
   const logout = useCallback(() => { setUser(null); setNewWorkspace(false) }, [])
 
   useEffect(() => {
@@ -1570,6 +1650,35 @@ export function App() {
     })
     return () => controller.abort()
   }, [attempt, invite, confirmation, resetToken])
+
+  useEffect(() => {
+    if (!user || sessionStorage.getItem('zz-company-picked')) return
+    const controller = new AbortController()
+    void api.myCompanies(controller.signal).then(({ companies: all }) => {
+      if (controller.signal.aborted) return
+      setCompanies(all)
+      if (all.length > 1) setShowPicker(true)
+    }).catch(() => undefined)
+    return () => controller.abort()
+  }, [user])
+
+  async function pickCompany(company: MyCompany) {
+    if (!user) return
+    setPickerError('')
+    try {
+      if (company.company_id === user.company_id && company.user_id === user.id) {
+        sessionStorage.setItem('zz-company-picked', '1')
+        setShowPicker(false)
+        return
+      }
+      if (company.user_id) await api.switchCompany(company.company_id)
+      else await api.platformCompanyAccess(company.company_id)
+      sessionStorage.setItem('zz-company-picked', '1')
+      window.location.assign('/')
+    } catch (error) {
+      setPickerError(errorMessage(error))
+    }
+  }
 
   useEffect(() => {
     if (user || invite || confirmation || !('serviceWorker' in navigator)) return
@@ -1617,5 +1726,8 @@ export function App() {
     return <LoginView onLogin={setUser} onSignup={setSignup} onForgot={() => setRecovering(true)} />
   }
   if (user.must_change_password) return <PasswordGate user={user} onDone={setUser} onLogout={logout} />
+  if (showPicker && companies) return <CompanyPicker user={user} companies={companies} error={pickerError}
+    onPick={company => void pickCompany(company)}
+    onDismiss={() => { sessionStorage.setItem('zz-company-picked', '1'); setShowPicker(false) }} />
   return <Workspace key={user.id} user={user} onLogout={logout} onUser={setUser} initialPage={newWorkspace ? 'workspace' : null} />
 }
