@@ -182,8 +182,8 @@ def test_member_invite_uses_mail_template_and_link(monkeypatch):
     sent = []
     monkeypatch.setattr(
         "app.signups.send_mail",
-        lambda settings, email, subject, body, action_url=None:
-            sent.append((email, subject, body, action_url)) or True,
+        lambda settings, email, subject, body, action_url=None, action_label=None:
+            sent.append((email, subject, body, action_url, action_label)) or True,
     )
     link = "https://zaizai.example.test/#convite=dummy-token"
     assert send_member_invite(object(), "novo@example.test", "Estúdio Aurora", "member", link)
@@ -192,5 +192,5 @@ def test_member_invite_uses_mail_template_and_link(monkeypatch):
         "Você foi convidado para entrar em Estúdio Aurora como membro no ZaiZai.\n\n"
         "Abra o link para escolher seu nome e criar sua senha. Ele vale por 72 horas.\n\n"
         f"{link}\n\nSe não esperava este convite, pode ignorar esta mensagem.",
-        link,
+        link, "Aceitar convite",
     )]
