@@ -156,6 +156,27 @@ def skill_block_for(text: str, focus: str = "") -> str:
     return "\n\n## Skill aplicável\n" + matched[0].body
 
 
+def next_steps(name: str, instructions: str, focus: str) -> list[str]:
+    """Próximos passos proativos de um bot recém-criado, viram botões no chat principal.
+
+    Um toque manda o texto como pedido da pessoa: a ZaiZai então propõe a rotina/conexão
+    (com a aprovação de rotina de sempre). Nada é agendado sozinho sem confirmação.
+    """
+    ids = {skill.id for skill in matched_skills(f"{name} {instructions}", focus, limit=2)}
+    steps: list[str] = []
+    if "triagem-caixa-de-entrada" in ids:
+        steps.append(f"Conecta meu WhatsApp no {name}")
+    if "escrita-google-segura" in ids:
+        steps.append(f"Conecta meu Google no {name}")
+    if "briefing-diario" in ids:
+        steps.append("Ativa um briefing diário meu às 8h")
+    elif "pesquisa-confiavel" in ids:
+        steps.append(f"Cria uma rotina de notícias para o {name}")
+    steps.append(f"Cria uma rotina diária para o {name}")
+    steps.append(f"O que o {name} pode fazer por mim?")
+    return [step[:80] for step in steps[:3]]
+
+
 def augment_instructions(name: str, instructions: str, focus: str) -> str:
     """Embute as skills combinantes no briefing do bot recém-criado (idempotente)."""
     if "Skills embutidas" in instructions:
