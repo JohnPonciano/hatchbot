@@ -2723,7 +2723,8 @@ class ChatCompletionsProvider:
             **({"enable_thinking": True} if context.tool == "code_interpreter" else {}),
             "max_output_tokens": MAX_OUTPUT["builtin"],
         }
-        timeout = max(self.timeout, 60.0 if context.tool == "web_search" else FILE_TIMEOUT)
+        # A busca web do Model Studio (Responses) demora minutos em alguns casos; a doc usa até 240 s.
+        timeout = max(self.timeout, 240.0 if context.tool == "web_search" else FILE_TIMEOUT)
         try:
             result = parse_responses(self.request("/responses", payload, timeout))
         except ProviderError:

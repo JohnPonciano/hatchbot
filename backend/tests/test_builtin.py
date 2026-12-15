@@ -89,6 +89,26 @@ def test_responses_catalog_matches_model_and_model_override(monkeypatch):
     assert web_search_on(plan, "qwen3.8-max") is False
 
 
+def test_token_plan_web_search_uses_long_timeout(monkeypatch):
+    seen = []
+
+    def fake(_self, _path, _body, timeout):
+        seen.append(timeout)
+        return {"output": [
+            {"type": "web_search_call", "action": {"type": "search", "sources": [
+                {"type": "url", "url": "https://example.org/a"}]}},
+            {"type": "message", "content": [{"type": "output_text", "text": "Resumo."}]},
+        ]}
+
+    monkeypatch.setattr(ChatCompletionsProvider, "request", fake)
+    plan = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+    provider = ChatCompletionsProvider(plan, "qwen3.8-max", "k")
+    result = provider.run_builtin(
+        BuiltinContext(tool="web_search", task="Notícias de hoje.", message="Pesquise."))
+    assert seen[0] >= 240
+    assert result.sources[0].url == "https://example.org/a"
+
+
 def test_run_builtin_calls_the_responses_api(monkeypatch):
     sent = []
 
