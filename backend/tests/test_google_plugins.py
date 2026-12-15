@@ -1,8 +1,13 @@
+import os
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
+
+from tests.test_flow import HEADERS, login
 
 from app import google_plugins
 
@@ -29,7 +34,7 @@ def test_google_start_uses_owner_state_and_read_only_scopes(monkeypatch):
     class Connection:
         def execute(self, sql, args):
             assert "google_oauth_states" in sql
-            assert args[1:] == (company, user)
+            assert args[1:] == (company, user, google_plugins.OAUTH_STATE_SECONDS)
             assert len(args[0]) == 64  # Hash, não o state bruto.
 
     url = google_plugins.start(Connection(), company, user)
@@ -56,6 +61,65 @@ def test_google_callback_rejects_unknown_or_other_users_state(monkeypatch):
 
     with pytest.raises(google_plugins.GooglePluginError, match="expirada"):
         google_plugins.finish(Connection(), uuid4(), uuid4(), "unknown", "code")
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="Requer PostgreSQL")
+def test_google_return_with_callback_cookie_and_without_strict_session(database, monkeypatch, tmp_path):
+    from app.api import app
+    from app.secret_store import initialize_key
+
+    origin = "https://dot.example.test"
+    callback = "/api/plugins/google/callback"
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "client")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("GOOGLE_REDIRECT_URI", origin + callback)
+    monkeypatch.setenv("DOT_INTEGRATIONS_KEY_FILE", str(tmp_path / "integrations.key"))
+    initialize_key()
+    exchanges = []
+
+    def google(request):
+        if str(request.url) == google_plugins.TOKEN_URL:
+            exchanges.append(request)
+            assert parse_qs(request.content.decode())["code"] == ["fixture-code"]
+            return httpx.Response(200, json={
+                "access_token": "access", "refresh_token": "refresh", "scope": " ".join(google_plugins.SCOPES),
+            })
+        assert str(request.url) == google_plugins.USERINFO_URL
+        return httpx.Response(200, json={"email": "conta@example.test"})
+
+    monkeypatch.setattr(google_plugins, "httpx", SimpleNamespace(
+        Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(google), **kwargs),
+        HTTPError=httpx.HTTPError,
+    ))
+    with TestClient(app, base_url=origin, headers=HEADERS, follow_redirects=False) as browser:
+        login(browser)
+        connect = browser.post("/api/plugins/google/connect")
+        assert connect.status_code == 200, connect.text
+        state = parse_qs(urlsplit(connect.json()["url"]).query)["state"][0]
+        cookie = connect.headers["set-cookie"]
+        assert all(flag in cookie for flag in (
+            "HttpOnly", "Secure", "SameSite=lax", "Max-Age=600", f"Path={callback}",
+        ))
+        params = {"state": state, "code": "fixture-code"}
+
+        with TestClient(app, base_url=origin, follow_redirects=False) as anonymous:
+            missing_session = anonymous.get(callback, params=params)
+            assert missing_session.headers["location"] == "/?plugins=failed"
+            assert not exchanges
+
+        # TestClient não aplica SameSite. Preserve só o cookie que o navegador envia no retorno.
+        strict_session = browser.cookies.pop("dot_session")
+        assert browser.get("/api/plugins/google").status_code == 401
+        returned = browser.get(callback, params=params)
+        assert returned.status_code == 303
+        assert returned.headers["location"] == "/?plugins=connected"
+        assert returned.headers["referrer-policy"] == "no-referrer"
+        assert "Max-Age=0" in returned.headers["set-cookie"]
+        assert "dot_google_callback" not in browser.cookies
+        browser.cookies.set("dot_session", strict_session)
+        assert browser.get("/api/plugins/google").json()["email"] == "conta@example.test"
+        assert browser.get(callback, params=params).headers["location"] == "/?plugins=failed"
+        assert len(exchanges) == 1
 
 
 def test_drive_search_is_bounded_and_escapes_the_user_query():

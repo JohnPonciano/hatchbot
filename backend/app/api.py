@@ -675,8 +675,13 @@ def google_status(conn: DB, user: CurrentUser) -> dict:
     return google_plugins.status(conn, user.company_id, user.id)
 
 
+GOOGLE_CALLBACK_PATH = "/api/plugins/google/callback"
+GOOGLE_CALLBACK_COOKIE = "dot_google_callback"
+GoogleCallbackToken = Annotated[str | None, Cookie(alias=GOOGLE_CALLBACK_COOKIE)]
+
+
 @router.post("/plugins/google/connect")
-def google_connect(conn: DB, user: CurrentUser) -> dict:
+def google_connect(request: Request, response: Response, conn: DB, user: CurrentUser) -> dict:
     if not user.allow_external_ai:
         raise HTTPException(403, "Integrações externas estão desativadas neste workspace.")
     try:
@@ -684,22 +689,38 @@ def google_connect(conn: DB, user: CurrentUser) -> dict:
         conn.commit()
     except google_plugins.GooglePluginError as exc:
         raise HTTPException(503, str(exc)) from exc
+    # O Google volta por uma navegação externa, que não envia a sessão SameSite=Strict.
+    response.set_cookie(
+        GOOGLE_CALLBACK_COOKIE, request.cookies[SESSION_COOKIE],
+        max_age=google_plugins.OAUTH_STATE_SECONDS, path=GOOGLE_CALLBACK_PATH,
+        httponly=True, samesite="lax",
+        secure=urlsplit(os.getenv("GOOGLE_REDIRECT_URI", "").strip()).scheme == "https",
+    )
     return {"url": url}
 
 
 @router.get("/plugins/google/callback")
 def google_callback(
-    conn: DB, user: CurrentUser,
-    state: Annotated[str, Query(max_length=200)],
+    conn: DB,
+    state: Annotated[str, Query(max_length=200)] = "",
     code: Annotated[str, Query(max_length=4096)] = "",
+    dot_session: SessionToken = None,
+    callback_token: GoogleCallbackToken = None,
 ) -> RedirectResponse:
-    if not user.allow_external_ai:
-        raise HTTPException(403, "Integrações externas estão desativadas neste workspace.")
-    try:
-        google_plugins.finish(conn, user.company_id, user.id, state, code)
-    except google_plugins.GooglePluginError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    return RedirectResponse("/?plugins=connected", status_code=303)
+    result = "failed"
+    if state and code:
+        try:
+            user = require_user(conn, dot_session or callback_token)
+            if user.allow_external_ai:
+                google_plugins.finish(conn, user.company_id, user.id, state, code)
+                result = "connected"
+        except (HTTPException, google_plugins.GooglePluginError, ProviderError):
+            pass
+    response = RedirectResponse(
+        f"/?plugins={result}", status_code=303, headers={"Referrer-Policy": "no-referrer"},
+    )
+    response.delete_cookie(GOOGLE_CALLBACK_COOKIE, path=GOOGLE_CALLBACK_PATH)
+    return response
 
 
 @router.delete("/plugins/google", status_code=204)

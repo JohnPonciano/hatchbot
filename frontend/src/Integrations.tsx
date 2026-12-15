@@ -248,7 +248,7 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
   </div>
 }
 
-export function IntegrationsView({ onExpired }: { onExpired: () => void }) {
+export function IntegrationsView({ onExpired, googleReturn }: { onExpired: () => void; googleReturn: string | null }) {
   const [active, setActive] = useState<IntegrationStatus | null>(null)
   const [allowExternal, setAllowExternal] = useState(false)
   const [error, setError] = useState('')
@@ -280,6 +280,10 @@ export function IntegrationsView({ onExpired }: { onExpired: () => void }) {
     }}>Tentar novamente</button></div> : active ? <IntegrationForm initial={active} onExpired={onExpired} allowExternal={allowExternal} />
       : <p className="loading" role="status">Carregando integração…</p>}
     <McpSection />
+    {googleReturn === 'connected' && <p className="feedback" role="status">Conta Google conectada.</p>}
+    {googleReturn === 'failed' && <p className="feedback" role="alert">
+      Não foi possível conectar a conta Google. Abra Plugins e inicie a conexão novamente.
+    </p>}
     <PluginsSection allowExternal={allowExternal} />
   </section>
 }
