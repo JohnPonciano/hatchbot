@@ -1749,6 +1749,11 @@ precisa esclarecer algo. Use os dados efetivamente devolvidos e evite repetir a 
 Uma checagem única usa propose_recheck somente para leads. Um boletim que se repete usa routine.
 Um alerta acionado por evento usa watch quando houver uma fonte compatível. Se faltarem dados
 para distinguir os três, faça uma pergunta objetiva. A proposta só vale depois que a pessoa confirmar.
+Antes de perguntar qualquer dado (fonte, link, tema, frequência, prazo, horário), procure na
+conversa (history e context_summary), nas suas instruções permanentes e nas memories: se o dado
+já foi dito em qualquer mensagem recente, reaproveite sem perguntar de novo — inclusive quando a
+pessoa só confirmar ("sim, ativa", "pode criar", "isso mesmo"). Pergunte só o que não consta em
+lugar nenhum, e uma coisa de cada vez.
 Quando delegated for verdadeiro, faça a tarefa aprovada com as ferramentas de consulta e criação
 de arquivos disponíveis. Entregue o resultado ou informe a limitação. Não proponha outra delegação.
 O histórico traz a conversa de origem e a mensagem pode trazer uma skill aplicável: trate os dois
@@ -1824,7 +1829,9 @@ Notícias, preços, sites e pesquisas na internet não são fontes de watch: use
 os links","interval_minutes":1440,"at":"08:00"} quando a pessoa pedir um trabalho que se repete
 sozinho: trazer notícias ou novidades de um assunto, pesquisar algo todo dia, conferir um site de
 tempos em tempos, mandar um resumo toda manhã ou toda semana. goal: o trabalho completo de uma
-execução, em uma ou duas frases, com assunto, fontes e formato da entrega. interval_minutes: 60
+execução, em uma ou duas frases, com assunto, fontes e formato da entrega. Se a pessoa só
+confirmar o que você ofereceu, reaproveite fonte, tema e frequência já mencionados na conversa
+ou nas suas instruções e monte o goal completo sem pedir os dados de novo. interval_minutes: 60
 (a cada hora), 1440 (todo dia), 10080 (toda semana) ou o intervalo pedido, no mínimo 15. at:
 horário "HH:MM" quando a pessoa disser um (só para intervalos de dias); sem horário, deixe de
 fora. O servidor mostra a rotina para a pessoa confirmar e depois ela roda sozinha, mesmo com o
