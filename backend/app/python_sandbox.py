@@ -18,6 +18,7 @@ ARTIFACT_MARKER = b"ZAIZAI_ARQUIVO "
 MIME_TYPES = {
     ".txt": "text/plain", ".csv": "text/csv", ".tsv": "text/tab-separated-values",
     ".json": "application/json", ".md": "text/markdown", ".png": "image/png",
+    ".html": "text/html", ".htm": "text/html",
     ".jpg": "image/jpeg",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".pdf": "application/pdf",

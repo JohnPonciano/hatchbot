@@ -23,6 +23,7 @@ PDF = "application/pdf"
 CSV = "text/csv"
 MARKDOWN = "text/markdown"
 TEXT = "text/plain"
+HTML = "text/html"
 
 OFFICE_SUFFIXES = {
     ".docx": DOCX, ".xlsx": XLSX, ".xlsm": XLSX, ".pptx": PPTX,
@@ -33,7 +34,8 @@ OFFICE_TYPES = set(OFFICE_SUFFIXES.values())
 LEGACY_SUFFIXES = {".doc": ".docx", ".xls": ".xlsx", ".ppt": ".pptx"}
 
 FORMATS = {
-    "docx": DOCX, "xlsx": XLSX, "pptx": PPTX, "pdf": PDF, "csv": CSV, "md": MARKDOWN, "txt": TEXT,
+    "docx": DOCX, "xlsx": XLSX, "pptx": PPTX, "pdf": PDF, "csv": CSV, "md": MARKDOWN,
+    "txt": TEXT, "html": HTML,
 }
 
 # Um docx ou xlsx de 10 MB pode descompactar em muito mais: acima disso é recusado antes de ler.
@@ -862,6 +864,7 @@ def build(fmt: str, text: str, sheets: Sequence[dict[str, Any]],
         "pptx": lambda: build_structured_pptx(slides) if slides else build_pptx(text),
         "md": lambda: text.encode("utf-8"),
         "txt": lambda: plain(text).encode("utf-8"),
+        "html": lambda: text.encode("utf-8"),
     }
     data = builders[fmt]()
     validate_generated(fmt, data)
@@ -891,6 +894,10 @@ def validate_generated(fmt: str, data: bytes) -> None:
             pdf = PdfReader(io.BytesIO(data))
             if not pdf.pages or not any(page.extract_text().strip() for page in pdf.pages):
                 raise OfficeError("O PDF veio sem texto legível.")
+        elif fmt == "html":
+            decoded = data.decode("utf-8", errors="ignore").lstrip().lower()
+            if not (decoded.startswith("<!doctype html") or decoded.startswith("<html")):
+                raise OfficeError("O HTML veio sem a estrutura de página (doctype/html).")
         elif fmt == "xlsx":
             from openpyxl import load_workbook  # type: ignore[import-untyped]
 

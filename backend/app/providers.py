@@ -193,7 +193,7 @@ class Develop(Action):
     goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 
-FileFormat = Literal["docx", "xlsx", "csv", "pdf", "pptx", "md", "txt"]
+FileFormat = Literal["docx", "xlsx", "csv", "pdf", "pptx", "md", "txt", "html"]
 
 
 class MakeFile(Action):
@@ -1852,7 +1852,9 @@ máquina do bot.
 {"action":"make_file","name":"Relatório de vendas","format":"xlsx","brief":"Uma aba por mês com
 produto, quantidade e total, e uma aba Resumo com a soma de cada mês"} quando a pessoa pedir para
 gerar, montar, exportar, converter ou editar um arquivo: documento Word (docx), planilha Excel
-(xlsx), CSV (csv), PDF (pdf), apresentação PowerPoint (pptx), markdown (md) ou texto (txt). name:
+(xlsx), CSV (csv), PDF (pdf), apresentação PowerPoint (pptx), markdown (md), texto (txt) ou
+página HTML interativa (html) quando pedirem site, página bonita ou algo para ver no app como
+artefato — nunca entregue HTML dentro de .txt. name:
 o nome do arquivo, sem extensão. brief: tudo que vai no arquivo, com os dados, a estrutura e o
 tom; numa edição, diga o que mudar no arquivo de attachments ou recent_files e o que manter. O
 servidor escreve o conteúdo numa segunda etapa, monta o arquivo e entrega no chat para a pessoa
