@@ -16,7 +16,7 @@ requires_runtime = pytest.mark.skipif(
 
 
 def test_artifacts_reject_paths_and_unapproved_formats():
-    for name in ("../dados.csv", "codigo.py", "pagina.html"):
+    for name in ("../dados.csv", "codigo.py", "pagina.php"):
         with pytest.raises(python_sandbox.SandboxError, match="formato inválido"):
             python_sandbox.collect(python_sandbox.ARTIFACT_MARKER + json.dumps([name, "MTY="]).encode())
 
