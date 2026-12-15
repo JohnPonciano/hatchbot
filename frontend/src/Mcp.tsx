@@ -1,8 +1,8 @@
-import { Check, Eye, PencilLine, Plug, RefreshCw, ShieldCheck, Trash2, Wrench } from 'lucide-react'
+import { Check, Eye, PencilLine, Plug, RefreshCw, ShieldCheck, Sparkles, Trash2, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
-import type { McpCallPayload, McpServer } from './api'
+import type { InstallMcpPayload, McpCallPayload, McpServer } from './api'
 
 const callStatus: Record<McpCallPayload['status'], string> = {
   review: 'Esperando sua aprovação',
@@ -57,6 +57,51 @@ export function McpCallCard({ payload, approvalId, onChanged, report }: {
         <button className="secondary small" disabled={!!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Recusando…' : 'Recusar'}</button>
       </div>
     </> : <small role="status" className={`mcp-status ${payload.status}`}>{callStatus[payload.status]}</small>}
+  </div>
+}
+
+/** Cartão de instalação de MCP proposta pelo agente: só instala depois da aprovação. */
+export function InstallMcpCard({ payload, approvalId, onChanged, report }: {
+  payload: InstallMcpPayload; approvalId?: string | null; onChanged: () => void; report: (error: unknown) => void;
+}) {
+  const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
+
+  async function decide(decision: 'approve' | 'reject') {
+    if (!approvalId) return
+    setBusy(decision)
+    try {
+      await api.decide(approvalId, decision)
+      onChanged()
+    } catch (error) {
+      report(error)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const asking = payload.status === 'review' && !!approvalId
+  const labels: Record<InstallMcpPayload['status'], string> = {
+    review: 'Esperando sua aprovação', done: 'Instalado', rejected: 'Recusado', error: 'Deu erro',
+  }
+  return <div className={`card mcp-card ${payload.status}`}>
+    <div className="card-heading">
+      <Plug size={16} />
+      <strong>Instalar servidor MCP {payload.name}</strong>
+      <span className="status-pill soon">novo servidor</span>
+    </div>
+    <p className="card-summary">{payload.why || 'O agente propõe conectar este servidor para usar as ferramentas dele.'}</p>
+    <dl className="mcp-args">
+      <div><dt>URL</dt><dd>{payload.url}</dd></div>
+      <div><dt>Cabeçalho</dt><dd>{payload.token_header || 'Authorization'}</dd></div>
+    </dl>
+    {payload.result && <pre className={`mcp-result${payload.status === 'error' ? ' failed' : ''}`}>{payload.result}</pre>}
+    {asking ? <>
+      <p className="mcp-warning"><ShieldCheck size={14} /> Instalar conecta o servidor à sua conta. As ferramentas dele de leitura rodam direto; as que alteram algo pedem aprovação a cada uso.</p>
+      <div className="card-actions">
+        <button className="primary small" disabled={!!busy} onClick={() => void decide('approve')}><Check size={15} /> {busy === 'approve' ? 'Instalando…' : 'Aprovar e instalar'}</button>
+        <button className="secondary small" disabled={!!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Recusando…' : 'Recusar'}</button>
+      </div>
+    </> : <small role="status" className={`mcp-status ${payload.status}`}>{labels[payload.status]}</small>}
   </div>
 }
 
@@ -129,7 +174,9 @@ function ServerRow({ server, onChanged, onRemoved }: {
     <div className="mcp-server-head">
       <span className="item-icon"><Plug size={18} /></span>
       <div className="item-body">
-        <h2>{server.name}</h2>
+        <h2>{server.name} {server.last_error
+          ? <span className="status-pill err">erro de conexão</span>
+          : <span className="status-pill ok">conectado</span>}</h2>
         <p className="muted mcp-url">{server.url}</p>
         <p>{server.tools.length} {server.tools.length === 1 ? 'ferramenta' : 'ferramentas'}
           {writes > 0 && <> · {writes} {writes === 1 ? 'pede' : 'pedem'} aprovação</>}
@@ -156,6 +203,43 @@ function ServerRow({ server, onChanged, onRemoved }: {
   </li>
 }
 
+/** Instalar MCP pedindo à ZaiZai em linguagem natural: ela propõe e você aprova no chat. */
+function InstallBox() {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await api.send(`Instala um servidor MCP para mim: ${text.trim()}`, 'principal')
+      window.location.href = '/?bot=principal'
+    } catch (failure) {
+      setError(errorMessage(failure))
+      setBusy(false)
+    }
+  }
+
+  return <form className="mcp-install-box" onSubmit={submit}>
+    <div className="mcp-install-head"><Sparkles size={16} />
+      <strong>Ou peça à ZaiZai</strong>
+    </div>
+    <p>Descreva o servidor (nome e URL), por exemplo: “instala o MCP da minha loja em https://…/mcp”.
+      Ela monta a proposta e instala só depois que você aprovar no chat.</p>
+    <div className="mcp-install-row">
+      <input value={text} maxLength={500} disabled={busy}
+        placeholder="Nome e URL do servidor MCP…" aria-label="Descrever o servidor MCP para a ZaiZai instalar"
+        onChange={event => setText(event.target.value)} />
+      <button className="secondary small" disabled={busy || !text.trim()}>
+        <Sparkles size={15} /> {busy ? 'Enviando…' : 'Pedir à ZaiZai'}
+      </button>
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </form>
+}
+
 /** Lista de servidores MCP da pessoa, na tela de Integrações. */
 export function McpSection() {
   const [servers, setServers] = useState<McpServer[] | null>(null)
@@ -180,6 +264,7 @@ export function McpSection() {
       </div>
       {!adding && <button className="secondary small" onClick={() => setAdding(true)}><Plug size={15} /> Adicionar servidor</button>}
     </header>
+    <InstallBox />
     {adding && <ServerForm onCancel={() => setAdding(false)} onSaved={saved => { setAdding(false); setServers(list => [...(list ?? []), saved]) }} />}
     {error ? <p className="form-error" role="alert">{error}</p>
       : servers === null ? <p className="loading" role="status">Carregando servidores…</p>

@@ -1506,6 +1506,21 @@ h1, h2, p { margin: 0; }
 .mcp-pick span { display: grid; }
 .mcp-pick small { color: var(--muted); }
 .mcp-hint { font-size: 12.5px; }
+/* Hub de integrações: selos de estado e caixa de instalação pelo agente */
+.status-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: .72rem; font-weight: 600; vertical-align: middle; white-space: nowrap; }
+.status-pill.ok { color: #3c9a5f; background: rgba(60, 154, 95, .14); }
+.status-pill.err { color: #d64545; background: rgba(214, 69, 69, .13); }
+.status-pill.soon { color: var(--muted); background: rgba(127, 127, 127, .14); }
+.mcp-install-box { display: grid; gap: 8px; padding: 14px 16px; border-radius: 16px; border: 1px solid #6b5a8a55; background: linear-gradient(135deg, rgba(150, 120, 220, .10), rgba(127, 127, 127, .05)); }
+.mcp-install-box p { margin: 0; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+.mcp-install-head { display: flex; align-items: center; gap: 8px; color: #b9a5e8; }
+.mcp-install-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.mcp-install-row input { flex: 1; min-width: 220px; }
+.plugin-entry { transition: border-color .15s, transform .15s var(--ease-out, ease); }
+.plugin-entry:hover { border-color: #555; transform: translateY(-1px); }
+.plugin-icon { background: linear-gradient(135deg, rgba(150, 120, 220, .22), rgba(127, 127, 127, .18)); color: #cfc4ee; }
+.plugin-connected { padding: 3px 10px; border-radius: 999px; background: rgba(39, 125, 104, .16); font-weight: 600; }
+.plugin-soon { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-strong); }
 .spin { animation: mcp-spin 0.9s linear infinite; }
 @keyframes mcp-spin { to { transform: rotate(360deg); } }
 

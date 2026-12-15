@@ -12,6 +12,7 @@ NAMES = {
     "delegate": "equipe_delegar",
     "suggest_bot": "equipe_sugerir_bot",
     "develop": "dev_programar",
+    "install_mcp": "mcp_instalar_servidor",
 }
 
 BUILTIN_NAMES = {
@@ -189,6 +190,11 @@ DESCRIPTIONS = {
         "sugira um bot de pesquisa para acompanhar lançamentos, com instruções sobre fontes e "
         "frequência desejada. Quando a equipe já tiver o especialista, use equipe_delegar. "
         "O retorno é um cartão para a pessoa revisar o perfil e decidir se quer criar."
+    ),
+    "mcp_instalar_servidor": (
+        "Propõe instalar um servidor MCP novo (nome e URL dados pela pessoa). A pessoa aprova "
+        "no cartão antes de instalar. Segredos nunca vão na proposta: se o servidor exigir token, "
+        "peça para a pessoa colar em Integrações, em Servidores MCP. Sem URL completa, pergunte."
     ),
     "dev_programar": (
         "Encaminha uma mudança de software para a máquina de desenvolvimento configurada do bot. "

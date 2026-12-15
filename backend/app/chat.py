@@ -36,6 +36,7 @@ from .providers import (
     Source,
     SuggestBot,
     Delegate,
+    InstallMcp,
     Builtin,
     BuiltinContext,
     BuiltinResult,
@@ -202,6 +203,8 @@ class ToolHooks:
 
     specs: Callable[[BotProfile | None], list[ToolSpec]]
     run: Callable[[BotProfile | None, UseTool, str], ToolResult | None]
+    # Instalação de servidor MCP proposta pelo agente: vira cartão de aprovação no chat.
+    install: Callable[[BotProfile | None, InstallMcp, str], None] | None = None
     # Máquina de desenvolvimento: o repositório do bot e o que fazer com um pedido de código.
     dev_repo: Callable[[BotProfile | None], str | None] = lambda _bot: None
     develop: Callable[[BotProfile | None, Develop, str], str] | None = None
@@ -362,6 +365,8 @@ def step_label(decision: Any) -> str | None:
         return STEP_LABELS["make_file"]
     if isinstance(decision, UseTool):
         return f"Usando {decision.tool}…"
+    if isinstance(decision, InstallMcp):
+        return f"Instalando o servidor MCP {decision.name}…"
     return None
 
 
@@ -662,6 +667,20 @@ def run_turn(
                 continue
             # O mesmo bot responde de novo, agora com o resultado no contexto.
             keep_going(bot, result)
+            continue
+
+        if isinstance(decision, InstallMcp):
+            with publish():
+                if tools is None or tools.install is None:
+                    post(conn, conversation_id,
+                         "Não tenho como instalar servidores MCP nesta conversa. "
+                         "Peça em Integrações, em Servidores MCP.", bot_name)
+                else:
+                    tools.install(bot, decision, bot_name)
+                    context.teammate_replies.append(ChatMessage(
+                        role="assistant", bot_name=bot_name,
+                        content=f"Pedi aprovação para instalar o servidor MCP {decision.name}.",
+                    ))
             continue
 
         if isinstance(made, BrowserFallback):

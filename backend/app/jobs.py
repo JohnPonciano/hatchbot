@@ -20,7 +20,7 @@ from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
 from .db import Connection, connect
 from .integrations import IntegrationOwner, load_integration, workspace_provider
 from .providers import (
-    BotProfile, Browse, ChatContext, ChatMessage, Delegate, Develop, LLMProvider,
+    BotProfile, Browse, ChatContext, ChatMessage, Delegate, Develop, InstallMcp, LLMProvider,
     ProviderError, Reply, ToolResult, ToolSpec, UseTool,
 )
 from .turns import ChatTurn, TurnCancelled
@@ -337,7 +337,27 @@ def chat_tools(
             return f"Comecei a trabalhar na {machine.label}."
         return f"Comecei a programar em {machine.repo}, na branch {branch}."
 
-    return ToolHooks(specs, run, dev_repo, develop)
+    def install(bot: BotProfile | None, decision: InstallMcp, bot_name: str) -> None:
+        """O agente propõe instalar um MCP; nada é instalado sem a aprovação no cartão."""
+        bot_id = bot_ids.get(id(bot)) if bot is not None else None
+        with conn.transaction():
+            if chat_turn is not None:
+                chat_turn.ensure(conn, lock=lock_turn)
+            payload = {
+                "action": "install_mcp", "name": decision.name, "url": decision.url,
+                "token_header": decision.token_header, "why": decision.why,
+                "bot_name": bot_name, "bot_id": str(bot_id) if bot_id else None,
+                "status": "review",
+            }
+            card_id = post(conn, conversation_id, f"Instalar o servidor MCP {decision.name}",
+                           bot_name, "approval", payload)
+            conn.execute(
+                """INSERT INTO approvals (conversation_id, message_id, action, payload)
+                   VALUES (%s, %s, 'install_mcp', %s)""",
+                (conversation_id, card_id, Jsonb(payload)),
+            )
+
+    return ToolHooks(specs, run, dev_repo=dev_repo, develop=develop, install=install)
 
 
 def conclude(
