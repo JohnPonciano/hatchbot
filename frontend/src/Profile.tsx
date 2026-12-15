@@ -1,8 +1,8 @@
-import { Brain, Check, KeyRound, LogOut, Trash2, UserRound } from 'lucide-react'
+import { Brain, Check, KeyRound, LogOut, ShieldCheck, Trash2, UserRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
-import type { BotMemory, User } from './api'
+import type { ApprovalRule, BotMemory, User } from './api'
 
 const MIN_PASSWORD = 12
 
@@ -216,7 +216,7 @@ function MemoryPanel({ readOnly, onExpired }: { readOnly: boolean; onExpired: ()
       : <>
         <ul className="memory-list">
           {items.map(item => <li key={item.id}>
-            <span>{item.content}<small>{item.saved_by} · {new Date(item.created_at).toLocaleDateString('pt-BR')}</small></span>
+            <span>{item.content}<small>{item.saved_by} · {new Date(item.created_at).toLocaleDateString('pt-BR')}{item.status === 'pending' ? ' · aguardando sua confirmação no chat' : ''}</small></span>
             {!readOnly && <button className="secondary small" aria-label={`Esquecer: ${item.content}`} disabled={!!busy}
               onClick={() => void remove(item.id)}><Trash2 size={14} /> {busy === item.id ? 'Apagando…' : 'Esquecer'}</button>}
           </li>)}
@@ -224,6 +224,54 @@ function MemoryPanel({ readOnly, onExpired }: { readOnly: boolean; onExpired: ()
         {!readOnly && <button className="secondary small" disabled={!!busy} onClick={() => void remove(null)}>
           {busy === 'all' ? 'Apagando…' : 'Apagar tudo'}</button>}
       </>}
+  </div>
+}
+
+/** Permissões salvas nos cartões de aprovação: a ferramenta roda sem perguntar de novo. */
+function ApprovalRulesPanel({ readOnly, onExpired }: { readOnly: boolean; onExpired: () => void }) {
+  const [items, setItems] = useState<ApprovalRule[] | null>(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.approvalRules(controller.signal).then(setItems).catch((failure: unknown) => {
+      if (controller.signal.aborted) return
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setError(errorMessage(failure))
+    })
+    return () => controller.abort()
+  }, [onExpired])
+
+  async function remove(id: string) {
+    setBusy(id)
+    setError('')
+    try {
+      await api.deleteApprovalRule(id)
+      setItems(current => current?.filter(item => item.id !== id) ?? null)
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setError(errorMessage(failure))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return <div className="bot-editor memory-panel">
+    <h2><ShieldCheck size={18} /> Aprovações automáticas</h2>
+    <p className="muted">Quando você aprova um cartão com “Nesta conversa” ou “Sempre para este agente”, a
+      ferramenta passa a rodar sem perguntar de novo naquele escopo. Remova quando quiser: o agente volta a pedir.</p>
+    {error && <div className="feedback" role="alert">{error}</div>}
+    {items === null ? !error && <p className="muted loading">Carregando…</p>
+      : items.length === 0 ? <p className="muted">Nenhuma permissão salva.</p>
+      : <ul className="memory-list">
+        {items.map(item => <li key={item.id}>
+          <span>{item.server_label} · {item.tool}<small>{item.scope === 'bot'
+            ? `Sempre para ${item.bot_name}` : `Nesta conversa (${item.bot_name})`} · {new Date(item.created_at).toLocaleDateString('pt-BR')}</small></span>
+          {!readOnly && <button className="secondary small" aria-label={`Remover permissão: ${item.tool}`} disabled={!!busy}
+            onClick={() => void remove(item.id)}><Trash2 size={14} /> {busy === item.id ? 'Removendo…' : 'Remover'}</button>}
+        </li>)}
+      </ul>}
   </div>
 }
 
@@ -277,5 +325,6 @@ export function ProfileView({ user, onUser, onExpired }: {
     </div>
     <AgentDocsPanel readOnly={support} onExpired={onExpired} />
     <MemoryPanel readOnly={support} onExpired={onExpired} />
+    <ApprovalRulesPanel readOnly={support} onExpired={onExpired} />
   </section>
 }

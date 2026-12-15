@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, attachments, bot_skills, browser, chat_history, credits, google_plugins, heartbeat, mcp, memory, python_sandbox, routines, usage, workstation
+from . import agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, google_plugins, heartbeat, mcp, memory, python_sandbox, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -222,6 +222,32 @@ def chat_tools(
                                   arguments=decision.arguments, error=True,
                                   result="Essa ferramenta Google não está ligada para este bot.")
             if decision.tool in google_plugins.WRITE_TOOLS:
+                # Regra salva pela pessoa (nesta conversa ou sempre para este agente):
+                # roda direto, com o cartão mostrando que foi a regra dela que permitiu.
+                allowed_by = approval_rules.allowed(
+                    conn, owner.company_id, owner.user_id, bot_id, conversation_id,
+                    google_plugins.SERVER, decision.tool,
+                )
+                if allowed_by:
+                    payload = {
+                        "server": google_plugins.SERVER, "tool": decision.tool,
+                        "arguments": decision.arguments, "why": decision.why, "bot_name": bot_name,
+                        "bot_id": str(bot_id), "action": "google_call", "status": "running",
+                        "read_only": False, "allowed_by": allowed_by,
+                    }
+                    with conn.transaction():
+                        if chat_turn is not None:
+                            chat_turn.ensure(conn, lock=lock_turn)
+                        card_id = post(conn, conversation_id, f"Usando {decision.tool}", bot_name,
+                                       "mcp", payload)
+                    result = google_plugins.run(conn, owner.company_id, owner.user_id, bot_id,
+                                                decision.tool, decision.arguments)
+                    with conn.transaction():
+                        if chat_turn is not None:
+                            chat_turn.ensure(conn, lock=lock_turn)
+                        update_card(conn, card_id, "error" if result.error else "done",
+                                    result=result.result[:1500])
+                    return result
                 # Alteração no Google: só roda depois que a pessoa aprovar no cartão.
                 with conn.transaction():
                     if chat_turn is not None:
@@ -277,13 +303,25 @@ def chat_tools(
                                  result=result.result[:1500])
             return result
         assert bot is not None
+        # Direto sem cartão quando o agente tem autonomia externa ligada ou quando uma
+        # regra salva pela pessoa permite esta ferramenta (nesta conversa/sempre).
+        # A permissão é relida no momento da ação; não é inferida do prompt/modelo.
+        note: dict[str, Any] = {}
         if allow_external_ai and autonomous(bot_ids[id(bot)]):
-            # A permissão é relida no momento da ação; não é inferida do prompt/modelo.
+            note = {"autonomous": True}
+        else:
+            scope = approval_rules.allowed(
+                conn, owner.company_id, owner.user_id, bot_ids[id(bot)], conversation_id,
+                str(row["id"]), spec.name,
+            )
+            if scope:
+                note = {"allowed_by": scope}
+        if note:
             with conn.transaction():
                 if chat_turn is not None:
                     chat_turn.ensure(conn, lock=lock_turn)
                 card_id = post(conn, conversation_id, f"Usando {spec.name}", bot_name, "mcp",
-                               {**card, "status": "running", "read_only": False, "autonomous": True})
+                               {**card, "status": "running", "read_only": False, **note})
             result = mcp.run(owner, row, spec.name, decision.arguments, allow_external_ai)
             with conn.transaction():
                 update_card(conn, card_id, "error" if result.error else "done",
