@@ -29,8 +29,9 @@ SENSITIVE_TEXT = re.compile(
 class BotInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     name: NAME
+    # 4000: o briefing pode voltar já acrescido das skills embutidas na criação (bot_skills).
     instructions: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
     ]
     focus: BotFocus
     tone: BotTone = "friendly"

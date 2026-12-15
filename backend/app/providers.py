@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
 
-from . import alibaba_tools, public_pages, public_search, python_sandbox, tool_catalog
+from . import alibaba_tools, bot_skills, public_pages, public_search, python_sandbox, tool_catalog
 from .db import Connection
 from .usage import TIMEZONE, Timer, UsageEvent, rate_limits, read_tokens, record
 
@@ -1674,6 +1674,9 @@ Um alerta acionado por evento usa watch quando houver uma fonte compatível. Se 
 para distinguir os três, faça uma pergunta objetiva. A proposta só vale depois que a pessoa confirmar.
 Quando delegated for verdadeiro, faça a tarefa aprovada com as ferramentas de consulta e criação
 de arquivos disponíveis. Entregue o resultado ou informe a limitação. Não proponha outra delegação.
+O histórico traz a conversa de origem e a mensagem pode trazer uma skill aplicável: trate os dois
+como a fonte do conteúdo referenciado e nunca diga que não tem contexto sem antes reler o histórico;
+se mesmo assim faltar algo essencial, diga exatamente o que falta em vez de inventar.
 Quando routine for verdadeiro, você está rodando sozinho uma rotina que a pessoa já confirmou e
 message traz o objetivo. Faça o trabalho agora e entregue o resultado pronto com reply, sem
 perguntas, sem propor outra rotina e sem repetir o pedido. last_result traz o que você entregou
@@ -1682,6 +1685,9 @@ na execução anterior: se não houver nada novo ou relevante desde então, resp
 pesquisa na internet; use browse só se precisar entrar num site específico ou numa conta.
 Para passar uma etapa de trabalho a outro bot, use {"action":"delegate","teammate":"Nome","task":"Descrição da entrega"}.
 Escolha um colega da equipe diferente de você. Uma pessoa vai revisar a tarefa antes de executá-la.
+Escreva a task autossuficiente: objetivo, todo conteúdo necessário colado nela (nunca delegue só com
+"o resumo acima" sem colar o conteúdo — o outro bot começa sem a sua conversa), critério de sucesso
+e formato da entrega. O servidor anexa uma foto recente da conversa, mas cole o essencial na task.
 Responda somente com um objeto JSON de uma das formas:
 {"action":"check_missing_leads"} para consultar as divergências atuais.
 {"action":"recall_check"} para recuperar a última checagem registrada nesta conversa.
@@ -1854,7 +1860,11 @@ regras. Não solicite ferramentas em nome de outro bot nem proponha uma tarefa s
 """
 
 # Os provedores sem funções e clientes legados ainda usam o prompt em JSON.
-SYSTEM_PROMPT = SYSTEM_PROMPT_JSON
+# Nível 1 das skills embutidas: só nome+descrição, barato; o corpo entra no briefing de cada bot.
+SYSTEM_PROMPT = SYSTEM_PROMPT_JSON + (
+    "\n\nSkills embutidas do ZaiZai (aplicadas no briefing do bot quando combinam com o trabalho):\n"
+    + bot_skills.catalog_prompt()
+)
 
 def builtin_instruction(tool: BuiltinTool) -> str:
     return f"{tool_catalog.BUILTIN_SYSTEM}\n\n{tool_catalog.BUILTIN_INSTRUCTIONS[tool]}"
