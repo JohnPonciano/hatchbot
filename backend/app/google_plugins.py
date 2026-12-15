@@ -18,6 +18,7 @@ from . import office
 from .providers import ToolResult, ToolSpec
 from .secret_store import decrypt_key, encrypt_key
 
+OAUTH_STATE_SECONDS = 10 * 60
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
@@ -84,8 +85,8 @@ def start(conn: Connection, company_id: UUID, user_id: UUID) -> str:
     state = secrets.token_urlsafe(32)
     conn.execute(
         """INSERT INTO google_oauth_states (state_hash, company_id, user_id, expires_at)
-           VALUES (%s, %s, %s, clock_timestamp() + interval '10 minutes')""",
-        (hashlib.sha256(state.encode()).hexdigest(), company_id, user_id),
+           VALUES (%s, %s, %s, clock_timestamp() + %s * interval '1 second')""",
+        (hashlib.sha256(state.encode()).hexdigest(), company_id, user_id, OAUTH_STATE_SECONDS),
     )
     client_id, _, redirect = configured
     return AUTH_URL + "?" + urlencode({
