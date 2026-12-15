@@ -325,13 +325,17 @@ def test_user_access_roles_and_super_admins(database):  # noqa: F811
 def test_same_email_in_two_companies_chooses_at_login_and_switches(database):  # noqa: F811
     ana = login(client())
     created = ana.post(
-        "/api/platform/companies", json={"name": "Segunda Empresa", "email": "ana@demo.local"},
+        "/api/platform/companies", json={"name": "Segunda Empresa", "email": "dono@segunda.test"},
     )
     assert created.status_code == 201, created.text
     second_id = created.json()["company_id"]
-    link = created.json().get("link") or ""
-    token = link.split("#convite=")[-1] if "#convite=" in link else None
-    assert token, created.json()
+    invited = ana.post(
+        f"/api/platform/companies/{second_id}/invite", json={"email": "ana@demo.local"},
+    )
+    assert invited.status_code == 201, invited.text
+    link = invited.json().get("link") or ""
+    token = link.split("#convite=")[-1] if "#convite=" in link else invited.json().get("token")
+    assert token, invited.json()
     guest = client()
     accepted = guest.post("/api/auth/invitations/accept", json={
         "token": token, "name": "Ana Segunda", "password": PASSWORD,
