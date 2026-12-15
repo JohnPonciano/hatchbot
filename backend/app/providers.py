@@ -2466,7 +2466,7 @@ class ChatCompletionsProvider:
             with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
                 base = self.base_url.rstrip("/")
                 if dashscope:
-                    if not alibaba_tools.model_studio(base):
+                    if not alibaba_tools.media_studio(base):
                         raise ProviderError("A geração de mídia precisa do Model Studio da Alibaba.")
                     base = base.removesuffix("/compatible-mode/v1")
                 url = f"{base}{path}"
