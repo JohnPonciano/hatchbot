@@ -72,26 +72,31 @@ def test_token_plan_host_can_generate_media(monkeypatch):
 
 def test_token_plan_image_request_reaches_dashscope_route(monkeypatch):
     seen = []
+    png = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(png, "PNG")
 
     def handler(request):
         seen.append(request)
+        if request.url.path.endswith(".png"):
+            return httpx.Response(200, content=png.getvalue())
         return httpx.Response(200, json={"output": {"choices": [{"message": {"content": [
-            {"image": "https://media.example/test.png"}]}}]}})
+            {"url": "https://token-plan-result-sg.oss-ap-southeast-1.aliyuncs.com/test.png"}]}}]}})
 
     real_client = httpx.Client
     monkeypatch.setattr(
         "app.providers.httpx.Client",
         lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
     )
-    png = io.BytesIO()
-    Image.new("RGB", (2, 2)).save(png, "PNG")
-    monkeypatch.setattr("app.providers.download_alibaba_media", lambda _link: png.getvalue())
     provider = ChatCompletionsProvider(
         "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
         "qwen3.7-plus", "key")
     result = provider.generate_alibaba_image("um gato astronauta")
     assert seen[0].url.path.endswith("/api/v1/services/aigc/multimodal-generation/generation")
     assert result.artifacts[0].name == "imagem-gerada.png"
+    assert alibaba_tools.media_url("https://evil.example.com/test.png") == ""
+    assert alibaba_tools.media_url(
+        "https://token-plan-result-sg.oss-ap-southeast-1.aliyuncs.com/test.png?sig=1"
+    ).startswith("https://")
 
 
 def test_qwen_search_only_displays_cited_posts(monkeypatch):

@@ -55,7 +55,7 @@ def media_url(value: object) -> str:
         host = url.hostname or ""
         if (url.scheme == "https" and not url.username and not url.password
                 and url.port in {None, 443}
-                and re.fullmatch(r"dashscope-result-[a-z0-9-]+\.oss-[a-z0-9-]+\.aliyuncs\.com", host)):
+                and re.fullmatch(r"[a-z0-9.-]+\.aliyuncs\.com", host)):
             return value
     except ValueError:
         pass

@@ -1,3 +1,4 @@
+import base64
 import csv
 import hashlib
 import json
@@ -801,7 +802,38 @@ def http_url(value: Any) -> str:
     return value if isinstance(value, str) and value.startswith(("https://", "http://")) else ""
 
 
+def _media_link(value: object, depth: int = 0) -> str:
+    """Primeiro link de mídia numa resposta do Model Studio, em qualquer dos formatos."""
+    if isinstance(value, str):
+        return value if value.startswith(("https://", "data:image/")) else ""
+    if depth > 10:
+        return ""
+    if isinstance(value, list):
+        for item in value:
+            found = _media_link(item, depth + 1)
+            if found:
+                return found
+    elif isinstance(value, dict):
+        for key in ("image", "image_url", "url"):
+            found = _media_link(value.get(key), depth + 1)
+            if found:
+                return found
+        for item in value.values():
+            found = _media_link(item, depth + 1)
+            if found:
+                return found
+    return ""
+
+
 def download_alibaba_media(link: object) -> bytes:
+    if isinstance(link, str) and link.startswith("data:image/"):
+        try:
+            data = base64.b64decode(link.split(",", 1)[1], validate=True)
+        except (IndexError, ValueError) as exc:
+            raise ProviderError("O Model Studio não devolveu um endereço de mídia válido.") from exc
+        if len(data) > 10 * 1024 * 1024:
+            raise ProviderError("A imagem gerada passou do limite de 10 MB.")
+        return data
     url = alibaba_tools.media_url(link)
     if not url:
         raise ProviderError("O Model Studio não devolveu um endereço de mídia válido.")
@@ -2737,8 +2769,9 @@ class ChatCompletionsProvider:
             "parameters": {"n": 1},
         }, max(self.timeout, 120.0), dashscope=True)
         try:
-            content = payload["output"]["choices"][0]["message"]["content"]
-            link = next(item["image"] for item in content if isinstance(item, dict) and "image" in item)
+            link = _media_link(payload)
+            if not link:
+                raise ValueError("sem link de mídia na resposta")
             data = download_alibaba_media(link)
             with Image.open(io.BytesIO(data), formats=["PNG", "JPEG"]) as image:
                 if image.width * image.height > 16_000_000:
