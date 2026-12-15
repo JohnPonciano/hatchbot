@@ -53,6 +53,22 @@ def test_generation_is_available_only_on_model_studio(monkeypatch):
     assert alibaba_tools.media_url(f"{MEDIA}/test.png?signature=example")
 
 
+def test_token_plan_host_can_generate_media(monkeypatch):
+    plan = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+    assert alibaba_tools.media_studio(plan) and not alibaba_tools.model_studio(plan)
+    calls = []
+
+    def fake_image(_self, task, images=None):
+        calls.append(task)
+        return BuiltinResult(text="ok")
+
+    monkeypatch.setattr(ChatCompletionsProvider, "generate_alibaba_image", fake_image)
+    provider = ChatCompletionsProvider(plan, "qwen3.7-plus", "")
+    result = provider.run_builtin(
+        BuiltinContext(tool="generate_image", task="Crie uma imagem.", message="Gere uma imagem."))
+    assert result.text == "ok" and calls == ["Crie uma imagem."]
+
+
 def test_qwen_search_only_displays_cited_posts(monkeypatch):
     def request(self, path, body, timeout):
         assert path == "/responses" and body["tools"] == [{"type": "web_search"}]

@@ -27,6 +27,21 @@ def model_studio(base_url: str) -> bool:
     )
 
 
+def media_studio(base_url: str) -> bool:
+    """Geração de imagem/vídeo do Model Studio, inclusive nos hosts token-plan/coding-plan.
+
+    Os builtins de Responses continuam restritos (model_studio), mas mídia usa a API
+    multimodal-generation, que esses hosts também expõem com a mesma chave.
+    """
+    endpoint = urlsplit(base_url)
+    host = endpoint.hostname or ""
+    return (
+        endpoint.scheme == "https"
+        and endpoint.path.rstrip("/") == "/compatible-mode/v1"
+        and bool(re.fullmatch(r"(?:dashscope(?:-[\w-]+)?|[\w-]+\.[\w-]+\.maas)\.aliyuncs\.com", host))
+    )
+
+
 def model_family(model: str) -> str:
     # The API lists snapshots such as qwen3.8-max-0902 and qwen3.7-plus-2026-05-26.
     return re.sub(r"-(?:\d{4}-\d{2}-\d{2}|\d{4}|latest|preview)$", "", model)
