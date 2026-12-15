@@ -1,8 +1,10 @@
 """Streaming do reply: extração incremental do JSON e transmissão ao vivo."""
 
 import json
+import time
 
 import httpx
+import pytest
 
 from app.providers import ChatCompletionsProvider, Reply, partial_reply_text, read_stream
 from tests.test_flow import client, login, pytestmark  # noqa: F401
@@ -58,6 +60,16 @@ def test_read_stream_emits_native_reply_tool_arguments():
     body = read_stream(iter(lines), sent.append)
     assert sent == ["Oi", "!"]
     assert body["choices"][0]["message"]["tool_calls"][0]["function"]["name"] == "reply"
+
+
+def test_read_stream_respects_total_deadline():
+    def slow_lines():
+        yield 'data: {"choices":[{"delta":{"content":"pensando..."}}]}'
+        time.sleep(0.05)
+        yield "data: [DONE]"
+
+    with pytest.raises(httpx.ReadTimeout):
+        read_stream(slow_lines(), None, deadline=time.monotonic() + 0.01)
 
 
 def test_read_stream_does_not_leak_other_actions():
