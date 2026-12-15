@@ -14,7 +14,7 @@ from uuid import UUID
 
 import httpx
 
-from . import browser, workstation
+from . import browser, enterprise, workstation
 from .db import Connection, connect
 from .enterprise import InviteInput, create_workspace, issue_invite
 from .enterprise import audit as workspace_audit
@@ -166,7 +166,7 @@ def services() -> dict[str, Any]:
 def company(conn: Connection, company_id: UUID, timezone: str) -> dict[str, Any]:
     info = conn.execute(
         """SELECT id, name, notes, is_demo, created_at, suspended_at, monthly_credits,
-                  allow_external_ai
+                  allow_external_ai, plan, extra_bots, extra_seats, extra_machines
            FROM companies WHERE id = %s""",
         (company_id,),
     ).fetchone()
@@ -266,8 +266,23 @@ def company(conn: Connection, company_id: UUID, timezone: str) -> dict[str, Any]
            ORDER BY created_at DESC LIMIT 60""",
         {"company": company_id},
     ).fetchall()
+    bots_total = conn.execute(
+        "SELECT count(*) AS n FROM bots WHERE company_id = %s", (company_id,),
+    ).fetchone()["n"]
+    machines_running = conn.execute(
+        """SELECT count(*) AS n FROM agent_jobs j
+           JOIN conversations c ON c.id = j.conversation_id
+           WHERE c.company_id = %s AND j.kind = 'browse' AND j.state = 'running'""",
+        (company_id,),
+    ).fetchone()["n"]
     return {
         **info,
+        "plan_limits": enterprise.plan_limits(dict(info)),
+        "plan_usage": {
+            "bots": int(bots_total),
+            "users": sum(1 for member in members if not member["disabled_at"]),
+            "machines_running": int(machines_running),
+        },
         "members": members,
         "bots": bots,
         "invites": invites,

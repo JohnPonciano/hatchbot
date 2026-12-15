@@ -375,6 +375,72 @@ def test_same_email_in_two_companies_chooses_at_login_and_switches(database):  #
     assert fresh.post("/api/me/switch-company", json={
         "company_id": "00000000-0000-4000-8000-0000000000ff",
     }).status_code == 404
+def test_plan_limits_merge_extras():
+    from app.enterprise import plan_limits
+
+    base = plan_limits({"plan": "essencial"})
+    assert base["bots"] == 10 and base["users"] == 5 and base["machines"] == 2
+    boosted = plan_limits({
+        "plan": "essencial", "extra_bots": 3, "extra_seats": 2, "extra_machines": 1,
+    })
+    assert boosted["bots"] == 13 and boosted["users"] == 7 and boosted["machines"] == 3
+    assert plan_limits({"plan": "escala"})["users"] is None
+    assert plan_limits({"plan": "desconhecido"})["label"] == "Essencial"
+
+
+def test_plan_change_bot_and_seat_limits(database):  # noqa: F811
+    ana = login(client())
+    own_company, ana_id = company_of(ana, "ana@demo.local")
+    changed = ana.post(f"/api/platform/companies/{own_company}", json={"plan": "profissional"})
+    assert changed.status_code == 204, changed.text
+    detail = ana.get(f"/api/platform/companies/{own_company}").json()
+    assert detail["plan"] == "profissional"
+    assert detail["monthly_credits"] == 20_000
+    assert detail["plan_limits"]["bots"] == 50
+
+    # Volta ao essencial e enche os bots direto no banco: o próximo pela API é recusado.
+    assert ana.post(
+        f"/api/platform/companies/{own_company}", json={"plan": "essencial", "extra_bots": 0},
+    ).status_code == 204
+    with database() as conn:
+        for index in range(10):
+            conn.execute(
+                """INSERT INTO bots (company_id, user_id, name, instructions, focus)
+                   VALUES (%s, %s, %s, 'x', 'custom')""",
+                (own_company, ana_id, f"Bot limite {index}"),
+            )
+    refused = ana.post("/api/bots", json={
+        "name": "Bot onze", "focus": "custom", "instructions": "faz algo",
+    })
+    assert refused.status_code == 403, refused.text
+    assert ana.post(
+        f"/api/platform/companies/{own_company}", json={"extra_bots": 1},
+    ).status_code == 204
+    created = ana.post("/api/bots", json={
+        "name": "Bot onze", "focus": "custom", "instructions": "faz algo",
+    })
+    assert created.status_code == 201, created.text
+
+    # Assentos: completa até o teto do essencial (5) e o convite é recusado.
+    with database() as conn:
+        active = conn.execute(
+            "SELECT count(*) AS n FROM users WHERE company_id = %s AND disabled_at IS NULL",
+            (own_company,),
+        ).fetchone()["n"]
+        for index in range(5 - active):
+            conn.execute(
+                """INSERT INTO users (company_id, email, name, password_hash, role)
+                   VALUES (%s, %s, %s, 'x', 'member')""",
+                (own_company, f"extra{index}@empresa.local", f"Extra {index}"),
+            )
+    invite = ana.post("/api/workspace/invitations", json={"email": "sexto@empresa.local"})
+    assert invite.status_code == 403, invite.text
+    assert ana.post(
+        f"/api/platform/companies/{own_company}", json={"extra_seats": 1},
+    ).status_code == 204
+    assert ana.post(
+        "/api/workspace/invitations", json={"email": "sexto@empresa.local"},
+    ).status_code == 201
 
 
 def test_promote_from_the_command_line(database):  # noqa: F811
