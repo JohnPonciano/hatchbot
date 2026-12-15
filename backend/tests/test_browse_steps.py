@@ -2,6 +2,7 @@
 
 from app.agent import describe, requires_handoff
 from app.providers import (
+    SYSTEM_PROMPT_JSON,
     BotProfile,
     BrowseContext,
     ChatCompletionsProvider,
@@ -12,6 +13,13 @@ from app.providers import (
     parse_step,
     prompt_json,
 )
+
+
+def test_decision_prompt_reuses_context_before_asking_again():
+    # "Sim, ativa o vigia" logo depois de a pessoa dar fonte/tema não pode virar
+    # "qual fonte devo monitorar?" de novo: o prompt manda reaproveitar antes de perguntar.
+    assert "reaproveite sem perguntar de novo" in SYSTEM_PROMPT_JSON
+    assert "já foi dito em qualquer mensagem recente" in SYSTEM_PROMPT_JSON
 
 
 def _page() -> PageSnapshot:
