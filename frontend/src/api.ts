@@ -916,6 +916,8 @@ export interface IntegrationStatus {
   local_endpoint: string
 }
 
+export type GoogleProduct = 'gmail' | 'agenda' | 'drive' | 'docs' | 'sheets' | 'slides' | 'tasks'
+
 export interface GooglePluginStatus {
   configured: boolean
   connected: boolean
@@ -924,6 +926,7 @@ export interface GooglePluginStatus {
   tasks_enabled: boolean
   email: string | null
   bot_ids: string[]
+  bot_products: Record<string, GoogleProduct[]>
 }
 
 export interface IntegrationInput {
@@ -1163,8 +1166,8 @@ export const api = {
   googlePlugin: (signal?: AbortSignal) => request<GooglePluginStatus>('/plugins/google', { signal }),
   connectGoogle: () => request<{ url: string }>('/plugins/google/connect', { method: 'POST' }),
   disconnectGoogle: () => request<void>('/plugins/google', { method: 'DELETE' }),
-  googleBotAccess: (id: string, enabled: boolean) =>
-    request<void>(`/plugins/google/bots/${id}`, { method: 'POST', body: { enabled } }),
+  googleBotAccess: (id: string, enabled: boolean, product?: GoogleProduct) =>
+    request<void>(`/plugins/google/bots/${id}`, { method: 'POST', body: product ? { enabled, product } : { enabled } }),
   saveIntegration: (input: IntegrationInput) =>
     request<IntegrationStatus>('/integrations', { method: 'POST', body: input }),
   testIntegration: (input: IntegrationInput) =>

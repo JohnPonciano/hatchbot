@@ -163,3 +163,48 @@ def test_workspace_tools_wait_behind_search_tools():
                 for name, tool in google_workspace.TOOLS.items()]
     found = jobs.search_specs(deferred, "planilha valores")
     assert found and found[0].name.startswith("planilha_")
+
+
+def test_each_google_service_is_granted_per_bot(database):  # noqa: F811
+    from uuid import UUID
+
+    from tests.test_events import make_bot
+    from tests.test_flow import client, login
+
+    with client() as browser:
+        login(browser)
+        me = browser.get("/api/me").json()
+        company, user = UUID(me["company_id"]), UUID(me["id"])
+        bot = make_bot(browser, "Assistente")
+        with database() as conn:
+            conn.execute(
+                """INSERT INTO google_connections
+                   (company_id, user_id, email, access_token, refresh_token, expires_at,
+                    drive_enabled, write_enabled, tasks_enabled)
+                   VALUES (%s, %s, 'p@example.test', 'a', 'r', clock_timestamp() + interval '1 hour',
+                           true, true, true)""",
+                (company, user),
+            )
+            conn.commit()
+
+        def tools():
+            with database() as conn:
+                return {google_plugins.TOOL_PRODUCTS[spec.name]
+                        for spec in google_plugins.specs(conn, company, user, UUID(bot))}
+
+        assert browser.post(f"/api/plugins/google/bots/{bot}",
+                            json={"enabled": True, "product": "sheets"}).status_code == 204
+        assert tools() == {"sheets"}
+        browser.post(f"/api/plugins/google/bots/{bot}", json={"enabled": True, "product": "tasks"})
+        status = browser.get("/api/plugins/google").json()
+        assert status["bot_products"] == {bot: ["sheets", "tasks"]}
+        browser.post(f"/api/plugins/google/bots/{bot}", json={"enabled": False, "product": "sheets"})
+        assert tools() == {"tasks"}
+        # Sem serviço nenhum, a liberação some.
+        browser.post(f"/api/plugins/google/bots/{bot}", json={"enabled": False, "product": "tasks"})
+        assert browser.get("/api/plugins/google").json()["bot_ids"] == []
+        # Sem product: todos, como antes.
+        browser.post(f"/api/plugins/google/bots/{bot}", json={"enabled": True})
+        assert tools() == set(google_plugins.PRODUCTS)
+        assert browser.post(f"/api/plugins/google/bots/{bot}",
+                            json={"enabled": True, "product": "fotos"}).status_code == 422
