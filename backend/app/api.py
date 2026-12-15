@@ -36,7 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    attachments, bot_skills, browser, chat_history, computer, credits, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
+    attachments, bot_skills, browser, chat_history, computer, credits, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
     signups,
     password_recovery,
     templates, usage, voice, watch, workstation,
@@ -1265,6 +1265,16 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
 def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
     if payload.name.casefold() == HANNI_NAME.casefold():
         raise HTTPException(409, "Este nome é reservado para o bot principal.")
+    limits = enterprise.company_limits(conn, user.company_id)
+    existing = conn.execute(
+        "SELECT count(*) AS n FROM bots WHERE company_id = %s", (user.company_id,),
+    ).fetchone()["n"]
+    if existing >= limits["bots"]:
+        raise HTTPException(
+            403,
+            f"Limite de {limits['bots']} bots do plano {limits['label']} atingido. "
+            "Peça bots extras ao administrador da plataforma.",
+        )
     row = conn.execute(
         f"""INSERT INTO bots
                    (company_id, user_id, name, instructions, focus, tone, color, shape, model_tier, default_plugins, skills)
@@ -2533,6 +2543,10 @@ def platform_reject_signup(request_id: UUID, conn: DB, user: PlatformAdmin) -> R
 class CompanyChange(Payload):
     monthly_credits: Annotated[int, Field(ge=0, le=10_000_000)] | None = None
     suspended: bool | None = None
+    plan: Literal["essencial", "profissional", "escala"] | None = None
+    extra_bots: Annotated[int, Field(ge=0, le=100_000)] | None = None
+    extra_seats: Annotated[int, Field(ge=0, le=100_000)] | None = None
+    extra_machines: Annotated[int, Field(ge=0, le=1_000)] | None = None
     name: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
     ] | None = None
@@ -2545,7 +2559,9 @@ def platform_company(
 ) -> Response:
     try:
         platform.update_company(
-            conn, user.id, company_id, payload.monthly_credits, payload.suspended
+            conn, user.id, company_id, payload.monthly_credits, payload.suspended,
+            plan=payload.plan, extra_bots=payload.extra_bots,
+            extra_seats=payload.extra_seats, extra_machines=payload.extra_machines,
         )
         if payload.name is not None or payload.notes is not None:
             with conn.transaction():

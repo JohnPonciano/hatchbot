@@ -38,6 +38,10 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<WorkspaceRole>('admin')
   const [invited, setInvited] = useState<ApprovedSignup | null>(null)
+  const [planName, setPlanName] = useState('essencial')
+  const [extraBots, setExtraBots] = useState(0)
+  const [extraSeats, setExtraSeats] = useState(0)
+  const [extraMachines, setExtraMachines] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -45,6 +49,10 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
       setData(detail)
       setName(detail.name)
       setNotes(detail.notes)
+      setPlanName(detail.plan)
+      setExtraBots(detail.extra_bots)
+      setExtraSeats(detail.extra_seats)
+      setExtraMachines(detail.extra_machines)
     }).catch(failure => { if (!controller.signal.aborted) fail(failure) })
     return () => controller.abort()
   }, [companyId, version, fail])
@@ -122,6 +130,36 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
               <span>{ai?.calls ? `${percent.format(ai.errors / ai.calls)} com erro · ${number.format(ai.latency_ms)} ms` : 'sem uso'}</span></div>
             <div><small>Tokens (30 dias)</small><strong>{number.format(ai?.tokens ?? 0)}</strong>
               <span>{plural(data.members.filter(member => !member.disabled_at).length, 'pessoa', 'pessoas')} · {plural(data.bots.length, 'bot', 'bots')}</span></div>
+          </div>
+          <div className="platform-plan">
+            <div className="platform-plan-head"><strong>Plano {data.plan_limits.label}</strong>
+              <span className="muted">{number.format(data.plan_limits.monthly_credits)} créditos/mês incluídos</span></div>
+            <HorizontalBars rows={[
+              { label: 'Bots', value: data.plan_usage.bots, note: `de ${number.format(data.plan_limits.bots)}` },
+              { label: 'Usuários', value: data.plan_usage.users, note: data.plan_limits.users === null ? 'sem teto' : `de ${number.format(data.plan_limits.users)}` },
+              { label: 'Máquinas agora', value: data.plan_usage.machines_running, note: `de ${number.format(data.plan_limits.machines)} simultâneas` },
+            ]} />
+            <form className="platform-inline-form" onSubmit={event => {
+              event.preventDefault()
+              void run(() => api.platformCompany(data.id, {
+                plan: planName, extra_bots: extraBots, extra_seats: extraSeats,
+                extra_machines: extraMachines,
+              }), `Plano de ${data.name} atualizado.`)
+            }}>
+              <label>Plano<select value={planName} onChange={event => setPlanName(event.target.value)}>
+                <option value="essencial">Essencial</option>
+                <option value="profissional">Profissional</option>
+                <option value="escala">Escala</option>
+              </select></label>
+              <label>Bots extras<input type="number" min={0} max={100000} value={extraBots}
+                onChange={event => setExtraBots(Number(event.target.value))} /></label>
+              <label>Assentos extras<input type="number" min={0} max={100000} value={extraSeats}
+                onChange={event => setExtraSeats(Number(event.target.value))} /></label>
+              <label>Máquinas extras<input type="number" min={0} max={1000} value={extraMachines}
+                onChange={event => setExtraMachines(Number(event.target.value))} /></label>
+              <button className="secondary small">Salvar plano e extras</button>
+            </form>
+            <small className="muted">Trocar de plano redefine a franquia mensal para a do plano; créditos extras de pacotes continuam valendo.</small>
           </div>
           <Columns title="Créditos por mês" unit="créditos" caption="nos últimos 6 meses" points={data.usage.map(month => ({
             key: month.month, tick: monthName.format(new Date(month.month)),

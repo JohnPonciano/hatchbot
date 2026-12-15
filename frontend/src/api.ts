@@ -34,9 +34,24 @@ export interface WorkspaceInvite {
   status: 'pending' | 'accepted' | 'revoked' | 'expired'
 }
 
+export interface PlanLimits {
+  plan: string
+  label: string
+  monthly_credits: number
+  bots: number
+  users: number | null
+  machines: number
+  extra_bots: number
+  extra_seats: number
+  extra_machines: number
+}
+
 export interface WorkspaceInfo {
   name: string
   allow_external_ai: boolean
+  plan?: string
+  plan_limits?: PlanLimits
+  usage?: { users: number; bots: number }
   members: WorkspaceMember[]
   invitations: WorkspaceInvite[]
   audit: { id: number; actor: string | null; created_at: string; action: string; subject: string }[]
@@ -611,6 +626,7 @@ export interface PlatformCompany {
   suspended_at: string | null
   monthly_credits: number
   allow_external_ai: boolean
+  plan?: string
   users: number
   bots: number
   credits_used: number
@@ -791,6 +807,12 @@ export interface PlatformCompanyDetail {
   suspended_at: string | null
   monthly_credits: number
   allow_external_ai: boolean
+  plan: string
+  extra_bots: number
+  extra_seats: number
+  extra_machines: number
+  plan_limits: PlanLimits
+  plan_usage: { bots: number; users: number; machines_running: number }
   members: PlatformMember[]
   bots: { id: string; name: string; focus: string; model_tier: string; created_at: string; owner: string; last_used: string | null }[]
   invites: { id: string; email: string; role: WorkspaceRole; created_at: string; expires_at: string }[]
@@ -1215,7 +1237,10 @@ export const api = {
   platformCreateAnnouncement: (body: { message: string; level: 'info' | 'warning'; company_id: string | null; days: number }) =>
     request<void>('/platform/announcements', { method: 'POST', body }),
   platformEndAnnouncement: (id: string) => request<void>(`/platform/announcements/${id}/end`, { method: 'POST' }),
-  platformCompany: (id: string, change: { monthly_credits?: number; suspended?: boolean; name?: string; notes?: string }) =>
+  platformCompany: (id: string, change: {
+    monthly_credits?: number; suspended?: boolean; name?: string; notes?: string
+    plan?: string; extra_bots?: number; extra_seats?: number; extra_machines?: number
+  }) =>
     request<void>(`/platform/companies/${id}`, { method: 'POST', body: change }),
   platformGrant: (id: string, credits: number, note: string) =>
     request<{ id: string }>(`/platform/companies/${id}/grant`, { method: 'POST', body: { credits, note } }),

@@ -150,7 +150,7 @@ def overview(conn: Connection, timezone: str) -> dict[str, Any]:
     ).fetchone()
     companies = conn.execute(
         f"""SELECT c.id, c.name, c.is_demo, c.created_at, c.suspended_at, c.monthly_credits,
-                  c.allow_external_ai,
+                  c.allow_external_ai, c.plan, c.extra_bots, c.extra_seats, c.extra_machines,
                   (SELECT count(*) FROM users u
                    WHERE u.company_id = c.id AND u.disabled_at IS NULL) AS users,
                   (SELECT count(*) FROM bots b WHERE b.company_id = c.id) AS bots,
@@ -199,6 +199,10 @@ def update_company(
     company_id: UUID,
     monthly_credits: int | None,
     suspended: bool | None,
+    plan: str | None = None,
+    extra_bots: int | None = None,
+    extra_seats: int | None = None,
+    extra_machines: int | None = None,
 ) -> None:
     with conn.transaction():
         name = company_name(conn, company_id)
@@ -237,6 +241,40 @@ def update_company(
                 company_id,
                 "company.plan",
                 f"{name}: {monthly_credits} créditos por mês",
+            )
+        if plan is not None or extra_bots is not None or extra_seats is not None \
+                or extra_machines is not None:
+            from .enterprise import PLANS
+
+            current = conn.execute(
+                "SELECT plan, extra_bots, extra_seats, extra_machines FROM companies WHERE id = %s",
+                (company_id,),
+            ).fetchone()
+            chosen = plan or (current["plan"] if current else "essencial")
+            if chosen not in PLANS:
+                raise PlatformError(422, "Plano desconhecido.")
+            conn.execute(
+                """UPDATE companies SET plan = %s,
+                       extra_bots = COALESCE(%s, extra_bots),
+                       extra_seats = COALESCE(%s, extra_seats),
+                       extra_machines = COALESCE(%s, extra_machines),
+                       monthly_credits = CASE WHEN %s::text IS NOT NULL
+                           THEN %s ELSE monthly_credits END
+                   WHERE id = %s""",
+                (
+                    chosen, extra_bots, extra_seats, extra_machines,
+                    plan, PLANS[chosen]["monthly_credits"] if plan else None, company_id,
+                ),
+            )
+            audit(
+                conn,
+                actor_id,
+                company_id,
+                "company.plan_changed",
+                f"{name}: plano {chosen}"
+                + (f", +{extra_bots} bots" if extra_bots else "")
+                + (f", +{extra_seats} assentos" if extra_seats else "")
+                + (f", +{extra_machines} máquinas" if extra_machines else ""),
             )
 
 

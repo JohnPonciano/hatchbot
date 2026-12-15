@@ -2118,6 +2118,11 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 }
 .company-choice:hover:not(:disabled) { border-color: #555; transform: translateY(-1px); }
 .company-choice small { color: var(--muted); font-size: .78rem; }
+.platform-plan { display: grid; gap: 10px; margin: 14px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: rgba(255, 255, 255, .02); }
+.platform-plan-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.workspace-plan { display: grid; gap: 6px; margin-bottom: 18px; padding: 16px; border: 1px solid var(--line-strong); border-radius: 16px; }
+.workspace-plan h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1.05rem; }
+.workspace-plan p { margin: 0; color: var(--muted); line-height: 1.5; }
 .chat-context-meter.warn, .chat-context-meter.warn strong { color: #f5b04c; }
 
 /* ===== Camada Grok: preto profundo, pills, cards minimalistas, toque generoso ===== */

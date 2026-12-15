@@ -332,6 +332,22 @@ class Run:
             self.chat_turn.ensure(self.conn)
         opening = not self.started
         if opening:
+            from .enterprise import company_limits
+
+            machines = company_limits(self.conn, job.company_id)["machines"]
+            with self.conn.transaction():
+                running = self.conn.execute(
+                    """SELECT count(*) AS n FROM agent_jobs j
+                       JOIN conversations c ON c.id = j.conversation_id
+                       WHERE c.company_id = %s AND j.kind = 'browse'
+                         AND j.state = 'running' AND j.id <> %s""",
+                    (job.company_id, self.run_id),
+                ).fetchone()["n"]
+            if running >= machines:
+                return "limit", (
+                    f"Todas as {machines} máquinas (navegadores) do plano estão ocupadas agora. "
+                    "Tente de novo em instantes ou peça máquinas extras ao administrador."
+                )
             browser.agent_start(job.bot_id, job.profile.name, job.goal, self.run_id)
             self.started = True
         elif self.wait_while_paused() == "stopped":

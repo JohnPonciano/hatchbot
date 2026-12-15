@@ -49,7 +49,8 @@ function CompanyRow({ company, run, open }: { company: PlatformCompany; run: Run
     <div className="platform-company-head">
       <div>
         <button type="button" className="link-button platform-company-name" onClick={open}>{company.name}</button>
-        <small>{company.is_demo && <span className="platform-tag">demonstração</span>}
+        <small>{company.plan && <span className="status-pill soon">{company.plan}</span>}{' '}
+          {company.is_demo && <span className="platform-tag">demonstração</span>}
           {suspended && <span className="platform-tag danger">suspensa desde {day.format(new Date(company.suspended_at!))}</span>}
           {company.users} {company.users === 1 ? 'pessoa' : 'pessoas'} · {company.bots} bots · desde {day.format(new Date(company.created_at))}
           {company.last_activity ? ` · última atividade ${ago(company.last_activity)}` : ' · sem atividade'}</small>

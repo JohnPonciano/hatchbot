@@ -75,6 +75,64 @@ def audit(
     )
 
 
+PLANS = {
+    "essencial": {
+        "label": "Essencial", "monthly_credits": 2_000, "bots": 10, "users": 5, "machines": 2,
+    },
+    "profissional": {
+        "label": "Profissional", "monthly_credits": 20_000, "bots": 50, "users": 25, "machines": 5,
+    },
+    "escala": {
+        "label": "Escala", "monthly_credits": 200_000, "bots": 500, "users": 0, "machines": 15,
+    },
+}
+
+
+def plan_limits(row: dict) -> dict:
+    """Limites efetivos da empresa: plano + extras liberados. users=0 no plano = sem teto (None)."""
+    base = PLANS.get(str(row.get("plan") or "essencial"), PLANS["essencial"])
+    users = base["users"]
+    return {
+        "plan": str(row.get("plan") or "essencial"),
+        "label": base["label"],
+        "monthly_credits": base["monthly_credits"],
+        "bots": base["bots"] + int(row.get("extra_bots") or 0),
+        "users": None if users == 0 else users + int(row.get("extra_seats") or 0),
+        "machines": base["machines"] + int(row.get("extra_machines") or 0),
+        "extra_bots": int(row.get("extra_bots") or 0),
+        "extra_seats": int(row.get("extra_seats") or 0),
+        "extra_machines": int(row.get("extra_machines") or 0),
+    }
+
+
+def company_limits(conn: Connection, company_id: UUID) -> dict:
+    row = conn.execute(
+        """SELECT plan, extra_bots, extra_seats, extra_machines, monthly_credits
+           FROM companies WHERE id = %s""",
+        (company_id,),
+    ).fetchone()
+    limits = plan_limits(dict(row) if row else {})
+    if row:
+        limits["monthly_credits"] = int(row["monthly_credits"])
+    return limits
+
+
+def assert_seat_available(conn: Connection, company_id: UUID) -> None:
+    limits = company_limits(conn, company_id)
+    if limits["users"] is None:
+        return
+    active = conn.execute(
+        "SELECT count(*) AS n FROM users WHERE company_id = %s AND disabled_at IS NULL",
+        (company_id,),
+    ).fetchone()["n"]
+    if active >= limits["users"]:
+        raise WorkspaceError(
+            403,
+            f"Limite de {limits['users']} usuários do plano {limits['label']} atingido. "
+            "Peça assentos extras ao administrador da plataforma.",
+        )
+
+
 def create_workspace(conn: Connection, name: str) -> UUID:
     # Empresa nova já nasce usando a IA do servidor (sem chave própria, usa o provedor da
     # plataforma em vez do mock); desligar é escolha explícita nas configurações.
@@ -107,6 +165,7 @@ def issue_invite(
     ).fetchone()
     if member:
         raise WorkspaceError(409, "Este e-mail já é membro do workspace.")
+    assert_seat_available(conn, company_id)
     conn.execute(
         """UPDATE workspace_invites SET revoked_at = clock_timestamp()
            WHERE company_id = %s AND email = %s AND accepted_at IS NULL
@@ -146,6 +205,7 @@ def accept_invite(conn: Connection, payload: InviteAcceptance) -> tuple[str, UUI
         invite = find_invite(conn, payload.token, lock=True)
         # O mesmo e-mail pode ter conta em mais de uma empresa: o login pede a escolha.
         # A unicidade (empresa, e-mail) continua valendo dentro de cada empresa.
+        assert_seat_available(conn, invite["company_id"])
         row = conn.execute(
             """INSERT INTO users (id, company_id, email, name, password_hash, role)
                VALUES (gen_random_uuid(), %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
@@ -219,7 +279,10 @@ def change_access(
 
 def workspace_overview(conn: Connection, company_id: UUID) -> dict:
     company = conn.execute(
-        "SELECT name, allow_external_ai FROM companies WHERE id = %s", (company_id,)
+        """SELECT name, allow_external_ai, plan, extra_bots, extra_seats, extra_machines,
+                  monthly_credits
+           FROM companies WHERE id = %s""",
+        (company_id,),
     ).fetchone()
     assert company is not None
     members = conn.execute(
@@ -242,7 +305,18 @@ def workspace_overview(conn: Connection, company_id: UUID) -> dict:
            WHERE a.company_id = %s ORDER BY a.id DESC LIMIT 50""",
         (company_id,),
     ).fetchall()
-    return {**company, "members": members, "invitations": invitations, "audit": history}
+    bots_count = conn.execute(
+        "SELECT count(*) AS n FROM bots WHERE company_id = %s", (company_id,),
+    ).fetchone()["n"]
+    return {
+        **company,
+        "plan_limits": plan_limits(dict(company)),
+        "usage": {
+            "users": sum(1 for member in members if member["enabled"]),
+            "bots": int(bots_count),
+        },
+        "members": members, "invitations": invitations, "audit": history,
+    }
 
 
 def change_ai_policy(conn: Connection, company_id: UUID, actor_id: UUID, allowed: bool) -> None:

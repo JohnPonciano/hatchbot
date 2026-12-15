@@ -13,6 +13,7 @@ const actions: Record<string, string> = {
   member_temporary_password: 'Gerou senha temporária',
 }
 const dateTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
 const format = (value: string) => dateTime.format(new Date(value))
 
 export function InvitationView({ token, onAccept, onExit }: {
@@ -164,6 +165,11 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
             }} /> Permitir APIs de IA externas</label>
         </div>
       </div>
+      {workspace.plan_limits && <section className="workspace-plan" aria-label="Plano do workspace">
+        <h2><ShieldCheck size={18} /> Plano {workspace.plan_limits.label}</h2>
+        <p>{number.format(workspace.plan_limits.monthly_credits)} créditos/mês · {workspace.usage?.bots ?? 0} de {workspace.plan_limits.bots} bots · {workspace.usage?.users ?? 0} de {workspace.plan_limits.users ?? '∞'} usuários · até {workspace.plan_limits.machines} máquinas (navegadores) simultâneas</p>
+        <p className="muted">Precisa de mais bots, assentos ou máquinas? Fale com o administrador da plataforma para liberar extras — a franquia de créditos extras continua valendo.</p>
+      </section>}
       <h2 className="section-title">Membros</h2>
       <ul className="item-list">{workspace.members.map(member => <li key={member.id} className="list-item admin-row">
         <div className="item-body"><h2>{member.name}</h2><p>{member.email} · {roles[member.role]}{member.id === user.id ? ' · Você' : ''}</p>
