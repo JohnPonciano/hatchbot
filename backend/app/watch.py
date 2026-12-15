@@ -571,7 +571,7 @@ def triage_one(conn: Connection, demo: bool) -> bool:
             )
             if bot_id
             else BotProfile(name=HANNI_NAME, instructions="", focus="custom", tone="friendly")
-        )
+        ).with_skills()
         examples = [
             row["subject"]
             for row in conn.execute(
