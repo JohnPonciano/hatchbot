@@ -2650,17 +2650,19 @@ class ChatCompletionsProvider:
             return deep_research(
                 context, lambda system, text: self.complete(system, text, kind="file"), self.run_builtin,
             )
-        if alibaba_tools.model_studio(self.base_url):
-            if context.tool == "x_search":
-                return self.search_public_posts(context)
+        if alibaba_tools.media_studio(self.base_url) and context.tool in {
+            "generate_image", "edit_image", "generate_video",
+        }:
             if context.tool == "generate_image":
                 return self.generate_alibaba_image(context.task)
             if context.tool == "edit_image":
                 if not context.images:
                     raise ProviderError("Envie a imagem junto do pedido de edição.")
                 return self.generate_alibaba_image(context.task, context.images)
-            if context.tool == "generate_video":
-                return self.generate_alibaba_video(context.task)
+            return self.generate_alibaba_video(context.task)
+        if alibaba_tools.model_studio(self.base_url):
+            if context.tool == "x_search":
+                return self.search_public_posts(context)
         if context.tool == "code_interpreter" and python_sandbox.runtime():
             return local_python(
                 context, lambda system, text: self.complete(system, text, kind="sandbox_code"),
@@ -2958,6 +2960,9 @@ class ChatCompletionsProvider:
             if alibaba_tools.model_studio(self.base_url):
                 builtins.append("x_search")
         if alibaba_tools.model_studio(self.base_url):
+            builtins.extend(["generate_image", "edit_image", "generate_video"])
+        elif alibaba_tools.media_studio(self.base_url):
+            # Host token-plan/coding-plan: sem Responses builtins, mas com mídia do Model Studio.
             builtins.extend(["generate_image", "edit_image", "generate_video"])
         context = context.model_copy(update={
             "builtin_tools": builtins, "web_search": chat_search, "sandbox_python": local,
