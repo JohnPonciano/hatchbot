@@ -581,6 +581,10 @@ def run_background_task(
         last = last_result(conn, job) if routine else None
         memories = memory.load(conn, owner.company_id, owner.user_id, query=job["goal"]) if routine else []
         docs = memory.load_docs(conn, owner.company_id, owner.user_id)
+        summary_row = conn.execute(
+            "SELECT context_summary FROM conversations WHERE id = %s", (job["conversation_id"],),
+        ).fetchone()
+        context_summary = summary_row["context_summary"] if summary_row else ""
 
     if pending:
         context = ChatContext.model_validate(pending["context"])
@@ -616,6 +620,7 @@ def run_background_task(
             bot=bot, routine=routine, delegated=not routine, agent_mode=True,
             last_result=last, memories=memories, think=routine,
             agent_doc=docs.get("agents", ""), memory_doc=docs.get("memory", ""),
+            context_summary=context_summary or "",
         )
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
     reattach = False

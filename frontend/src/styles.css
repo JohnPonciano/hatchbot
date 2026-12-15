@@ -2110,6 +2110,7 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
   color: var(--muted); font-size: inherit; white-space: nowrap;
 }
 .chat-context-clear:hover { color: var(--text); }
+.chat-context-meter.warn, .chat-context-meter.warn strong { color: #f5b04c; }
 
 /* ===== Camada Grok: preto profundo, pills, cards minimalistas, toque generoso ===== */
 :root { --raised: #141414; --hover: #1c1c1c; }

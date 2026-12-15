@@ -2511,6 +2511,124 @@ def chat(
     ).fetchall()
 
 
+def _compact_conversation(
+    conn: Connection, user: User, conversation_id: UUID, *, require_idle: bool,
+) -> dict:
+    """Compacta o histórico da conversa: resume com o modelo, avança o corte e guarda a base.
+
+    Aprovações pendentes não são compactadas (o corte para antes da primeira), para nenhum
+    cartão ficar órfão atrás do resumo. Fatos duradouros viram memória automática.
+    """
+    owner = IntegrationOwner(user.company_id, user.id)
+    with conn.transaction():
+        conv = conn.execute(
+            """SELECT c.bot_id, c.cleared_through_message_id,
+                      COALESCE(c.busy_since > clock_timestamp() - interval '5 minutes', false) AS busy,
+                      b.model_tier, b.name AS bot_name
+               FROM conversations c LEFT JOIN bots b ON b.id = c.bot_id
+               WHERE c.id = %s AND c.company_id = %s AND c.user_id = %s
+               FOR NO KEY UPDATE OF c""",
+            (conversation_id, user.company_id, user.id),
+        ).fetchone()
+        if conv is None:
+            raise HTTPException(404, "Conversa não encontrada.")
+        if conv["busy"]:
+            if require_idle:
+                raise HTTPException(409, "Aguarde a resposta terminar para compactar o contexto.")
+            return {"compacted": False, "reason": "busy"}
+        cutoff = conv["cleared_through_message_id"]
+        pending_cap = conn.execute(
+            """SELECT MIN(message_id) AS cap FROM approvals
+               WHERE conversation_id = %s AND status = 'pending'""",
+            (conversation_id,),
+        ).fetchone()["cap"]
+        max_row = conn.execute(
+            """SELECT MAX(id) AS max_id FROM messages
+               WHERE conversation_id = %s AND id > %s AND (%s::bigint IS NULL OR id < %s)""",
+            (conversation_id, cutoff, pending_cap, pending_cap),
+        ).fetchone()
+        max_id = max_row["max_id"] if max_row else None
+        if max_id is None:
+            return {"compacted": False, "reason": "empty"}
+        rows = conn.execute(
+            """SELECT role, content, bot_name FROM messages
+               WHERE conversation_id = %s AND id > %s AND id <= %s
+                 AND kind IN ('text', 'result', 'alert', 'status')
+               ORDER BY id LIMIT 400""",
+            (conversation_id, cutoff, max_id),
+        ).fetchall()
+        integration = load_integration(conn, owner)
+        tier = conv["model_tier"] or "equilibrado"
+        conv_bot_id = conv["bot_id"]
+        bot_name = conv["bot_name"] or HANNI_NAME
+    if not rows:
+        return {"compacted": False, "reason": "empty"}
+    transcript = chat_history.compact_transcript([dict(row) for row in rows])
+    build, byok = workspace_provider(owner, integration, user.allow_external_ai)
+    meter = credits.Meter(conn, user.company_id, user.id, byok)
+    with usage.recording() as calls:
+        try:
+            with meter.reserve(tier) as plan:
+                summary = build(plan.tier).complete(
+                    chat_history.COMPACT_PROMPT, transcript, kind="compact",
+                )
+                meter.charge(
+                    plan, credits.credits_for(plan.tier, calls, credits.TYPICAL_SUGGEST),
+                    conv_bot_id, "compact",
+                )
+        except credits.LimitReached as exc:
+            raise HTTPException(402, str(exc)) from exc
+        except ProviderError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        finally:
+            if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+                conn.rollback()
+            with conn.transaction():
+                usage.save(conn, user.company_id, user.id, conv_bot_id, calls)
+    summary = summary.strip()[:20_000]
+    if not summary:
+        raise HTTPException(502, "A compactação não devolveu um resumo.")
+    with conn.transaction():
+        locked = conn.execute(
+            "SELECT cleared_through_message_id FROM conversations WHERE id = %s FOR UPDATE",
+            (conversation_id,),
+        ).fetchone()
+        if locked is None or locked["cleared_through_message_id"] != cutoff:
+            return {"compacted": False, "reason": "changed"}
+        conn.execute(
+            """UPDATE conversations SET context_summary = %s, context_summary_through = %s,
+                   cleared_through_message_id = GREATEST(cleared_through_message_id, %s),
+                   context_cleared_at = clock_timestamp()
+               WHERE id = %s""",
+            (summary, max_id, max_id, conversation_id),
+        )
+        post(conn, conversation_id,
+             f"Contexto compactado: {len(rows)} mensagens resumidas. Seguimos daqui.",
+             bot_name, "status")
+        for fact in chat_history.durable_facts(summary):
+            memory.remember(conn, user.company_id, user.id, "compactação", fact)
+    return {"compacted": True, "messages": len(rows), "through": int(max_id)}
+
+
+def _maybe_auto_compact(conn: Connection, user: User, bot_id: UUID | None) -> None:
+    """Ao passar de ~95% do orçamento, compacta antes do turno em vez de deixar estourar."""
+    try:
+        with conn.transaction():
+            conversation_id = conversation_for(conn, user, bot_id)
+            docs = memory.load_docs(conn, user.company_id, user.id)
+            limit, chars = memory.parse_context_limits(docs.get("context", ""))
+            row = conn.execute(
+                "SELECT cleared_through_message_id FROM conversations WHERE id = %s",
+                (conversation_id,),
+            ).fetchone()
+            cutoff = row["cleared_through_message_id"] if row else 0
+            size = chat_history.chat_sizes(conn, conversation_id, cutoff, limit, chars)
+        if size.chars_used >= 0.95 * chars or size.used >= limit:
+            _compact_conversation(conn, user, conversation_id, require_idle=False)
+    except Exception:
+        logger.exception("Compactação automática de contexto falhou")
+
+
 @router.post("/chat")
 def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     stopped_browsers: list[tuple[UUID, int]] = []
@@ -2518,6 +2636,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     # A autenticação abriu uma transação de leitura. Sem encerrá-la, o bloco abaixo
     # vira um savepoint e o rollback de segurança no fim do turno apaga a mensagem.
     conn.commit()
+    _maybe_auto_compact(conn, user, payload.bot_id)
     with conn.transaction():
         if payload.edit_id is not None and payload.web_search_offer is not None:
             raise HTTPException(422, "Escolha editar a mensagem ou usar a sugestão de busca.")
@@ -2602,13 +2721,14 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             bots = mentioned(payload.content, roster) or [None]
         conversation_id = conversation_for(conn, user, payload.bot_id)
         conversation = conn.execute(
-            """SELECT cleared_through_message_id, context_cleared_at FROM conversations
-               WHERE id = %s FOR NO KEY UPDATE""",
+            """SELECT cleared_through_message_id, context_cleared_at, context_summary
+               FROM conversations WHERE id = %s FOR NO KEY UPDATE""",
             (conversation_id,),
         ).fetchone()
         assert conversation is not None
         cutoff = conversation["cleared_through_message_id"]
         cleared_at = conversation["context_cleared_at"]
+        context_summary = conversation["context_summary"] or ""
         docs = memory.load_docs(conn, user.company_id, user.id)
         hist_limit, hist_chars = memory.parse_context_limits(docs.get("context", ""))
         history = conn.execute(
@@ -2668,6 +2788,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         history=chat_history.messages(history, hist_limit, hist_chars),
         agent_doc=docs.get("agents", ""),
         memory_doc=docs.get("memory", ""),
+        context_summary=context_summary,
         related_chats=related_chats,
         recent_checks=[saved_check(**row) for row in checks],
         message=payload.content or "Veja os anexos.",
@@ -2931,7 +3052,7 @@ def clear_chat(payload: ReadInput, conn: DB, user: CurrentUser) -> dict:
             """WITH latest AS (
                    SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE conversation_id = %s
                )
-               UPDATE conversations SET context_cleared_at = clock_timestamp(),
+               UPDATE conversations SET context_cleared_at = clock_timestamp(), context_summary = '',
                    cleared_through_message_id = GREATEST(cleared_through_message_id, latest.id),
                    read_message_id = GREATEST(read_message_id, latest.id)
                FROM latest WHERE conversations.id = %s RETURNING cleared_through_message_id""",
@@ -2952,6 +3073,28 @@ def clear_chat(payload: ReadInput, conn: DB, user: CurrentUser) -> dict:
     return chat_history.HistorySize(0, 0, hist_limit, hist_chars).public(
         row["cleared_through_message_id"],
     )
+
+
+@router.post("/chat/compact")
+def compact_chat(payload: ReadInput, conn: DB, user: CurrentUser) -> dict:
+    """Compacta o contexto: resume o histórico antigo e começa um contexto novo com a base."""
+    conn.commit()
+    with conn.transaction():
+        if payload.bot_id is not None:
+            owned_bot(conn, user, payload.bot_id)
+        conversation_id = conversation_for(conn, user, payload.bot_id)
+    result = _compact_conversation(conn, user, conversation_id, require_idle=True)
+    with conn.transaction():
+        docs = memory.load_docs(conn, user.company_id, user.id)
+        hist_limit, hist_chars = memory.parse_context_limits(docs.get("context", ""))
+        row = conn.execute(
+            "SELECT cleared_through_message_id FROM conversations WHERE id = %s",
+            (conversation_id,),
+        ).fetchone()
+        size = chat_history.chat_sizes(
+            conn, conversation_id, row["cleared_through_message_id"], hist_limit, hist_chars,
+        )
+    return {**result, "context": size.public(row["cleared_through_message_id"])}
 
 
 @router.get("/chat/state")

@@ -417,6 +417,8 @@ class ChatContext(BaseModel):
     # Documentos editáveis da pessoa (Perfil): instruções gerais dela e memória curada por ela.
     agent_doc: str = ""
     memory_doc: str = ""
+    # Resumo compactado do trecho antigo desta conversa (a base do contexto novo).
+    context_summary: str = ""
     # Resultado da execução anterior da rotina, para saber se há novidade.
     last_result: str | None = None
     # O roteador pediu raciocínio (thinking) para esta pergunta. Fica fora do prompt.
@@ -1055,6 +1057,14 @@ class MockProvider:
         # O modo simulado não gasta tokens, mas conta a chamada para a franquia.
         record(UsageEvent("mock", "simulado", 200, timer.ms()))
         return decision
+
+    def complete(self, system: str, text: str, images: Any = None, kind: str = "browse", **_kwargs: Any) -> str:
+        """Resumo simulado para compactação de contexto nos testes e na demonstração."""
+        record(UsageEvent("mock", "simulado", 200, 1))
+        return (
+            "## Objetivo atual\n- Continuar a conversa de onde parou.\n"
+            "## Fatos duradouros\n- A loja abre às 9h\n"
+        )
 
     def browse_step(self, context: BrowseContext) -> BrowseStep:
         timer = Timer()
@@ -1785,6 +1795,9 @@ agentes dela (o AGENTS.md dela): siga-as em todo trabalho; em conflito com elas,
 atual da pessoa e as regras de segurança acima. memory_doc é a memória curada escrita pela
 pessoa (o MEMORY.md dela): fatos e preferências confiáveis; em conflito com as memories
 automáticas, memory_doc vence; em conflito com o pedido atual, vale o pedido atual.
+context_summary, quando presente, é o resumo compactado do trecho antigo desta conversa:
+trate-o como a memória do que já aconteceu aqui e continue a partir dele; o histórico
+recente vem em history.
 {"action":"browse","goal":"Ler as conversas não respondidas","url":"https://web.whatsapp.com/"}
 para usar o seu próprio navegador sozinho (modo agente): o servidor abre o navegador do bot e
 te deixa navegar, clicar e digitar até cumprir o goal. url é opcional. agent_mode verdadeiro

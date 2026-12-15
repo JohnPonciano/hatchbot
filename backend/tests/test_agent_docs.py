@@ -25,6 +25,26 @@ def test_history_size_uses_custom_limits():
     assert size.public(7)["chars_limit"] == 1_000
 
 
+def test_compact_transcript_and_durable_facts():
+    rows = [
+        {"role": "user", "content": "oi", "bot_name": None},
+        {"role": "assistant", "content": "olá", "bot_name": "ZaiZai"},
+    ]
+    transcript = chat_history.compact_transcript(rows)
+    assert "[Pessoa] oi" in transcript
+    assert "[ZaiZai] olá" in transcript
+    huge = chat_history.compact_transcript(
+        [{"role": "user", "content": "x" * 200_000, "bot_name": None}],
+    )
+    assert len(huge) <= chat_history.COMPACT_INPUT_LIMIT + 60
+    summary = (
+        "## Objetivo atual\n- seguir\n## Fatos duradouros\n"
+        "- A loja abre às 9h\n- Prefere Pix\n## Pendências\n- nada registrado\n"
+    )
+    assert chat_history.durable_facts(summary) == ["A loja abre às 9h", "Prefere Pix"]
+    assert memory.parse_context_limits("") == (80, 48_000)
+
+
 def test_messages_respect_custom_budget():
     rows = [
         {"role": "user", "content": "x" * 2_000, "bot_name": None},
