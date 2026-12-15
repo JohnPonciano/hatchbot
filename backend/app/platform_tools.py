@@ -469,6 +469,140 @@ def model_catalog() -> dict[str, Any]:
     return result
 
 
+# ------------------------------------------------------------------ custos e cotas
+
+# Preço de referência (US$ por 1M de tokens, entrada/saída) para estimar o valor do uso —
+# o Token Plan é pacote fixo; isto mostra quanto custaria no pay-as-you-go, modelo a modelo.
+REFERENCE_PRICES_USD = {
+    "qwen3.8-max": (2.0, 6.0),
+    "qwen3.8-flash": (0.15, 0.47),
+    "qwen4-max": (2.0, 6.0),
+    "qwen3.7-plus": (0.5, 2.0),
+    "qwen3-coder-plus": (0.5, 1.5),
+    "gemini-3.8-flash": (0.75, 3.75),
+}
+_costs_cache: tuple[float, dict[str, Any]] | None = None
+
+
+def estimate_usd(model: str, tokens_in: int, tokens_out: int) -> float:
+    price = REFERENCE_PRICES_USD.get(model)
+    if price is None:
+        return 0.0
+    return (tokens_in * price[0] + tokens_out * price[1]) / 1_000_000
+
+
+def sum_sendgrid_stats(payload: Any) -> tuple[int, int]:
+    """Soma requests/delivered dos stats diários do SendGrid (formato da API v3)."""
+    requests = delivered = 0
+    rows = payload.get("stats") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return requests, delivered
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for item in row.get("stats") or []:
+            if isinstance(item, dict):
+                metrics = item.get("metrics") or {}
+                requests += int(metrics.get("requests") or 0)
+                delivered += int(metrics.get("delivered") or 0)
+    return requests, delivered
+
+
+def _get_json(url: str, key: str) -> tuple[int, Any]:
+    with httpx.Client(timeout=8, trust_env=False) as client:
+        response = client.get(url, headers={"Authorization": f"Bearer {key}"})
+    try:
+        return response.status_code, response.json()
+    except ValueError:
+        return response.status_code, None
+
+
+def _sendgrid_costs() -> dict[str, Any]:
+    from .registration import mail_status
+
+    status = mail_status()
+    result: dict[str, Any] = {
+        "provider": status["provider"], "issue": status["issue"],
+        "status": "not_configured", "requests_30d": None, "delivered_30d": None,
+    }
+    key = os.getenv("DOT_SENDGRID_API_KEY", "").strip()
+    if status["provider"] != "SendGrid" or not key:
+        return result
+    try:
+        from datetime import date, timedelta
+
+        end = date.today()
+        start = end - timedelta(days=29)
+        code, payload = _get_json(
+            "https://api.sendgrid.com/v3/stats"
+            f"?start_date={start.isoformat()}&end_date={end.isoformat()}&aggregated_by=day",
+            key,
+        )
+    except Exception:  # noqa: BLE001 - painel parcial vale mais que erro
+        return {**result, "status": "unavailable"}
+    if code != 200:
+        return {**result, "status": "unavailable"}
+    requests, delivered = sum_sendgrid_stats(payload)
+    return {**result, "status": "ok", "requests_30d": requests, "delivered_30d": delivered}
+
+
+def _opencode_go_costs() -> dict[str, Any]:
+    key = (os.getenv("OPENCODE_API_KEY", "").strip()
+           or os.getenv("WORKSTATION_MODEL_API_KEY", "").strip())
+    if not key:
+        return {"status": "not_configured", "usage": None}
+    try:
+        code, payload = _get_json("https://opencode.ai/inference/go/v1/usage", key)
+    except Exception:  # noqa: BLE001
+        return {"status": "unavailable", "usage": None}
+    if code == 403:
+        return {"status": "no_go", "usage": None}
+    if code != 200 or not isinstance(payload, dict):
+        return {"status": "unavailable", "usage": None}
+    return {"status": "ok", "usage": payload.get("usage")}
+
+
+def costs(conn: Connection) -> dict[str, Any]:
+    """Visão de custo para manter a plataforma de pé: uso do Token Plan (estimado), e-mail
+    (SendGrid) e cota do OpenCode Go quando há chave. Cache de 5 min como o catálogo."""
+    global _costs_cache
+    now = time.monotonic()
+    if _costs_cache is not None and _costs_cache[0] > now:
+        return {**_costs_cache[1], "cached": True}
+    rows = conn.execute(
+        """SELECT model, count(*) AS calls,
+                  COALESCE(sum(tokens_in), 0) AS tokens_in,
+                  COALESCE(sum(tokens_out), 0) AS tokens_out
+           FROM llm_usage
+           WHERE created_at >= clock_timestamp() - interval '30 days'
+           GROUP BY model ORDER BY calls DESC"""
+    ).fetchall()
+    models = []
+    total_usd = 0.0
+    for row in rows:
+        usd = estimate_usd(row["model"], int(row["tokens_in"]), int(row["tokens_out"]))
+        total_usd += usd
+        models.append({
+            "model": row["model"], "calls": int(row["calls"]),
+            "tokens_in": int(row["tokens_in"]), "tokens_out": int(row["tokens_out"]),
+            "estimated_usd": round(usd, 4),
+        })
+    result = {
+        "token_plan": {
+            "calls_30d": sum(item["calls"] for item in models),
+            "tokens_in_30d": sum(item["tokens_in"] for item in models),
+            "tokens_out_30d": sum(item["tokens_out"] for item in models),
+            "estimated_usd_30d": round(total_usd, 2),
+            "models": models,
+        },
+        "sendgrid": _sendgrid_costs(),
+        "opencode_go": _opencode_go_costs(),
+        "cached": False,
+    }
+    _costs_cache = (now + 300, result)
+    return result
+
+
 # ------------------------------------------------------------------ acessar empresa
 
 ACCESS_SECONDS = IMPERSONATION_SECONDS

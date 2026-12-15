@@ -770,6 +770,33 @@ def test_bot_created_with_explicit_skills(database):
         assert invalid.status_code == 422
 
 
+def test_install_skill_on_existing_bot(database):
+    with client() as browser:
+        login(browser)
+        created = browser.post("/api/bots", json={
+            "name": "Triagem simples", "focus": "messages",
+            "instructions": "Leia o WhatsApp e resuma quem chamou.",
+        })
+        assert created.status_code == 201, created.text
+        bot_id = created.json()["id"]
+        # A automática já embutiu a de triagem; a explícita nova entra na lista e no briefing.
+        installed = browser.post(f"/api/bots/{bot_id}/skills", json={"skill_id": "pesquisa-confiavel"})
+        assert installed.status_code == 200, installed.text
+        body = installed.json()
+        assert body["skills"] == ["pesquisa-confiavel"]
+        assert "pesquisa-confiavel" in body["instructions"]
+        assert "Skills embutidas" in body["instructions"]
+        # Idempotente e universal recusada.
+        again = browser.post(f"/api/bots/{bot_id}/skills", json={"skill_id": "pesquisa-confiavel"})
+        assert again.json()["skills"] == ["pesquisa-confiavel"]
+        assert browser.post(
+            f"/api/bots/{bot_id}/skills", json={"skill_id": "verificacao-e-parada"},
+        ).status_code == 422
+        assert browser.post(
+            f"/api/bots/{bot_id}/skills", json={"skill_id": "inventada"},
+        ).status_code == 422
+
+
 def test_hanni_suggests_private_specialist_and_creates_it_once(database):
     with client() as owner, client() as colleague:
         login(owner)

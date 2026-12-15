@@ -1884,6 +1884,13 @@ def send_invite_mail(created: dict) -> bool:
     return mail is not None and signups.send_welcome(mail, created)
 
 
+@router.get("/platform/costs")
+def platform_costs(conn: DB, user: PlatformAdmin) -> dict:
+    """Quanto custa manter a plataforma de pé: uso estimado do Token Plan, e-mail e cota Go."""
+    with conn.transaction():
+        return platform_tools.costs(conn)
+
+
 @router.get("/platform/metrics")
 def platform_metrics(conn: DB, user: PlatformAdmin) -> dict:
     with conn.transaction():
@@ -3442,6 +3449,45 @@ def update_agent_docs(payload: AgentDocsInput, conn: DB, user: CurrentUser) -> d
                 }),
             )
         return _agent_docs_view(conn, user)
+
+
+class SkillInstallInput(Payload):
+    skill_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+
+
+@router.post("/bots/{bot_id}/skills")
+def install_bot_skill(
+    bot_id: UUID, payload: SkillInstallInput, conn: DB, user: CurrentUser,
+) -> Bot:
+    """Instala uma skill num bot existente (Marketplace): atualiza a escolha e o briefing."""
+    skill = next((item for item in bot_skills.SKILLS if item.id == payload.skill_id), None)
+    if skill is None or skill.id == bot_skills.UNIVERSAL.id:
+        raise HTTPException(422, "Escolha uma skill específica do catálogo.")
+    with conn.transaction():
+        owned_bot(conn, user, bot_id)
+        row = conn.execute(
+            f"SELECT {BOT_COLUMNS} FROM bots WHERE id = %s AND company_id = %s AND user_id = %s FOR UPDATE",
+            (bot_id, user.company_id, user.id),
+        ).fetchone()
+        assert row is not None
+        current = list(row["skills"] or [])
+        if skill.id not in current:
+            specifics = [item for item in current if item != bot_skills.UNIVERSAL.id]
+            if len(specifics) >= 3:
+                raise HTTPException(
+                    422, "Este bot já tem 3 skills específicas. Remova uma nas configurações dele.",
+                )
+            current.append(skill.id)
+        instructions = bot_skills.with_explicit_skills(
+            row["name"], row["instructions"], row["focus"], current,
+        )
+        updated = conn.execute(
+            f"""UPDATE bots SET skills = %s, instructions = %s
+                WHERE id = %s RETURNING {BOT_COLUMNS}""",
+            (current, instructions, bot_id),
+        ).fetchone()
+        assert updated is not None
+        return Bot(**updated)
 
 
 @router.get("/skills")

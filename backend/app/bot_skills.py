@@ -185,6 +185,14 @@ def catalog_metadata() -> list[dict[str, object]]:
     ]
 
 
+def with_explicit_skills(
+    name: str, instructions: str, focus: str, explicit_ids: list[str],
+) -> str:
+    """Reembute o briefing com a lista explícita de skills, trocando o bloco anterior."""
+    base = instructions.split("\n\n## Skills embutidas")[0]
+    return augment_instructions(name, base, focus, explicit_ids=list(explicit_ids))
+
+
 def augment_instructions(
     name: str, instructions: str, focus: str, explicit_ids: list[str] | None = None,
 ) -> str:

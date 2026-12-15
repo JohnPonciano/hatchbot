@@ -1,8 +1,8 @@
 import { Activity, AlertTriangle, Bot, Building2, CheckCircle2, Coins, Inbox, Mail, MessageSquare, Sparkles, Users, XCircle } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { signupSources } from './api'
-import type { DayPoint, PlatformMetrics } from './api'
+import { api, signupSources } from './api'
+import type { DayPoint, PlatformCosts, PlatformMetrics } from './api'
 
 const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
 const compact = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 })
@@ -105,6 +105,48 @@ function minutes(seconds: number | null) {
   return seconds < 120 ? `a mais antiga espera há ${seconds}s` : `a mais antiga espera há ${Math.round(seconds / 60)} min`
 }
 
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
+
+function CostsSection() {
+  const [costs, setCosts] = useState<PlatformCosts | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    api.platformCosts(controller.signal)
+      .then(value => { if (!controller.signal.aborted) setCosts(value) })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true) })
+    return () => controller.abort()
+  }, [])
+  const t = costs?.token_plan
+  const go = costs?.opencode_go
+  const goRows = go?.usage ? Object.entries(go.usage).map(([name, meter]) => ({
+    label: name === 'rolling' ? 'Janela de 5h' : name === 'weekly' ? 'Semana' : 'Mês',
+    value: meter.percent,
+    note: meter.status === 'ok' ? '' : meter.status,
+  })) : []
+  return <section className="platform-section">
+    <h2>Custos e cotas</h2>
+    {failed ? <p className="usage-empty">Não consegui carregar os custos agora.</p>
+      : !costs ? <p className="loading" role="status">Carregando custos…</p>
+      : <>
+        <div className="usage-stats platform-kpis">
+          <Kpi icon={<Coins size={15} />} label="Token Plan · estimativa (30 dias)"
+            value={usd.format(t?.estimated_usd_30d ?? 0)}
+            note={`${compact.format((t?.tokens_in_30d ?? 0) + (t?.tokens_out_30d ?? 0))} tokens · ${number.format(t?.calls_30d ?? 0)} chamadas. Valor pay-as-you-go de referência — o plano é pacote fixo`} />
+          <Kpi icon={<Mail size={15} />} label="Envio de e-mail"
+            value={costs.sendgrid.provider ?? 'Não configurado'}
+            note={costs.sendgrid.status === 'ok'
+              ? `${number.format(costs.sendgrid.delivered_30d ?? 0)} entregues · ${number.format(costs.sendgrid.requests_30d ?? 0)} envios (30 dias)`
+              : costs.sendgrid.issue ?? 'Estatísticas indisponíveis no provedor'} />
+          <Kpi icon={<Sparkles size={15} />} label="OpenCode Go"
+            value={go?.status === 'ok' ? 'Ativo' : go?.status === 'no_go' ? 'Sem Go ativo' : 'Sem chave'}
+            note={go?.status === 'ok' ? 'Uso das cotas abaixo' : 'Contrate o Go e configure a chave no ambiente para ver o consumo'} />
+        </div>
+        {goRows.length > 0 && <HorizontalBars rows={goRows} />}
+      </>}
+  </section>
+}
+
 export function PlatformOverviewView({ data, openCompany, openSignups }: {
   data: PlatformMetrics; openCompany: (id: string) => void; openSignups: () => void
 }) {
@@ -146,6 +188,7 @@ export function PlatformOverviewView({ data, openCompany, openSignups }: {
       </button>
     </div>
 
+    <CostsSection />
     <section className="platform-section">
       <div className="platform-section-head">
         <h2>Últimos 30 dias</h2>
