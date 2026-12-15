@@ -220,7 +220,7 @@ def test_servers_stay_with_their_owner(database, server):  # noqa: F811
 def test_agent_installs_mcp_after_approval(database, monkeypatch):  # noqa: F811
     from app import mcp
 
-    monkeypatch.setattr(mcp, "fetch_tools", lambda target, headers: TOOLS)
+    monkeypatch.setattr(mcp, "fetch_tools", lambda target, headers: TOOLS[:2])
     with client() as browser:
         login(browser)
         bot_id = make_bot(browser, "Atendente")
