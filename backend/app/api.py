@@ -1084,7 +1084,7 @@ def my_companies(conn: DB, user: CurrentUser) -> dict:
 
 
 class SwitchCompanyInput(Payload):
-    company_id: UUID
+    company_id: BotId
 
 
 @router.post("/me/switch-company")
