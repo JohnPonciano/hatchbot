@@ -1072,7 +1072,7 @@ def my_companies(conn: DB, user: CurrentUser) -> dict:
         if row["company_id"] in seen:
             continue
         seen.add(row["company_id"])
-        if row["suspended_at"] and not user.platform_admin:
+        if row["suspended"] and not user.platform_admin:
             continue
         companies.append({
             "company_id": str(row["company_id"]), "name": row["name"],
