@@ -312,7 +312,7 @@ def workspace_overview(conn: Connection, company_id: UUID) -> dict:
         **company,
         "plan_limits": plan_limits(dict(company)),
         "usage": {
-            "users": sum(1 for member in members if not member["disabled_at"]),
+            "users": sum(1 for member in members if member["enabled"]),
             "bots": int(bots_count),
         },
         "members": members, "invitations": invitations, "audit": history,
