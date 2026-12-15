@@ -1222,6 +1222,9 @@ def create_suggested_bot(
             message["conversation_id"],
             f"{bot.name} foi criado e já está disponível.",
             HANNI_NAME,
+            payload={"suggestions": bot_skills.next_steps(
+                payload.name, payload.instructions, payload.focus,
+            )},
         )
         return bot
 

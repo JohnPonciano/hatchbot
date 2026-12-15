@@ -778,6 +778,12 @@ def test_hanni_suggests_private_specialist_and_creates_it_once(database):
             if message["kind"] == "bot_suggestion"
         )
         assert stored["payload"]["created_bot_id"] == first.json()["id"]
+        # Pós-criação proativa: a conversa principal oferece os próximos passos em botões.
+        announcement = owner.get("/api/chat").json()[-1]
+        assert "foi criado" in announcement["content"]
+        suggestions = announcement["payload"]["suggestions"]
+        assert 1 <= len(suggestions) <= 3
+        assert all(len(item) <= 80 for item in suggestions)
 
 
 @pytest.fixture

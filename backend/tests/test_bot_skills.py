@@ -52,6 +52,15 @@ def test_augment_instructions_embeds_universal_plus_match_and_is_idempotent():
     assert bot_skills.augment_instructions("Triagem", augmented, "messages") == augmented
 
 
+def test_next_steps_match_the_bots_job():
+    triage = bot_skills.next_steps("Triagem", "Leia o WhatsApp e resuma quem chamou.", "messages")
+    assert any("WhatsApp" in step for step in triage)
+    assert any("rotina" in step for step in triage)
+    assert all(len(step) <= 80 for step in triage)
+    plain = bot_skills.next_steps("Tito", "Desenhe imagens alegres.", "custom")
+    assert plain[-1].startswith("O que o Tito")
+
+
 def test_augment_instructions_unrelated_bot_gets_only_universal():
     augmented = bot_skills.augment_instructions("Tito", "Desenhe imagens alegres.", "custom")
     assert "verificacao-e-parada" in augmented
