@@ -1105,7 +1105,7 @@ def switch_company(
             raise HTTPException(404, "Empresa não encontrada para este usuário.")
         changed = conn.execute(
             """UPDATE sessions SET user_id = %s, active_company_id = NULL
-               WHERE token_hash = %s AND active_company_id IS NULL RETURNING id""",
+               WHERE token_hash = %s AND active_company_id IS NULL RETURNING token_hash""",
             (target["id"], token_hash(dot_session)),
         ).fetchone()
         if changed is None:
