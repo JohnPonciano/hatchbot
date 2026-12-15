@@ -263,7 +263,7 @@ export function Marketplace({ bots, openBot, onExpired }: {
         + 'Me sugere o bot já com essa skill marcada.',
         'principal',
       )
-      window.location.href = '/?bot=principal'
+      window.location.assign('/?bot=principal')
     } catch (failure) {
       setError(report(failure))
       setBuilding(null)
@@ -405,7 +405,7 @@ export function Marketplace({ bots, openBot, onExpired }: {
           <p className="template-card-description">{google?.connected
             ? 'Conta ' + (google.email ?? '') + ' conectada. Escolha quais bots podem ler nas configurações de cada um.'
             : 'Conecte sua conta para os bots consultarem agenda, e-mails e Drive.'}</p>
-          <button type="button" className="secondary" onClick={() => { window.location.href = '/?page=integrations' }}>
+          <button type="button" className="secondary" onClick={() => { window.location.assign('/?page=integrations') }}>
             Ir para Integrações
           </button>
         </li>
@@ -418,7 +418,7 @@ export function Marketplace({ bots, openBot, onExpired }: {
           <p className="template-card-description">{mcpList.length
             ? mcpList.map(server => server.name).join(', ') + '. O agente também instala novos para você, com sua aprovação.'
             : 'Nenhum servidor ainda. Adicione em Integrações — ou peça à ZaiZai para instalar um.'}</p>
-          <button type="button" className="secondary" onClick={() => { window.location.href = '/?page=integrations' }}>
+          <button type="button" className="secondary" onClick={() => { window.location.assign('/?page=integrations') }}>
             Gerenciar MCPs
           </button>
         </li>
@@ -428,7 +428,7 @@ export function Marketplace({ bots, openBot, onExpired }: {
             <div><h3>IA própria</h3><p className="template-help">Sua chave de provedor nos bots</p></div>
           </div>
           <p className="template-card-description">Use OpenAI, Claude, Gemini, Grok ou modelo local no lugar da IA do servidor.</p>
-          <button type="button" className="secondary" onClick={() => { window.location.href = '/?page=integrations' }}>
+          <button type="button" className="secondary" onClick={() => { window.location.assign('/?page=integrations') }}>
             Configurar em Integrações
           </button>
         </li>
