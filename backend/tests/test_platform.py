@@ -356,10 +356,16 @@ def test_same_email_in_two_companies_chooses_at_login_and_switches(database):  #
     assert picked.json()["company"] == "Segunda Empresa"
 
     listing = fresh.get("/api/me/companies").json()
-    assert listing["platform_admin"] is True
+    # A conta da Segunda Empresa não é super admin: só as empresas dela mesma.
+    assert listing["platform_admin"] is False
     names = {item["name"]: item for item in listing["companies"]}
     assert names["Segunda Empresa"]["user_id"]
-    assert names["Estúdio Horizonte"]["via_platform"] is True
+    assert names["Estúdio Aurora"]["user_id"]
+    # Na sessão super admin, todas as empresas aparecem (Horizonte via plataforma).
+    admin_listing = ana.get("/api/me/companies").json()
+    assert admin_listing["platform_admin"] is True
+    admin_names = {item["name"]: item for item in admin_listing["companies"]}
+    assert admin_names["Estúdio Horizonte"]["via_platform"] is True
 
     aurora_id = names["Estúdio Aurora"]["company_id"]
     switched = fresh.post("/api/me/switch-company", json={"company_id": aurora_id})
