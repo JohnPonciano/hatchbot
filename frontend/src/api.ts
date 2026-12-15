@@ -1100,15 +1100,17 @@ export const api = {
     models: Record<'chat_rapido' | 'chat_equilibrado' | 'chat_avancado' | 'voice_model' | 'image_model' | 'video_model',
       { value: string | null; configured: string | null; environment: string | null }>
     coding: { provider: string; configured_provider: string | null; model: string | null; configured_model: string | null; environment_model: string | null }
+    chat: { provider: string; configured_provider: string | null }
   }>('/platform/settings/models', { signal }),
   updatePlatformModels: (body: {
     chat_rapido: string | null; chat_equilibrado: string | null; chat_avancado: string | null
     voice_model: string | null; image_model: string | null; video_model: string | null
-    coding_provider: 'server' | 'opencode'; coding_model: string | null
+    chat_provider: 'server' | 'opencode'; coding_provider: 'server' | 'opencode'; coding_model: string | null
   }) => request<{
     models: Record<'chat_rapido' | 'chat_equilibrado' | 'chat_avancado' | 'voice_model' | 'image_model' | 'video_model',
       { value: string | null; configured: string | null; environment: string | null }>
     coding: { provider: string; configured_provider: string | null; model: string | null; configured_model: string | null; environment_model: string | null }
+    chat: { provider: string; configured_provider: string | null }
   }>('/platform/settings/models', { method: 'PUT', body }),
   platformModelCatalog: (signal?: AbortSignal) => request<{
     models: { id: string; source: string; categories: string[] }[]

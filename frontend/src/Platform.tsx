@@ -210,6 +210,7 @@ type ModelEntry = { value: string | null; configured: string | null; environment
 type ModelsView = {
   models: Record<'chat_rapido' | 'chat_equilibrado' | 'chat_avancado' | 'voice_model' | 'image_model' | 'video_model', ModelEntry>
   coding: { provider: string; configured_provider: string | null; model: string | null; configured_model: string | null; environment_model: string | null }
+  chat: { provider: string; configured_provider: string | null }
 }
 type CatalogModel = { id: string; source: string; categories: string[] }
 
@@ -220,7 +221,7 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
   const [catalog, setCatalog] = useState<CatalogModel[]>([])
   const [form, setForm] = useState({
     chat_rapido: '', chat_equilibrado: '', chat_avancado: '', voice_model: '',
-    image_model: '', video_model: '', coding_provider: 'server', coding_model: '',
+    image_model: '', video_model: '', chat_provider: 'server', coding_provider: 'server', coding_model: '',
   })
   const [settings, setSettings] = useState<PlatformSettingsView | null>(null)
   const [controls, setControls] = useState({
@@ -250,6 +251,7 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
         voice_model: modelView.models.voice_model.configured ?? '',
         image_model: modelView.models.image_model.configured ?? '',
         video_model: modelView.models.video_model.configured ?? '',
+        chat_provider: modelView.chat.provider,
         coding_provider: modelView.coding.provider,
         coding_model: modelView.coding.configured_model ?? '',
       })
@@ -291,6 +293,7 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
         chat_rapido: empty(form.chat_rapido), chat_equilibrado: empty(form.chat_equilibrado),
         chat_avancado: empty(form.chat_avancado), voice_model: empty(form.voice_model),
         image_model: empty(form.image_model), video_model: empty(form.video_model),
+        chat_provider: form.chat_provider as 'server' | 'opencode',
         coding_provider: form.coding_provider as 'server' | 'opencode',
         coding_model: empty(form.coding_model),
       })
@@ -371,6 +374,13 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
         <p>Lista montada a partir das APIs configuradas no servidor. Vazio volta ao valor do
           ambiente. Os níveis de chat valem para quem usa a IA do servidor (sem chave própria em Integrações).</p>
         <form className="platform-inline-form" onSubmit={saveModels}>
+          <label>Provedor do chat<select value={form.chat_provider}
+            onChange={event => setForm(f => ({ ...f, chat_provider: event.target.value }))}>
+            <option value="server">Servidor (LLM atual)</option>
+            <option value="opencode">OpenCode (inferência — chave paga/Go no ambiente)</option>
+          </select><small>Modelos free do OpenCode só rodam dentro do app OpenCode. Imagem, vídeo e voz
+            continuam no servidor. Com Go contratado, aponte OPENCODE_CHAT_BASE_URL para a
+            inferência Go no ambiente.</small></label>
           {modelSelect('Chat · rápido', 'chat_rapido', 'chat', `Agora: ${models.models.chat_rapido.value ?? '—'}`)}
           {modelSelect('Chat · equilibrado', 'chat_equilibrado', 'chat', `Agora: ${models.models.chat_equilibrado.value ?? '—'}`)}
           {modelSelect('Chat · avançado', 'chat_avancado', 'chat', `Agora: ${models.models.chat_avancado.value ?? '—'}`)}
