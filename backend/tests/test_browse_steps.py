@@ -83,6 +83,29 @@ def test_with_skills_skips_primary_and_empty():
     assert empty.with_skills() is empty
 
 
+def test_html_artifact_builds_and_validates():
+    import pytest
+
+    from app.artifact_skills import design_skill
+    from app.office import OfficeError, build
+
+    data, mime = build("html", "<!doctype html><html><body>Oi</body></html>", [])
+    assert mime == "text/html"
+    assert data.startswith(b"<!doctype html>")
+    with pytest.raises(OfficeError):
+        build("html", "só texto, sem estrutura de página", [])
+    assert "<!doctype html>" in design_skill("html")
+
+
+def test_make_file_accepts_html_format():
+    from app.providers import parse_decision
+
+    decision = parse_decision(
+        '{"action":"make_file","name":"Convite","format":"html","brief":"página de festa"}',
+    )
+    assert decision.format == "html"
+
+
 def test_screenshot_stays_out_of_prompt_json():
     page = _page()
     page.screenshot = "QUJD" * 100

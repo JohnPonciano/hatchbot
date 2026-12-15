@@ -14,6 +14,8 @@ function DocumentView({ file }: { file: Attachment }) {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
   const isMarkdown = ext === 'md' || ext === 'markdown' || file.mime === 'text/markdown'
   const isHtml = ext === 'html' || ext === 'htm' || file.mime === 'text/html'
+  // HTML entregue como .txt (pedido antigo): reconhece pelo começo do conteúdo.
+  const looksHtml = textBody !== null && /^\s*(<!doctype\s+html|<html[\s>])/i.test(textBody)
   const pdf = useRef<import('pdfjs-dist').PDFDocumentProxy | null>(null)
 
   useEffect(() => {
@@ -87,13 +89,13 @@ function DocumentView({ file }: { file: Attachment }) {
   }, [page, total])
 
   return <>
-    {(isMarkdown || isHtml) && textBody !== null && <div className="preview-mode-toggle" role="group" aria-label="Modo de prévia">
+    {(isMarkdown || isHtml || looksHtml) && textBody !== null && <div className="preview-mode-toggle" role="group" aria-label="Modo de prévia">
       <button type="button" className="secondary small" aria-pressed={rendered} onClick={() => setRendered(true)}>Renderizado</button>
       <button type="button" className="secondary small" aria-pressed={!rendered} onClick={() => setRendered(false)}>Código</button>
     </div>}
     {textBody !== null && (rendered && isMarkdown
       ? <div className="preview-surface file-markdown bubble"><Markdown text={textBody} /></div>
-      : rendered && isHtml
+      : rendered && (isHtml || looksHtml)
         ? <iframe className="preview-html" sandbox="allow-scripts" srcDoc={textBody} title={`Prévia de ${file.name}`} />
         : <div className="preview-surface"><pre>{textBody}</pre></div>)}
     {textBody === null && <div className="preview-host">
