@@ -59,7 +59,7 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
@@ -304,6 +304,17 @@ export interface McpServerInput {
   token_header?: string
   token?: string
   clear_token?: boolean
+}
+
+export interface InstallMcpPayload {
+  action: 'install_mcp'
+  name: string
+  url: string
+  token_header?: string
+  why?: string
+  bot_name?: string
+  result?: string
+  status: 'review' | 'done' | 'rejected' | 'error'
 }
 
 export interface McpCallPayload {

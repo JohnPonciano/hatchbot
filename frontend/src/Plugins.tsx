@@ -70,7 +70,9 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
       <section className="plugin-entry">
         <div className="plugin-entry-head"><span className="plugin-icon"><CalendarDays size={20} /></span>
           <div><h3>Google</h3><p>Agenda, Gmail e Drive · leitura e alterações com aprovação</p></div>
-          {google?.connected && <span className="plugin-connected"><CheckCircle2 size={15} /> Conectado</span>}
+          {google?.connected
+            ? <span className="plugin-connected"><CheckCircle2 size={15} /> Conectado</span>
+            : google && <span className="status-pill soon">não conectado</span>}
         </div>
         <p>Consulte compromissos, e-mails e arquivos do Drive. Os Zaibots também podem criar rascunhos de e-mail (nunca enviar), organizar mensagens, criar eventos na agenda e editar ou criar arquivos de texto no seu Drive. <FolderOpen size={14} aria-hidden="true" /> Toda alteração pede sua aprovação antes de rodar; nada é compartilhado com terceiros nem enviado por e-mail.</p>
         {google?.connected ? <>

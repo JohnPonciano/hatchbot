@@ -3041,6 +3041,35 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                      f"Combinado, não usei {data['tool']}.", data["bot_name"])
             jobs.update_card(conn, card_id, "queued" if approved else "rejected")
             return {"id": approval_id, "status": status}
+        if approval["action"] == "install_mcp":
+            card_id = approval["message_id"]
+            data = approval["payload"]
+            sender = data.get("bot_name") or approval["bot_name"]
+            if not approved:
+                jobs.update_card(conn, card_id, "rejected")
+                post(conn, approval["conversation_id"],
+                     f"Combinado, não instalei o servidor {data['name']}.", sender)
+                return {"id": approval_id, "status": status}
+            try:
+                saved = mcp.save(
+                    conn, IntegrationOwner(user.company_id, user.id),
+                    mcp.ServerInput(name=data["name"], url=data["url"],
+                                    token_header=data.get("token_header") or "Authorization"),
+                    user.allow_external_ai,
+                )
+            except (mcp.McpError, LookupError) as exc:
+                jobs.update_card(conn, card_id, "error", result=str(exc))
+                post(conn, approval["conversation_id"],
+                     f"Não consegui instalar o servidor {data['name']}: {exc}", sender)
+                return {"id": approval_id, "status": status}
+            count = len(saved.get("tools") or [])
+            jobs.update_card(conn, card_id, "done",
+                             result=f"{saved['name']} instalado com {count} ferramentas.")
+            post(conn, approval["conversation_id"],
+                 f"Servidor MCP {saved['name']} instalado com {count} ferramentas. "
+                 "Ligue-o em um bot nas configurações dele para usar as ferramentas.",
+                 sender)
+            return {"id": approval_id, "status": status}
         if approval["action"] == "google_call":
             card_id = approval["message_id"]
             data = approval["payload"]

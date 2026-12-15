@@ -216,6 +216,51 @@ def test_servers_stay_with_their_owner(database, server):  # noqa: F811
         assert ana.get("/api/mcp/servers").json() == []
 
 
+@needs_database
+def test_agent_installs_mcp_after_approval(database, monkeypatch):  # noqa: F811
+    from app import mcp
+
+    monkeypatch.setattr(mcp, "fetch_tools", lambda target, headers: TOOLS)
+    with client() as browser:
+        login(browser)
+        bot_id = make_bot(browser, "Atendente")
+        sent = browser.post("/api/chat", json={
+            "content": "instalar mcp https://loja.example.com/mcp", "bot_id": bot_id,
+        })
+        assert sent.status_code == 204, sent.text
+        approval = chat(browser, bot_id)[-1]
+        assert approval["kind"] == "approval"
+        assert approval["payload"]["action"] == "install_mcp"
+        assert approval["payload"]["name"] == "Loja"
+        assert approval["payload"]["url"] == "https://loja.example.com/mcp"
+        # Nada instalado antes do OK.
+        assert browser.get("/api/mcp/servers").json() == []
+
+        decided = browser.post(
+            f"/api/approvals/{approval['approval_id']}/decide", json={"decision": "approve"},
+        )
+        assert decided.status_code == 200, decided.text
+        servers = browser.get("/api/mcp/servers").json()
+        assert len(servers) == 1
+        assert servers[0]["name"] == "Loja"
+        assert servers[0]["url"] == "https://loja.example.com/mcp"
+        assert {t["name"] for t in servers[0]["tools"]} == {"buscar_pedido", "cancelar_pedido"}
+        messages = chat(browser, bot_id)
+        card = next(m for m in messages if m["id"] == approval["id"])
+        assert card["payload"]["status"] == "done"
+        assert "instalado" in messages[-1]["content"]
+
+        # Recusar uma nova proposta não instala nada.
+        browser.post("/api/chat", json={
+            "content": "instala o mcp https://outra.example.com/mcp", "bot_id": bot_id,
+        })
+        second = chat(browser, bot_id)[-1]
+        assert second["payload"]["action"] == "install_mcp"
+        browser.post(f"/api/approvals/{second['approval_id']}/decide", json={"decision": "reject"})
+        assert len(browser.get("/api/mcp/servers").json()) == 1
+        assert "não instalei" in chat(browser, bot_id)[-1]["content"]
+
+
 def test_sse_parser_picks_the_matching_response():
     from app.mcp import body_from_sse, result_text
 
