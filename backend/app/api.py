@@ -556,8 +556,11 @@ def preview_workspace_invite(payload: InviteToken, conn: DB) -> InvitePreview:
 def accept_workspace_invite(
     payload: InviteAcceptance, response: Response, conn: DB, dot_session: SessionToken = None
 ) -> User:
-    email = accept_invite(conn, payload)
-    return login(Login(email=email, password=payload.password), response, conn, dot_session)
+    email, company_id = accept_invite(conn, payload)
+    return login(
+        Login(email=email, password=payload.password, company_id=company_id),
+        response, conn, dot_session,
+    )
 
 
 @router.get("/workspace")

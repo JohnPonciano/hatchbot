@@ -138,7 +138,7 @@ def find_invite(conn: Connection, token: str, *, lock: bool = False) -> dict:
     return row
 
 
-def accept_invite(conn: Connection, payload: InviteAcceptance) -> str:
+def accept_invite(conn: Connection, payload: InviteAcceptance) -> tuple[str, UUID]:
     password_hash = hash_password(payload.password)
     with conn.transaction():
         initial = find_invite(conn, payload.token)
@@ -159,7 +159,7 @@ def accept_invite(conn: Connection, payload: InviteAcceptance) -> str:
             (invite["id"],),
         )
         audit(conn, invite["company_id"], row["id"], "invite_accepted", invite["email"])
-        return invite["email"]
+        return invite["email"], invite["company_id"]
 
 
 def revoke_invite(conn: Connection, company_id: UUID, actor_id: UUID, invite_id: UUID) -> None:
