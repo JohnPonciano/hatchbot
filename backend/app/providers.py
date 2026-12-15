@@ -2073,6 +2073,8 @@ igual; use wait no máximo duas vezes seguidas para o mesmo carregamento — se 
 ou o login/loading persistir, conclua com o que já verificou ou peça ajuda (ask), sem ficar
 repetindo wait/scroll. Para resumir caixas de entrada, use as prévias da lista quando bastarem e
 abra só as conversas necessárias, anotando remetente, horário, assunto e pendência de cada uma.
+Se você já clicou num item e o cabeçalho/conteúdo já mostra o destino pretendido, não clique nele de
+novo: prossiga (digite, role ou leia o que abriu).
 Antes de enviar: confira o destinatário no cabeçalho, digite a mensagem inteira, confira o campo,
 envie uma única vez e confirme a bolha na conversa; se não conseguir confirmar o envio, não
 reenvie — relate a incerteza no done.
@@ -2557,10 +2559,19 @@ class ChatCompletionsProvider:
                             response.read()
                             payload = response.json()
                 else:
-                    response = (client.get(url, headers=headers) if method == "GET"
-                                else client.post(url, headers=headers, json=body))
-                    response.raise_for_status()
-                    payload = response.json()
+                    # Lê em streaming com prazo TOTAL: chunk pingado renova o timeout de leitura
+                    # do HTTP e prendia o turno (visto ao vivo: minutos "pensando" sem teto).
+                    with client.stream(
+                        method, url, headers=headers,
+                        **({} if method == "GET" else {"json": body}),
+                    ) as response:
+                        response.raise_for_status()
+                        chunks = []
+                        for chunk in response.iter_bytes(64 * 1024):
+                            if time.monotonic() > started + timeout:
+                                raise httpx.ReadTimeout("tempo total da resposta excedido")
+                            chunks.append(chunk)
+                        payload = json.loads(b"".join(chunks))
                 if not isinstance(payload, dict):
                     raise TypeError("corpo sem objeto")
                 tokens = read_tokens(self.label, payload)

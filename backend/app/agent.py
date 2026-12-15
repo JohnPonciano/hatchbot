@@ -4,7 +4,6 @@ Cada passo é escolhido pela IA a partir do texto da página e dos elementos num
 `browse` no chat mostra os passos ao vivo; a pessoa pode assumir o controle (pausa) ou parar.
 """
 
-import hashlib
 import json
 import logging
 import time
@@ -339,8 +338,9 @@ class Run:
         last_scroll = None
         blocked_scroll = None
         drive_started = time.monotonic()
-        last_signature: tuple[str, tuple[Any, ...]] | None = None
+        last_signature: str | None = None
         repeats = 0
+        waits_used = 0
         while thought < MAX_STEPS:
             if self.wait_while_paused() == "stopped":
                 return "stopped", ""
@@ -471,21 +471,23 @@ class Run:
                 continue
             blocked_scroll = None
             last_scroll = (step.direction, scroll_position) if isinstance(step, Scroll) else None
-            fingerprint = (
-                page.url,
-                page.scroll_y,
-                hashlib.sha1((page.viewport_text or page.text or "").encode()).hexdigest()[:12],
-            )
-            signature = (
-                json.dumps(step.model_dump(), sort_keys=True, default=str),
-                fingerprint,
-            )
+            # Repetição conta pela ação em si, sem o texto da página: app lento muda o texto a
+            # cada snapshot e mascarava o loop de cliques (visto ao vivo no WhatsApp).
+            signature = json.dumps(step.model_dump(), sort_keys=True, default=str)
             if signature == last_signature:
                 repeats += 1
             else:
                 repeats = 0
+                waits_used = 0
                 last_signature = signature
             if repeats >= MAX_REPEAT - 1 and not isinstance(step, Scroll):
+                if waits_used == 0:
+                    # Página ainda assentando (SPA abrindo conversa): espera e reavalia, sem desistir.
+                    waits_used += 1
+                    repeats = 0
+                    if self.act({"do": "wait"}, "Aguardando a página estabilizar") == "stopped":
+                        return "stopped", ""
+                    continue
                 self.update(step="Notei tentativas repetidas sem progresso. Encerrando…")
                 found = self.visited.get(page.url)
                 if found and found.text:
