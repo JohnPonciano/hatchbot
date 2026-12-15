@@ -1,4 +1,4 @@
-import { Brain, KeyRound, LogOut, Trash2, UserRound } from 'lucide-react'
+import { Brain, Check, KeyRound, LogOut, Trash2, UserRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
@@ -70,6 +70,107 @@ export function PasswordGate({ user, onDone, onLogout }: {
       <LogOut size={15} /> Sair
     </button>
   </section></main>
+}
+
+const CONTEXT_PRESETS = [
+  { label: 'Padrão', history_limit: 80, history_chars: 48_000 },
+  { label: 'Grande', history_limit: 160, history_chars: 96_000 },
+  { label: 'Enorme', history_limit: 300, history_chars: 240_000 },
+]
+
+/** Documentos editáveis da pessoa: como os agentes devem trabalhar e o que devem lembrar sempre. */
+function AgentDocsPanel({ readOnly, onExpired }: { readOnly: boolean; onExpired: () => void }) {
+  const [agents, setAgents] = useState('')
+  const [memoryDoc, setMemoryDoc] = useState('')
+  const [historyLimit, setHistoryLimit] = useState(80)
+  const [historyChars, setHistoryChars] = useState(48_000)
+  const [loaded, setLoaded] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.agentDocs(controller.signal).then(docs => {
+      if (controller.signal.aborted) return
+      setAgents(docs.agents)
+      setMemoryDoc(docs.memory)
+      setHistoryLimit(docs.history_limit)
+      setHistoryChars(docs.history_chars)
+      setLoaded(true)
+    }).catch((failure: unknown) => {
+      if (controller.signal.aborted) return
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setError(errorMessage(failure))
+    })
+    return () => controller.abort()
+  }, [onExpired])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setSaved(false)
+    try {
+      const docs = await api.updateAgentDocs({
+        agents, memory: memoryDoc, history_limit: historyLimit, history_chars: historyChars,
+      })
+      setAgents(docs.agents)
+      setMemoryDoc(docs.memory)
+      setHistoryLimit(docs.history_limit)
+      setHistoryChars(docs.history_chars)
+      setSaved(true)
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const numbersValid = historyLimit >= 20 && historyLimit <= 400
+    && historyChars >= 8_000 && historyChars <= 400_000
+  return <form className="bot-editor agent-docs-panel" onSubmit={submit}>
+    <h2><Brain size={18} /> Memória e contexto</h2>
+    <p className="muted">Dois documentos seus valem em todas as conversas e para todos os bots.
+      A memória automática (abaixo) continua existindo: estes são a camada que você escreve e revisa.</p>
+    <label>Instruções gerais dos agentes (AGENTS.md)
+      <textarea value={agents} rows={7} maxLength={20_000} disabled={readOnly || !loaded}
+        placeholder={'Ex.: Responda sempre em português direto ao ponto. Antes de propor compra ou envio, confirme preço e prazo. Nunca prometa desconto.'}
+        onChange={event => { setAgents(event.target.value); setSaved(false) }} />
+      <small>{agents.length}/20000</small>
+    </label>
+    <label>Memória curada (MEMORY.md)
+      <textarea value={memoryDoc} rows={7} maxLength={20_000} disabled={readOnly || !loaded}
+        placeholder={'Ex.: Minha loja abre de seg. a sáb., 9h–18h. Meu cliente mais importante é a Carla (pedidos acima de R$ 5 mil). Prefiro Pix.'}
+        onChange={event => { setMemoryDoc(event.target.value); setSaved(false) }} />
+      <small>{memoryDoc.length}/20000</small>
+    </label>
+    <fieldset className="plugin-bots">
+      <legend>Tamanho do contexto (histórico que os bots leem)</legend>
+      <div className="memory-presets">
+        {CONTEXT_PRESETS.map(preset => <button key={preset.label} type="button" className="secondary small"
+          disabled={readOnly || !loaded}
+          onClick={() => { setHistoryLimit(preset.history_limit); setHistoryChars(preset.history_chars); setSaved(false) }}>
+          {preset.label} · {preset.history_limit} msgs
+        </button>)}
+      </div>
+      <label>Mensagens recentes
+        <input type="number" min={20} max={400} step={10} value={historyLimit} disabled={readOnly || !loaded}
+          onChange={event => { setHistoryLimit(Number(event.target.value)); setSaved(false) }} />
+      </label>
+      <label>Caracteres no total
+        <input type="number" min={8000} max={400000} step={8000} value={historyChars} disabled={readOnly || !loaded}
+          onChange={event => { setHistoryChars(Number(event.target.value)); setSaved(false) }} />
+      </label>
+      <small className="muted">Maior context = bots lembram mais da conversa, mas cada resposta custa mais tokens. O medidor no chat mostra o uso.</small>
+    </fieldset>
+    {error && <div className="feedback" role="alert">{error}</div>}
+    {saved && <p className="integration-success" role="status"><Check size={16} /> Salvo. Vale já na próxima mensagem.</p>}
+    <button className="primary" disabled={busy || readOnly || !loaded || !numbersValid}>
+      {busy ? 'Salvando…' : 'Salvar memória e contexto'}
+    </button>
+  </form>
 }
 
 /** Tela Perfil: nome e senha da pessoa. */
@@ -174,6 +275,7 @@ export function ProfileView({ user, onUser, onExpired }: {
             onChanged={() => { setError(''); setMessage('Senha trocada. Os outros aparelhos saíram da conta.') }} />}
       </div>
     </div>
+    <AgentDocsPanel readOnly={support} onExpired={onExpired} />
     <MemoryPanel readOnly={support} onExpired={onExpired} />
   </section>
 }

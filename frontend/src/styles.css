@@ -1935,6 +1935,10 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 
 /* Perfil: memória longa dos bots. */
 .memory-panel { margin-top: 16px; }
+.agent-docs-panel { margin-top: 16px; display: grid; gap: 12px; }
+.agent-docs-panel label { display: grid; gap: 4px; }
+.agent-docs-panel textarea { width: 100%; font-family: ui-monospace, monospace; font-size: .85rem; line-height: 1.5; }
+.memory-presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .memory-list { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 8px; }
 .memory-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px;
   padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; }

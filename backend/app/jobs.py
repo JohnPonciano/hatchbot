@@ -580,6 +580,7 @@ def run_background_task(
         update_card(conn, job["card_id"], "running", step="Trabalhando…")
         last = last_result(conn, job) if routine else None
         memories = memory.load(conn, owner.company_id, owner.user_id, query=job["goal"]) if routine else []
+        docs = memory.load_docs(conn, owner.company_id, owner.user_id)
 
     if pending:
         context = ChatContext.model_validate(pending["context"])
@@ -614,6 +615,7 @@ def run_background_task(
             message=routines.run_message(goal) if routine else goal,
             bot=bot, routine=routine, delegated=not routine, agent_mode=True,
             last_result=last, memories=memories, think=routine,
+            agent_doc=docs.get("agents", ""), memory_doc=docs.get("memory", ""),
         )
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
     reattach = False

@@ -2582,11 +2582,13 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         assert conversation is not None
         cutoff = conversation["cleared_through_message_id"]
         cleared_at = conversation["context_cleared_at"]
+        docs = memory.load_docs(conn, user.company_id, user.id)
+        hist_limit, hist_chars = memory.parse_context_limits(docs.get("context", ""))
         history = conn.execute(
             """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s AND id > %s
                AND (%s::bigint IS NULL OR id <> %s)
                ORDER BY id DESC LIMIT %s""",
-            (conversation_id, cutoff, payload.edit_id, payload.edit_id, chat_history.HISTORY_LIMIT),
+            (conversation_id, cutoff, payload.edit_id, payload.edit_id, hist_limit),
         ).fetchall()
         memories = memory.load(conn, user.company_id, user.id, query=payload.content, since=cleared_at)
         related_chats = chat_history.related_chats(
@@ -2636,7 +2638,9 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     plan_route = route(payload.content, len(file_texts), len(images))
 
     context = ChatContext(
-        history=chat_history.messages(history),
+        history=chat_history.messages(history, hist_limit, hist_chars),
+        agent_doc=docs.get("agents", ""),
+        memory_doc=docs.get("memory", ""),
         related_chats=related_chats,
         recent_checks=[saved_check(**row) for row in checks],
         message=payload.content or "Veja os anexos.",
@@ -2914,7 +2918,13 @@ def clear_chat(payload: ReadInput, conn: DB, user: CurrentUser) -> dict:
         )
     for bot_id, run_id in running:
         browser.stop_run(bot_id, run_id)
-    return chat_history.HistorySize(0, 0).public(row["cleared_through_message_id"])
+    with conn.transaction():
+        hist_limit, hist_chars = memory.parse_context_limits(
+            memory.load_docs(conn, user.company_id, user.id).get("context", ""),
+        )
+    return chat_history.HistorySize(0, 0, hist_limit, hist_chars).public(
+        row["cleared_through_message_id"],
+    )
 
 
 @router.get("/chat/state")
@@ -2933,7 +2943,13 @@ def chat_state(conn: DB, user: CurrentUser, bot_id: UUID | None = None) -> dict:
             (BUSY_WINDOW, user.company_id, user.id, bot_id),
         ).fetchone()
         cutoff = row["cleared_through_message_id"] if row else 0
-        size = chat_history.chat_sizes(conn, row["id"], cutoff) if row else chat_history.HistorySize(0, 0)
+        hist_limit, hist_chars = memory.parse_context_limits(
+            memory.load_docs(conn, user.company_id, user.id).get("context", ""),
+        )
+        size = (
+            chat_history.chat_sizes(conn, row["id"], cutoff, hist_limit, hist_chars)
+            if row else chat_history.HistorySize(0, 0, hist_limit, hist_chars)
+        )
     return {
         "busy": bool(row and row["busy"]),
         **({"browsing": True} if row and row["browsing"] else {}),
@@ -3373,6 +3389,52 @@ def change_watch(watch_id: UUID, payload: WatchChange, conn: DB, user: CurrentUs
         )
     assert isinstance(result, dict)
     return result
+
+
+class AgentDocsInput(Payload):
+    agents: Annotated[str | None, StringConstraints(max_length=20_000)] = None
+    memory: Annotated[str | None, StringConstraints(max_length=20_000)] = None
+    history_limit: Annotated[int | None, Field(ge=20, le=400)] = None
+    history_chars: Annotated[int | None, Field(ge=8_000, le=400_000)] = None
+
+
+def _agent_docs_view(conn: Connection, user: CurrentUser) -> dict:
+    docs = memory.load_docs(conn, user.company_id, user.id)
+    hist_limit, hist_chars = memory.parse_context_limits(docs.get("context", ""))
+    return {
+        "agents": docs.get("agents", ""),
+        "memory": docs.get("memory", ""),
+        "history_limit": hist_limit,
+        "history_chars": hist_chars,
+    }
+
+
+@router.get("/me/agent-docs")
+def get_agent_docs(conn: DB, user: CurrentUser) -> dict:
+    """Documentos editáveis da pessoa: instruções gerais (AGENTS.md), memória curada (MEMORY.md)
+    e o orçamento de contexto do histórico."""
+    with conn.transaction():
+        return _agent_docs_view(conn, user)
+
+
+@router.put("/me/agent-docs")
+def update_agent_docs(payload: AgentDocsInput, conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        if payload.agents is not None:
+            memory.save_doc(conn, user.company_id, user.id, "agents", payload.agents)
+        if payload.memory is not None:
+            memory.save_doc(conn, user.company_id, user.id, "memory", payload.memory)
+        if payload.history_limit is not None or payload.history_chars is not None:
+            docs = memory.load_docs(conn, user.company_id, user.id)
+            current_limit, current_chars = memory.parse_context_limits(docs.get("context", ""))
+            memory.save_doc(
+                conn, user.company_id, user.id, "context",
+                json.dumps({
+                    "history_limit": payload.history_limit or current_limit,
+                    "history_chars": payload.history_chars or current_chars,
+                }),
+            )
+        return _agent_docs_view(conn, user)
 
 
 @router.get("/memories")

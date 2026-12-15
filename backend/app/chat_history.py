@@ -23,35 +23,41 @@ GENERIC_TERMS = {"obrigado", "obrigada", "tudo", "certo", "mensagem", "conversa"
 class HistorySize:
     used: int
     chars_used: int
+    limit: int = HISTORY_LIMIT
+    chars_limit: int = HISTORY_CHAR_LIMIT
 
     def public(self, cleared_through: int) -> dict[str, int]:
         return {
             "used": self.used,
-            "limit": HISTORY_LIMIT,
+            "limit": self.limit,
             "chars_used": self.chars_used,
-            "chars_limit": HISTORY_CHAR_LIMIT,
+            "chars_limit": self.chars_limit,
             "cleared_through": cleared_through,
         }
 
 
-def measure(lengths: list[int]) -> HistorySize:
+def measure(
+    lengths: list[int], limit: int = HISTORY_LIMIT, char_limit: int = HISTORY_CHAR_LIMIT,
+) -> HistorySize:
     used = chars = 0
-    for length in lengths[:HISTORY_LIMIT]:
-        if chars == HISTORY_CHAR_LIMIT:
+    for length in lengths[:limit]:
+        if chars == char_limit:
             break
-        chars += min(length, HISTORY_CHARS, HISTORY_CHAR_LIMIT - chars)
+        chars += min(length, HISTORY_CHARS, char_limit - chars)
         used += 1
-    return HistorySize(used, chars)
+    return HistorySize(used, chars, limit, char_limit)
 
 
 def clip(content: str, limit: int) -> str:
     return content if len(content) <= limit else content[:limit - 1].rstrip() + "…"
 
 
-def messages(rows: list[dict]) -> list[ChatMessage]:
-    remaining = HISTORY_CHAR_LIMIT
+def messages(
+    rows: list[dict], limit: int = HISTORY_LIMIT, char_limit: int = HISTORY_CHAR_LIMIT,
+) -> list[ChatMessage]:
+    remaining = char_limit
     history = []
-    for row in rows[:HISTORY_LIMIT]:
+    for row in rows[:limit]:
         if remaining <= 0:
             break
         limit = min(HISTORY_CHARS, remaining)
@@ -61,13 +67,16 @@ def messages(rows: list[dict]) -> list[ChatMessage]:
     return list(reversed(history))
 
 
-def chat_sizes(conn: Connection, conversation_id: UUID, cutoff: int) -> HistorySize:
+def chat_sizes(
+    conn: Connection, conversation_id: UUID, cutoff: int,
+    limit: int = HISTORY_LIMIT, char_limit: int = HISTORY_CHAR_LIMIT,
+) -> HistorySize:
     lengths = conn.execute(
         """SELECT length(content) AS size FROM messages
            WHERE conversation_id = %s AND id > %s ORDER BY id DESC LIMIT %s""",
-        (conversation_id, cutoff, HISTORY_LIMIT),
+        (conversation_id, cutoff, limit),
     ).fetchall()
-    return measure([row["size"] for row in lengths])
+    return measure([row["size"] for row in lengths], limit, char_limit)
 
 
 def related_chats(

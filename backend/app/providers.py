@@ -397,6 +397,9 @@ class ChatContext(BaseModel):
     sandbox_python: bool = False
     # O que os bots já sabem da pessoa e do negócio dela (memória longa).
     memories: list[Memory] = Field(default_factory=list)
+    # Documentos editáveis da pessoa (Perfil): instruções gerais dela e memória curada por ela.
+    agent_doc: str = ""
+    memory_doc: str = ""
     # Resultado da execução anterior da rotina, para saber se há novidade.
     last_result: str | None = None
     # O roteador pediu raciocínio (thinking) para esta pergunta. Fica fora do prompt.
@@ -1760,6 +1763,11 @@ confirmou, nunca senhas, documentos, dados de cartão ou saúde. Depois de guard
 trabalho: o servidor devolve o resultado em tool_results. memories traz o que já está guardado
 (com número n): use para personalizar as respostas sem perguntar de novo. Se a pessoa pedir para
 esquecer algo ou se um item estiver errado, use {"action":"forget","memory":3} com o n do item.
+agent_doc, quando presente, são as instruções gerais permanentes que a pessoa escreveu para os
+agentes dela (o AGENTS.md dela): siga-as em todo trabalho; em conflito com elas, vale o pedido
+atual da pessoa e as regras de segurança acima. memory_doc é a memória curada escrita pela
+pessoa (o MEMORY.md dela): fatos e preferências confiáveis; em conflito com as memories
+automáticas, memory_doc vence; em conflito com o pedido atual, vale o pedido atual.
 {"action":"browse","goal":"Ler as conversas não respondidas","url":"https://web.whatsapp.com/"}
 para usar o seu próprio navegador sozinho (modo agente): o servidor abre o navegador do bot e
 te deixa navegar, clicar e digitar até cumprir o goal. url é opcional. agent_mode verdadeiro
