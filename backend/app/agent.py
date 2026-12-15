@@ -28,9 +28,11 @@ from .providers import (
     BrowseContext,
     BrowseStep,
     Click,
+    ClickAt,
     Finish,
     GoTo,
     LLMProvider,
+    Look,
     PageSnapshot,
     Press,
     ProviderError,
@@ -160,7 +162,9 @@ def requires_handoff(step: BrowseStep, page: PageSnapshot, autonomy: bool) -> bo
         return False
     return (isinstance(step, TypeText) or sends(step, page)
             or isinstance(step, Press) and step.key.split("+")[-1] not in NAV_KEYS
-            or isinstance(step, Click) and not reads(step, page))
+            or isinstance(step, Click) and not reads(step, page)
+            # Clique por coordenada não tem rótulo conferível: só com autonomia explícita.
+            or isinstance(step, ClickAt))
 
 
 SCREENSHOT_WORDS = r"prints?|screenshots?|capturas? d[ae] tela"
@@ -186,6 +190,10 @@ def describe(step: BrowseStep, page: PageSnapshot) -> str:
     if isinstance(step, Click):
         label = labels.get(step.index) or f"elemento {step.index}"
         return f"Clicando em “{label[:60]}”"
+    if isinstance(step, ClickAt):
+        return f"Clicando na tela ({step.x:.0%}, {step.y:.0%})"
+    if isinstance(step, Look):
+        return "Olhando a tela…"
     if isinstance(step, TypeText):
         text = step.text if len(step.text) <= 40 else step.text[:40] + "…"
         return f"Escrevendo “{text}”" + (" e enviando" if step.submit else "")
@@ -447,7 +455,7 @@ class Run:
                 return "ask", step.question
             if page.app_state == "login_required" and isinstance(step, (TypeText, Click, Press)):
                 return "ask", "Entre na sua conta pelo navegador para eu continuar."
-            if job.read_only and not isinstance(step, (Scroll, Wait)):
+            if job.read_only and not isinstance(step, (Scroll, Wait, Look)):
                 return "ask", "Esta leitura precisa de interação. Abra o navegador para continuar."
             # O banco, não o modelo, decide. Releia para captar revogação durante o passo.
             autonomy = self.autonomous()
