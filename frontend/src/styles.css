@@ -1333,6 +1333,8 @@ h1, h2, p { margin: 0; }
 }
 .marketplace-tabs, .template-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .marketplace-tabs [aria-pressed="true"] { background: var(--raised); color: var(--text); }
+.marketplace-shelves { margin: 4px 0 18px; }
+.marketplace-shelves .secondary { display: inline-flex; align-items: center; gap: 7px; }
 .marketplace-search {
   display: flex; align-items: center; min-width: min(220px, 100%); border: 1px solid var(--line-strong);
   background: var(--raised); border-radius: 12px;

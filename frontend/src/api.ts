@@ -480,6 +480,7 @@ export interface BotSuggestion {
   instructions: string
   focus: BotFocus
   reason: string
+  skills?: string[]
   created_bot_id?: string
 }
 

@@ -90,6 +90,17 @@ def test_bot_input_rejects_unknown_skill():
         BotInput(name="X", instructions="faz algo", focus="custom", skills=["inventada"])
 
 
+def test_suggest_bot_keeps_only_known_skills():
+    from app.providers import parse_decision
+
+    decision = parse_decision(
+        '{"action":"suggest_bot","name":"Radar","focus":"research",'
+        '"instructions":"Pesquise notícias.","reason":"Acompanha o tema.",'
+        '"skills":["pesquisa-confiavel","inventada","pesquisa-confiavel"]}'
+    )
+    assert decision.skills == ["pesquisa-confiavel"]
+
+
 def test_augment_instructions_unrelated_bot_gets_only_universal():
     augmented = bot_skills.augment_instructions("Tito", "Desenhe imagens alegres.", "custom")
     assert "verificacao-e-parada" in augmented

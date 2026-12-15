@@ -1,14 +1,31 @@
-import { Download, FileUp, Plus, Search, X } from 'lucide-react'
+import { Bot as BotIcon, Download, FileUp, Plug, Plus, Search, Sparkles, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
-import type { Bot, BotInput, TemplateCatalog, TemplateListing, TemplatePackage } from './api'
+import type { Bot, BotInput, GooglePluginStatus, McpServer, SkillInfo, TemplateCatalog, TemplateListing, TemplatePackage } from './api'
 import { Creature } from './Egg'
 import { focuses, modelTiers, tones } from './catalog'
 import { starterBots } from './starterBots'
 import { SkillPicker } from './Bots'
 
 type Tool = TemplateCatalog['tools'][number]
+type Shelf = 'agentes' | 'skills' | 'apps'
+
+const SKILL_LABELS: Record<string, string> = {
+  'verificacao-e-parada': 'Verificação e parada segura',
+  'navegador-eficiente': 'Navegador eficiente',
+  'triagem-caixa-de-entrada': 'Triagem de caixa de entrada',
+  'briefing-diario': 'Briefing diário',
+  'pesquisa-confiavel': 'Pesquisa confiável',
+  'escrita-google-segura': 'Escrita no Google segura',
+}
+
+const upcomingApps = [
+  { name: 'HubSpot', type: 'CRM', detail: 'Contatos, negócios e tarefas' },
+  { name: 'Salesforce', type: 'CRM', detail: 'Oportunidades e clientes' },
+  { name: 'Pipedrive', type: 'CRM', detail: 'Funil de vendas' },
+  { name: 'Notion', type: 'Workspace', detail: 'Páginas e bases de dados' },
+]
 type TemplateSelection = { template: TemplatePackage; listing?: TemplateListing }
 const maxTemplateBytes = 24 * 1024
 
@@ -205,12 +222,52 @@ export function Marketplace({ bots, openBot, onExpired }: {
   const [sourceId, setSourceId] = useState('')
   const [selection, setSelection] = useState<TemplateSelection | null>(null)
   const [reading, setReading] = useState(false)
+  const [shelf, setShelf] = useState<Shelf>('agentes')
+  const [skillCatalog, setSkillCatalog] = useState<SkillInfo[] | null>(null)
+  const [google, setGoogle] = useState<GooglePluginStatus | null>(null)
+  const [mcpList, setMcpList] = useState<McpServer[]>([])
+  const [building, setBuilding] = useState<string | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const tools = catalog?.tools ?? []
 
   function report(failure: unknown) {
     if (failure instanceof ApiError && failure.status === 401) onExpired()
     return errorMessage(failure)
+  }
+
+  useEffect(() => {
+    if (shelf === 'agentes') return
+    const controller = new AbortController()
+    if (shelf === 'skills' && !skillCatalog) {
+      api.skills(controller.signal).then(view => {
+        if (!controller.signal.aborted) setSkillCatalog(view.skills)
+      }).catch(() => undefined)
+    }
+    if (shelf === 'apps') {
+      api.googlePlugin(controller.signal).then(status => {
+        if (!controller.signal.aborted) setGoogle(status)
+      }).catch(() => undefined)
+      api.mcpServers(controller.signal).then(list => {
+        if (!controller.signal.aborted) setMcpList(list)
+      }).catch(() => undefined)
+    }
+    return () => controller.abort()
+  }, [shelf, skillCatalog])
+
+  async function buildWithSkill(skill: SkillInfo) {
+    setBuilding(skill.id)
+    setError('')
+    try {
+      await api.send(
+        'Quero um bot novo com a skill ' + skill.id + ' (' + skill.description + '). '
+        + 'Me sugere o bot já com essa skill marcada.',
+        'principal',
+      )
+      window.location.assign('/?bot=principal')
+    } catch (failure) {
+      setError(report(failure))
+      setBuilding(null)
+    }
   }
 
   useEffect(() => {
@@ -247,8 +304,8 @@ export function Marketplace({ bots, openBot, onExpired }: {
   const source = bots.find(bot => bot.id === sourceId) ?? bots[0]
   return <section className="list-page marketplace">
     <div className="marketplace-heading">
-      <div><h1>Marketplace</h1><p className="page-intro">Encontre templates de ZaiBots ou compartilhe um dos seus.</p></div>
-      <div className="template-actions">
+      <div><h1>Marketplace</h1><p className="page-intro">Agentes prontos para copiar, skills para montar o seu sob medida e apps para conectar.</p></div>
+      {shelf === 'agentes' && <div className="template-actions">
         <input type="file" hidden ref={picker} accept=".json,application/json" onChange={event => {
           void readFile(event.target.files?.[0])
           event.target.value = ''
@@ -259,8 +316,14 @@ export function Marketplace({ bots, openBot, onExpired }: {
         <button className="primary" onClick={() => setEditing(true)} disabled={!bots.length || !catalog}>
           <Plus size={16} /> Criar template
         </button>
-      </div>
+      </div>}
     </div>
+    <div className="marketplace-tabs marketplace-shelves" role="tablist" aria-label="Prateleiras do marketplace">
+      <button type="button" className="secondary" aria-pressed={shelf === 'agentes'} onClick={() => setShelf('agentes')}><BotIcon size={15} /> Agentes</button>
+      <button type="button" className="secondary" aria-pressed={shelf === 'skills'} onClick={() => setShelf('skills')}><Sparkles size={15} /> Skills</button>
+      <button type="button" className="secondary" aria-pressed={shelf === 'apps'} onClick={() => setShelf('apps')}><Plug size={15} /> Apps & integrações</button>
+    </div>
+    {shelf === 'agentes' && <>
     <div className="marketplace-filters">
       <div className="marketplace-tabs" aria-label="Exibir templates">
         <button className="secondary" aria-pressed={!mine} onClick={() => { setMine(false); setPage(1) }}>Explorar</button>
@@ -308,6 +371,76 @@ export function Marketplace({ bots, openBot, onExpired }: {
       <button className="secondary" disabled={page === 1} onClick={() => setPage(current => current - 1)}>Anterior</button>
       <button className="secondary" disabled={!catalog?.has_more || page >= 1000} onClick={() => setPage(current => current + 1)}>Próxima</button>
     </div>}
+    </>}
+    {shelf === 'skills' && <section aria-label="Skills embutidas">
+      <p className="page-intro">Capacidades prontas que entram no briefing do bot. A universal já vem em todos;
+        as demais você escolhe por bot nas configurações dele — ou monta o agente direto daqui.</p>
+      {!skillCatalog ? <p role="status" className="loading">Carregando skills…</p>
+        : <ul className="template-grid">
+          {skillCatalog.map(skill => <li className="template-card" key={skill.id}>
+            <div className="template-card-heading">
+              <span className="plugin-icon"><Sparkles size={20} /></span>
+              <div><h3>{SKILL_LABELS[skill.id] ?? skill.id}</h3>
+                <p className="template-help">{skill.universal ? 'sempre ligada' : skill.id}</p></div>
+            </div>
+            <p className="template-card-description">{skill.description}</p>
+            {skill.universal
+              ? <small className="template-help">Já embutida em todos os agentes, antigos e novos.</small>
+              : <button type="button" className="secondary" disabled={building === skill.id}
+                  onClick={() => void buildWithSkill(skill)}>
+                  <Sparkles size={15} /> {building === skill.id ? 'Pedindo à ZaiZai…' : 'Montar agente com esta skill'}
+                </button>}
+          </li>)}
+        </ul>}
+    </section>}
+    {shelf === 'apps' && <section aria-label="Apps e integrações">
+      <p className="page-intro">O que os bots podem acessar: contas pessoais, ferramentas dos seus servidores e sistemas externos.</p>
+      <ul className="template-grid">
+        <li className="template-card">
+          <div className="template-card-heading">
+            <span className="plugin-icon"><Plug size={20} /></span>
+            <div><h3>Google</h3><p className="template-help">Agenda, Gmail e Drive · alterações com aprovação</p></div>
+            {google?.connected && <span className="status-pill ok">conectado</span>}
+          </div>
+          <p className="template-card-description">{google?.connected
+            ? 'Conta ' + (google.email ?? '') + ' conectada. Escolha quais bots podem ler nas configurações de cada um.'
+            : 'Conecte sua conta para os bots consultarem agenda, e-mails e Drive.'}</p>
+          <button type="button" className="secondary" onClick={() => { window.location.assign('/?page=integrations') }}>
+            Ir para Integrações
+          </button>
+        </li>
+        <li className="template-card">
+          <div className="template-card-heading">
+            <span className="plugin-icon"><Plug size={20} /></span>
+            <div><h3>Servidores MCP</h3><p className="template-help">Ferramentas dos seus sistemas, via MCP</p></div>
+            <span className="status-pill soon">{mcpList.length} {mcpList.length === 1 ? 'servidor' : 'servidores'}</span>
+          </div>
+          <p className="template-card-description">{mcpList.length
+            ? mcpList.map(server => server.name).join(', ') + '. O agente também instala novos para você, com sua aprovação.'
+            : 'Nenhum servidor ainda. Adicione em Integrações — ou peça à ZaiZai para instalar um.'}</p>
+          <button type="button" className="secondary" onClick={() => { window.location.assign('/?page=integrations') }}>
+            Gerenciar MCPs
+          </button>
+        </li>
+        <li className="template-card">
+          <div className="template-card-heading">
+            <span className="plugin-icon"><BotIcon size={20} /></span>
+            <div><h3>IA própria</h3><p className="template-help">Sua chave de provedor nos bots</p></div>
+          </div>
+          <p className="template-card-description">Use OpenAI, Claude, Gemini, Grok ou modelo local no lugar da IA do servidor.</p>
+          <button type="button" className="secondary" onClick={() => { window.location.assign('/?page=integrations') }}>
+            Configurar em Integrações
+          </button>
+        </li>
+        {upcomingApps.map(app => <li className="template-card upcoming" key={app.name}>
+          <div className="template-card-heading">
+            <span className="plugin-icon"><Plug size={20} /></span>
+            <div><h3>{app.name}</h3><p className="template-help">{app.type} · {app.detail}</p></div>
+            <span className="status-pill soon">em breve</span>
+          </div>
+        </li>)}
+      </ul>
+    </section>}
     {editing && source && <TemplateDialog title="Criar template" close={() => setEditing(false)}>
       <label className="template-source">Bot de origem
         <select value={source.id} onChange={event => setSourceId(event.target.value)}>
