@@ -1,4 +1,7 @@
+import logging
+import random
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -7,6 +10,7 @@ from pydantic import ValidationError
 
 from . import python_sandbox
 from .providers import (
+    _RetryableFailure,
     ALERT_PROMPT,
     prompt_json,
     BROWSE_PROMPT,
@@ -43,7 +47,10 @@ from .providers import (
     parse_triage,
     visible_builtins,
 )
+from .retry import delay_for, retry_after_seconds, should_retry
 from .usage import Timer, UsageEvent, rate_limits, read_tokens, record
+
+logger = logging.getLogger(__name__)
 
 NativeProviderName = Literal["openai", "gemini", "anthropic", "xai"]
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
@@ -71,7 +78,41 @@ def native_request(
     model: str | None = None,
     timeout: float = 15,
 ) -> dict:
-    """Chama o provedor. Com `model`, a chamada conta como uso e é medida."""
+    """Chama o provedor com retry de falha transitória. Com `model`, conta como uso e é medida."""
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            return _native_request_once(provider, api_key, path, body, model, timeout)
+        except _RetryableFailure as exc:
+            if not should_retry(exc.status, attempt, emitted=False):
+                if exc.unreachable:
+                    raise ProviderError(
+                        "Falha de conexão ou tempo limite com o provedor de IA.") from exc.cause
+                hint = {
+                    401: "Confira a chave da API.",
+                    403: "Confira as permissões da chave e do projeto.",
+                    404: "Confira o ID do modelo.",
+                    429: "Confira a cota e os limites do provedor.",
+                }.get(exc.status, "Confira a configuração do provedor.")
+                raise ProviderError(
+                    f"O provedor de IA retornou HTTP {exc.status}. {hint}") from exc.cause
+            wait = delay_for(attempt, retry_after_seconds(exc.retry_after),
+                             jitter=random.uniform(0, 0.3))
+            logger.warning(
+                "provedor %s falhou (%s); nova tentativa em %.1fs",
+                provider, f"HTTP {exc.status}" if exc.status else "rede", wait)
+            time.sleep(wait)
+
+
+def _native_request_once(
+    provider: NativeProviderName,
+    api_key: str,
+    path: str,
+    body: dict | None = None,
+    model: str | None = None,
+    timeout: float = 15,
+) -> dict:
     timer = Timer()
     try:
         with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
@@ -113,17 +154,12 @@ def native_request(
                     limits=rate_limits(provider, exc.response.headers),
                 )
             )
-        hint = {
-            401: "Confira a chave da API.",
-            403: "Confira as permissões da chave e do projeto.",
-            404: "Confira o ID do modelo.",
-            429: "Confira a cota e os limites do provedor.",
-        }.get(status, "Confira a configuração do provedor.")
-        raise ProviderError(f"O provedor de IA retornou HTTP {status}. {hint}") from exc
+        raise _RetryableFailure(
+            status, exc.response.headers.get("retry-after"), exc) from exc
     except (httpx.RequestError, httpx.InvalidURL) as exc:
         if model is not None:
             record(UsageEvent(provider, model, 599, timer.ms()))
-        raise ProviderError("Falha de conexão ou tempo limite com o provedor de IA.") from exc
+        raise _RetryableFailure(None, None, exc, unreachable=True) from exc
     except ValueError as exc:
         raise ProviderError(
             "O provedor de IA retornou uma resposta fora do formato esperado."

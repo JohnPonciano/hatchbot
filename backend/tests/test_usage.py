@@ -108,18 +108,23 @@ def test_generation_calls_are_measured(monkeypatch, vendor, body, headers, expec
 
 @pytest.mark.parametrize("vendor", ["openai", "gemini"])
 def test_rate_limited_call_is_recorded(monkeypatch, vendor):
+    from app import providers as providers_module
+    from app.retry import DEFAULT_POLICY
+
     use_transport(
         monkeypatch,
         lambda request: httpx.Response(
             429, json={"error": "slow down"}, headers={"x-ratelimit-remaining-requests": "0"}
         ),
     )
+    monkeypatch.setattr(providers_module.time, "sleep", lambda _s: None)
     with recording() as events, pytest.raises(ProviderError, match="429"):
         native_provider(vendor, "demo-model", "synthetic-token").decide(CONTEXT)
-    [event] = events
-    assert event.status == 429
+    # 429 é transitório: o motor tenta até o teto, registrando cada tentativa.
+    assert len(events) == DEFAULT_POLICY.max_attempts
+    assert all(event.status == 429 for event in events)
     if vendor == "openai":
-        assert event.limits == {"requests_remaining": 0}
+        assert events[-1].limits == {"requests_remaining": 0}
 
 
 def test_usage_endpoint_counts_chat_turns(database):
@@ -146,15 +151,21 @@ def test_usage_endpoint_counts_chat_turns(database):
 
 
 def test_failed_turn_is_recorded_as_error(database, monkeypatch):
+    from app import providers as providers_module
+    from app.retry import DEFAULT_POLICY
+
     monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
     monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.test/v1")
     monkeypatch.setenv("LLM_MODEL", "demo-model")
+    monkeypatch.setattr(providers_module.time, "sleep", lambda _s: None)
     use_transport(monkeypatch, lambda request: httpx.Response(429, json={}))
     with client() as browser:
         login(browser)
         assert browser.post("/api/chat", json={"content": "oi"}).status_code == 502
         usage = browser.get("/api/usage").json()
-        assert usage["week"]["rate_limited"] == 1 and usage["week"]["errors"] == 1
+        # Cada tentativa do retry é uma chamada registrada no uso.
+        assert usage["week"]["rate_limited"] == DEFAULT_POLICY.max_attempts
+        assert usage["week"]["errors"] == DEFAULT_POLICY.max_attempts
         assert usage["credits"]["used"] == 0
 
 
