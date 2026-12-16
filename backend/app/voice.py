@@ -122,7 +122,7 @@ def model() -> str:
 def max_seconds() -> int:
     from .platform import int_setting
 
-    return int_setting("voice_max_seconds", "VOICE_MAX_SECONDS", 120, 5, 600)
+    return int_setting("voice_max_seconds", "VOICE_MAX_SECONDS", 300, 5, 600)
 
 
 def voices() -> list[dict[str, str]]:
