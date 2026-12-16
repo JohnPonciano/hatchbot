@@ -1062,6 +1062,8 @@ async def reaper() -> None:
         limit = time.monotonic() - IDLE_SECONDS
         for session in list(sessions.values()):
             if not session.in_use() and session.last_used < limit:
+                logger.info("sessão ociosa encerrada bot=%s ociosa há %ss",
+                            session.key, int(time.monotonic() - session.last_used))
                 await close_session(session.key)
 
 
@@ -1101,7 +1103,18 @@ def require_token(token: str | None) -> None:
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
-    return {"status": "ok", "sessions": len(sessions), "max": MAX_SESSIONS}
+    now = time.monotonic()
+    return {
+        "status": "ok",
+        "sessions": len(sessions),
+        "max": MAX_SESSIONS,
+        "idle_seconds": IDLE_SECONDS,
+        "session_detail": [
+            {"bot_id": session.key, "idle_for": int(now - session.last_used),
+             "in_use": session.in_use()}
+            for session in sessions.values()
+        ],
+    }
 
 
 @app.get("/profiles/{bot_id}")

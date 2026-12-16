@@ -744,6 +744,8 @@ export interface PlatformEvent {
   actor: string
   company_id?: string | null
   company: string | null
+  initiator_kind?: string
+  initiator_id?: string | null
 }
 
 export interface DayPoint {
@@ -1173,6 +1175,8 @@ export const api = {
   disconnectGoogle: () => request<void>('/plugins/google', { method: 'DELETE' }),
   googleBotAccess: (id: string, enabled: boolean, product?: GoogleProduct) =>
     request<void>(`/plugins/google/bots/${id}`, { method: 'POST', body: product ? { enabled, product } : { enabled } }),
+  moveConversation: (fromBotId: string, toBotId: string) =>
+    request<{ conversation_id: string; messages: number }>('/conversations/move', { method: 'POST', body: { from_bot_id: fromBotId, to_bot_id: toBotId } }),
   saveIntegration: (input: IntegrationInput) =>
     request<IntegrationStatus>('/integrations', { method: 'POST', body: input }),
   testIntegration: (input: IntegrationInput) =>
@@ -1222,7 +1226,7 @@ export const api = {
   platformOverview: (signal?: AbortSignal) => request<PlatformOverview>('/platform/overview', { signal }),
   platformUsers: (query: string, signal?: AbortSignal) =>
     request<PlatformUser[]>(`/platform/users?q=${encodeURIComponent(query)}`, { signal }),
-  platformAudit: (filter: { q?: string; action?: string; company?: string }, signal?: AbortSignal) =>
+  platformAudit: (filter: { q?: string; action?: string; company?: string; initiator?: string }, signal?: AbortSignal) =>
     request<PlatformEvent[]>(`/platform/audit?${new URLSearchParams(Object.entries(filter).filter(([, value]) => value) as [string, string][])}`, { signal }),
   platformErrors: (days: number, company: string, signal?: AbortSignal) =>
     request<PlatformErrors>(`/platform/errors?days=${days}${company ? `&company=${company}` : ''}`, { signal }),

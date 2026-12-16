@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, google_plugins, google_workspace, heartbeat, mcp, memory, python_sandbox, routines, usage, workstation
+from . import agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, memory, python_sandbox, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -502,6 +502,22 @@ def conclude(
 
 
 def execute(conn: Connection, job: dict) -> None:
+    """Roda o job já marcando quem iniciou (auditoria): rotina/vigia/delegação ou pessoa."""
+    data = job.get("payload") or {}
+    if job["kind"] == "routine":
+        scope = initiator.initiator_scope("routine", str(data.get("routine_id") or "") or None)
+    elif job["kind"] == "delegate":
+        scope = initiator.initiator_scope(
+            "delegate", str(job["bot_id"]) if job.get("bot_id") else None)
+    elif job["kind"] == "watch":
+        scope = initiator.initiator_scope("watch", str(data.get("watch_id") or "") or None)
+    else:
+        scope = initiator.initiator_scope("person")
+    with scope:
+        _execute_inner(conn, job)
+
+
+def _execute_inner(conn: Connection, job: dict) -> None:
     chat_turn = browse_chat_turn(conn, job)
     if chat_turn is not None:
         chat_turn.ensure(conn)
@@ -868,6 +884,8 @@ def run_tool(
     status = "error" if result.error else "done"
     with conn.transaction():
         update_card(conn, job["card_id"], status, result=result.result[:1500])
+        enterprise.audit(conn, owner.company_id, owner.user_id, "tool.executed",
+                         f"{data.get('server')} · {data.get('tool')}")
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
     fallback = f"{'Deu erro ao usar' if result.error else 'Usei'} {result.tool}: {result.result[:900]}"
     try:
@@ -916,6 +934,8 @@ def run_google_tool(
     status = "error" if result.error else "done"
     with conn.transaction():
         update_card(conn, job["card_id"], status, result=result.result[:1500])
+        enterprise.audit(conn, owner.company_id, owner.user_id, "google.executed",
+                         f"{data.get('server')} · {data.get('tool')}")
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
     fallback = f"{'Deu erro ao usar' if result.error else 'Usei'} {result.tool}: {result.result[:900]}"
     try:

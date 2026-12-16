@@ -1,12 +1,13 @@
-import { Settings2, Trash2 } from 'lucide-react'
+import { MoveRight, Settings2, Trash2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { api, errorMessage } from './api'
 import type { Bot, BrowserStatus } from './api'
 
 export type BotMenuAnchor = { bot: Bot; x: number; y: number; trigger: HTMLButtonElement }
 
-export function BotActionsMenu({ anchor, dismiss, settings, remove }: {
+export function BotActionsMenu({ anchor, dismiss, settings, remove, moveTargets, onMove }: {
   anchor: BotMenuAnchor; dismiss: () => void; settings: () => void; remove: () => void;
+  moveTargets?: Bot[]; onMove?: (target: Bot) => void;
 }) {
   const menu = useRef<HTMLDivElement>(null)
 
@@ -20,7 +21,7 @@ export function BotActionsMenu({ anchor, dismiss, settings, remove }: {
   }, [anchor, dismiss])
 
   return <div ref={menu} className="bot-context-menu" role="menu" aria-label={`Opções de ${anchor.bot.name}`}
-    style={{ left: Math.max(8, Math.min(anchor.x, innerWidth - 220)), top: Math.max(8, Math.min(anchor.y, innerHeight - 116)) }}
+    style={{ left: Math.max(8, Math.min(anchor.x, innerWidth - 220)), top: Math.max(8, Math.min(anchor.y, innerHeight - 340)) }}
     onBlur={event => {
       if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) dismiss()
     }}
@@ -37,6 +38,11 @@ export function BotActionsMenu({ anchor, dismiss, settings, remove }: {
       }
     }}>
     <button type="button" role="menuitem" onClick={settings}><Settings2 size={17} /> Configurações</button>
+    {moveTargets && onMove && moveTargets.length > 0 && <>
+      <div className="bot-menu-label">Mover conversa para</div>
+      {moveTargets.map(target => <button key={target.id} type="button" role="menuitem"
+        onClick={() => onMove(target)}><MoveRight size={17} /> {target.name}</button>)}
+    </>}
     <button type="button" role="menuitem" className="danger-action" onClick={remove}><Trash2 size={17} /> Excluir bot</button>
   </div>
 }

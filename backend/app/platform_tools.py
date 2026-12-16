@@ -755,19 +755,24 @@ def live_announcements(conn: Connection, company_id: UUID) -> list[dict[str, Any
 
 
 def history(
-    conn: Connection, query: str, action: str, company_id: UUID | None
+    conn: Connection, query: str, action: str, company_id: UUID | None,
+    initiator: str = "",
 ) -> list[dict[str, Any]]:
     pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    nobody = initiator == "nobody"
     return conn.execute(
         """SELECT a.id, a.action, a.subject, a.created_at, u.name AS actor,
-                  a.company_id, c.name AS company
+                  a.company_id, c.name AS company, a.initiator_kind, a.initiator_id
            FROM platform_audit a JOIN users u ON u.id = a.actor_id
            LEFT JOIN companies c ON c.id = a.company_id
            WHERE (%(q)s = '' OR a.subject ILIKE %(p)s OR u.name ILIKE %(p)s OR c.name ILIKE %(p)s)
              AND (%(action)s = '' OR a.action LIKE %(action)s || '%%')
              AND (%(company)s::uuid IS NULL OR a.company_id = %(company)s::uuid)
+             AND (%(initiator)s = '' OR (%(nobody)s AND a.initiator_kind <> 'person')
+                  OR (%(nobody)s = false AND a.initiator_kind = 'person'))
            ORDER BY a.id DESC LIMIT 500""",
-        {"q": query, "p": pattern, "action": action, "company": company_id},
+        {"q": query, "p": pattern, "action": action, "company": company_id,
+         "initiator": initiator, "nobody": nobody},
     ).fetchall()
 
 
