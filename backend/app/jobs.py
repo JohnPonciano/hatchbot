@@ -349,6 +349,8 @@ def chat_tools(
                     chat_turn.ensure(conn, lock=lock_turn)
                 card_id = post(conn, conversation_id, f"Consultando {decision.tool}", bot_name,
                                "mcp", {"server": google_plugins.SERVER, "tool": decision.tool,
+                                       "arguments": decision.arguments, "why": decision.why,
+                                       "bot_name": bot_name,
                                        "status": "running", "read_only": True})
                 result = google_plugins.run(conn, owner.company_id, owner.user_id, bot_id,
                                             decision.tool, decision.arguments)

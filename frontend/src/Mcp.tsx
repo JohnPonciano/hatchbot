@@ -14,7 +14,8 @@ const callStatus: Record<McpCallPayload['status'], string> = {
 }
 
 function Arguments({ value }: { value: Record<string, unknown> }) {
-  const entries = Object.entries(value)
+  // Cartões antigos podem vir sem arguments: nunca derrubar o chat por isso.
+  const entries = Object.entries(value ?? {})
   if (!entries.length) return <small className="muted">Sem argumentos</small>
   return <dl className="mcp-args">{entries.map(([key, item]) => <div key={key}>
     <dt>{key}</dt><dd>{typeof item === 'string' ? item : JSON.stringify(item)}</dd>
