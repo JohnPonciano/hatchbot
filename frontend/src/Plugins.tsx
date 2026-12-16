@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, errorMessage } from './api'
 import type { Bot, GooglePluginStatus, GoogleProduct } from './api'
+import { Creature } from './Egg'
 
 type GoogleService = {
   id: GoogleProduct
@@ -52,6 +53,7 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
   const dialog = useRef<HTMLDialogElement>(null)
   const [google, setGoogle] = useState<GooglePluginStatus | null>(null)
   const [bots, setBots] = useState<Bot[]>([])
+  const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
 
@@ -60,7 +62,13 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
     element?.showModal()
     const controller = new AbortController()
     void Promise.all([api.googlePlugin(controller.signal), api.bots(controller.signal)])
-      .then(([status, list]) => { if (!controller.signal.aborted) { setGoogle(status); setBots(list) } })
+      .then(([status, list]) => {
+        if (!controller.signal.aborted) {
+          setGoogle(status)
+          setBots(list)
+          setSelectedBotId(current => current ?? list[0]?.id ?? null)
+        }
+      })
       .catch(err => { if (!controller.signal.aborted) setError(errorMessage(err)) })
     return () => { controller.abort(); element?.close() }
   }, [])
@@ -105,62 +113,72 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
     finally { setBusy('') }
   }
 
+  const selectedBot = bots.find(bot => bot.id === selectedBotId) ?? bots[0]
+
   return <dialog ref={dialog} className="plugins-dialog" aria-labelledby="plugins-title" onCancel={close}>
     <header className="plugins-header">
-      <div><h2 id="plugins-title">Plugins</h2><p>Conecte serviços à sua conta. Você escolhe quais Zaibots podem ler os dados.</p></div>
+      <div><h2 id="plugins-title">Plugins</h2><p>Escolha um Zaibot e ligue os plugins que ele pode usar. Alterações sempre pedem sua aprovação antes de rodar.</p></div>
       <button className="icon-button" onClick={close} aria-label="Fechar plugins"><X size={20} /></button>
     </header>
-    <div className="plugins-list">
-      <section className="plugin-entry">
-        <div className="plugin-entry-head"><span className="plugin-icon plugin-tile brand"><img src="/icons/plugins/google.svg" alt="" width={22} height={22} /></span>
-          <div><h3>Conta Google</h3><p>Um login para todos os serviços abaixo — ou conecte cada serviço separado</p></div>
-          {google?.connected
-            ? <span className="plugin-connected"><CheckCircle2 size={15} /> Conectado</span>
-            : google && <span className="status-pill soon">não conectado</span>}
-        </div>
-        <p>Conecte uma vez e escolha, em cada serviço, quais Zaibots podem usá-lo. Toda alteração pede sua aprovação antes de rodar; nada é compartilhado com terceiros nem enviado por e-mail.</p>
-        {google?.connected ? <>
-          <p className="plugin-account"><Mail size={15} /> {google.email}</p>
-          {(!google.write_enabled || !google.tasks_enabled) && <button className="secondary" disabled={!allowExternal || !!busy || !google.configured}
-            onClick={() => void connect()}>Reconectar para liberar tudo</button>}
-          <button className="text-button" disabled={!!busy} onClick={() => void disconnect()}>Desconectar Google</button>
-        </> : <button className="secondary" disabled={!allowExternal || !google?.configured || !!busy}
-          onClick={() => void connect()}>{busy === 'connect' ? 'Conectando…' : 'Conectar Google'}</button>}
-        {!allowExternal && <small>O administrador desativou integrações externas neste workspace.</small>}
-        {google && !google.configured && <small>O administrador precisa configurar o OAuth do Google no servidor.</small>}
-      </section>
+    <section className="plugin-account-strip">
+      <span className="plugin-icon plugin-tile brand"><img src="/icons/plugins/google.svg" alt="" width={22} height={22} /></span>
+      <div>
+        <strong>Conta Google</strong>
+        <p>{google?.connected
+          ? `${google.email} · um login para todos os serviços`
+          : 'Não conectada — conecte tudo de uma vez ou serviço por serviço abaixo.'}</p>
+      </div>
+      {google?.connected ? <>
+        {(!google.write_enabled || !google.tasks_enabled) && <button className="secondary small" disabled={!allowExternal || !!busy || !google.configured}
+          onClick={() => void connect()}>Reconectar tudo</button>}
+        <button className="text-button" disabled={!!busy} onClick={() => void disconnect()}>Desconectar</button>
+      </> : <button className="primary small" disabled={!allowExternal || !google?.configured || !!busy}
+        onClick={() => void connect()}>{busy === 'connect' ? 'Conectando…' : 'Conectar Google'}</button>}
+    </section>
+    {!allowExternal && <p className="plugin-help">O administrador desativou integrações externas neste workspace.</p>}
+    {google && !google.configured && <p className="plugin-help">O administrador precisa configurar o OAuth do Google no servidor.</p>}
+    <div className="plugin-bot-picker" role="group" aria-label="Escolha o Zaibot">
+      {bots.map(bot => <button key={bot.id} type="button"
+        className={bot.id === selectedBot?.id ? 'bot-chip active' : 'bot-chip'}
+        aria-pressed={bot.id === selectedBot?.id}
+        onClick={() => setSelectedBotId(bot.id)}>
+        <Creature shape={bot.shape} color={bot.color} size={20} />{bot.name}
+      </button>)}
+      {!bots.length && <p className="plugin-help">Crie um Zaibot para usar plugins no chat.</p>}
+    </div>
+    <div className="plugin-apps">
       {googleServices.map(service => {
         const ready = !!google?.connected && service.ready(google)
-        const users = google ? bots.filter(bot => google.bot_products[bot.id]?.includes(service.id)) : []
         const connecting = busy === `connect:${service.id}`
-        return <section key={service.id} className="plugin-entry">
-          <div className="plugin-entry-head"><span className="plugin-icon plugin-tile brand"><img src={service.logo} alt="" width={22} height={22} /></span>
-            <div><h3>{service.name}</h3><p>{service.mcp ? 'MCP oficial do Google' : 'Google'} · {ready
-              ? `${users.length} ${users.length === 1 ? 'Zaibot' : 'Zaibots'}` : 'login OAuth próprio'}</p></div>
+        const enabled = !!selectedBot && !!google?.bot_products[selectedBot.id]?.includes(service.id)
+        return <section key={service.id} className="plugin-app">
+          <div className="plugin-app-head"><span className="plugin-icon plugin-tile brand"><img src={service.logo} alt="" width={22} height={22} /></span>
+            <div><h3>{service.name}</h3><p>{service.mcp ? 'MCP oficial do Google' : 'Google'}</p></div>
             {ready
               ? <span className="plugin-connected"><CheckCircle2 size={15} /> Pronto</span>
-              : google && <span className="status-pill soon">{google.connected ? 'não conectado' : 'não conectado'}</span>}
+              : google && <span className="status-pill soon">não conectado</span>}
           </div>
-          <p>{service.detail}</p>
-          {!ready && google && <div className="plugin-connect-row">
-            <p className="plugin-help">{google.connected ? service.reconnect : `Conecte só o ${service.name}, sem os outros serviços.`}</p>
-            <button className="secondary small" disabled={!allowExternal || !google.configured || !!busy}
-              onClick={() => void connect(service.id)}>{connecting ? 'Conectando…' : `Conectar ${service.name.replace(/^Google /, '')}`}</button>
+          <p className="plugin-app-detail">{service.detail}</p>
+          {ready ? <label className="plugin-switch-row">
+            <span>{enabled ? `${selectedBot?.name} pode usar` : `Permitir no ${selectedBot?.name ?? 'Zaibot'}`}</span>
+            <input type="checkbox" className="plugin-switch" aria-label={`Permitir ${service.name} para ${selectedBot?.name ?? ''}`}
+              checked={enabled} disabled={!!busy || !allowExternal || !selectedBot}
+              onChange={event => { if (selectedBot) void toggle(selectedBot, service.id, event.target.checked) }} />
+          </label>
+          : google && <div className="plugin-app-foot">
+            <small className="plugin-help">{google.connected ? service.reconnect : `Login OAuth só do ${service.name.replace(/^Google /, '')}.`}</small>
+            <button className="primary small" disabled={!allowExternal || !google.configured || !!busy}
+              onClick={() => void connect(service.id)}>{connecting ? 'Conectando…' : 'Conectar'}</button>
           </div>}
-          {ready && <fieldset className="plugin-bots"><legend>Zaibots que podem usar o {service.name}</legend>
-            {bots.length ? bots.map(bot => <label key={bot.id}><input type="checkbox"
-              checked={!!google?.bot_products[bot.id]?.includes(service.id)} disabled={!!busy || !allowExternal}
-              onChange={event => void toggle(bot, service.id, event.target.checked)} />{bot.name}</label>)
-              : <p>Crie um Zaibot para usar o {service.name} no chat.</p>}
-          </fieldset>}
         </section>
       })}
-      {upcoming.map(item => <section key={item.name} className="plugin-entry upcoming">
-        <div className="plugin-entry-head">{item.logo
+      {upcoming.map(item => <section key={item.name} className="plugin-app upcoming">
+        <div className="plugin-app-head">{item.logo
           ? <span className="plugin-icon plugin-tile brand"><img src={item.logo} alt="" width={22} height={22} /></span>
           : <span className="plugin-icon plugin-tile" style={{ background: item.color }} aria-hidden="true">{item.name[0]}</span>}
-          <div><h3>{item.name}</h3><p>{item.type} · {item.detail}</p></div>
+          <div><h3>{item.name}</h3><p>{item.type}</p></div>
           <span className="plugin-soon">Em breve</span></div>
+        <p className="plugin-app-detail">{item.detail}</p>
       </section>)}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
