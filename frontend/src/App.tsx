@@ -1275,6 +1275,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   useEffect(() => { api.guideTier().then(result => setGuideTier(result.tier)).catch(() => undefined) }, [])
   const [active, setActive] = useState(() => pushDestination(location.search).bot ?? HANNI.id)
   const [googleReturn] = useState(() => new URLSearchParams(location.search).get('plugins'))
+  const [googleReason] = useState(() => new URLSearchParams(location.search).get('reason'))
   const [page, setPage] = useState<Page | null>(() => googleReturn === 'connected' || googleReturn === 'failed'
     ? 'integrations' : pushDestination(location.search).notices ? 'notifications' : initialPage)
   const [railOpen, setRailOpen] = useState(false)
@@ -1689,7 +1690,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       {page === 'watches' && <WatchesView bots={bots ?? []} onExpired={onLogout} openBot={openBot} onChange={setAlerts} />}
       {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
       {page === 'biblioteca' && <LibraryView onExpired={onLogout} />}
-      {page === 'integrations' && <IntegrationsView onExpired={onLogout} googleReturn={googleReturn} />}
+      {page === 'integrations' && <IntegrationsView onExpired={onLogout} googleReturn={googleReturn} googleReason={googleReason} />}
       {page === 'usage' && <UsageView onExpired={onLogout} />}
       {page === 'profile' && <ProfileView user={user} onUser={onUser} onExpired={onLogout} />}
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user} onExpired={onLogout} />}

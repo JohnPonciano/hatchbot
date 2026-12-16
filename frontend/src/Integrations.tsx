@@ -248,7 +248,16 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
   </div>
 }
 
-export function IntegrationsView({ onExpired, googleReturn }: { onExpired: () => void; googleReturn: string | null }) {
+const GOOGLE_FAILURES: Record<string, string> = {
+  denied: 'Você cancelou a conexão na tela do Google. Abra Plugins e tente conectar de novo quando quiser.',
+  session: 'Sua sessão expirou no meio da conexão. Entre de novo no ZaiZai e inicie a conexão outra vez.',
+  expired: 'A autorização expirou antes de concluir. Abra Plugins e inicie a conexão novamente.',
+  scopes: 'O Google não concedeu as permissões pedidas. Na tela do Google, aceite as permissões dos serviços que você quer usar e tente de novo.',
+  disabled: 'As integrações externas estão desligadas neste workspace. Um administrador precisa ligá-las.',
+  exchange: 'O Google recusou a troca do código de autorização. Tente conectar novamente; se persistir, peça ao administrador para conferir o GOOGLE_REDIRECT_URI no Google Cloud.',
+}
+
+export function IntegrationsView({ onExpired, googleReturn, googleReason }: { onExpired: () => void; googleReturn: string | null; googleReason?: string | null }) {
   const [active, setActive] = useState<IntegrationStatus | null>(null)
   const [allowExternal, setAllowExternal] = useState(false)
   const [error, setError] = useState('')
@@ -282,7 +291,8 @@ export function IntegrationsView({ onExpired, googleReturn }: { onExpired: () =>
     <McpSection />
     {googleReturn === 'connected' && <p className="feedback" role="status">Conta Google conectada.</p>}
     {googleReturn === 'failed' && <p className="feedback" role="alert">
-      Não foi possível conectar a conta Google. Abra Plugins e inicie a conexão novamente.
+      {(googleReason && GOOGLE_FAILURES[googleReason]) ||
+        'Não foi possível conectar a conta Google. Abra Plugins e inicie a conexão novamente.'}
     </p>}
     <PluginsSection allowExternal={allowExternal} />
   </section>
