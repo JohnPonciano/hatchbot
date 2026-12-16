@@ -2,7 +2,7 @@ import { Check, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
-import type { Bot, BotInput, ModelTier, SkillInfo } from './api'
+import type { Bot, BotInput, GooglePluginStatus, GoogleProduct, ModelTier, SkillInfo } from './api'
 import { focusOptions, focuses, modelTiers, tierOptions, toneOptions, tones } from './catalog'
 import { BotMcpPicker } from './Mcp'
 
@@ -67,6 +67,69 @@ export function SkillPicker({ value, onChange }: { value: string[]; onChange: (s
     <p className="tier-hint">Escolha até 3 para montar este agente sob medida. Sem escolher nenhuma,
       combinamos automaticamente pelo trabalho descrito nas instruções. As escolhidas entram no
       briefing do bot e viajam junto se ele virar template no Marketplace.</p>
+  </fieldset>
+}
+
+const BOT_GOOGLE_SERVICES: { id: GoogleProduct; name: string; logo: string }[] = [
+  { id: 'gmail', name: 'Gmail', logo: '/icons/plugins/gmail.svg' },
+  { id: 'agenda', name: 'Google Agenda', logo: '/icons/plugins/googlecalendar.svg' },
+  { id: 'drive', name: 'Google Drive', logo: '/icons/plugins/googledrive.svg' },
+  { id: 'docs', name: 'Google Docs', logo: '/icons/plugins/googledocs.svg' },
+  { id: 'sheets', name: 'Google Sheets', logo: '/icons/plugins/googlesheets.svg' },
+  { id: 'slides', name: 'Google Slides', logo: '/icons/plugins/googleslides.svg' },
+  { id: 'tasks', name: 'Google Tarefas', logo: '/icons/plugins/googletasks.svg' },
+]
+
+/** Plugins Google deste bot: liga/desliga por serviço, salvo na hora (como a autonomia). */
+function BotPluginsPanel({ bot }: { bot: Bot }) {
+  const [google, setGoogle] = useState<GooglePluginStatus | null>(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.googlePlugin(controller.signal).then(setGoogle).catch(() => undefined)
+    return () => controller.abort()
+  }, [])
+
+  async function toggle(product: GoogleProduct, enabled: boolean) {
+    setBusy(product)
+    setError('')
+    try {
+      await api.googleBotAccess(bot.id, enabled, product)
+      setGoogle(status => {
+        if (!status) return status
+        const current = status.bot_products[bot.id] ?? []
+        const products = enabled ? [...new Set([...current, product])] : current.filter(item => item !== product)
+        const bot_products = { ...status.bot_products, [bot.id]: products }
+        if (!products.length) delete bot_products[bot.id]
+        return { ...status, bot_products, bot_ids: Object.keys(bot_products) }
+      })
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return <fieldset className="drawer-section bot-plugins"><legend>Plugins Google deste bot</legend>
+    <p className="tier-hint">O que {bot.name} pode ler e alterar, serviço por serviço. Alterações pedem aprovação no chat (ou seguem a regra salva dela).</p>
+    {!google && <p className="muted">Carregando…</p>}
+    {google && !google.connected && <p className="tier-hint">Conecte sua Conta Google em Integrações › Plugins para liberar estes serviços.</p>}
+    {google?.connected && BOT_GOOGLE_SERVICES.map(service => {
+      const ready = google.products?.[service.id] ?? false
+      const enabled = google.bot_products[bot.id]?.includes(service.id) ?? false
+      return <label key={service.id} className={`plugin-switch-row${ready ? '' : ' off'}`}>
+        <span className="plugin-service-name">
+          <span className="plugin-icon plugin-tile brand small"><img src={service.logo} alt="" width={18} height={18} /></span>
+          {service.name}{!ready && <small> · não conectado</small>}
+        </span>
+        <input type="checkbox" className="plugin-switch" checked={enabled}
+          disabled={!ready || !!busy} aria-label={`Permitir ${service.name} para ${bot.name}`}
+          onChange={event => void toggle(service.id, event.target.checked)} />
+      </label>
+    })}
+    {error && <p role="alert" className="feedback">{error}</p>}
   </fieldset>
 }
 
@@ -141,6 +204,7 @@ export function BotSettings({ bot, saving, save, close, onAutonomyChange }: {
           {autonomyError && <p role="alert" className="feedback">{autonomyError}</p>}
         </fieldset>
         <BotMcpPicker botId={bot.id} botName={bot.name} />
+        <BotPluginsPanel bot={bot} />
         <div className="drawer-actions">
           <button className="primary" disabled={saving || !profile.name.trim() || !profile.instructions.trim()}>
             <Check size={17} /> {saving ? 'Salvando…' : 'Salvar'}

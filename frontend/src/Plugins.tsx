@@ -3,7 +3,6 @@ import type { LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, errorMessage } from './api'
 import type { Bot, GooglePluginStatus, GoogleProduct } from './api'
-import { Creature } from './Egg'
 
 type GoogleService = {
   id: GoogleProduct
@@ -53,7 +52,6 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
   const dialog = useRef<HTMLDialogElement>(null)
   const [google, setGoogle] = useState<GooglePluginStatus | null>(null)
   const [bots, setBots] = useState<Bot[]>([])
-  const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
 
@@ -62,13 +60,7 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
     element?.showModal()
     const controller = new AbortController()
     void Promise.all([api.googlePlugin(controller.signal), api.bots(controller.signal)])
-      .then(([status, list]) => {
-        if (!controller.signal.aborted) {
-          setGoogle(status)
-          setBots(list)
-          setSelectedBotId(current => current ?? list[0]?.id ?? null)
-        }
-      })
+      .then(([status, list]) => { if (!controller.signal.aborted) { setGoogle(status); setBots(list) } })
       .catch(err => { if (!controller.signal.aborted) setError(errorMessage(err)) })
     return () => { controller.abort(); element?.close() }
   }, [])
@@ -96,28 +88,9 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
     finally { setBusy('') }
   }
 
-  async function toggle(bot: Bot, product: GoogleProduct, enabled: boolean) {
-    setBusy(`${product}:${bot.id}`)
-    setError('')
-    try {
-      await api.googleBotAccess(bot.id, enabled, product)
-      setGoogle(status => {
-        if (!status) return status
-        const current = status.bot_products[bot.id] ?? []
-        const products = enabled ? [...new Set([...current, product])] : current.filter(item => item !== product)
-        const bot_products = { ...status.bot_products, [bot.id]: products }
-        if (!products.length) delete bot_products[bot.id]
-        return { ...status, bot_products, bot_ids: Object.keys(bot_products) }
-      })
-    } catch (err) { setError(errorMessage(err)) }
-    finally { setBusy('') }
-  }
-
-  const selectedBot = bots.find(bot => bot.id === selectedBotId) ?? bots[0]
-
   return <dialog ref={dialog} className="plugins-dialog" aria-labelledby="plugins-title" onCancel={close}>
     <header className="plugins-header">
-      <div><h2 id="plugins-title">Plugins</h2><p>Escolha um Zaibot e ligue os plugins que ele pode usar. Alterações sempre pedem sua aprovação antes de rodar.</p></div>
+      <div><h2 id="plugins-title">Plugins</h2><p>Serviços conectados à sua conta e quem pode usá-los. Para ligar ou desligar um serviço, abra as configurações do Zaibot.</p></div>
       <button className="icon-button" onClick={close} aria-label="Fechar plugins"><X size={20} /></button>
     </header>
     <section className="plugin-account-strip">
@@ -137,20 +110,11 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
     </section>
     {!allowExternal && <p className="plugin-help">O administrador desativou integrações externas neste workspace.</p>}
     {google && !google.configured && <p className="plugin-help">O administrador precisa configurar o OAuth do Google no servidor.</p>}
-    <div className="plugin-bot-picker" role="group" aria-label="Escolha o Zaibot">
-      {bots.map(bot => <button key={bot.id} type="button"
-        className={bot.id === selectedBot?.id ? 'bot-chip active' : 'bot-chip'}
-        aria-pressed={bot.id === selectedBot?.id}
-        onClick={() => setSelectedBotId(bot.id)}>
-        <Creature shape={bot.shape} color={bot.color} size={20} />{bot.name}
-      </button>)}
-      {!bots.length && <p className="plugin-help">Crie um Zaibot para usar plugins no chat.</p>}
-    </div>
     <div className="plugin-apps">
       {googleServices.map(service => {
         const ready = !!google?.connected && service.ready(google)
         const connecting = busy === `connect:${service.id}`
-        const enabled = !!selectedBot && !!google?.bot_products[selectedBot.id]?.includes(service.id)
+        const users = google ? bots.filter(bot => google.bot_products[bot.id]?.includes(service.id)) : []
         return <section key={service.id} className="plugin-app">
           <div className="plugin-app-head"><span className="plugin-icon plugin-tile brand"><img src={service.logo} alt="" width={22} height={22} /></span>
             <div><h3>{service.name}</h3><p>{service.mcp ? 'MCP oficial do Google' : 'Google'}</p></div>
@@ -159,12 +123,10 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
               : google && <span className="status-pill soon">não conectado</span>}
           </div>
           <p className="plugin-app-detail">{service.detail}</p>
-          {ready ? <label className="plugin-switch-row">
-            <span>{enabled ? `${selectedBot?.name} pode usar` : `Permitir no ${selectedBot?.name ?? 'Zaibot'}`}</span>
-            <input type="checkbox" className="plugin-switch" aria-label={`Permitir ${service.name} para ${selectedBot?.name ?? ''}`}
-              checked={enabled} disabled={!!busy || !allowExternal || !selectedBot}
-              onChange={event => { if (selectedBot) void toggle(selectedBot, service.id, event.target.checked) }} />
-          </label>
+          {ready ? <p className="plugin-users">
+            {users.length ? <>Usado por: {users.map(bot => <span key={bot.id} className="plugin-user-chip">{bot.name}</span>)}</>
+              : <span className="muted">Nenhum Zaibot usa ainda — ligue nas configurações de um bot.</span>}
+          </p>
           : google && <div className="plugin-app-foot">
             <small className="plugin-help">{google.connected ? service.reconnect : `Login OAuth só do ${service.name.replace(/^Google /, '')}.`}</small>
             <button className="primary small" disabled={!allowExternal || !google.configured || !!busy}
