@@ -1,0 +1,75 @@
+name: uptime
+
+# Ping externo de verdade: roda fora do servidor. Falha vira issue (deduplicada
+# pelo label), volta a responder fecha a issue com comentário.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checar saúde
+        id: check
+        run: |
+          code=$(curl -s -o /tmp/body -w '%{http_code}' --max-time 20 https://zaizai.xunseen.com/api/health || echo 000)
+          echo "code=$code"
+          head -c 200 /tmp/body || true
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Garantir label
+        uses: actions/github-script@v7
+        with:
+          script: |
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner, repo: context.repo.repo,
+                name: 'uptime', color: 'd64545', description: 'Site fora do ar (ping externo)',
+              });
+            } catch (error) { /* já existe */ }
+
+      - name: Abrir incidente quando cair
+        if: steps.check.outputs.code != '200'
+        uses: actions/github-script@v7
+        env:
+          CODE: ${{ steps.check.outputs.code }}
+        with:
+          script: |
+            const { data: open } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              labels: 'uptime', state: 'open',
+            });
+            if (!open.length) {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo,
+                title: 'Uptime: zaizai.xunseen.com fora do ar',
+                labels: ['uptime'],
+                body: `O ping externo recebeu HTTP ${process.env.CODE} em /api/health. ` +
+                      'Verifique o build/deploy no Coolify (fila de deploys pode deixar o site 503 por minutos).',
+              });
+            }
+
+      - name: Fechar incidente quando voltar
+        if: steps.check.outputs.code == '200'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: open } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              labels: 'uptime', state: 'open',
+            });
+            for (const issue of open) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: issue.number, body: 'Voltou a responder (HTTP 200).',
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: issue.number, state: 'closed',
+              });
+            }

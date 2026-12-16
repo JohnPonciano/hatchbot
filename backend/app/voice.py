@@ -418,7 +418,7 @@ def call_slot(user_key: str) -> Iterator[None]:
 
 
 def call_instructions(bot_name: str, persona: str, recent: Iterable[tuple[str, str]],
-                      style: str = DEFAULT_STYLE) -> str:
+                      style: str = DEFAULT_STYLE, context_notes: str = "") -> str:
     """Instruções do bot ativo, o jeito de falar e um resumo curto da conversa recente."""
     lines = [
         f"Você é {bot_name}, numa ligação de voz com a pessoa. {persona}".strip(),
@@ -433,6 +433,10 @@ def call_instructions(bot_name: str, persona: str, recent: Iterable[tuple[str, s
             else "Para ações e ferramentas, oriente a pessoa a fazer o pedido no chat."
         ),
     ]
+    if context_notes.strip():
+        lines.append(
+            "O que você já sabe da pessoa e desta conversa (use sem precisar repetir tudo):\n"
+            + context_notes.strip())
     context = [f"{who}: {text[:300]}" for who, text in recent if text.strip()]
     if context:
         lines.append("Conversa recente no chat (mais antiga primeiro):\n" + "\n".join(context[-8:]))
