@@ -10,6 +10,8 @@ type GoogleService = {
   icon: LucideIcon
   /** Cor da marca do produto no tile (padrão de mercado dos catálogos de integração). */
   color: string
+  /** Logo oficial do produto (Simple Icons, CC0) servido de /icons/plugins/. */
+  logo: string
   detail: string
   mcp?: boolean
   ready: (status: GooglePluginStatus) => boolean
@@ -18,32 +20,32 @@ type GoogleService = {
 
 // Cada serviço Google é um plugin separado, com login OAuth próprio por serviço.
 const googleServices: GoogleService[] = [
-  { id: 'gmail', name: 'Gmail', icon: Mail, color: '#EA4335', ready: status => status.products?.gmail ?? status.connected, reconnect: '',
+  { id: 'gmail', name: 'Gmail', icon: Mail, color: '#EA4335', logo: '/icons/plugins/gmail.svg', ready: status => status.products?.gmail ?? status.connected, reconnect: '',
     detail: 'Lê e-mails recentes, cria rascunhos (nunca envia) e organiza mensagens.' },
-  { id: 'agenda', name: 'Google Agenda', icon: CalendarDays, color: '#4285F4', ready: status => status.products?.agenda ?? status.connected, reconnect: '',
+  { id: 'agenda', name: 'Google Agenda', icon: CalendarDays, color: '#4285F4', logo: '/icons/plugins/googlecalendar.svg', ready: status => status.products?.agenda ?? status.connected, reconnect: '',
     detail: 'Consulta os compromissos da semana e cria eventos, sem convidar ninguém.' },
-  { id: 'drive', name: 'Google Drive', icon: FolderOpen, color: '#0F9D58', ready: status => status.products?.drive ?? status.drive_enabled,
+  { id: 'drive', name: 'Google Drive', icon: FolderOpen, color: '#0F9D58', logo: '/icons/plugins/googledrive.svg', ready: status => status.products?.drive ?? status.drive_enabled,
     reconnect: 'Conecte o Drive para liberar.',
     detail: 'Busca e lê arquivos; edita ou cria arquivos de texto. Não compartilha nem apaga.' },
-  { id: 'docs', name: 'Google Docs', icon: FileText, color: '#669DF6', mcp: true, ready: status => status.products?.docs ?? status.drive_enabled,
+  { id: 'docs', name: 'Google Docs', icon: FileText, color: '#669DF6', logo: '/icons/plugins/googledocs.svg', mcp: true, ready: status => status.products?.docs ?? status.drive_enabled,
     reconnect: 'Conecte o Docs para liberar.',
     detail: 'Lê documentos, troca trechos de texto e acrescenta texto no fim.' },
-  { id: 'sheets', name: 'Google Sheets', icon: FileSpreadsheet, color: '#34A853', mcp: true, ready: status => status.products?.sheets ?? status.drive_enabled,
+  { id: 'sheets', name: 'Google Sheets', icon: FileSpreadsheet, color: '#34A853', logo: '/icons/plugins/googlesheets.svg', mcp: true, ready: status => status.products?.sheets ?? status.drive_enabled,
     reconnect: 'Conecte o Sheets para liberar.',
     detail: 'Mostra as abas, lê e escreve intervalos e adiciona linhas em planilhas.' },
-  { id: 'slides', name: 'Google Slides', icon: Presentation, color: '#F9AB00', mcp: true, ready: status => status.products?.slides ?? status.drive_enabled,
+  { id: 'slides', name: 'Google Slides', icon: Presentation, color: '#F9AB00', logo: '/icons/plugins/googleslides.svg', mcp: true, ready: status => status.products?.slides ?? status.drive_enabled,
     reconnect: 'Conecte o Slides para liberar.',
     detail: 'Lê o texto de cada slide e troca trechos em toda a apresentação.' },
-  { id: 'tasks', name: 'Google Tarefas', icon: ListTodo, color: '#1A73E8', mcp: true, ready: status => status.products?.tasks ?? status.tasks_enabled,
+  { id: 'tasks', name: 'Google Tarefas', icon: ListTodo, color: '#1A73E8', logo: '/icons/plugins/googletasks.svg', mcp: true, ready: status => status.products?.tasks ?? status.tasks_enabled,
     reconnect: 'Conecte o Tarefas e aceite a permissão dele.',
     detail: 'Lista suas tarefas, cria novas e marca como concluídas.' },
 ]
 
 const upcoming = [
-  { name: 'HubSpot', type: 'CRM', detail: 'Contatos, negócios e tarefas', color: '#FF7A59' },
-  { name: 'Salesforce', type: 'CRM', detail: 'Oportunidades e clientes', color: '#00A1E0' },
-  { name: 'Pipedrive', type: 'CRM', detail: 'Funil de vendas', color: '#00B26B' },
-  { name: 'Notion', type: 'Workspace', detail: 'Páginas e bases de dados', color: '#111111' },
+  { name: 'HubSpot', type: 'CRM', detail: 'Contatos, negócios e tarefas', color: '#FF7A59', logo: '/icons/plugins/hubspot.svg' },
+  { name: 'Salesforce', type: 'CRM', detail: 'Oportunidades e clientes', color: '#00A1E0', logo: '' },
+  { name: 'Pipedrive', type: 'CRM', detail: 'Funil de vendas', color: '#00B26B', logo: '' },
+  { name: 'Notion', type: 'Workspace', detail: 'Páginas e bases de dados', color: '#111111', logo: '/icons/plugins/notion.svg' },
 ]
 
 function PluginDialog({ close, allowExternal }: { close: () => void; allowExternal: boolean }) {
@@ -110,7 +112,7 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
     </header>
     <div className="plugins-list">
       <section className="plugin-entry">
-        <div className="plugin-entry-head"><span className="plugin-icon plugin-tile" style={{ background: '#4285F4' }}><Plug size={20} /></span>
+        <div className="plugin-entry-head"><span className="plugin-icon plugin-tile brand"><img src="/icons/plugins/google.svg" alt="" width={22} height={22} /></span>
           <div><h3>Conta Google</h3><p>Um login para todos os serviços abaixo — ou conecte cada serviço separado</p></div>
           {google?.connected
             ? <span className="plugin-connected"><CheckCircle2 size={15} /> Conectado</span>
@@ -128,12 +130,11 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
         {google && !google.configured && <small>O administrador precisa configurar o OAuth do Google no servidor.</small>}
       </section>
       {googleServices.map(service => {
-        const Icon = service.icon
         const ready = !!google?.connected && service.ready(google)
         const users = google ? bots.filter(bot => google.bot_products[bot.id]?.includes(service.id)) : []
         const connecting = busy === `connect:${service.id}`
         return <section key={service.id} className="plugin-entry">
-          <div className="plugin-entry-head"><span className="plugin-icon plugin-tile" style={{ background: service.color }}><Icon size={20} /></span>
+          <div className="plugin-entry-head"><span className="plugin-icon plugin-tile brand"><img src={service.logo} alt="" width={22} height={22} /></span>
             <div><h3>{service.name}</h3><p>{service.mcp ? 'MCP oficial do Google' : 'Google'} · {ready
               ? `${users.length} ${users.length === 1 ? 'Zaibot' : 'Zaibots'}` : 'login OAuth próprio'}</p></div>
             {ready
@@ -155,7 +156,9 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
         </section>
       })}
       {upcoming.map(item => <section key={item.name} className="plugin-entry upcoming">
-        <div className="plugin-entry-head"><span className="plugin-icon plugin-tile" style={{ background: item.color }} aria-hidden="true">{item.name[0]}</span>
+        <div className="plugin-entry-head">{item.logo
+          ? <span className="plugin-icon plugin-tile brand"><img src={item.logo} alt="" width={22} height={22} /></span>
+          : <span className="plugin-icon plugin-tile" style={{ background: item.color }} aria-hidden="true">{item.name[0]}</span>}
           <div><h3>{item.name}</h3><p>{item.type} · {item.detail}</p></div>
           <span className="plugin-soon">Em breve</span></div>
       </section>)}
