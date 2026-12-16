@@ -39,6 +39,15 @@ def transcribe(browser, body: bytes, content_type: str = "audio/wav", **params):
     return browser.post("/api/voice/transcribe", content=body, headers={"Content-Type": content_type}, params=params)
 
 
+def test_voice_message_limit_defaults_to_five_minutes(monkeypatch):
+    from app import platform
+
+    monkeypatch.setattr(platform, "get_setting_cached", lambda _key: None)
+    monkeypatch.delenv("VOICE_MAX_SECONDS", raising=False)
+    assert voice.max_seconds() == 300
+    assert voice.public_config(True)["max_seconds"] == 300
+
+
 def test_names_are_fixed_in_the_transcript():
     assert voice.fix_names("Oi Jajá, chama a lia e o Zai Zai") == "Oi ZaiZai, chama a lia e o ZaiZai"
     assert voice.fix_names("oi jajá, chama a lia", ["Lia"]) == "oi ZaiZai, chama a Lia"

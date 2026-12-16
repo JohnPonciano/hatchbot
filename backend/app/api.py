@@ -2508,7 +2508,7 @@ def _settings_view(conn: Connection) -> dict:
             "configured_public_url": platform.get_setting(conn, "public_url"),
         },
         "limits": {
-            "voice_max_seconds": _int_view(conn, "voice_max_seconds", "VOICE_MAX_SECONDS", 120),
+            "voice_max_seconds": _int_view(conn, "voice_max_seconds", "VOICE_MAX_SECONDS", 300),
             "voice_call_max_minutes": _int_view(conn, "voice_call_max_minutes", "VOICE_CALL_MAX_MINUTES", 15),
             "workstation_job_timeout": _int_view(
                 conn, "workstation_job_timeout", "WORKSTATION_JOB_TIMEOUT", 1800),

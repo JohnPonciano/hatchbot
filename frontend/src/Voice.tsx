@@ -118,6 +118,23 @@ class Recorder {
     return pcm
   }
 
+  /** Sinal sonoro curto: grave ao começar a gravar, agudo ao enviar. */
+  blip(start: boolean) {
+    const context = this.context
+    if (!context || context.state !== 'running') return
+    const osc = context.createOscillator()
+    const gain = context.createGain()
+    const now = context.currentTime
+    osc.type = 'sine'
+    osc.frequency.value = start ? 880 : 660
+    gain.gain.setValueAtTime(0.0001, now)
+    gain.gain.exponentialRampToValueAtTime(0.12, now + 0.015)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + (start ? 0.12 : 0.08))
+    osc.connect(gain).connect(context.destination)
+    osc.start(now)
+    osc.stop(now + (start ? 0.14 : 0.09))
+  }
+
   close() {
     this.stream?.getTracks().forEach(track => track.stop())
     this.node?.disconnect()
@@ -208,6 +225,9 @@ export function VoiceInput({ config, botId, disabled, onText, onActive, report }
       // A pessoa pode ter cancelado enquanto o navegador pedia permissão.
       if (recorder.current !== next) { next.close(); return }
       setPhase('recording')
+      // Aviso de que gravou: bip + vibração curta (celular percebe na mão).
+      next.blip(true)
+      navigator.vibrate?.(40)
     } catch (error) {
       if (recorder.current === next) reset()
       report(error instanceof VoiceProblem ? new ApiError(0, error.message) : error)
@@ -219,6 +239,7 @@ export function VoiceInput({ config, botId, disabled, onText, onActive, report }
     if (current !== 'recording' && current !== 'paused') return
     hold.current = null
     setHolding(false)
+    recorder.current?.blip(false)
     setPhase('sending')
     const pcm = current === 'paused' ? paused.current : await recorder.current?.stop()
     recorder.current = null
@@ -316,6 +337,7 @@ export function VoiceInput({ config, botId, disabled, onText, onActive, report }
     : phase === 'sending' ? 'Transcrevendo…'
     : holding ? (sliding ? 'Solte para cancelar' : '‹ Deslize para cancelar')
     : remaining <= 10 ? `Faltam ${Math.ceil(remaining)} s`
+    : seconds < 2 ? 'Gravando — fale agora'
     : 'Gravando'
   return <>
     {active && <div className={`voice-bar phase-${phase} ${holding ? 'holding' : ''} ${sliding ? 'sliding' : ''}`} role="status" aria-live="polite">
@@ -324,7 +346,7 @@ export function VoiceInput({ config, botId, disabled, onText, onActive, report }
         ? <span className="voice-sending"><LoaderCircle size={16} className="spin" /> Transcrevendo…</span>
         : <>
           <span className={`voice-dot ${phase === 'recording' ? 'live' : ''}`} aria-hidden="true" />
-          <span className="voice-time">{clock(seconds)}</span>
+          <span className="voice-time">{clock(seconds)}<small> / {clock(config.max_seconds)}</small></span>
           <span className="voice-wave" aria-hidden="true">
             {Array.from({ length: WAVE_BARS }, (_, index) => {
               const level = levels[index - (WAVE_BARS - levels.length)] ?? 0
