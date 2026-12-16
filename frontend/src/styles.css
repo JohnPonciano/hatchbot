@@ -1533,6 +1533,8 @@ h1, h2, p { margin: 0; }
 .plugin-entry:hover { border-color: #555; transform: translateY(-1px); }
 .plugin-icon { background: linear-gradient(135deg, rgba(150, 120, 220, .22), rgba(127, 127, 127, .18)); color: #cfc4ee; }
 .plugin-tile { color: #fff; font-weight: 700; font-size: 17px; width: 42px; height: 42px; display: grid; place-items: center; padding: 0; }
+.plugin-tile.brand { background: #fff; border: 1px solid var(--line-strong); }
+.plugin-tile.brand img { width: 22px; height: 22px; display: block; }
 .plugin-tile svg { color: #fff; }
 .plugin-connect-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .plugin-connect-row .plugin-help { margin: 0; }
