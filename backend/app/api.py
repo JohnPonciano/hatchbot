@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import queue
 import secrets
 import threading
 import time
@@ -38,7 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines,
+    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines,
     signups,
     password_recovery,
     templates, usage, voice, watch, workstation,
@@ -3124,6 +3125,223 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     if error is not None:
         return JSONResponse(status_code=502, content={"detail": error})
     return Response(status_code=204)
+
+
+@router.post("/agui/{bot_id}")
+def agui_run(
+    bot_id: UUID, payload: agui.RunAgentInput, conn: DB, user: CurrentUser,
+) -> StreamingResponse:
+    """AG-UI: um agente externo roda um turno deste bot e recebe os eventos em SSE.
+
+    O turno é o mesmo do chat (ferramentas, aprovações, memória, créditos);
+    quem chama por fora ouve RUN_STARTED → TEXT_MESSAGE_*/TOOL_CALL_* → RUN_FINISHED.
+    """
+    content = ""
+    for message in reversed(payload.messages):
+        if message.role == "user":
+            content = message.text().strip()
+            break
+    if not content:
+        raise HTTPException(422, "Envie ao menos uma mensagem do usuário.")
+    owner = IntegrationOwner(user.company_id, user.id)
+    integration = load_integration(conn, owner)
+    rows = conn.execute(
+        """SELECT id, name, instructions, focus, tone, model_tier FROM bots
+           WHERE company_id = %s AND user_id = %s ORDER BY created_at, id""",
+        (user.company_id, user.id),
+    ).fetchall()
+    team = {
+        row["id"]: BotProfile(**{k: v for k, v in row.items() if k != "id"}).with_skills()
+        for row in rows
+    }
+    profile = team.get(bot_id)
+    if profile is None:
+        raise HTTPException(404, "Bot não encontrado.")
+    roster: list[tuple[str, BotProfile | None]] = [(HANNI_NAME, None)]
+    roster += [(bot.name, bot) for bot in team.values()]
+    conversation_id = conversation_for(conn, user, bot_id)
+    conversation = conn.execute(
+        """SELECT cleared_through_message_id, context_cleared_at, context_summary
+           FROM conversations WHERE id = %s FOR NO KEY UPDATE""",
+        (conversation_id,),
+    ).fetchone()
+    assert conversation is not None
+    cutoff = conversation["cleared_through_message_id"]
+    cleared_at = conversation["context_cleared_at"]
+    docs = memory.load_docs(conn, user.company_id, user.id)
+    hist_limit, hist_chars = memory.parse_context_limits(docs.get("context", ""))
+    history = conn.execute(
+        """SELECT role, content, bot_name FROM messages WHERE conversation_id = %s AND id > %s
+           ORDER BY id DESC LIMIT %s""",
+        (conversation_id, cutoff, hist_limit),
+    ).fetchall()
+    memories = memory.load(conn, user.company_id, user.id, query=content, since=cleared_at)
+    related_chats = chat_history.related_chats(
+        conn, user.company_id, user.id, conversation_id, content, since=cleared_at,
+    )
+    checks = conn.execute(
+        """SELECT checked_at, missing FROM tool_results WHERE conversation_id = %s
+           AND checked_at >= COALESCE(%s::timestamptz, '-infinity')
+           ORDER BY checked_at DESC, id DESC LIMIT 3""",
+        (conversation_id, cleared_at),
+    ).fetchall()
+    recent = attachments.recent_files(
+        conn, user.company_id, user.id, conversation_id, after_message_id=cutoff)
+    message_id = append_message(conn, conversation_id, "user", content)
+    chat_turn = ChatTurn(conversation_id, message_id)
+    set_busy(conn, user, conversation_id, bot_id, True, message_id)
+    context = ChatContext(
+        history=chat_history.messages(history, hist_limit, hist_chars),
+        agent_doc=docs.get("agents", ""),
+        memory_doc=docs.get("memory", ""),
+        context_summary=conversation["context_summary"] or "",
+        related_chats=related_chats,
+        recent_checks=[saved_check(**row) for row in checks],
+        message=content,
+        team_focuses=[profile.focus],
+        team=[Teammate(name=name, focus=bot.focus if bot else "guide") for name, bot in roster],
+        recent_files=recent,
+        memories=memories,
+    )
+    run_id = payload.run_id or agui.new_run_id()
+    thread_id = payload.thread_id or str(conversation_id)
+    events: queue.Queue[dict | None] = queue.Queue()
+    bot_ids = {id(profile): bot_id}
+
+    def produce() -> None:
+        text_message_id = f"msg-{run_id}"
+        state: dict[str, Any] = {"open": False, "streamed": "", "tool": None,
+                                 "steps": 0, "error": None, "final": None}
+
+        def emit(event: dict) -> None:
+            events.put(event)
+
+        def close_tool() -> None:
+            if state["tool"]:
+                emit(agui.tool_end(state["tool"]))
+                state["tool"] = None
+
+        def on_delta(text: str) -> None:
+            notifier.delta(text)
+            if not text:
+                return
+            if not state["open"]:
+                emit(agui.text_start(text_message_id))
+                state["open"] = True
+            state["streamed"] += text
+            emit(agui.text_content(text_message_id, text))
+
+        def on_step(_bot: BotProfile | None, label: str) -> None:
+            notifier(_bot, label)
+            close_tool()
+            state["steps"] += 1
+            tool_id = f"step-{state['steps']}"
+            emit(agui.tool_start(tool_id, label.rstrip("…").strip(), text_message_id))
+            state["tool"] = tool_id
+
+        emit(agui.run_started(thread_id, run_id))
+        try:
+            with connect() as tconn:
+                notifier = StepNotifier(user, chat_turn, bot_id)
+                notifier.start()
+                try:
+                    with tconn.transaction():
+                        guide = tconn.execute(
+                            "SELECT guide_tier FROM users WHERE id = %s", (user.id,)).fetchone()
+                    with usage.recording() as calls:
+                        build, byok = workspace_provider(owner, integration, user.allow_external_ai)
+                        meter = credits.Meter(tconn, user.company_id, user.id, byok)
+                        billing = credits.TurnBilling(
+                            meter, build, calls, bot_ids,
+                            guide_tier=guide["guide_tier"] if guide else credits.GUIDE_TIER)
+
+                        def on_browse(bot: BotProfile, decision: Browse, card_id: int, steps_: int) -> None:
+                            jobs.queue_browse(
+                                tconn, meter, conversation_id, bot_ids[id(bot)], bot, decision,
+                                context, steps_, [], chat_turn=chat_turn,
+                                read_only=isinstance(decision, BrowserFallback),
+                            )
+
+                        def on_delegate(sender: BotProfile | None, decision: Delegate) -> bool:
+                            target = next(
+                                ((target_id, bot) for target_id, bot in team.items()
+                                 if bot.name.casefold() == decision.teammate.casefold()
+                                 and bot is not sender),
+                                None,
+                            )
+                            if target is None:
+                                return False
+                            jobs.propose(tconn, conversation_id, target[0], target[1].name,
+                                         decision.task, sender.name if sender else HANNI_NAME)
+                            return True
+
+                        run_turn(
+                            tconn, user.company_id, conversation_id, context, [profile], None,
+                            roster, on_browse, billing, on_delegate,
+                            jobs.chat_tools(
+                                tconn, owner, user.allow_external_ai, conversation_id, bot_ids,
+                                chat_turn=chat_turn,
+                            ),
+                            memory_hooks(
+                                tconn, user.company_id, user.id, context,
+                                conversation_id=conversation_id, since=cleared_at,
+                            ),
+                            on_step, on_delta, chat_turn=chat_turn,
+                        )
+                        tconn.commit()
+                        final = tconn.execute(
+                            """SELECT content FROM messages WHERE conversation_id = %s AND id > %s
+                               AND role = 'assistant' AND kind = 'text'
+                               ORDER BY id DESC LIMIT 1""",
+                            (conversation_id, message_id),
+                        ).fetchone()
+                        state["final"] = str(final["content"]) if final else None
+                except TurnCancelled:
+                    state["error"] = "O turno foi cancelado."
+                except ProviderError as exc:
+                    state["error"] = str(exc)
+                finally:
+                    notifier.close()
+                    if tconn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+                        tconn.rollback()
+                    with tconn.transaction():
+                        usage.save(tconn, user.company_id, user.id, bot_id, calls)
+                        set_busy(tconn, user, conversation_id, bot_id, False, message_id)
+        except Exception:
+            logger.exception("O turno AG-UI falhou.")
+            state["error"] = state["error"] or "Falha interna ao executar o turno."
+        close_tool()
+        final_text = state["final"] or ""
+        streamed = str(state["streamed"])
+        remainder = final_text[len(streamed):] if final_text.startswith(streamed) else (
+            final_text if not streamed else "")
+        if remainder or final_text:
+            if not state["open"]:
+                emit(agui.text_start(text_message_id))
+                state["open"] = True
+            if remainder:
+                emit(agui.text_content(text_message_id, remainder))
+        if state["open"]:
+            emit(agui.text_end(text_message_id))
+        if state["error"]:
+            emit(agui.run_error(str(state["error"])))
+        else:
+            emit(agui.run_finished(thread_id, run_id, final_text or streamed or None))
+        events.put(None)
+
+    threading.Thread(target=produce, name="agui-turn", daemon=True).start()
+
+    def generate() -> Iterator[str]:
+        while True:
+            event = events.get()
+            if event is None:
+                return
+            yield agui.sse(event)
+
+    return StreamingResponse(
+        generate(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # Turnos do chat rodando em segundo plano, cada um com a própria conexão ao banco.
