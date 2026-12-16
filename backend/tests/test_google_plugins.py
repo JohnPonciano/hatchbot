@@ -104,7 +104,7 @@ def test_google_return_with_callback_cookie_and_without_strict_session(database,
 
         with TestClient(app, base_url=origin, follow_redirects=False) as anonymous:
             missing_session = anonymous.get(callback, params=params)
-            assert missing_session.headers["location"] == "/?plugins=failed"
+            assert missing_session.headers["location"] == "/?plugins=failed&reason=session"
             assert not exchanges
 
         # TestClient não aplica SameSite. Preserve só o cookie que o navegador envia no retorno.
@@ -118,8 +118,48 @@ def test_google_return_with_callback_cookie_and_without_strict_session(database,
         assert "dot_google_callback" not in browser.cookies
         browser.cookies.set("dot_session", strict_session)
         assert browser.get("/api/plugins/google").json()["email"] == "conta@example.test"
-        assert browser.get(callback, params=params).headers["location"] == "/?plugins=failed"
+        assert browser.get(callback, params=params).headers["location"] == "/?plugins=failed&reason=expired"
         assert len(exchanges) == 1
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="Requer PostgreSQL")
+def test_partial_google_grant_connects_with_only_the_accepted_services(database, monkeypatch, tmp_path):  # noqa: F811
+    from app.api import app
+    from app.secret_store import initialize_key
+
+    origin = "https://dot.example.test"
+    callback = "/api/plugins/google/callback"
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "client")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("GOOGLE_REDIRECT_URI", origin + callback)
+    monkeypatch.setenv("DOT_INTEGRATIONS_KEY_FILE", str(tmp_path / "integrations.key"))
+    initialize_key()
+
+    def google(request):
+        if str(request.url) == google_plugins.TOKEN_URL:
+            # A pessoa aceitou só Drive na tela do Google (sem Gmail/Agenda/Tarefas).
+            return httpx.Response(200, json={
+                "access_token": "access", "refresh_token": "refresh",
+                "scope": "openid email https://www.googleapis.com/auth/drive",
+            })
+        return httpx.Response(200, json={"email": "conta@example.test"})
+
+    monkeypatch.setattr(google_plugins, "httpx", SimpleNamespace(
+        Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(google), **kwargs),
+        HTTPError=httpx.HTTPError,
+    ))
+    with TestClient(app, base_url=origin, headers=HEADERS, follow_redirects=False) as browser:
+        login(browser)
+        connect = browser.post("/api/plugins/google/connect")
+        assert connect.status_code == 200, connect.text
+        state = parse_qs(urlsplit(connect.json()["url"]).query)["state"][0]
+        returned = browser.get(callback, params={"state": state, "code": "fixture-code"})
+        assert returned.headers["location"] == "/?plugins=connected"
+        status = browser.get("/api/plugins/google").json()
+        assert status["connected"] is True
+        assert status["drive_enabled"] is True
+        assert status["write_enabled"] is False
+        assert status["tasks_enabled"] is False
 
 
 def test_drive_search_is_bounded_and_escapes_the_user_query():

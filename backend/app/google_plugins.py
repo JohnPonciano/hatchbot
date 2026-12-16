@@ -101,6 +101,8 @@ def start(conn: Connection, company_id: UUID, user_id: UUID) -> str:
     return AUTH_URL + "?" + urlencode({
         "client_id": client_id, "redirect_uri": redirect, "response_type": "code",
         "scope": " ".join(SCOPES), "access_type": "offline",
+        # Reconectar devolve o conjunto inteiro já concedido, não só o que mudou.
+        "include_granted_scopes": "true",
         "prompt": "consent", "state": state,
     })
 
@@ -126,12 +128,28 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
             })
             response.raise_for_status()
             tokens = response.json()
-            if not isinstance(tokens, dict) or not set(SCOPES).issubset(set(tokens.get("scope", "").split())):
+            if not isinstance(tokens, dict):
+                raise GooglePluginError("Falha ao conectar ao Google. Tente novamente.")
+            granted = set(str(tokens.get("scope") or "").split())
+            # Concessão parcial vale: cada serviço liga conforme a permissão aceita
+            # na tela do Google, em vez de derrubar a conexão inteira.
+            drive_enabled = DRIVE_SCOPE in granted
+            write_enabled = (
+                "https://www.googleapis.com/auth/gmail.modify" in granted
+                and "https://www.googleapis.com/auth/calendar.events" in granted
+                and drive_enabled
+            )
+            tasks_enabled = google_workspace.TASKS_SCOPE in granted
+            service_granted = drive_enabled or tasks_enabled or bool(granted & {
+                "https://www.googleapis.com/auth/gmail.modify",
+                "https://www.googleapis.com/auth/calendar.events",
+            })
+            if not service_granted:
                 raise GooglePluginError("O Google não concedeu as permissões solicitadas.")
             access = tokens.get("access_token")
             refresh = tokens.get("refresh_token")
-            if not isinstance(access, str) or not isinstance(refresh, str) or not access or not refresh:
-                raise GooglePluginError("O Google não devolveu uma conexão renovável. Tente novamente.")
+            if not isinstance(access, str) or not access:
+                raise GooglePluginError("O Google não devolveu um acesso válido. Tente novamente.")
             identity = client.get(USERINFO_URL, headers={"Authorization": f"Bearer {access}"})
             identity.raise_for_status()
             email = identity.json().get("email")
@@ -141,18 +159,30 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
         raise GooglePluginError("Falha ao conectar ao Google. Tente novamente.") from exc
     expires = datetime.now(timezone.utc) + timedelta(seconds=max(60, min(int(tokens.get("expires_in", 3600)), 86400)))
     key_scope = scope(company_id, user_id)
+    # Sem refresh_token novo (reconexão sem novo consentimento), vale o que já está salvo.
+    if isinstance(refresh, str) and refresh:
+        encrypted_refresh = encrypt_key(key_scope + ":refresh", refresh)
+    else:
+        existing = conn.execute(
+            "SELECT refresh_token FROM google_connections WHERE company_id = %s AND user_id = %s",
+            (company_id, user_id),
+        ).fetchone()
+        if existing is None:
+            raise GooglePluginError("O Google não devolveu uma conexão renovável. Tente novamente.")
+        encrypted_refresh = existing["refresh_token"]
     conn.execute(
         """INSERT INTO google_connections
            (company_id, user_id, email, access_token, refresh_token, expires_at, drive_enabled, write_enabled,
             tasks_enabled)
-           VALUES (%s, %s, %s, %s, %s, %s, true, true, true)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
            ON CONFLICT (company_id, user_id) DO UPDATE SET
              email = EXCLUDED.email, access_token = EXCLUDED.access_token,
              refresh_token = EXCLUDED.refresh_token, expires_at = EXCLUDED.expires_at,
-             drive_enabled = true, write_enabled = true, tasks_enabled = true,
+             drive_enabled = EXCLUDED.drive_enabled, write_enabled = EXCLUDED.write_enabled,
+             tasks_enabled = EXCLUDED.tasks_enabled,
              connected_at = clock_timestamp()""",
         (company_id, user_id, email, encrypt_key(key_scope + ":access", access),
-         encrypt_key(key_scope + ":refresh", refresh), expires),
+         encrypted_refresh, expires, drive_enabled, write_enabled, tasks_enabled),
     )
     # Reautorizar não concede automaticamente novos Zaibots.
     conn.execute(

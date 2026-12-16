@@ -704,20 +704,39 @@ def google_callback(
     conn: DB,
     state: Annotated[str, Query(max_length=200)] = "",
     code: Annotated[str, Query(max_length=4096)] = "",
+    error: Annotated[str, Query(max_length=100)] = "",
     dot_session: SessionToken = None,
     callback_token: GoogleCallbackToken = None,
 ) -> RedirectResponse:
-    result = "failed"
-    if state and code:
+    # O motivo volta na URL para a tela explicar o que houve (sem segredos).
+    result, reason = "failed", ""
+    if error:
+        reason = "denied"
+    elif not state or not code:
+        reason = "expired"
+    else:
         try:
             user = require_user(conn, dot_session or callback_token)
-            if user.allow_external_ai:
-                google_plugins.finish(conn, user.company_id, user.id, state, code)
-                result = "connected"
-        except (HTTPException, google_plugins.GooglePluginError, ProviderError):
-            pass
+        except HTTPException:
+            reason = "session"
+        else:
+            if not user.allow_external_ai:
+                reason = "disabled"
+            else:
+                try:
+                    google_plugins.finish(conn, user.company_id, user.id, state, code)
+                    result, reason = "connected", ""
+                except google_plugins.GooglePluginError as exc:
+                    message = str(exc)
+                    reason = ("expired" if "expirada" in message else
+                              "scopes" if "permissões" in message else "exchange")
+                    logger.warning("google callback failed reason=%s", reason)
+                except ProviderError:
+                    reason = "exchange"
+                    logger.warning("google callback failed reason=exchange")
+    target = f"/?plugins={result}" + (f"&reason={reason}" if reason else "")
     response = RedirectResponse(
-        f"/?plugins={result}", status_code=303, headers={"Referrer-Policy": "no-referrer"},
+        target, status_code=303, headers={"Referrer-Policy": "no-referrer"},
     )
     response.delete_cookie(GOOGLE_CALLBACK_COOKIE, path=GOOGLE_CALLBACK_PATH)
     return response
