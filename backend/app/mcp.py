@@ -173,6 +173,30 @@ class HttpReply:
     status: int
     content_type: str
     body: bytes = field(repr=False)
+    www_authenticate: str = ""
+
+
+def _error_detail(reply: HttpReply) -> str:
+    """Mensagem de erro do corpo (JSON do provedor), curta, para explicar a recusa."""
+    try:
+        body = json.loads(reply.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    error = body.get("error")
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        return error["message"][:200]
+    for key in ("message", "title", "detail"):
+        if isinstance(body.get(key), str):
+            return body[key][:200]
+    return ""
+
+
+def _resource_metadata(www_authenticate: str) -> str:
+    """URL de descoberta OAuth do cabeçalho WWW-Authenticate (padrão MCP/OAuth 2.1)."""
+    match = re.search(r'resource_metadata="([^"]+)"', www_authenticate)
+    return match.group(1)[:300] if match else ""
 
 
 @dataclass
@@ -185,6 +209,9 @@ class Client:
     next_id: int = 0
     http: httpx.Client | None = None
     pinned: str | None = None
+    # Versão negociada no initialize; antes dele, a que oferecemos.
+    protocol_version: str = PROTOCOL_VERSION
+    _initializing: bool = False
 
     def __enter__(self) -> "Client":
         self.http = httpx.Client(timeout=TIMEOUT, follow_redirects=False, trust_env=False)
@@ -219,7 +246,7 @@ class Client:
         headers = {
             **self.headers,
             "Accept": "application/json, text/event-stream",
-            "MCP-Protocol-Version": PROTOCOL_VERSION,
+            "MCP-Protocol-Version": self.protocol_version,
         }
         if self.pinned:
             # Conecta no IP conferido; o certificado continua validado pelo nome do host.
@@ -246,17 +273,35 @@ class Client:
         if session and not self.session_id and len(session) <= 256 and session.isascii():
             # O id de sessão chega na resposta do initialize e acompanha as chamadas seguintes.
             self.session_id = session
-        return HttpReply(response.status_code, response.headers.get("content-type", ""), bytes(body))
+        return HttpReply(response.status_code, response.headers.get("content-type", ""), bytes(body),
+                         response.headers.get("www-authenticate", ""))
 
-    def rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _send_request(self, method: str, params: dict[str, Any]) -> tuple[HttpReply, int]:
         self.next_id += 1
         request_id = self.next_id
         reply = self.send(
             "POST", {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
         )
+        return reply, request_id
+
+    def rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        reply, request_id = self._send_request(method, params)
+        if (reply.status == 404 and self.session_id and method != "initialize"
+                and not self._initializing):
+            # Balanceador trocou a sessão no meio: re-initialize uma vez e repete o pedido.
+            self.session_id = None
+            self.initialize()
+            reply, request_id = self._send_request(method, params)
         status = reply.status
         if status in (401, 403):
-            raise McpError("O servidor MCP recusou o acesso. Confira o token.")
+            metadata = _resource_metadata(reply.www_authenticate)
+            if metadata:
+                raise McpError(
+                    f"O servidor MCP exige login OAuth (HTTP {status}). Descoberta: {metadata}. "
+                    "Conecte pelo provedor em Plugins ou cole um token de acesso válido.")
+            detail = _error_detail(reply)
+            suffix = f" {detail}" if detail else ""
+            raise McpError(f"O servidor MCP recusou o acesso (HTTP {status}). Confira o token.{suffix}")
         if status == 404 and self.session_id:
             raise McpError("A sessão com o servidor MCP expirou. Tente de novo.")
         if 300 <= status < 400:
@@ -289,11 +334,19 @@ class Client:
         return result
 
     def initialize(self) -> None:
-        self.rpc("initialize", {
-            "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": CLIENT_INFO,
-        })
+        self._initializing = True
+        try:
+            result = self.rpc("initialize", {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": CLIENT_INFO,
+            })
+        finally:
+            self._initializing = False
+        # O servidor responde a versão que ele fala; as próximas chamadas a usam.
+        version = result.get("protocolVersion")
+        if isinstance(version, str) and version and len(version) <= 32:
+            self.protocol_version = version
         self.notify("notifications/initialized")
 
     def notify(self, method: str) -> None:
@@ -313,8 +366,12 @@ class Client:
                 break
         return tools[:MAX_TOOLS]
 
+    def call_raw(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Resultado cru do tools/call (quem formata texto/estrutura decide o resto)."""
+        return self.rpc("tools/call", {"name": name, "arguments": arguments})
+
     def call(self, name: str, arguments: dict[str, Any]) -> tuple[str, bool]:
-        result = self.rpc("tools/call", {"name": name, "arguments": arguments})
+        result = self.call_raw(name, arguments)
         return result_text(result), bool(result.get("isError"))
 
 

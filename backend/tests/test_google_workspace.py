@@ -1,11 +1,41 @@
 import json
 from uuid import uuid4
 
-import httpx
 import pytest
 
 from app import google_plugins, google_workspace
+from app.mcp import McpError
 from app.providers import ToolSpec
+
+
+class FakeSession:
+    """Cliente MCP falso: registra alvo/cabeçalho/chamada e devolve a resposta roteirizada."""
+
+    reply: dict = {}
+    error: Exception | None = None
+    seen: dict = {}
+
+    def __init__(self, target, headers):
+        FakeSession.seen = {"url": target.url, "host": target.host, "headers": headers}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def call_raw(self, name, arguments):
+        FakeSession.seen["call"] = (name, arguments)
+        if FakeSession.error is not None:
+            raise FakeSession.error
+        return FakeSession.reply
+
+
+def use_fake(monkeypatch, *, reply=None, error=None):
+    FakeSession.reply = reply or {}
+    FakeSession.error = error
+    FakeSession.seen = {}
+    monkeypatch.setattr(google_workspace, "Client", FakeSession)
 
 
 class Connection:
@@ -62,31 +92,19 @@ def test_workspace_arguments_are_validated(name, arguments, ok):
     assert google_plugins.drive_arguments(name, arguments) is ok
 
 
-def mcp_reply(payload):
-    return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {
-        "content": [{"type": "text", "text": json.dumps(payload)}]}})
+def test_docs_read_calls_official_mcp_with_bearer_and_returns_text(monkeypatch):
+    payload = {"title": "Plano", "body": {"content": [
+        {"paragraph": {"elements": [{"textRun": {"content": "Olá "}},
+                                    {"textRun": {"content": "mundo\n"}}]}},
+        {"table": {"tableRows": [{"tableCells": [{"content": [
+            {"paragraph": {"elements": [{"textRun": {"content": "célula"}}]}}]}]}]}},
+    ]}}
+    use_fake(monkeypatch, reply={"content": [{"type": "text", "text": json.dumps(payload)}]})
 
-
-def test_docs_read_calls_official_mcp_with_bearer_and_returns_text():
-    seen = {}
-
-    def handler(request):
-        seen["url"] = str(request.url)
-        seen["auth"] = request.headers["authorization"]
-        seen["body"] = json.loads(request.content)
-        return mcp_reply({"title": "Plano", "body": {"content": [
-            {"paragraph": {"elements": [{"textRun": {"content": "Olá "}},
-                                        {"textRun": {"content": "mundo\n"}}]}},
-            {"table": {"tableRows": [{"tableCells": [{"content": [
-                {"paragraph": {"elements": [{"textRun": {"content": "célula"}}]}}]}]}]}},
-        ]}})
-
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        text = google_workspace.call(client, "tok", "docs_ler", {"arquivo_id": "doc123"})
-    assert seen["url"] == "https://docsmcp.googleapis.com/mcp/v1"
-    assert seen["auth"] == "Bearer tok"
-    assert seen["body"]["method"] == "tools/call"
-    assert seen["body"]["params"] == {"name": "read_doc", "arguments": {"documentId": "doc123"}}
+    text = google_workspace.call("tok", "docs_ler", {"arquivo_id": "doc123"})
+    assert FakeSession.seen["url"] == "https://docsmcp.googleapis.com/mcp/v1"
+    assert FakeSession.seen["headers"]["Authorization"] == "Bearer tok"
+    assert FakeSession.seen["call"] == ("read_doc", {"documentId": "doc123"})
     assert text.startswith("Título: Plano")
     assert "Olá mundo" in text and "célula" in text
 
@@ -102,36 +120,24 @@ def test_write_requests_are_narrow():
     assert listing["filter"] == {"state": "UNCOMPLETED"}
 
 
-def test_disabled_service_and_tool_errors_become_clear_messages():
-    def disabled(request):
-        return httpx.Response(403, json={"error": {
-            "message": "Google Docs MCP API has not been used in project 1 before or it is disabled."}})
+def test_disabled_service_and_tool_errors_become_clear_messages(monkeypatch):
+    use_fake(monkeypatch, error=McpError(
+        "O servidor MCP recusou o acesso (HTTP 403). Confira o token. "
+        "Google Docs MCP API has not been used in project 1 before or it is disabled."))
+    with pytest.raises(google_workspace.WorkspaceError, match="não está ativado"):
+        google_workspace.call("tok", "docs_ler", {"arquivo_id": "doc123"})
 
-    with httpx.Client(transport=httpx.MockTransport(disabled)) as client, \
-            pytest.raises(google_workspace.WorkspaceError, match="não está ativado"):
-        google_workspace.call(client, "tok", "docs_ler", {"arquivo_id": "doc123"})
-
-    def failed(request):
-        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {
-            "isError": True, "content": [{"type": "text", "text": "Requested entity was not found."}]}})
-
-    with httpx.Client(transport=httpx.MockTransport(failed)) as client, \
-            pytest.raises(google_workspace.WorkspaceError, match="not found"):
-        google_workspace.call(client, "tok", "planilha_ler", {"arquivo_id": "abc123", "intervalo": "A1"})
+    use_fake(monkeypatch, reply={"isError": True, "content": [
+        {"type": "text", "text": "Requested entity was not found."}]})
+    with pytest.raises(google_workspace.WorkspaceError, match="not found"):
+        google_workspace.call("tok", "planilha_ler", {"arquivo_id": "abc123", "intervalo": "A1"})
 
 
-def test_sse_reply_and_sheet_outline():
-    body = {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": json.dumps({
-        "properties": {"title": "Vendas"},
-        "sheets": [{"properties": {"title": "Jan", "gridProperties": {"rowCount": 10, "columnCount": 3}}}],
-    })}]}}
-
-    def handler(request):
-        return httpx.Response(200, headers={"content-type": "text/event-stream"},
-                              text=f"event: message\ndata: {json.dumps(body)}\n\n")
-
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        text = google_workspace.call(client, "tok", "planilha_abrir", {"arquivo_id": "abc123"})
+def test_sheet_outline_shape(monkeypatch):
+    payload = {"properties": {"title": "Vendas"}, "sheets": [
+        {"properties": {"title": "Jan", "gridProperties": {"rowCount": 10, "columnCount": 3}}}]}
+    use_fake(monkeypatch, reply={"content": [{"type": "text", "text": json.dumps(payload)}]})
+    text = google_workspace.call("tok", "planilha_abrir", {"arquivo_id": "abc123"})
     assert json.loads(text) == {"titulo": "Vendas", "abas": [{"aba": "Jan", "linhas": 10, "colunas": 3}]}
 
 
@@ -140,17 +146,12 @@ def test_run_routes_workspace_tools_through_the_plugin(monkeypatch):
         ToolSpec(server=google_plugins.SERVER, name="tarefas_listas", read_only=True,
                  description="", input_schema={})])
     monkeypatch.setattr("app.google_plugins._access_token", lambda *_args: "tok")
-    real_client = httpx.Client
-
-    def handler(request):
-        assert request.url.host == "tasksmcp.googleapis.com"
-        return mcp_reply({"taskLists": [{"id": "L1", "title": "Mercado"}]})
-
-    monkeypatch.setattr("app.google_plugins.httpx.Client",
-                        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+    use_fake(monkeypatch, reply={"content": [{"type": "text", "text": json.dumps(
+        {"taskLists": [{"id": "L1", "title": "Mercado"}]})}]})
     result = google_plugins.run(object(), uuid4(), uuid4(), uuid4(), "tarefas_listas", {})
     assert not result.error
     assert "Mercado" in result.result
+    assert FakeSession.seen["host"] == "tasksmcp.googleapis.com"
     blocked = google_plugins.run(object(), uuid4(), uuid4(), uuid4(), "docs_ler", {"arquivo_id": "x12"})
     assert blocked.error
 
