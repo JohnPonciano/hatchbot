@@ -414,6 +414,9 @@ class ChatContext(BaseModel):
     sandbox_python: bool = False
     # O que os bots já sabem da pessoa e do negócio dela (memória longa).
     memories: list[Memory] = Field(default_factory=list)
+    # Passos já feitos neste turno, em texto curto (context room): o modelo relê
+    # o que tentou e o que funcionou antes de decidir o passo seguinte.
+    step_history: str = ""
     # Documentos editáveis da pessoa (Perfil): instruções gerais dela e memória curada por ela.
     agent_doc: str = ""
     memory_doc: str = ""

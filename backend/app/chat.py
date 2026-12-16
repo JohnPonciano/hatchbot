@@ -9,7 +9,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import attachments, memory as bot_memory, public_pages, python_sandbox
+from . import attachments, context_room, memory as bot_memory, public_pages, python_sandbox
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
@@ -513,6 +513,7 @@ def run_turn(
     answered = queue[:1] if resumed_steps else []
     tool_calls = 0
     steps = resumed_steps
+    step_records: list[context_room.StepRecord] = []
     again = bool(resumed_steps)
     initial_sandbox_files = list(context.sandbox_files)
     task_files = list(task_artifacts or [])
@@ -522,6 +523,8 @@ def run_turn(
 
     def delivery(text: str, *, failed: bool = False, reply: Reply | None = None) -> TaskDelivery:
         payload: dict[str, Any] = {}
+        if step_records:
+            payload["turn_steps"] = [[record.label, record.ok] for record in step_records]
         if reply and reply.suggestions:
             payload["suggestions"] = reply.suggestions
         if task_files:
@@ -548,6 +551,10 @@ def run_turn(
             on_step(bot, text)
 
     def decide_with(active: LLMProvider) -> Decision:
+        # Context room: antes de cada decisão, resultados antigos dobram e o
+        # histórico de passos é relido — turno longo não repete o que já falhou.
+        context.tool_results = context_room.fold_results(context.tool_results)
+        context.step_history = context_room.render_step_history(step_records)
         streaming = getattr(active, "decide_streaming", None)
         if streaming is not None and on_delta is not None:
             decision = streaming(context, on_delta)
@@ -574,6 +581,11 @@ def run_turn(
         """Etapa de consulta feita: o resultado entra no contexto e o mesmo bot continua."""
         nonlocal again
         context.tool_results.append(result)
+        step_records.append(context_room.StepRecord(
+            label=STEP_LABELS.get(result.tool, result.tool or result.server),
+            ok=not result.error,
+            detail=context_room.summarize_result(result.result),
+        ))
         queue.insert(0, bot)
         again = True
 
@@ -911,6 +923,10 @@ def run_turn(
                 payload = {**(payload or {}), "suggestions": decision.suggestions}
             if isinstance(decision, Reply) and decision.suggest_web_search and chat_turn and kind == "text":
                 payload = {**(payload or {}), "web_search_message_id": chat_turn.message_id}
+            if kind == "text" and step_records:
+                # Registro do que foi feito neste turno, visível na resposta final.
+                payload = {**(payload or {}),
+                           "turn_steps": [[record.label, record.ok] for record in step_records]}
             message_id = post(conn, conversation_id, content, bot_name, kind, payload)
             if browse and isinstance(decision, Browse) and bot is not None and on_browse:
                 on_browse(bot, decision, message_id, steps)
