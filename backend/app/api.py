@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import queue
+import re
 import secrets
 import threading
 import time
@@ -2117,9 +2118,10 @@ def platform_audit(
     q: Annotated[str, Query(max_length=120)] = "",
     action: Annotated[str, Query(max_length=40, pattern=r"^[a-z_.]*$")] = "",
     company: UUID | None = None,
+    initiator: Annotated[str, Query(pattern=r"^(person|nobody)?$")] = "",
 ) -> list[dict]:
     with conn.transaction():
-        return platform_tools.history(conn, q.strip(), action, company)
+        return platform_tools.history(conn, q.strip(), action, company, initiator)
 
 
 def public_base(request: Request) -> str:
@@ -2876,6 +2878,87 @@ def _maybe_auto_compact(conn: Connection, user: User, bot_id: UUID | None) -> No
             _compact_conversation(conn, user, conversation_id, require_idle=False)
     except Exception:
         logger.exception("Compactação automática de contexto falhou")
+
+
+class MoveConversation(Payload):
+    from_bot_id: BotId
+    to_bot_id: BotId
+
+
+@router.post("/conversations/move")
+def move_conversation(payload: MoveConversation, conn: DB, user: CurrentUser) -> dict:
+    """Move a conversa (histórico, rotinas, vigias, aprovações) para outro Zaibot.
+
+    As mensagens passam a morar na conversa do destino, em ordem; rotinas e
+    vigias que postavam na origem passam a postar no destino. O destino mantém
+    o próprio resumo de contexto (o da origem vai junto se o destino estava vazio).
+    """
+    if payload.from_bot_id == payload.to_bot_id:
+        raise HTTPException(422, "Escolha outro Zaibot para mover a conversa.")
+    owned_bot(conn, user, payload.from_bot_id)
+    owned_bot(conn, user, payload.to_bot_id)
+    with conn.transaction():
+        source_id = conversation_for(conn, user, payload.from_bot_id)
+        target_id = conversation_for(conn, user, payload.to_bot_id)
+        rows = conn.execute(
+            """SELECT id, busy_since, cleared_through_message_id, context_summary
+               FROM conversations WHERE id IN (%s, %s) ORDER BY id FOR UPDATE""",
+            (source_id, target_id),
+        ).fetchall()
+        by_id = {row["id"]: row for row in rows}
+        source = by_id[source_id]
+        if source["busy_since"] is not None:
+            raise HTTPException(409, "A conversa de origem está trabalhando. Aguarde terminar e tente de novo.")
+        unfinished = conn.execute(
+            "SELECT count(*) AS n FROM agent_jobs WHERE conversation_id = %s AND state <> 'finished'",
+            (source_id,),
+        ).fetchone()
+        if unfinished and unfinished["n"]:
+            raise HTTPException(409, "Há uma tarefa em andamento nessa conversa. Aguarde terminar e tente de novo.")
+        moved = conn.execute(
+            "SELECT count(*) AS n FROM messages WHERE conversation_id = %s", (source_id,),
+        ).fetchone()
+        moved_count = int(moved["n"]) if moved else 0
+        target_empty = not (conn.execute(
+            "SELECT 1 FROM messages WHERE conversation_id = %s LIMIT 1", (target_id,),
+        ).fetchone())
+        # Toda tabela com FK para conversations (messages, approvals, routines,
+        # agent_jobs, watches, approval_rules...) troca de conversa; bot_memories
+        # guarda o id sem FK, então entra na lista na mão.
+        tables = {
+            row["table_name"] for row in conn.execute(
+                """SELECT DISTINCT kcu.table_name FROM information_schema.table_constraints tc
+                   JOIN information_schema.key_column_usage kcu
+                     ON tc.constraint_name = kcu.constraint_name
+                    AND tc.constraint_schema = kcu.constraint_schema
+                   JOIN information_schema.constraint_column_usage ccu
+                     ON ccu.constraint_name = tc.constraint_name
+                    AND ccu.constraint_schema = tc.constraint_schema
+                   WHERE tc.constraint_type = 'FOREIGN KEY'
+                     AND ccu.table_name = 'conversations' AND kcu.column_name = 'conversation_id'""",
+            ).fetchall()
+        } | {"bot_memories"}
+        for table in sorted(tables):
+            if not re.fullmatch(r"[a-z_][a-z0-9_]*", table):
+                continue
+            conn.execute(
+                f'UPDATE "{table}" SET conversation_id = %s WHERE conversation_id = %s',
+                (target_id, source_id),
+            )
+        if target_empty:
+            conn.execute(
+                """UPDATE conversations SET context_summary = %s,
+                       cleared_through_message_id = %s WHERE id = %s""",
+                (source["context_summary"], source["cleared_through_message_id"], target_id),
+            )
+        else:
+            conn.execute(
+                """UPDATE conversations SET cleared_through_message_id = LEAST(
+                       cleared_through_message_id, %s) WHERE id = %s""",
+                (source["cleared_through_message_id"], target_id),
+            )
+        conn.execute("DELETE FROM conversations WHERE id = %s", (source_id,))
+    return {"conversation_id": str(target_id), "messages": moved_count}
 
 
 @router.post("/chat")

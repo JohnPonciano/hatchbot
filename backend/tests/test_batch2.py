@@ -1,0 +1,80 @@
+"""Lote 2: iniciador na auditoria (filtro ninguém assistindo) e mover conversa entre bots."""
+
+from app import enterprise, initiator, platform, platform_tools
+from tests.test_agent import new_bot
+from tests.test_flow import client, database, login  # noqa: F401
+from tests.test_flow import pytestmark as needs_database
+
+pytestmark = needs_database
+
+
+def test_audit_records_who_initiated(database):  # noqa: F811
+    with database() as conn:
+        ana = conn.execute(
+            "SELECT id, company_id FROM users WHERE email = 'ana@demo.local'").fetchone()
+        with conn.transaction():
+            platform.audit(conn, ana["id"], None, "test.person", "ação da pessoa")
+            with initiator.initiator_scope("routine", "42"):
+                platform.audit(conn, ana["id"], ana["company_id"], "tool.executed", "rotina rodou")
+            enterprise.audit(conn, ana["company_id"], ana["id"], "google.executed", "Agenda · criar")
+            with initiator.initiator_scope("watch"):
+                enterprise.audit(conn, ana["company_id"], ana["id"], "tool.executed", "vigia rodou")
+
+        everyone = platform_tools.history(conn, "", "", None)
+        by_subject = {row["subject"]: row["initiator_kind"] for row in everyone}
+        assert by_subject["ação da pessoa"] == "person"
+        assert by_subject["rotina rodou"] == "routine"
+
+        nobody = platform_tools.history(conn, "", "", None, "nobody")
+        subjects = {row["subject"] for row in nobody}
+        assert "rotina rodou" in subjects and "ação da pessoa" not in subjects
+
+        people = platform_tools.history(conn, "", "", None, "person")
+        subjects = {row["subject"] for row in people}
+        assert "ação da pessoa" in subjects and "rotina rodou" not in subjects
+
+        workspace = conn.execute(
+            """SELECT action, initiator_kind, initiator_id FROM workspace_audit
+               WHERE company_id = %s ORDER BY id DESC LIMIT 2""",
+            (ana["company_id"],),
+        ).fetchall()
+        by_action = {row["action"]: (row["initiator_kind"], row["initiator_id"]) for row in workspace}
+        assert by_action["google.executed"] == ("person", None)
+        assert by_action["tool.executed"] == ("watch", None)
+
+
+def _contents(browser, bot_id):
+    chat = browser.get(f"/api/chat?bot_id={bot_id}").json()
+    messages = chat if isinstance(chat, list) else chat.get("messages", [])
+    return [m["content"] for m in messages]
+
+
+def test_move_conversation_repoints_history_and_routines(database):  # noqa: F811
+    browser = login(client())
+    source_bot = new_bot(browser, "Origem")
+    target_bot = new_bot(browser, "Destino")
+    sent = browser.post("/api/chat", json={
+        "bot_id": source_bot, "content": "Lembra que a loja abre às 9h"})
+    assert sent.status_code == 204, sent.text
+    assert any("Lembra que a loja abre" in text for text in _contents(browser, source_bot))
+
+    routine = browser.post("/api/routines", json={
+        "bot_id": source_bot, "action": "check_missing_leads", "interval_minutes": 60})
+    assert routine.status_code in (200, 201), routine.text
+    routine_id = routine.json()["id"]
+
+    moved = browser.post("/api/conversations/move", json={
+        "from_bot_id": source_bot, "to_bot_id": target_bot})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["messages"] >= 1
+
+    assert any("Lembra que a loja abre" in text for text in _contents(browser, target_bot))
+    assert not any("Lembra que a loja abre" in text for text in _contents(browser, source_bot))
+
+    routines = browser.get(f"/api/routines?bot_id={target_bot}").json()
+    routines = routines if isinstance(routines, list) else routines.get("routines", [])
+    assert any(row["id"] == routine_id for row in routines)
+    source_routines = browser.get(f"/api/routines?bot_id={source_bot}").json()
+    source_routines = source_routines if isinstance(source_routines, list) else (
+        source_routines.get("routines", []))
+    assert not any(row["id"] == routine_id for row in source_routines)

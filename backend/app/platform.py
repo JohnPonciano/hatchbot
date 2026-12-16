@@ -24,10 +24,14 @@ class PlatformError(Exception):
 def audit(
     conn: Connection, actor_id: UUID, company_id: UUID | None, action: str, subject: str
 ) -> None:
+    from .initiator import current
+
+    kind, ident = current()
     conn.execute(
-        """INSERT INTO platform_audit (actor_id, company_id, action, subject)
-           VALUES (%s, %s, %s, %s)""",
-        (actor_id, company_id, action, subject[:300]),
+        """INSERT INTO platform_audit (actor_id, company_id, action, subject,
+               initiator_kind, initiator_id)
+           VALUES (%s, %s, %s, %s, %s, %s)""",
+        (actor_id, company_id, action, subject[:300], kind, ident),
     )
 
 

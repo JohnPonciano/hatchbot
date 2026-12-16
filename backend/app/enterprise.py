@@ -68,10 +68,14 @@ class WorkspaceError(Exception):
 def audit(
     conn: Connection, company_id: UUID, actor_id: UUID | None, action: str, subject: str
 ) -> None:
+    from .initiator import current
+
+    kind, ident = current()
     conn.execute(
-        """INSERT INTO workspace_audit (company_id, actor_id, action, subject)
-           VALUES (%s, %s, %s, %s)""",
-        (company_id, actor_id, action, subject),
+        """INSERT INTO workspace_audit (company_id, actor_id, action, subject,
+               initiator_kind, initiator_id)
+           VALUES (%s, %s, %s, %s, %s, %s)""",
+        (company_id, actor_id, action, subject, kind, ident),
     )
 
 

@@ -1731,6 +1731,16 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       onClose={saved => { setCalling(false); if (saved) { setCalls(value => value + 1); refreshList() } }} />}
     {botMenu && <BotActionsMenu anchor={botMenu} dismiss={dismissBotMenu}
       settings={() => { openBot(botMenu.bot.id); setSettings(true); dismissBotMenu() }}
+      moveTargets={availableBots.filter(item => item.id !== botMenu.bot.id && item.id !== HANNI.id)}
+      onMove={target => {
+        const from = botMenu.bot
+        dismissBotMenu()
+        void act('move', async () => {
+          await api.moveConversation(from.id, target.id)
+          setBots(await api.bots())
+          openBot(target.id)
+        })
+      }}
       remove={() => { setDeleteTarget(botMenu.bot); dismissBotMenu() }} />}
     {deleteTarget && <DeleteBotDialog key={deleteTarget.id} bot={deleteTarget}
       close={() => setDeleteTarget(null)} deleted={() => removeBotFromWorkspace(deleteTarget.id)} />}

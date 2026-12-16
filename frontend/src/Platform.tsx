@@ -24,6 +24,10 @@ const actionGroups: [string, string][] = [
   ['user.impersonated', 'Entrar como'], ['user.', 'Usuários'], ['announcement.', 'Avisos'],
 ]
 
+const initiatorNames: Record<string, string> = {
+  person: 'pessoa', routine: 'rotina', watch: 'vigia', delegate: 'delegação', system: 'sistema',
+}
+
 function CompanyRow({ company, run, open }: { company: PlatformCompany; run: Run; open: () => void }) {
   const [plan, setPlan] = useState(String(company.monthly_credits))
   const [grant, setGrant] = useState('')
@@ -453,6 +457,7 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
   const [auditQuery, setAuditQuery] = useState('')
   const [auditText, setAuditText] = useState('')
   const [auditAction, setAuditAction] = useState('')
+  const [auditInitiator, setAuditInitiator] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [version, setVersion] = useState(0)
@@ -477,10 +482,10 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
       : tab === 'signups' ? api.platformSignups(signupStatus, signal).then(setSignups)
         : tab === 'users' ? api.platformUsers(query, signal).then(setPeople)
           : tab === 'announcements' ? api.platformAnnouncements(signal).then(setNotices)
-            : api.platformAudit({ q: auditQuery, action: auditAction }, signal).then(setEvents)
+            : api.platformAudit({ q: auditQuery, action: auditAction, initiator: auditInitiator }, signal).then(setEvents)
     load.catch(failure => { if (!signal.aborted) fail(failure) })
     return () => controller.abort()
-  }, [tab, query, signupStatus, auditQuery, auditAction, version, fail])
+  }, [tab, query, signupStatus, auditQuery, auditAction, auditInitiator, version, fail])
 
   const run = useCallback<Run>(async (work, done) => {
     setError('')
@@ -601,6 +606,11 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
         <select aria-label="Tipo de ação" value={auditAction} onChange={event => setAuditAction(event.target.value)}>
           {actionGroups.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
+        <select aria-label="Quem iniciou" value={auditInitiator} onChange={event => setAuditInitiator(event.target.value)}>
+          <option value="">Quem iniciou: todos</option>
+          <option value="person">Uma pessoa</option>
+          <option value="nobody">Ninguém assistindo</option>
+        </select>
         {events && events.length > 0 && <button className="text-button" onClick={() => downloadCsv('registro',
           ['Quando', 'Quem', 'Ação', 'Empresa', 'Detalhe'],
           events.map(row => [when.format(new Date(row.created_at)), row.actor, actions[row.action] ?? row.action, row.company, row.subject]))}>
@@ -610,7 +620,7 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
         : events.length === 0 ? <p className="usage-empty">Nenhuma ação encontrada.</p>
           : <ul className="item-list platform-audit">{events.map(event => <li key={event.id} className="list-item">
             <div><strong>{actions[event.action] ?? event.action}</strong><small>{event.subject}{event.company && !event.subject.includes(event.company) ? ` · ${event.company}` : ''}</small></div>
-            <small>{event.actor} · {when.format(new Date(event.created_at))}</small>
+            <small>{event.actor} · {when.format(new Date(event.created_at))}{event.initiator_kind && event.initiator_kind !== 'person' ? ` · por ${initiatorNames[event.initiator_kind] ?? event.initiator_kind}` : ''}</small>
           </li>)}</ul>}
     </>}
 
