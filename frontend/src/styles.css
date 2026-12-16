@@ -1553,7 +1553,9 @@ h1, h2, p { margin: 0; }
 .plugin-app-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .plugin-app-foot .plugin-help { margin: 0; }
 .plugin-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: .87rem; font-weight: 600; cursor: pointer; }
-.plugin-switch { appearance: none; -webkit-appearance: none; width: 44px; height: 25px; border-radius: 999px; background: #3a3a40; position: relative; cursor: pointer; transition: background .15s; flex: none; border: none; margin: 0; }
+.plugin-switch { appearance: none; -webkit-appearance: none; width: 44px; min-width: 44px; height: 25px; border-radius: 999px; background: #3a3a40; position: relative; cursor: pointer; transition: background .15s; flex: none; border: none; margin: 0; }
+/* O input genérico do formulário (width: 100%) não pode esticar o interruptor. */
+.drawer-body input.plugin-switch, .plugins-dialog input.plugin-switch { width: 44px; min-width: 44px; }
 .plugin-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 19px; height: 19px; border-radius: 50%; background: #fff; transition: left .15s; }
 .plugin-switch:checked { background: #2ea36f; }
 .plugin-switch:checked::after { left: 22px; }
