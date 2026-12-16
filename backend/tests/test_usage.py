@@ -151,15 +151,21 @@ def test_usage_endpoint_counts_chat_turns(database):
 
 
 def test_failed_turn_is_recorded_as_error(database, monkeypatch):
+    from app import providers as providers_module
+    from app.retry import DEFAULT_POLICY
+
     monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
     monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.test/v1")
     monkeypatch.setenv("LLM_MODEL", "demo-model")
+    monkeypatch.setattr(providers_module.time, "sleep", lambda _s: None)
     use_transport(monkeypatch, lambda request: httpx.Response(429, json={}))
     with client() as browser:
         login(browser)
         assert browser.post("/api/chat", json={"content": "oi"}).status_code == 502
         usage = browser.get("/api/usage").json()
-        assert usage["week"]["rate_limited"] == 1 and usage["week"]["errors"] == 1
+        # Cada tentativa do retry é uma chamada registrada no uso.
+        assert usage["week"]["rate_limited"] == DEFAULT_POLICY.max_attempts
+        assert usage["week"]["errors"] == DEFAULT_POLICY.max_attempts
         assert usage["credits"]["used"] == 0
 
 
