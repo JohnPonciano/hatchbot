@@ -108,18 +108,23 @@ def test_generation_calls_are_measured(monkeypatch, vendor, body, headers, expec
 
 @pytest.mark.parametrize("vendor", ["openai", "gemini"])
 def test_rate_limited_call_is_recorded(monkeypatch, vendor):
+    from app import providers as providers_module
+    from app.retry import DEFAULT_POLICY
+
     use_transport(
         monkeypatch,
         lambda request: httpx.Response(
             429, json={"error": "slow down"}, headers={"x-ratelimit-remaining-requests": "0"}
         ),
     )
+    monkeypatch.setattr(providers_module.time, "sleep", lambda _s: None)
     with recording() as events, pytest.raises(ProviderError, match="429"):
         native_provider(vendor, "demo-model", "synthetic-token").decide(CONTEXT)
-    [event] = events
-    assert event.status == 429
+    # 429 é transitório: o motor tenta até o teto, registrando cada tentativa.
+    assert len(events) == DEFAULT_POLICY.max_attempts
+    assert all(event.status == 429 for event in events)
     if vendor == "openai":
-        assert event.limits == {"requests_remaining": 0}
+        assert events[-1].limits == {"requests_remaining": 0}
 
 
 def test_usage_endpoint_counts_chat_turns(database):
