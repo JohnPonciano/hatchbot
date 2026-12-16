@@ -1558,6 +1558,13 @@ h1, h2, p { margin: 0; }
 .plugin-switch:checked { background: #2ea36f; }
 .plugin-switch:checked::after { left: 22px; }
 .plugin-switch:disabled { opacity: .45; cursor: not-allowed; }
+.plugin-users { margin: 0; font-size: .85rem; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.plugin-user-chip { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; background: rgba(255, 255, 255, .08); color: var(--text); font-weight: 600; font-size: .8rem; }
+.bot-plugins .plugin-service-name { display: inline-flex; align-items: center; gap: 9px; }
+.bot-plugins .plugin-service-name small { color: var(--muted); font-weight: 400; }
+.plugin-switch-row.off { opacity: .55; cursor: default; }
+.plugin-tile.small { width: 32px; height: 32px; border-radius: 9px; }
+.plugin-tile.small img { width: 18px; height: 18px; }
 @media (max-width: 640px) { .plugin-apps { grid-template-columns: 1fr; } }
 .plugin-tile svg { color: #fff; }
 .plugin-connect-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
