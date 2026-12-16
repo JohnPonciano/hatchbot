@@ -156,6 +156,24 @@ def test_run_routes_workspace_tools_through_the_plugin(monkeypatch):
     assert blocked.error
 
 
+def test_availability_follows_each_service_grant():
+    only_docs = google_plugins._availability(
+        {"scopes": f"openid email {google_plugins.DOCS_SCOPE}"})
+    assert only_docs == {"gmail": False, "agenda": False, "drive": False, "docs": True,
+                         "sheets": False, "slides": False, "tasks": False}
+    drive_covers_files = google_plugins._availability(
+        {"scopes": f"openid email {google_plugins.DRIVE_SCOPE}"})
+    assert drive_covers_files["docs"] and drive_covers_files["sheets"] and drive_covers_files["drive"]
+    assert not drive_covers_files["tasks"]
+    # Login só de Docs+Tarefas: as ferramentas dos dois aparecem, as outras não.
+    row = {"scopes": (f"openid email {google_plugins.DOCS_SCOPE} "
+                      f"{google_plugins.google_workspace.TASKS_SCOPE}"),
+           "drive_enabled": False, "write_enabled": False, "tasks_enabled": False}
+    scoped = names(row)
+    assert {"docs_ler", "docs_substituir", "tarefas_listar", "tarefas_criar"} <= scoped
+    assert not ({"drive_buscar", "planilha_ler", "email_consultar", "agenda_consultar"} & scoped)
+
+
 def test_workspace_tools_wait_behind_search_tools():
     from app import jobs
 
