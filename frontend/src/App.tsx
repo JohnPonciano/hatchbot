@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, Building2, CalendarClock, Check, CircleHelp, Clock3, Crown,
@@ -366,6 +366,18 @@ function turnStepsOf(message: Message): [string, boolean][] {
     .filter((item): item is [string, boolean] =>
       Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'boolean')
     .slice(0, 50)
+}
+
+/** Uma mensagem com payload inesperado vira um aviso inline — nunca a tela toda. */
+class MessageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(error: unknown) { console.error('Mensagem não pôde ser exibida', error) }
+  render() {
+    return this.state.failed
+      ? <div className="message-error">Esta mensagem não pôde ser exibida aqui.</div>
+      : this.props.children
+  }
 }
 
 function TurnSteps({ steps }: { steps: [string, boolean][] }) {
@@ -764,7 +776,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                     : null}
                   <span>{message.bot_name}</span>
                 </div>}
-                <ChatMessageArticle message={message} time={timeFormat.format(new Date(message.created_at))} onActions={setMessageMenu}>
+                <MessageBoundary><ChatMessageArticle message={message} time={timeFormat.format(new Date(message.created_at))} onActions={setMessageMenu}>
                   {message.kind === 'browse' && message.payload && 'goal' in message.payload
                     ? <BrowseCard payload={message.payload as BrowsePayload}
                       bot={team.find(member => member.id === (message.payload as BrowsePayload).bot_id) ?? byName.get((message.payload as BrowsePayload).bot_name.toLowerCase())}
@@ -916,6 +928,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                     && <small className="message-edited">Editada</small>}
                 </ChatMessageArticle>
                 {turnStepsOf(message).length > 0 && <TurnSteps steps={turnStepsOf(message)} />}
+                </MessageBoundary>
               </div>)}
               {stream && <div className="message-group">
                 <article className="message assistant kind-text streaming" aria-label={`${bot.name} está respondendo`}>
@@ -1276,6 +1289,15 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const [active, setActive] = useState(() => pushDestination(location.search).bot ?? HANNI.id)
   const [googleReturn] = useState(() => new URLSearchParams(location.search).get('plugins'))
   const [googleReason] = useState(() => new URLSearchParams(location.search).get('reason'))
+  const [creditStatus, setCreditStatus] = useState<CreditStatus | null>(null)
+  const [creditDismissed, setCreditDismissed] = useState(false)
+  useEffect(() => {
+    let alive = true
+    const load = () => { api.credits().then(status => { if (alive) setCreditStatus(status) }).catch(() => undefined) }
+    load()
+    const timer = window.setInterval(load, 60_000)
+    return () => { alive = false; window.clearInterval(timer) }
+  }, [])
   const [page, setPage] = useState<Page | null>(() => googleReturn === 'connected' || googleReturn === 'failed'
     ? 'integrations' : pushDestination(location.search).notices ? 'notifications' : initialPage)
   const [railOpen, setRailOpen] = useState(false)
@@ -1634,6 +1656,14 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       setScrolledView(target.scrollTop > 24 ? view : current => (current === view ? null : current))
     }}>
       <SystemBanners user={user} />
+      {creditStatus && creditStatus.mode === 'normal' && creditStatus.warning !== null && !creditDismissed && <div className="credit-alert" role="alert">
+        <Gauge size={16} />
+        <span>{creditStatus.warning >= 100
+          ? (creditStatus.reason ?? 'Créditos esgotados.')
+          : 'Créditos em 80% ou mais do limite — veja o uso antes de acabar.'}</span>
+        <button type="button" className="secondary small" onClick={() => setPage('usage')}>Ver uso</button>
+        <button type="button" className="icon-button" aria-label="Dispensar aviso" onClick={() => setCreditDismissed(true)}><X size={15} /></button>
+      </div>}
       <header className="stage-header">
         <div className="stage-start">
           <button ref={stageMenu} className="icon-button mobile-rail-toggle" aria-label="Abrir bots e atalhos" onClick={() => {

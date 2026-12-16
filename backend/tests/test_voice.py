@@ -48,6 +48,17 @@ def test_voice_message_limit_defaults_to_five_minutes(monkeypatch):
     assert voice.public_config(True)["max_seconds"] == 300
 
 
+def test_call_instructions_carry_long_term_context():
+    notes = ("Resumo do trecho antigo desta conversa:\nLoja abre às 9h\n\n"
+             "Fatos guardados:\n- Cliente é a Flora")
+    text = voice.call_instructions(
+        "Hanni", "Cuida da agenda.", [("Pessoa", "oi")], context_notes=notes)
+    assert "o que você já sabe da pessoa" in text.lower()
+    assert "Loja abre às 9h" in text and "Cliente é a Flora" in text
+    bare = voice.call_instructions("Hanni", "Cuida da agenda.", [])
+    assert "Fatos guardados" not in bare
+
+
 def test_names_are_fixed_in_the_transcript():
     assert voice.fix_names("Oi Jajá, chama a lia e o Zai Zai") == "Oi ZaiZai, chama a lia e o ZaiZai"
     assert voice.fix_names("oi jajá, chama a lia", ["Lia"]) == "oi ZaiZai, chama a Lia"

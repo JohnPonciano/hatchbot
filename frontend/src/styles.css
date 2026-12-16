@@ -1473,6 +1473,10 @@ h1, h2, p { margin: 0; }
 .turn-steps li.ok svg { color: var(--success, #3c9a5f); flex: none; }
 .turn-steps li.failed { color: var(--danger, #d64545); }
 .turn-steps li.failed svg { flex: none; }
+.message-error { border: 1px dashed var(--line-strong); border-radius: 12px; padding: 10px 14px; color: var(--muted); font-size: .87rem; }
+.credit-alert { display: flex; align-items: center; gap: 10px; margin: 10px 16px 0; padding: 10px 14px; border-radius: 12px; background: rgba(249, 171, 0, .14); border: 1px solid rgba(249, 171, 0, .45); color: var(--text); font-size: .9rem; }
+.credit-alert > span { flex: 1; min-width: 0; }
+.credit-alert svg { color: #f9ab00; flex: none; }
 .mcp-section { margin-top: 36px; display: grid; gap: 14px; }
 .mcp-section-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; }
 .mcp-section-head h2 { margin: 0 0 4px; font-size: 18px; }

@@ -1766,8 +1766,8 @@ def voice_call_setup(
                 return "Bot não encontrado."
             conversation_id = conversation_for(conn, user, bot_id)
             conversation = conn.execute(
-                """SELECT cleared_through_message_id, context_cleared_at FROM conversations
-                   WHERE id = %s FOR SHARE""",
+                """SELECT cleared_through_message_id, context_cleared_at, context_summary
+                   FROM conversations WHERE id = %s FOR SHARE""",
                 (conversation_id,),
             ).fetchone()
             assert conversation is not None
@@ -1778,6 +1778,9 @@ def voice_call_setup(
                 (conversation_id, conversation["cleared_through_message_id"]),
             ).fetchall()
             prefs = voice_prefs(conn, user, bot_id)
+            docs = memory.load_docs(conn, user.company_id, user.id)
+            mems = memory.load(
+                conn, user.company_id, user.id, since=conversation["context_cleared_at"])
         meter = credits.Meter(conn, user.company_id, user.id, False)
         try:
             with conn.transaction():
@@ -1790,9 +1793,22 @@ def voice_call_setup(
         ("Pessoa" if row["role"] == "user" else row["bot_name"] or bot_name, row["content"])
         for row in reversed(recent)
     ]
+    # A ligação enxerga o mesmo contexto do chat: resumo compactado, AGENTS.md,
+    # MEMORY.md e memória longa — não só as últimas falas.
+    notes = []
+    if conversation["context_summary"]:
+        notes.append("Resumo do trecho antigo desta conversa:\n" + conversation["context_summary"][:1500])
+    if docs.get("agents"):
+        notes.append("Instruções gerais da pessoa (AGENTS.md):\n" + docs["agents"][:1500])
+    if docs.get("memory"):
+        notes.append("Memória curada pela pessoa (MEMORY.md):\n" + docs["memory"][:1500])
+    if mems:
+        notes.append("Fatos guardados:\n" + "\n".join(f"- {item.text}" for item in mems[:20]))
     return VoiceCallSetup(
         user, bot_id, bot_name, conversation_id, plan,
-        voice.call_instructions(bot_name, persona, history, prefs["style"]), [row["name"] for row in bots],
+        voice.call_instructions(
+            bot_name, persona, history, prefs["style"], "\n\n".join(notes)),
+        [row["name"] for row in bots],
         prefs["voice"], conversation["context_cleared_at"],
     )
 
