@@ -164,6 +164,8 @@ export interface ApprovalRule {
 export interface ReplyPayload {
   action?: never
   suggestions?: string[]
+  /** Passos feitos neste turno: [rótulo, deu certo] por etapa. */
+  turn_steps?: [string, boolean][]
   web_search_message_id?: number
   web_search_used?: boolean
 }

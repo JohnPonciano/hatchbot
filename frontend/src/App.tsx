@@ -357,6 +357,28 @@ function suggestionsOf(message: Message | undefined): string[] {
   return Array.isArray(items) ? items.filter((item): item is string => typeof item === 'string').slice(0, 3) : []
 }
 
+/** Passos registrados do turno, na resposta final do agente. */
+function turnStepsOf(message: Message): [string, boolean][] {
+  if (!message.payload || !('turn_steps' in message.payload)) return []
+  const items = message.payload.turn_steps
+  if (!Array.isArray(items)) return []
+  return items
+    .filter((item): item is [string, boolean] =>
+      Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'boolean')
+    .slice(0, 50)
+}
+
+function TurnSteps({ steps }: { steps: [string, boolean][] }) {
+  return <details className="turn-steps">
+    <summary>Feito nesta resposta ({steps.length})</summary>
+    <ul>
+      {steps.map(([label, ok], index) => <li key={index} className={ok ? 'ok' : 'failed'}>
+        {ok ? <Check size={13} /> : <X size={13} />}<span>{label}</span>
+      </li>)}
+    </ul>
+  </details>
+}
+
 function gapSeparator(previous: Message | undefined, current: Message) {
   if (!previous) return true
   return Date.parse(current.created_at) - Date.parse(previous.created_at) > 30 * 60 * 1000
@@ -893,6 +915,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                   {message.payload && 'edited' in message.payload && message.payload.edited
                     && <small className="message-edited">Editada</small>}
                 </ChatMessageArticle>
+                {turnStepsOf(message).length > 0 && <TurnSteps steps={turnStepsOf(message)} />}
               </div>)}
               {stream && <div className="message-group">
                 <article className="message assistant kind-text streaming" aria-label={`${bot.name} está respondendo`}>
