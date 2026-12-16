@@ -45,6 +45,25 @@ def test_google_start_uses_owner_state_and_read_only_scopes(monkeypatch):
     assert len(params["state"][0]) > 20
 
 
+def test_google_start_per_service_requests_only_that_product_scopes(monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "client")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://example.org/api/plugins/google/callback")
+
+    class Connection:
+        def execute(self, sql, args):
+            assert "google_oauth_states" in sql
+
+    for product, expected in (
+            ("tasks", ["openid", "email", google_plugins.google_workspace.TASKS_SCOPE]),
+            ("docs", ["openid", "email", google_plugins.DOCS_SCOPE]),
+            ("gmail", ["openid", "email", google_plugins.GMAIL_MODIFY, google_plugins.GMAIL_COMPOSE])):
+        url = google_plugins.start(Connection(), uuid4(), uuid4(), product)
+        params = parse_qs(urlsplit(url).query)
+        assert params["scope"][0].split() == expected, product
+        assert params["include_granted_scopes"] == ["true"]
+
+
 def test_google_callback_rejects_unknown_or_other_users_state(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "client")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
@@ -93,7 +112,7 @@ def test_google_return_with_callback_cookie_and_without_strict_session(database,
     ))
     with TestClient(app, base_url=origin, headers=HEADERS, follow_redirects=False) as browser:
         login(browser)
-        connect = browser.post("/api/plugins/google/connect")
+        connect = browser.post("/api/plugins/google/connect", json={})
         assert connect.status_code == 200, connect.text
         state = parse_qs(urlsplit(connect.json()["url"]).query)["state"][0]
         cookie = connect.headers["set-cookie"]
@@ -150,7 +169,7 @@ def test_partial_google_grant_connects_with_only_the_accepted_services(database,
     ))
     with TestClient(app, base_url=origin, headers=HEADERS, follow_redirects=False) as browser:
         login(browser)
-        connect = browser.post("/api/plugins/google/connect")
+        connect = browser.post("/api/plugins/google/connect", json={})
         assert connect.status_code == 200, connect.text
         state = parse_qs(urlsplit(connect.json()["url"]).query)["state"][0]
         returned = browser.get(callback, params={"state": state, "code": "fixture-code"})

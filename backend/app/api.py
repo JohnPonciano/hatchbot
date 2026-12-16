@@ -680,12 +680,19 @@ GOOGLE_CALLBACK_COOKIE = "dot_google_callback"
 GoogleCallbackToken = Annotated[str | None, Cookie(alias=GOOGLE_CALLBACK_COOKIE)]
 
 
+class GoogleConnect(Payload):
+    # None = conectar/reconectar tudo; um produto = login só daquele serviço.
+    product: Literal["gmail", "agenda", "drive", "docs", "sheets", "slides", "tasks"] | None = None
+
+
 @router.post("/plugins/google/connect")
-def google_connect(request: Request, response: Response, conn: DB, user: CurrentUser) -> dict:
+def google_connect(
+    request: Request, response: Response, payload: GoogleConnect, conn: DB, user: CurrentUser,
+) -> dict:
     if not user.allow_external_ai:
         raise HTTPException(403, "Integrações externas estão desativadas neste workspace.")
     try:
-        url = google_plugins.start(conn, user.company_id, user.id)
+        url = google_plugins.start(conn, user.company_id, user.id, payload.product)
         conn.commit()
     except google_plugins.GooglePluginError as exc:
         raise HTTPException(503, str(exc)) from exc

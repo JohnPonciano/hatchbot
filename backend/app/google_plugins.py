@@ -53,6 +53,50 @@ SCOPES = (
 SERVER = "Google pessoal"
 # Cada serviço é um plugin separado na tela: a pessoa escolhe quais bots usam qual.
 PRODUCTS = ("gmail", "agenda", "drive", "docs", "sheets", "slides", "tasks")
+GMAIL_MODIFY = "https://www.googleapis.com/auth/gmail.modify"
+GMAIL_COMPOSE = "https://www.googleapis.com/auth/gmail.compose"
+CALENDAR_EVENTS = "https://www.googleapis.com/auth/calendar.events"
+DOCS_SCOPE = "https://www.googleapis.com/auth/documents"
+SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
+SLIDES_SCOPE = "https://www.googleapis.com/auth/presentations"
+IDENTITY_SCOPES = ("openid", "email")
+# Login por serviço: cada plugin pede só as permissões dele no OAuth2.
+PRODUCT_SCOPES: dict[str, tuple[str, ...]] = {
+    "gmail": (GMAIL_MODIFY, GMAIL_COMPOSE),
+    "agenda": (CALENDAR_EVENTS,),
+    "drive": (DRIVE_SCOPE,),
+    "docs": (DOCS_SCOPE,),
+    "sheets": (SHEETS_SCOPE,),
+    "slides": (SLIDES_SCOPE,),
+    "tasks": (google_workspace.TASKS_SCOPE,),
+}
+SERVICE_SCOPES = frozenset(
+    scope for scopes in PRODUCT_SCOPES.values() for scope in scopes) | {DRIVE_SCOPE}
+
+
+def _availability(row) -> dict[str, bool]:
+    """Quais produtos a conexão pode usar, pelos escopos concedidos (legado usa as flags)."""
+    products = {name: False for name in PRODUCTS}
+    if not row:
+        return products
+    granted = set(str(row.get("scopes") or "").split())
+    if granted:
+        drive = DRIVE_SCOPE in granted
+        products.update({
+            "gmail": GMAIL_MODIFY in granted,
+            "agenda": CALENDAR_EVENTS in granted,
+            "drive": drive,
+            "docs": DOCS_SCOPE in granted or drive,
+            "sheets": SHEETS_SCOPE in granted or drive,
+            "slides": SLIDES_SCOPE in granted or drive,
+            "tasks": google_workspace.TASKS_SCOPE in granted,
+        })
+        return products
+    products["gmail"] = products["agenda"] = True
+    products["drive"] = products["docs"] = products["sheets"] = products["slides"] = bool(
+        row.get("drive_enabled"))
+    products["tasks"] = bool(row.get("tasks_enabled"))
+    return products
 TOOL_PRODUCTS = {
     "email_consultar": "gmail", "email_rascunho": "gmail", "email_organizar": "gmail",
     "agenda_consultar": "agenda", "agenda_criar": "agenda",
@@ -87,7 +131,7 @@ def scope(company_id: UUID, user_id: UUID) -> str:
     return f"{company_id}:{user_id}:google"
 
 
-def start(conn: Connection, company_id: UUID, user_id: UUID) -> str:
+def start(conn: Connection, company_id: UUID, user_id: UUID, product: str | None = None) -> str:
     configured = configuration()
     if configured is None:
         raise GooglePluginError("Configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET e GOOGLE_REDIRECT_URI.")
@@ -98,9 +142,12 @@ def start(conn: Connection, company_id: UUID, user_id: UUID) -> str:
         (hashlib.sha256(state.encode()).hexdigest(), company_id, user_id, OAUTH_STATE_SECONDS),
     )
     client_id, _, redirect = configured
+    # Login por serviço pede só as permissões daquele produto; sem produto, pede tudo.
+    scopes = (IDENTITY_SCOPES + PRODUCT_SCOPES[product]
+              if product in PRODUCT_SCOPES else SCOPES)
     return AUTH_URL + "?" + urlencode({
         "client_id": client_id, "redirect_uri": redirect, "response_type": "code",
-        "scope": " ".join(SCOPES), "access_type": "offline",
+        "scope": " ".join(scopes), "access_type": "offline",
         # Reconectar devolve o conjunto inteiro já concedido, não só o que mudou.
         "include_granted_scopes": "true",
         "prompt": "consent", "state": state,
@@ -132,19 +179,22 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
                 raise GooglePluginError("Falha ao conectar ao Google. Tente novamente.")
             granted = set(str(tokens.get("scope") or "").split())
             # Concessão parcial vale: cada serviço liga conforme a permissão aceita
-            # na tela do Google, em vez de derrubar a conexão inteira.
+            # na tela do Google, em vez de derrubar a conexão inteira. Escopos de
+            # logins anteriores por serviço continuam valendo (união com os salvos).
+            existing_row = conn.execute(
+                "SELECT scopes, refresh_token FROM google_connections "
+                "WHERE company_id = %s AND user_id = %s",
+                (company_id, user_id),
+            ).fetchone()
+            stored = set(str(existing_row.get("scopes") or "").split()) if existing_row else set()
+            granted |= stored
             drive_enabled = DRIVE_SCOPE in granted
             write_enabled = (
-                "https://www.googleapis.com/auth/gmail.modify" in granted
-                and "https://www.googleapis.com/auth/calendar.events" in granted
-                and drive_enabled
+                GMAIL_MODIFY in granted and GMAIL_COMPOSE in granted
+                and CALENDAR_EVENTS in granted and drive_enabled
             )
             tasks_enabled = google_workspace.TASKS_SCOPE in granted
-            service_granted = drive_enabled or tasks_enabled or bool(granted & {
-                "https://www.googleapis.com/auth/gmail.modify",
-                "https://www.googleapis.com/auth/calendar.events",
-            })
-            if not service_granted:
+            if not (granted & SERVICE_SCOPES):
                 raise GooglePluginError("O Google não concedeu as permissões solicitadas.")
             access = tokens.get("access_token")
             refresh = tokens.get("refresh_token")
@@ -162,27 +212,24 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
     # Sem refresh_token novo (reconexão sem novo consentimento), vale o que já está salvo.
     if isinstance(refresh, str) and refresh:
         encrypted_refresh = encrypt_key(key_scope + ":refresh", refresh)
+    elif existing_row is not None:
+        encrypted_refresh = existing_row["refresh_token"]
     else:
-        existing = conn.execute(
-            "SELECT refresh_token FROM google_connections WHERE company_id = %s AND user_id = %s",
-            (company_id, user_id),
-        ).fetchone()
-        if existing is None:
-            raise GooglePluginError("O Google não devolveu uma conexão renovável. Tente novamente.")
-        encrypted_refresh = existing["refresh_token"]
+        raise GooglePluginError("O Google não devolveu uma conexão renovável. Tente novamente.")
     conn.execute(
         """INSERT INTO google_connections
            (company_id, user_id, email, access_token, refresh_token, expires_at, drive_enabled, write_enabled,
-            tasks_enabled)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            tasks_enabled, scopes)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
            ON CONFLICT (company_id, user_id) DO UPDATE SET
              email = EXCLUDED.email, access_token = EXCLUDED.access_token,
              refresh_token = EXCLUDED.refresh_token, expires_at = EXCLUDED.expires_at,
              drive_enabled = EXCLUDED.drive_enabled, write_enabled = EXCLUDED.write_enabled,
-             tasks_enabled = EXCLUDED.tasks_enabled,
+             tasks_enabled = EXCLUDED.tasks_enabled, scopes = EXCLUDED.scopes,
              connected_at = clock_timestamp()""",
         (company_id, user_id, email, encrypt_key(key_scope + ":access", access),
-         encrypted_refresh, expires, drive_enabled, write_enabled, tasks_enabled),
+         encrypted_refresh, expires, drive_enabled, write_enabled, tasks_enabled,
+         " ".join(sorted(granted))),
     )
     # Reautorizar não concede automaticamente novos Zaibots.
     conn.execute(
@@ -194,7 +241,7 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
 
 def status(conn: Connection, company_id: UUID, user_id: UUID) -> dict:
     row = conn.execute(
-        """SELECT email, drive_enabled, write_enabled, tasks_enabled FROM google_connections
+        """SELECT email, drive_enabled, write_enabled, tasks_enabled, scopes FROM google_connections
            WHERE company_id = %s AND user_id = %s""",
         (company_id, user_id),
     ).fetchone()
@@ -202,11 +249,15 @@ def status(conn: Connection, company_id: UUID, user_id: UUID) -> dict:
         "SELECT bot_id, products FROM google_bot_access WHERE company_id = %s AND user_id = %s",
         (company_id, user_id),
     ).fetchall() if row else []
+    products = _availability(row)
+    granted = set(str(row.get("scopes") or "").split()) if row else set()
     return {"configured": configuration() is not None, "connected": row is not None,
             "email": row["email"] if row else None,
-            "drive_enabled": bool(row and row["drive_enabled"]),
-            "write_enabled": bool(row and row.get("write_enabled")),
-            "tasks_enabled": bool(row and row.get("tasks_enabled")),
+            "products": products,
+            "drive_enabled": bool(row and (products["drive"] or row["drive_enabled"])),
+            "write_enabled": bool(row and (row.get("write_enabled") and not granted or
+                             {GMAIL_MODIFY, GMAIL_COMPOSE, CALENDAR_EVENTS, DRIVE_SCOPE} <= granted)),
+            "tasks_enabled": bool(row and products["tasks"]),
             "bot_ids": [str(item["bot_id"]) for item in access],
             "bot_products": {str(item["bot_id"]): [p for p in PRODUCTS if p in (item["products"] or [])]
                              for item in access}}
@@ -298,11 +349,14 @@ def _all_specs(conn: Connection, company_id: UUID, user_id: UUID) -> list[ToolSp
                  input_schema={"type": "object", "properties": {}}),
     ]
     drive = conn.execute(
-        """SELECT drive_enabled, write_enabled, tasks_enabled FROM google_connections
+        """SELECT drive_enabled, write_enabled, tasks_enabled, scopes FROM google_connections
            WHERE company_id = %s AND user_id = %s""",
         (company_id, user_id),
     ).fetchone()
-    if drive and drive["drive_enabled"]:
+    prods = _availability(drive)
+    granted = set(str(drive.get("scopes") or "").split()) if drive else set()
+    legacy_write = bool(drive and drive.get("write_enabled") and not granted)
+    if drive and prods["drive"]:
         available.extend([
             ToolSpec(server=SERVER, name="drive_buscar", read_only=True,
                      description="Busque até 20 arquivos no Google Drive pelo nome ou conteúdo. Retorna id, tipo, data e link; não altera arquivos.",
@@ -317,7 +371,7 @@ def _all_specs(conn: Connection, company_id: UUID, user_id: UUID) -> list[ToolSp
         ])
     # Alterações: a pessoa aprova cada uma antes de rodar. Gmail nunca envia mensagens.
     # Conexões antigas (só leitura) não veem as ferramentas de escrita até reconectar.
-    if drive and drive.get("write_enabled"):
+    if drive and (legacy_write or granted):
         available.extend([
             ToolSpec(server=SERVER, name="email_rascunho", read_only=False,
                      description="Crie um rascunho de e-mail no Gmail (para, assunto e texto). Nunca envia a mensagem; a pessoa revisa e envia manualmente.",
@@ -345,7 +399,7 @@ def _all_specs(conn: Connection, company_id: UUID, user_id: UUID) -> list[ToolSp
                          "location": {"type": "string", "maxLength": 200},
                      }, "required": ["summary", "start", "end"], "additionalProperties": False}),
         ])
-    if drive and drive["drive_enabled"] and drive.get("write_enabled"):
+    if drive and prods["drive"] and (legacy_write or granted):
         available.extend([
             ToolSpec(server=SERVER, name="drive_editar", read_only=False,
                      description="Substitua o conteúdo de um arquivo de texto do Drive (txt, markdown, csv, json) obtido em drive_buscar. Não edita Google Docs nem binários; não compartilha.",
@@ -361,14 +415,28 @@ def _all_specs(conn: Connection, company_id: UUID, user_id: UUID) -> list[ToolSp
                      }, "required": ["name", "content"], "additionalProperties": False}),
         ])
     if drive:
-        # Docs, Sheets e Slides aceitam a permissão de Drive; Tarefas pede a sua.
-        for name in google_workspace.names(files=bool(drive["drive_enabled"]),
-                                           tasks=bool(drive.get("tasks_enabled"))):
+        # Docs, Sheets e Slides aceitam a permissão de Drive ou a própria; Tarefas pede a sua.
+        for name in google_workspace.names(
+                files=prods["drive"] or prods["docs"] or prods["sheets"] or prods["slides"],
+                tasks=prods["tasks"]):
             tool = google_workspace.TOOLS[name]
-            if tool.read_only or drive.get("write_enabled"):
+            if tool.read_only or legacy_write or granted:
                 available.append(ToolSpec(server=SERVER, name=name, read_only=tool.read_only,
                                           description=tool.description, input_schema=tool.schema))
-    return available
+
+    def allowed(spec: ToolSpec) -> bool:
+        # O filtro final manda: produto ligado pela permissão concedida; escrita
+        # exige escopo de escrita (legado usa a flag write_enabled da época).
+        product = TOOL_PRODUCTS.get(spec.name)
+        if product is None or not prods[product]:
+            return False
+        if spec.read_only or legacy_write:
+            return True
+        if spec.name == "email_rascunho":
+            return GMAIL_COMPOSE in granted
+        return bool(granted)
+
+    return [spec for spec in available if allowed(spec)]
 
 
 def _file_id(value: object) -> bool:

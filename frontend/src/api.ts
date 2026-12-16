@@ -926,6 +926,8 @@ export interface GooglePluginStatus {
   drive_enabled: boolean
   write_enabled: boolean
   tasks_enabled: boolean
+  /** Permissão concedida por serviço (login individual de cada plugin). */
+  products: Record<GoogleProduct, boolean>
   email: string | null
   bot_ids: string[]
   bot_products: Record<string, GoogleProduct[]>
@@ -1166,7 +1168,8 @@ export const api = {
     request<{ id: string; pinned: boolean }>(`/bots/${id}/pin`, { method: 'POST', body: { pinned } }),
   integration: (signal?: AbortSignal) => request<IntegrationStatus>('/integrations', { signal }),
   googlePlugin: (signal?: AbortSignal) => request<GooglePluginStatus>('/plugins/google', { signal }),
-  connectGoogle: () => request<{ url: string }>('/plugins/google/connect', { method: 'POST' }),
+  connectGoogle: (product?: GoogleProduct) =>
+    request<{ url: string }>('/plugins/google/connect', { method: 'POST', body: product ? { product } : {} }),
   disconnectGoogle: () => request<void>('/plugins/google', { method: 'DELETE' }),
   googleBotAccess: (id: string, enabled: boolean, product?: GoogleProduct) =>
     request<void>(`/plugins/google/bots/${id}`, { method: 'POST', body: product ? { enabled, product } : { enabled } }),

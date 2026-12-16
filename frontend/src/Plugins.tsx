@@ -8,40 +8,42 @@ type GoogleService = {
   id: GoogleProduct
   name: string
   icon: LucideIcon
+  /** Cor da marca do produto no tile (padrão de mercado dos catálogos de integração). */
+  color: string
   detail: string
   mcp?: boolean
   ready: (status: GooglePluginStatus) => boolean
   reconnect: string
 }
 
-// Cada serviço Google é um plugin separado: a pessoa escolhe quais Zaibots usam qual.
+// Cada serviço Google é um plugin separado, com login OAuth próprio por serviço.
 const googleServices: GoogleService[] = [
-  { id: 'gmail', name: 'Gmail', icon: Mail, ready: () => true, reconnect: '',
+  { id: 'gmail', name: 'Gmail', icon: Mail, color: '#EA4335', ready: status => status.products?.gmail ?? status.connected, reconnect: '',
     detail: 'Lê e-mails recentes, cria rascunhos (nunca envia) e organiza mensagens.' },
-  { id: 'agenda', name: 'Google Agenda', icon: CalendarDays, ready: () => true, reconnect: '',
+  { id: 'agenda', name: 'Google Agenda', icon: CalendarDays, color: '#4285F4', ready: status => status.products?.agenda ?? status.connected, reconnect: '',
     detail: 'Consulta os compromissos da semana e cria eventos, sem convidar ninguém.' },
-  { id: 'drive', name: 'Google Drive', icon: FolderOpen, ready: status => status.drive_enabled,
-    reconnect: 'Reconecte a conta para liberar o Drive.',
+  { id: 'drive', name: 'Google Drive', icon: FolderOpen, color: '#0F9D58', ready: status => status.products?.drive ?? status.drive_enabled,
+    reconnect: 'Conecte o Drive para liberar.',
     detail: 'Busca e lê arquivos; edita ou cria arquivos de texto. Não compartilha nem apaga.' },
-  { id: 'docs', name: 'Google Docs', icon: FileText, mcp: true, ready: status => status.drive_enabled,
-    reconnect: 'Reconecte a conta para liberar o Docs.',
+  { id: 'docs', name: 'Google Docs', icon: FileText, color: '#669DF6', mcp: true, ready: status => status.products?.docs ?? status.drive_enabled,
+    reconnect: 'Conecte o Docs para liberar.',
     detail: 'Lê documentos, troca trechos de texto e acrescenta texto no fim.' },
-  { id: 'sheets', name: 'Google Sheets', icon: FileSpreadsheet, mcp: true, ready: status => status.drive_enabled,
-    reconnect: 'Reconecte a conta para liberar o Sheets.',
+  { id: 'sheets', name: 'Google Sheets', icon: FileSpreadsheet, color: '#34A853', mcp: true, ready: status => status.products?.sheets ?? status.drive_enabled,
+    reconnect: 'Conecte o Sheets para liberar.',
     detail: 'Mostra as abas, lê e escreve intervalos e adiciona linhas em planilhas.' },
-  { id: 'slides', name: 'Google Slides', icon: Presentation, mcp: true, ready: status => status.drive_enabled,
-    reconnect: 'Reconecte a conta para liberar o Slides.',
+  { id: 'slides', name: 'Google Slides', icon: Presentation, color: '#F9AB00', mcp: true, ready: status => status.products?.slides ?? status.drive_enabled,
+    reconnect: 'Conecte o Slides para liberar.',
     detail: 'Lê o texto de cada slide e troca trechos em toda a apresentação.' },
-  { id: 'tasks', name: 'Google Tarefas', icon: ListTodo, mcp: true, ready: status => status.tasks_enabled,
-    reconnect: 'Sua conexão é anterior ao Google Tarefas. Reconecte e aceite a nova permissão.',
+  { id: 'tasks', name: 'Google Tarefas', icon: ListTodo, color: '#1A73E8', mcp: true, ready: status => status.products?.tasks ?? status.tasks_enabled,
+    reconnect: 'Conecte o Tarefas e aceite a permissão dele.',
     detail: 'Lista suas tarefas, cria novas e marca como concluídas.' },
 ]
 
 const upcoming = [
-  { name: 'HubSpot', type: 'CRM', detail: 'Contatos, negócios e tarefas' },
-  { name: 'Salesforce', type: 'CRM', detail: 'Oportunidades e clientes' },
-  { name: 'Pipedrive', type: 'CRM', detail: 'Funil de vendas' },
-  { name: 'Notion', type: 'Workspace', detail: 'Páginas e bases de dados' },
+  { name: 'HubSpot', type: 'CRM', detail: 'Contatos, negócios e tarefas', color: '#FF7A59' },
+  { name: 'Salesforce', type: 'CRM', detail: 'Oportunidades e clientes', color: '#00A1E0' },
+  { name: 'Pipedrive', type: 'CRM', detail: 'Funil de vendas', color: '#00B26B' },
+  { name: 'Notion', type: 'Workspace', detail: 'Páginas e bases de dados', color: '#111111' },
 ]
 
 function PluginDialog({ close, allowExternal }: { close: () => void; allowExternal: boolean }) {
@@ -61,11 +63,11 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
     return () => { controller.abort(); element?.close() }
   }, [])
 
-  async function connect() {
-    setBusy('connect')
+  async function connect(product?: GoogleProduct) {
+    setBusy(product ? `connect:${product}` : 'connect')
     setError('')
     try {
-      const { url } = await api.connectGoogle()
+      const { url } = await api.connectGoogle(product)
       window.location.assign(url)
     } catch (err) {
       setError(errorMessage(err))
@@ -79,7 +81,7 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
     setError('')
     try {
       await api.disconnectGoogle()
-      setGoogle({ configured: google?.configured ?? false, connected: false, drive_enabled: false, write_enabled: false, tasks_enabled: false, email: null, bot_ids: [], bot_products: {} })
+      setGoogle({ configured: google?.configured ?? false, connected: false, drive_enabled: false, write_enabled: false, tasks_enabled: false, products: { gmail: false, agenda: false, drive: false, docs: false, sheets: false, slides: false, tasks: false }, email: null, bot_ids: [], bot_products: {} })
     } catch (err) { setError(errorMessage(err)) }
     finally { setBusy('') }
   }
@@ -108,8 +110,8 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
     </header>
     <div className="plugins-list">
       <section className="plugin-entry">
-        <div className="plugin-entry-head"><span className="plugin-icon"><Plug size={20} /></span>
-          <div><h3>Conta Google</h3><p>Um login para todos os serviços abaixo</p></div>
+        <div className="plugin-entry-head"><span className="plugin-icon plugin-tile" style={{ background: '#4285F4' }}><Plug size={20} /></span>
+          <div><h3>Conta Google</h3><p>Um login para todos os serviços abaixo — ou conecte cada serviço separado</p></div>
           {google?.connected
             ? <span className="plugin-connected"><CheckCircle2 size={15} /> Conectado</span>
             : google && <span className="status-pill soon">não conectado</span>}
@@ -129,16 +131,21 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
         const Icon = service.icon
         const ready = !!google?.connected && service.ready(google)
         const users = google ? bots.filter(bot => google.bot_products[bot.id]?.includes(service.id)) : []
+        const connecting = busy === `connect:${service.id}`
         return <section key={service.id} className="plugin-entry">
-          <div className="plugin-entry-head"><span className="plugin-icon"><Icon size={20} /></span>
+          <div className="plugin-entry-head"><span className="plugin-icon plugin-tile" style={{ background: service.color }}><Icon size={20} /></span>
             <div><h3>{service.name}</h3><p>{service.mcp ? 'MCP oficial do Google' : 'Google'} · {ready
-              ? `${users.length} ${users.length === 1 ? 'Zaibot' : 'Zaibots'}` : 'usa a Conta Google'}</p></div>
+              ? `${users.length} ${users.length === 1 ? 'Zaibot' : 'Zaibots'}` : 'login OAuth próprio'}</p></div>
             {ready
               ? <span className="plugin-connected"><CheckCircle2 size={15} /> Pronto</span>
-              : google && <span className="status-pill soon">{google.connected ? 'reconectar' : 'não conectado'}</span>}
+              : google && <span className="status-pill soon">{google.connected ? 'não conectado' : 'não conectado'}</span>}
           </div>
           <p>{service.detail}</p>
-          {google?.connected && !ready && <p className="plugin-help">{service.reconnect}</p>}
+          {!ready && google && <div className="plugin-connect-row">
+            <p className="plugin-help">{google.connected ? service.reconnect : `Conecte só o ${service.name}, sem os outros serviços.`}</p>
+            <button className="secondary small" disabled={!allowExternal || !google.configured || !!busy}
+              onClick={() => void connect(service.id)}>{connecting ? 'Conectando…' : `Conectar ${service.name.replace(/^Google /, '')}`}</button>
+          </div>}
           {ready && <fieldset className="plugin-bots"><legend>Zaibots que podem usar o {service.name}</legend>
             {bots.length ? bots.map(bot => <label key={bot.id}><input type="checkbox"
               checked={!!google?.bot_products[bot.id]?.includes(service.id)} disabled={!!busy || !allowExternal}
@@ -148,7 +155,7 @@ function PluginDialog({ close, allowExternal }: { close: () => void; allowExtern
         </section>
       })}
       {upcoming.map(item => <section key={item.name} className="plugin-entry upcoming">
-        <div className="plugin-entry-head"><span className="plugin-icon"><Plug size={19} /></span>
+        <div className="plugin-entry-head"><span className="plugin-icon plugin-tile" style={{ background: item.color }} aria-hidden="true">{item.name[0]}</span>
           <div><h3>{item.name}</h3><p>{item.type} · {item.detail}</p></div>
           <span className="plugin-soon">Em breve</span></div>
       </section>)}

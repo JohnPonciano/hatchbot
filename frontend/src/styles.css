@@ -1532,6 +1532,10 @@ h1, h2, p { margin: 0; }
 .plugin-entry { transition: border-color .15s, transform .15s var(--ease-out, ease); }
 .plugin-entry:hover { border-color: #555; transform: translateY(-1px); }
 .plugin-icon { background: linear-gradient(135deg, rgba(150, 120, 220, .22), rgba(127, 127, 127, .18)); color: #cfc4ee; }
+.plugin-tile { color: #fff; font-weight: 700; font-size: 17px; width: 42px; height: 42px; display: grid; place-items: center; padding: 0; }
+.plugin-tile svg { color: #fff; }
+.plugin-connect-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.plugin-connect-row .plugin-help { margin: 0; }
 .plugin-connected { padding: 3px 10px; border-radius: 999px; background: rgba(39, 125, 104, .16); font-weight: 600; }
 .plugin-soon { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-strong); }
 .spin { animation: mcp-spin 0.9s linear infinite; }
