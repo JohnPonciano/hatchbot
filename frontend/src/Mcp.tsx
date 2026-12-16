@@ -150,6 +150,8 @@ function ServerForm({ server, onSaved, onCancel }: {
       <label className="grow">Token {server?.has_token && <small>(salvo; deixe vazio para manter)</small>}
         <input value={token} type="password" autoComplete="off" placeholder={server?.has_token ? '••••••••' : 'Opcional'} onChange={event => setToken(event.target.value)} /></label>
     </div>
+    <p className="muted">Conexão MCP padrão (HTTP com sessão). Servidores com login OAuth — como os
+      oficiais do Google — são conectados na tela Plugins; aqui cole a URL e, se ele pede, um token de acesso.</p>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="mcp-form-actions">
       <button className="primary small" disabled={busy || !name.trim() || !url.trim()}>{busy ? 'Conectando…' : server ? 'Salvar e reconectar' : 'Conectar servidor'}</button>

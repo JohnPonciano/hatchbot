@@ -11,9 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable
 
-import httpx
-
-from .mcp import PROTOCOL_VERSION, body_from_sse, result_text
+from .mcp import Client, McpError, check_url, result_text
 
 TASKS_SCOPE = "https://www.googleapis.com/auth/tasks"
 RESULT_LIMIT = 7500
@@ -296,50 +294,30 @@ def arguments_ok(name: str, arguments: dict[str, Any]) -> bool:
 # ------------------------------------------------------------------ chamada MCP
 
 
-def _google_message(response: httpx.Response) -> str:
-    try:
-        error = response.json().get("error")
-    except ValueError:
-        return ""
-    if isinstance(error, dict):
-        return str(error.get("message") or "")[:300]
-    return ""
+def call(access_token: str, name: str, arguments: dict[str, Any]) -> str:
+    """Chama o servidor MCP oficial do produto pelo MESMO cliente dos outros MCPs.
 
-
-def call(client: httpx.Client, access_token: str, name: str, arguments: dict[str, Any]) -> str:
+    Passa pelo initialize/sessão do protocolo (o servidor oficial exige), em vez
+    de um POST solto de tools/call — era isso que fazia o Google não responder.
+    """
     tool = TOOLS[name]
     product = PRODUCTS[tool.product]
-    response = client.post(product.url, headers={
-        "Authorization": f"Bearer {access_token}",
-        "Accept": "application/json, text/event-stream",
-        "Content-Type": "application/json",
-        "MCP-Protocol-Version": PROTOCOL_VERSION,
-    }, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-             "params": {"name": tool.remote, "arguments": tool.request(arguments)}})
-    if response.status_code in (401, 403):
-        detail = _google_message(response)
-        if "disabled" in detail.lower() or "has not been used" in detail.lower():
+    try:
+        with Client(check_url(product.url),
+                    {"Authorization": f"Bearer {access_token}"}) as client:
+            result = client.call_raw(tool.remote, tool.request(arguments))
+    except McpError as exc:
+        detail = str(exc)
+        lowered = detail.lower()
+        if "has not been used" in lowered or "is disabled" in lowered:
             raise WorkspaceError(
                 f"O {product.label} ainda não está ativado no projeto Google Cloud do ZaiZai. "
-                "Peça ao administrador para ativar a API e o serviço MCP do produto.")
-        if response.status_code == 401:
-            raise WorkspaceError("A conexão Google expirou. Reconecte a conta em Plugins.")
-        raise WorkspaceError(
-            f"O Google recusou o acesso ao {product.label}"
-            + (f": {detail}" if detail else ". Reconecte a conta ou confira se o arquivo é seu."))
-    if len(response.content) > MAX_RESPONSE:
-        raise WorkspaceError(f"O {product.label} devolveu uma resposta grande demais.")
-    response.raise_for_status()
-    kind = response.headers.get("content-type", "")
-    message = (body_from_sse(response.text, 1) if "text/event-stream" in kind
-               else response.json())
-    if not isinstance(message, dict):
-        raise WorkspaceError(f"Resposta inválida do {product.label}.")
-    if isinstance(message.get("error"), dict):
-        raise WorkspaceError(f"{product.label}: {str(message['error'].get('message') or 'erro')[:300]}")
-    result = message.get("result")
-    if not isinstance(result, dict):
-        raise WorkspaceError(f"Resposta inválida do {product.label}.")
+                "Peça ao administrador para ativar a API e o serviço MCP do produto.") from exc
+        if "recusou o acesso" in lowered or "exige login oauth" in lowered:
+            raise WorkspaceError(
+                f"O Google recusou o acesso ao {product.label}. "
+                "A conexão expirou ou falta permissão: reconecte a conta em Plugins.") from exc
+        raise WorkspaceError(f"{product.label}: {detail}") from exc
     raw = _raw_text(result)
     if result.get("isError"):
         raise WorkspaceError(f"{product.label}: {raw[:500]}")

@@ -624,9 +624,8 @@ def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
         token = _access_token(conn, company_id, user_id)
         headers = {"Authorization": f"Bearer {token}"}
         if name in google_workspace.TOOLS:
-            with httpx.Client(timeout=30, trust_env=False) as mcp_client:
-                return result.model_copy(update={"result": google_workspace.call(
-                    mcp_client, token, name, arguments)})
+            return result.model_copy(update={"result": google_workspace.call(
+                token, name, arguments)})
         with httpx.Client(timeout=12, trust_env=False, follow_redirects=True, max_redirects=3) as client:
             if name == "drive_buscar":
                 return result.model_copy(update={"result": _drive_search(client, headers, arguments["query"])})
