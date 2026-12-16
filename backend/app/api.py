@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -37,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, push, routines,
+    approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines,
     signups,
     password_recovery,
     templates, usage, voice, watch, workstation,
@@ -3044,6 +3045,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         """O turno dos bots. Devolve o erro do provedor de IA, se houver (já postado no chat)."""
         bot_ids = {id(bot): bot_id for bot_id, bot in team.items()}
         steps = StepNotifier(user, chat_turn, payload.bot_id)
+        steps.start()
         with usage.recording() as calls:
             try:
                 build, byok = workspace_provider(owner, integration, user.allow_external_ai)
@@ -3161,6 +3163,12 @@ class StepNotifier:
         self.conn: Connection | None = None
         self.last = ""
         self.last_beat = 0.0
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._watcher: threading.Thread | None = None
+        now = time.monotonic()
+        self.last_publish_at = now
+        self.last_stage_at = now
 
     def _connection(self) -> Connection:
         if self.conn is None:
@@ -3172,26 +3180,29 @@ class StepNotifier:
         return self.conn
 
     def publish(self, event: dict, heartbeat: bool) -> None:
-        conn = self._connection()
-        notify = json.dumps({
-            **event, "user_id": str(self.user.id), "bot_id": str(self.bot_id) if self.bot_id else None,
-        })
-        predicate = "id = %s AND active_turn_message_id = %s AND busy_since IS NOT NULL"
-        params = (self.chat_turn.conversation_id, self.chat_turn.message_id)
-        if heartbeat:
-            row = conn.execute(
-                f"""WITH current AS (UPDATE conversations SET busy_since = clock_timestamp()
-                     WHERE {predicate} RETURNING 1)
-                     SELECT pg_notify('dot_events', %s) FROM current""",
-                (*params, notify),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                f"SELECT pg_notify('dot_events', %s) FROM conversations WHERE {predicate} FOR SHARE",
-                (notify, *params),
-            ).fetchone()
-        if row is None:
-            self.chat_turn.ensure(conn)
+        # A thread de lembrete publica junto com o turno: uma trava por vez na conexão.
+        with self._lock:
+            conn = self._connection()
+            notify = json.dumps({
+                **event, "user_id": str(self.user.id), "bot_id": str(self.bot_id) if self.bot_id else None,
+            })
+            predicate = "id = %s AND active_turn_message_id = %s AND busy_since IS NOT NULL"
+            params = (self.chat_turn.conversation_id, self.chat_turn.message_id)
+            if heartbeat:
+                row = conn.execute(
+                    f"""WITH current AS (UPDATE conversations SET busy_since = clock_timestamp()
+                         WHERE {predicate} RETURNING 1)
+                         SELECT pg_notify('dot_events', %s) FROM current""",
+                    (*params, notify),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    f"SELECT pg_notify('dot_events', %s) FROM conversations WHERE {predicate} FOR SHARE",
+                    (notify, *params),
+                ).fetchone()
+            if row is None:
+                self.chat_turn.ensure(conn)
+            self.last_publish_at = time.monotonic()
 
     def delta(self, text: str) -> None:
         """Trecho do reply escrito ao vivo: vai para a bolha de streaming no chat."""
@@ -3210,12 +3221,35 @@ class StepNotifier:
         if text == self.last:
             return
         self.last = text
+        self.last_stage_at = time.monotonic()
         try:
             self.publish({"type": "busy", "busy": True, "step": text}, True)
         except psycopg.Error:
             logger.warning("Não consegui avisar a etapa do bot.", exc_info=True)
 
+    def start(self) -> None:
+        """Relógio do turno: etapa longa e quieta ganha lembrete com o tempo decorrido."""
+        if self._watcher is None:
+            self._watcher = threading.Thread(target=self._watch, name="step-reminder", daemon=True)
+            self._watcher.start()
+
+    def _watch(self) -> None:
+        while not self._stop.wait(5):
+            if not self.last:
+                continue
+            now = time.monotonic()
+            if progress.due_for_reminder(self.last_publish_at, now):
+                try:
+                    self.publish({"type": "busy", "busy": True, "step": progress.reminder_text(
+                        self.last, now - self.last_stage_at)}, True)
+                except psycopg.Error:
+                    logger.warning("Não consegui publicar o lembrete de progresso.", exc_info=True)
+
     def close(self) -> None:
+        self._stop.set()
+        if self._watcher is not None:
+            self._watcher.join(timeout=2)
+            self._watcher = None
         if self.conn is not None:
             with suppress(psycopg.Error):
                 self.conn.close()

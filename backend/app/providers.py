@@ -2,7 +2,9 @@ import base64
 import csv
 import hashlib
 import json
+import logging
 import os
+import random
 import re
 import time
 import unicodedata
@@ -20,7 +22,10 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapte
 
 from . import alibaba_tools, bot_skills, public_pages, public_search, python_sandbox, tool_catalog
 from .db import Connection
+from .retry import delay_for, retry_after_seconds, should_retry
 from .usage import TIMEZONE, Timer, UsageEvent, rate_limits, read_tokens, record
+
+logger = logging.getLogger(__name__)
 
 HANNI_NAME = "ZaiZai"
 BotFocus = Literal[
@@ -2628,6 +2633,18 @@ def read_stream(
     }
 
 
+class _RetryableFailure(Exception):
+    """Falha transitória de uma tentativa: o wrapper decide se repete e traduz no fim."""
+
+    def __init__(self, status: int | None, retry_after: str | None, cause: BaseException,
+                 *, unreachable: bool = False) -> None:
+        super().__init__(status)
+        self.status = status
+        self.retry_after = retry_after
+        self.cause = cause
+        self.unreachable = unreachable
+
+
 @dataclass(frozen=True)
 class ChatCompletionsProvider:
     base_url: str
@@ -2650,7 +2667,47 @@ class ChatCompletionsProvider:
         dashscope: bool = False, async_job: bool = False,
         emit: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        """Uma chamada HTTP ao provedor; registra o uso e traduz as falhas em ProviderError."""
+        """Uma chamada ao provedor com retry de falha transitória (429/5xx/rede).
+
+        Não repete depois que texto já foi emitido ao vivo, nem erro de cliente.
+        """
+        emitted = False
+
+        def tracking(text: str) -> None:
+            nonlocal emitted
+            emitted = emitted or bool(text)
+            if emit is not None:
+                emit(text)
+
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return self._request_once(
+                    path, body, timeout, method=method, dashscope=dashscope,
+                    async_job=async_job, emit=tracking if emit is not None else None,
+                )
+            except _RetryableFailure as exc:
+                if not should_retry(exc.status, attempt, emitted):
+                    if exc.unreachable:
+                        raise ProviderError(self.unreachable) from exc.cause
+                    hint = " Confira a cota e os limites do provedor." if exc.status == 429 else ""
+                    raise ProviderError(
+                        f"O provedor de IA retornou HTTP {exc.status}.{hint}") from exc.cause
+                wait = delay_for(
+                    attempt, retry_after_seconds(exc.retry_after),
+                    jitter=random.uniform(0, 0.3))
+                logger.warning(
+                    "provedor %s falhou (%s); nova tentativa em %.1fs",
+                    self.label, f"HTTP {exc.status}" if exc.status else "rede", wait)
+                time.sleep(wait)
+
+    def _request_once(
+        self, path: str, body: dict[str, Any], timeout: float, *, method: str = "POST",
+        dashscope: bool = False, async_job: bool = False,
+        emit: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Uma tentativa HTTP ao provedor; registra o uso por tentativa."""
         timer = Timer()
         started = time.monotonic()
         try:
@@ -2716,11 +2773,11 @@ class ChatCompletionsProvider:
                     limits=rate_limits(self.label, exc.response.headers),
                 )
             )
-            hint = " Confira a cota e os limites do provedor." if status == 429 else ""
-            raise ProviderError(f"O provedor de IA retornou HTTP {status}.{hint}") from exc
+            raise _RetryableFailure(
+                status, exc.response.headers.get("retry-after"), exc) from exc
         except (httpx.RequestError, httpx.InvalidURL) as exc:
             record(UsageEvent(self.label, str(body.get("model") or self.model), 599, timer.ms()))
-            raise ProviderError(self.unreachable) from exc
+            raise _RetryableFailure(None, None, exc, unreachable=True) from exc
         except (ValueError, TypeError) as exc:
             raise ProviderError(
                 "O provedor de IA retornou uma resposta fora do formato esperado."
