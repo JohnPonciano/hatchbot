@@ -43,6 +43,38 @@ def test_audit_records_who_initiated(database):  # noqa: F811
         assert by_action["tool.executed"] == ("watch", None)
 
 
+def test_login_with_other_companys_password_explains(database):  # noqa: F811
+    ana = login(client())
+    created = ana.post(
+        "/api/platform/companies", json={"name": "Empresa Senha", "email": "chefe@senha.test"})
+    assert created.status_code == 201, created.text
+    second_id = created.json()["company_id"]
+    invited = ana.post(
+        f"/api/platform/companies/{second_id}/invite", json={"email": "ana@demo.local"})
+    assert invited.status_code == 201, invited.text
+    link = invited.json().get("link") or ""
+    token = link.split("#convite=")[-1] if "#convite=" in link else invited.json().get("token")
+    accepted = client().post("/api/auth/invitations/accept", json={
+        "token": token, "name": "Ana Outra", "password": "outra-senha-dessa-empresa"})
+    assert accepted.status_code == 201, accepted.text
+
+    # Senha da Segunda Empresa não entra na Aurora: o erro diz que a senha é outra.
+    aurora = client().post("/api/login", json={
+        "email": "ana@demo.local", "password": "outra-senha-dessa-empresa",
+    })
+    # Sem company_id, a senha só casa na Segunda: login direto nela, sem escolha.
+    assert aurora.status_code == 200, aurora.text
+    assert aurora.json()["company"] == "Empresa Senha"
+
+    ana_company = ana.get("/api/me").json()["company_id"]
+    wrong_company = client().post("/api/login", json={
+        "email": "ana@demo.local", "password": "outra-senha-dessa-empresa",
+        "company_id": ana_company,
+    })
+    assert wrong_company.status_code == 401
+    assert "senha desta empresa é outra" in wrong_company.json()["detail"]
+
+
 def _contents(browser, bot_id):
     chat = browser.get(f"/api/chat?bot_id={bot_id}").json()
     messages = chat if isinstance(chat, list) else chat.get("messages", [])

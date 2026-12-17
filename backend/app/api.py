@@ -1079,6 +1079,13 @@ def _login_candidates(conn: Connection, payload: Login) -> list[dict]:
 def login(payload: Login, response: Response, conn: DB, dot_session: SessionToken = None) -> User:
     candidates = _login_candidates(conn, payload)
     if not candidates:
+        if payload.company_id is not None:
+            probe = _login_candidates(
+                conn, payload.model_copy(update={"company_id": None}))
+            if any(not c.get("_expired") and not c.get("_suspended") for c in probe):
+                raise HTTPException(
+                    401, "A senha desta empresa é outra. Cada empresa tem a sua senha — "
+                         "confira a senha usada nela ou recupere o acesso.")
         raise HTTPException(401, "E-mail ou senha inválidos.")
     if candidates[0].get("_expired"):
         raise HTTPException(
