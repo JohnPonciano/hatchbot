@@ -75,6 +75,21 @@ def test_login_with_other_companys_password_explains(database):  # noqa: F811
     assert "senha desta empresa é outra" in wrong_company.json()["detail"]
 
 
+def test_login_throttles_after_repeated_failures(database):  # noqa: F811
+    from app import api as api_module
+
+    api_module._login_failures.clear()
+    browser = client()
+    for _ in range(api_module.LOGIN_LIMIT):
+        attempt = browser.post("/api/login", json={
+            "email": "ana@demo.local", "password": "senha-errada"})
+        assert attempt.status_code == 401, attempt.text
+    blocked = browser.post("/api/login", json={
+        "email": "ana@demo.local", "password": "senha-errada"})
+    assert blocked.status_code == 429
+    api_module._login_failures.clear()
+
+
 def _contents(browser, bot_id):
     chat = browser.get(f"/api/chat?bot_id={bot_id}").json()
     messages = chat if isinstance(chat, list) else chat.get("messages", [])
