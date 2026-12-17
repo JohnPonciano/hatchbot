@@ -1,14 +1,38 @@
 """HTTPS egress for Chromium, with each connection pinned to a public IP."""
 
 import asyncio
+import base64
 import ipaddress
 import os
 import socket
 from contextlib import suppress
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 HEADER_LIMIT = 16 * 1024
 IDLE_TIMEOUT = 120
+
+
+def _upstream() -> tuple[str, int, bytes] | None:
+    """Proxy de saída opcional (residencial, ex.: BR): (host, porta, Proxy-Authorization).
+
+    Sites com bot manager (Akamai etc.) negam IP de datacenter; com este proxy o
+    túnel sai pelo endereço dele. Sem a variável, o comportamento é o direto.
+    """
+    raw = os.getenv("BROWSER_UPSTREAM_PROXY", "").strip()
+    if not raw:
+        return None
+    parts = urlsplit(raw)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "http" or not host:
+        return None
+    auth = b""
+    if parts.username:
+        creds = f"{unquote(parts.username)}:{unquote(parts.password or '')}"
+        auth = b"Proxy-Authorization: Basic " + base64.b64encode(creds.encode()) + b"\r\n"
+    return host, parts.port or 8080, auth
+
+
+UPSTREAM = _upstream()
 
 
 def public_ip(value: str) -> bool:
@@ -22,14 +46,14 @@ def public_ip(value: str) -> bool:
     return address.is_global and not address.is_multicast and not address.is_reserved
 
 
-async def connect_public(target: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+async def connect_public(target: str, port: int = 443) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     authority = urlsplit("//" + target)
     host = authority.hostname
-    if (not host or authority.username is not None or authority.port != 443
+    if (not host or authority.username is not None or authority.port != port
             or authority.path or authority.query or authority.fragment):
         raise ValueError("Invalid HTTPS authority")
     loop = asyncio.get_running_loop()
-    addresses = await loop.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    addresses = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     # Reject mixed private/public DNS answers. Never resolve the hostname again to connect.
     if not addresses or any(not public_ip(info[4][0]) for info in addresses):
         raise ValueError("Destination must resolve to public addresses")
@@ -53,6 +77,25 @@ async def pipe(source: asyncio.StreamReader, destination: asyncio.StreamWriter) 
         await asyncio.wait_for(destination.drain(), IDLE_TIMEOUT)
 
 
+async def _connect_upstream(target: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    """Túnel via proxy de saída: CONNECT no upstream (com auth) e CONNECT do destino nele."""
+    assert UPSTREAM is not None
+    host, port, auth = UPSTREAM
+    reader, remote = await asyncio.wait_for(connect_public(f"{host}:{port}", port), 12)
+    try:
+        remote.write(
+            f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n".encode() + auth
+            + b"Connection: close\r\n\r\n")
+        await remote.drain()
+        headers = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 12)
+        if b" 200" not in headers.split(b"\r\n", 1)[0]:
+            raise OSError("upstream recusou o túnel")
+    except BaseException:
+        remote.close()
+        raise
+    return reader, remote
+
+
 async def tunnel(client: asyncio.StreamReader, reply: asyncio.StreamWriter) -> None:
     remote = None
     relays = []
@@ -61,7 +104,10 @@ async def tunnel(client: asyncio.StreamReader, reply: asyncio.StreamWriter) -> N
         method, target, version = headers.split(b"\r\n", 1)[0].decode("ascii").split()
         if method != "CONNECT" or version not in {"HTTP/1.0", "HTTP/1.1"}:
             raise ValueError("Only HTTPS is supported")
-        incoming, remote = await asyncio.wait_for(connect_public(target), 12)
+        if UPSTREAM is not None:
+            incoming, remote = await _connect_upstream(target)
+        else:
+            incoming, remote = await asyncio.wait_for(connect_public(target), 12)
         reply.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         await reply.drain()
         relays = [
