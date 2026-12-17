@@ -2741,6 +2741,19 @@ def platform_company(
     return Response(status_code=204)
 
 
+@router.delete("/platform/companies/{company_id}", status_code=204)
+def platform_company_delete(
+    company_id: UUID, conn: DB, user: PlatformAdmin,
+) -> Response:
+    if company_id == user.company_id and not user.company_access:
+        raise HTTPException(409, "Você não pode remover a empresa da sua própria conta por aqui.")
+    try:
+        platform_tools.delete_company(conn, user.id, company_id)
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    return Response(status_code=204)
+
+
 class GrantInput(Payload):
     credits: Annotated[int, Field(ge=1, le=1_000_000)]
     note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
