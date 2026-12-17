@@ -1146,7 +1146,17 @@ def login(
     _login_failures.pop(attempt_key, None)
     if dot_session:
         conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(dot_session),))
-    conn.execute("DELETE FROM sessions WHERE expires_at <= clock_timestamp()")
+    # Limpeza de expiradas só deste usuário: a global varria a tabela inteira no
+    # caminho do login e pendurava a segunda chamada (504 no proxy). A global
+    # roda fora do caminho quente, no worker (jobs.prune_all_sessions).
+    try:
+        with conn.transaction():
+            conn.execute("SET LOCAL lock_timeout = '3s'")
+            conn.execute(
+                "DELETE FROM sessions WHERE user_id = %s AND expires_at <= clock_timestamp()",
+                (row["id"],))
+    except psycopg.Error:
+        logger.warning("Prune de sessões do login falhou; seguindo a entrada.", exc_info=True)
     conn.execute("UPDATE users SET last_seen_at = now() WHERE id = %s", (row["id"],))
     token = secrets.token_urlsafe(32)
     conn.execute(

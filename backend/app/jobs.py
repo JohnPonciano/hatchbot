@@ -1208,6 +1208,25 @@ def process_one(conn: Connection) -> bool:
     return False
 
 
+_last_prune_at = 0.0
+
+
+def prune_all_sessions(conn: Connection) -> None:
+    """Limpeza global de sessões expiradas fora do caminho do login (com timeout de lock)."""
+    global _last_prune_at
+    now = time.monotonic()
+    if now - _last_prune_at < 60:
+        return
+    _last_prune_at = now
+    try:
+        with conn.transaction():
+            conn.execute("SET LOCAL lock_timeout = '3s'")
+            conn.execute("DELETE FROM sessions WHERE expires_at <= clock_timestamp()")
+    except Error:
+        logger.warning("Prune global de sessões falhou; tenta de novo no próximo ciclo.",
+                       exc_info=True)
+
+
 def run_worker(stop: Event) -> None:
     while not stop.is_set():
         try:
@@ -1215,6 +1234,7 @@ def run_worker(stop: Event) -> None:
                 while not stop.is_set():
                     if not process_one(conn):
                         expire_stale_browse(conn)
+                        prune_all_sessions(conn)
                         stop.wait(1)
         except Error:
             logger.exception("Falha no worker de agentes. Nova tentativa em 2 segundos.")
