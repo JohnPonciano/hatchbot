@@ -1219,8 +1219,13 @@ class SwitchCompanyInput(Payload):
 def switch_company(
     payload: SwitchCompanyInput, conn: DB, user: CurrentUser, dot_session: SessionToken = None,
 ) -> User:
-    """Troca a sessão para outra empresa da própria pessoa (mesmo e-mail), sem nova senha."""
-    if not dot_session or user.company_access or user.impersonated_by:
+    """Troca a sessão para outra empresa da própria pessoa (mesmo e-mail), sem nova senha.
+
+    De uma sessão de acesso via Plataforma (shadow) também vale — mas só para
+    empresa em que a pessoa tem conta própria: o shadow encerra e a sessão
+    passa a ser a da conta escolhida.
+    """
+    if not dot_session or user.impersonated_by:
         raise HTTPException(409, "Saia do acesso atual antes de trocar de empresa.")
     with conn.transaction():
         target = conn.execute(
@@ -1233,8 +1238,8 @@ def switch_company(
             raise HTTPException(404, "Empresa não encontrada para este usuário.")
         changed = conn.execute(
             """UPDATE sessions SET user_id = %s, active_company_id = NULL
-               WHERE token_hash = %s AND active_company_id IS NULL RETURNING token_hash""",
-            (target["id"], token_hash(dot_session)),
+               WHERE token_hash = %s AND user_id = %s RETURNING token_hash""",
+            (target["id"], token_hash(dot_session), user.id),
         ).fetchone()
         if changed is None:
             raise HTTPException(409, "Sessão atual não permite trocar de empresa.")
@@ -2778,6 +2783,19 @@ def platform_company(
                 platform_tools.update_details(
                     conn, user.id, company_id, payload.name, payload.notes
                 )
+    except platform.PlatformError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    return Response(status_code=204)
+
+
+@router.delete("/platform/companies/{company_id}", status_code=204)
+def platform_company_delete(
+    company_id: UUID, conn: DB, user: PlatformAdmin,
+) -> Response:
+    if company_id == user.company_id and not user.company_access:
+        raise HTTPException(409, "Você não pode remover a empresa da sua própria conta por aqui.")
+    try:
+        platform_tools.delete_company(conn, user.id, company_id)
     except platform.PlatformError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
     return Response(status_code=204)

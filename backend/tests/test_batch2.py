@@ -90,6 +90,68 @@ def test_login_throttles_after_repeated_failures(database):  # noqa: F811
     api_module._login_failures.clear()
 
 
+def test_delete_company_removes_tree_and_refuses_own(database):  # noqa: F811
+    ana = login(client())
+    own_company = ana.get("/api/me").json()["company_id"]
+    refused = ana.delete(f"/api/platform/companies/{own_company}")
+    assert refused.status_code == 409, refused.text
+
+    created = ana.post("/api/platform/companies", json={
+        "name": "Empresa Apagar", "email": "dono@apagar.test"})
+    assert created.status_code == 201, created.text
+    target_id = created.json()["company_id"]
+    invited = ana.post(f"/api/platform/companies/{target_id}/invite",
+                       json={"email": "dono@apagar.test"})
+    assert invited.status_code == 201, invited.text
+    link = invited.json().get("link") or ""
+    token = link.split("#convite=")[-1] if "#convite=" in link else invited.json().get("token")
+    accepted = client().post("/api/auth/invitations/accept", json={
+        "token": token, "name": "Dono Apagar", "password": "senha-do-dono-123"})
+    assert accepted.status_code == 201, accepted.text
+
+    owner = client()
+    logged = owner.post("/api/login", json={
+        "email": "dono@apagar.test", "password": "senha-do-dono-123"})
+    assert logged.status_code == 200, logged.text
+    bot_id = new_bot(owner, "Bot Apagar")
+    sent = owner.post("/api/chat", json={"bot_id": bot_id, "content": "oi"})
+    assert sent.status_code == 204, sent.text
+
+    deleted = ana.delete(f"/api/platform/companies/{target_id}")
+    assert deleted.status_code == 204, deleted.text
+    with database() as conn:
+        assert conn.execute(
+            "SELECT 1 FROM companies WHERE id = %s", (target_id,)).fetchone() is None
+        assert conn.execute(
+            "SELECT 1 FROM users WHERE company_id = %s", (target_id,)).fetchone() is None
+        assert conn.execute(
+            "SELECT 1 FROM bots WHERE company_id = %s", (target_id,)).fetchone() is None
+    # O dono não entra mais; a auditoria guardou o registro (sem empresa vinculada).
+    assert client().post("/api/login", json={
+        "email": "dono@apagar.test", "password": "senha-do-dono-123"}).status_code == 401
+    audit_rows = ana.get("/api/platform/audit?action=company.deleted").json()
+    assert any("Empresa Apagar" in row["subject"] for row in audit_rows)
+
+
+def test_switch_company_from_platform_access_session(database):  # noqa: F811
+    ana = login(client())
+    own_company = ana.get("/api/me").json()["company_id"]
+    created = ana.post("/api/platform/companies", json={
+        "name": "Empresa Shadow", "email": "chefe@shadow.test"})
+    assert created.status_code == 201, created.text
+    target_id = created.json()["company_id"]
+
+    accessed = ana.post(f"/api/platform/companies/{target_id}/access")
+    assert accessed.status_code == 200, accessed.text
+    assert ana.get("/api/me").json()["company_id"] == target_id
+
+    # Da sessão de acesso (shadow), trocar para a própria empresa encerra o shadow.
+    switched = ana.post("/api/me/switch-company", json={"company_id": own_company})
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["company_id"] == own_company
+    assert ana.get("/api/me").json()["company_id"] == own_company
+
+
 def _contents(browser, bot_id):
     chat = browser.get(f"/api/chat?bot_id={bot_id}").json()
     messages = chat if isinstance(chat, list) else chat.get("messages", [])

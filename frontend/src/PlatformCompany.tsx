@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, Bot, Building2, LogIn, LogOut, Mail, RotateCcw, Send, X } from 'lucide-react'
+import { AlertTriangle, Ban, Bot, Building2, LogIn, LogOut, Mail, RotateCcw, Send, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from './api'
@@ -111,6 +111,10 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
             void run(() => api.platformEndCompanySessions(data.id), `Sessões de ${data.name} encerradas.`)
           }}><LogOut size={15} /> Desconectar todos</button>
           <button className="text-button" onClick={() => onShowErrors(data.id)}><AlertTriangle size={15} /> Ver erros</button>
+          {!own && <button className="text-button danger-text" onClick={() => {
+            if (!window.confirm(`Remover ${data.name} e TODOS os dados dela (usuários, bots, conversas)? Isso não tem volta.`)) return
+            void run(async () => { await api.deleteCompany(data.id); onClose() }, `${data.name} removida.`)
+          }}><Trash2 size={15} /> Remover empresa</button>}
           {!own && <button className="text-button" disabled={suspended} onClick={() => {
             if (!window.confirm(`Acessar ${data.name} como super admin por até 1 hora? Você entra com a sua conta, com papel de administradora da empresa, e isso fica registrado.`)) return
             void run(async () => {
