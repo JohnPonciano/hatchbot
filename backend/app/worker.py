@@ -4,7 +4,7 @@ import time
 
 from psycopg import Error
 
-from . import computer, heartbeat, platform_tools, routines
+from . import briefing, computer, heartbeat, platform_tools, routines
 from .actions import run_routine_action
 from .auth import demo_mode
 from .computer import Checks
@@ -166,7 +166,9 @@ def main() -> None:
                     ran_push = process_delivery(conn)
                     ran_watch = poll_one(conn, demo_mode())
                     ran_triage = triage_one(conn, demo_mode())
-                    if not (ran_task or ran_routine or ran_push or ran_watch or ran_triage):
+                    ran_briefing = briefing.send_due(conn)
+                    if not (ran_task or ran_routine or ran_push or ran_watch or ran_triage
+                            or ran_briefing):
                         time.sleep(1)
         except Error:
             logger.exception(

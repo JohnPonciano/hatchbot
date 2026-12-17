@@ -74,7 +74,7 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | MemoryProposalPayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | MemoryProposalPayload | ShowCardPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
@@ -361,6 +361,21 @@ export interface MemoryProposalPayload {
   memory_id: string
   fact: string
   status: 'pending' | 'confirmed' | 'rejected'
+}
+
+/** Cartão generativo do bot: gráfico, tabela ou indicadores desenhados pelo front. */
+export interface ShowCardPayload {
+  action: 'show_card'
+  card: {
+    type: 'chart' | 'table' | 'kpis'
+    title: string
+    unit?: string
+    labels?: string[]
+    values?: number[]
+    columns?: string[]
+    rows?: string[][]
+    items?: { label: string; value: string; delta?: string }[]
+  }
 }
 
 export interface McpCallPayload {
@@ -1169,6 +1184,9 @@ export const api = {
   pinBot: (id: string, pinned: boolean) =>
     request<{ id: string; pinned: boolean }>(`/bots/${id}/pin`, { method: 'POST', body: { pinned } }),
   integration: (signal?: AbortSignal) => request<IntegrationStatus>('/integrations', { signal }),
+  briefing: (signal?: AbortSignal) => request<{ enabled: boolean }>('/me/briefing', { signal }),
+  setBriefing: (enabled: boolean) =>
+    request<{ enabled: boolean }>('/me/briefing', { method: 'PUT', body: { enabled } }),
   googlePlugin: (signal?: AbortSignal) => request<GooglePluginStatus>('/plugins/google', { signal }),
   connectGoogle: (product?: GoogleProduct) =>
     request<{ url: string }>('/plugins/google/connect', { method: 'POST', body: product ? { product } : {} }),

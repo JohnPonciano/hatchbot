@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Check, CircleCheck, ClipboardList, Repeat, TriangleAlert, X } from 'lucide-react'
-import type { ApprovalPayload, ApprovalStatus, ResultPayload } from './api'
+import type { ApprovalPayload, ApprovalStatus, ResultPayload, ShowCardPayload } from './api'
 
 const timeFormat = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 export const intervals = [
@@ -9,6 +9,57 @@ export const intervals = [
   { minutes: 10080, label: 'Toda semana' },
   { minutes: 2, label: 'A cada 2 min (demo)' },
 ]
+
+const numberFmt = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 })
+
+function formatValue(value: number, unit?: string) {
+  const text = numberFmt.format(value)
+  if (!unit) return text
+  return ['R$', 'US$', '€', '$'].includes(unit) ? `${unit} ${text}` : `${text} ${unit}`
+}
+
+/** Cartão generativo do bot: gráfico de barras, tabela ou indicadores (dados já validados no servidor). */
+export function ShowCardView({ payload }: { payload: ShowCardPayload }) {
+  const card = payload.card
+  const title = card.title || 'Cartão'
+  if (card.type === 'chart' && card.labels?.length && card.values?.length) {
+    const max = Math.max(...card.values.map(value => Math.abs(value)), 1)
+    return <div className="card show-card">
+      <div className="card-heading"><strong>{title}</strong></div>
+      <div className="show-chart" role="img" aria-label={`Gráfico ${title}`}>
+        {card.values.map((value, index) => <div key={index} className="show-bar-col">
+          <span className="show-bar-value">{formatValue(value, card.unit)}</span>
+          <div className="show-bar" style={{ height: `${Math.max(4, Math.abs(value) / max * 100)}%` }} />
+          <span className="show-bar-label">{card.labels?.[index] ?? ''}</span>
+        </div>)}
+      </div>
+    </div>
+  }
+  if (card.type === 'table' && card.columns?.length && card.rows?.length) {
+    return <div className="card show-card">
+      <div className="card-heading"><strong>{title}</strong></div>
+      <div className="show-table-wrap"><table className="show-table">
+        <thead><tr>{card.columns.map((column, index) => <th key={index}>{column}</th>)}</tr></thead>
+        <tbody>{card.rows.map((row, rowIndex) => <tr key={rowIndex}>
+          {row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}
+        </tr>)}</tbody>
+      </table></div>
+    </div>
+  }
+  if (card.type === 'kpis' && card.items?.length) {
+    return <div className="card show-card">
+      <div className="card-heading"><strong>{title}</strong></div>
+      <div className="show-kpis">
+        {card.items.map((item, index) => <div key={index} className="show-kpi">
+          <span className="show-kpi-label">{item.label}</span>
+          <span className="show-kpi-value">{item.value}</span>
+          {item.delta && <span className={`show-kpi-delta ${item.delta.startsWith('-') || item.delta.includes('▼') ? 'down' : 'up'}`}>{item.delta}</span>}
+        </div>)}
+      </div>
+    </div>
+  }
+  return null
+}
 
 export function StatusLine({ text, live }: { text: string; live: boolean }) {
   return <div className={`status-line ${live ? 'live' : ''}`}>
