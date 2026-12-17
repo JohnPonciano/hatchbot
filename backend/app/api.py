@@ -1878,6 +1878,11 @@ def control_bot_agent(bot_id: UUID, payload: AgentCommand, conn: DB, user: Curre
         state = browser.agent_control(bot_id, payload.command)
     except browser.BrowserUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
+    if payload.command == "stop":
+        # O serviço pode já não ter agente (morreu/reiniciou): conclui o job e o
+        # cartão no banco para a tela sair do "running" órfão.
+        with conn.transaction():
+            jobs.stop_bot_browse(conn, bot_id)
     return {"active": not state.get("gone"), "paused": bool(state.get("paused"))}
 
 
