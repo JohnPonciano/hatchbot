@@ -518,12 +518,20 @@ def stop_bot_browse(conn: Connection, bot_id: UUID) -> int:
     return stopped
 
 
+_last_expire_at = 0.0
+
+
 def expire_stale_browse(conn: Connection) -> bool:
-    """Navegação 'running' há mais de 30 min é órfã (o agente tem teto de 15):
+    """Navegação parada há mais de 30 min é órfã (o agente tem teto de 15):
     conclui o cartão para não ficar girando para sempre na tela."""
+    global _last_expire_at
+    now = time.monotonic()
+    if now - _last_expire_at < 60:
+        return False
+    _last_expire_at = now
     rows = conn.execute(
         """SELECT j.* FROM agent_jobs j
-           WHERE j.kind = 'browse' AND j.state = 'running'
+           WHERE j.kind = 'browse' AND j.state <> 'finished'
              AND j.created_at < clock_timestamp() - interval '30 minutes'""",
     ).fetchall()
     for row in rows:
@@ -1144,6 +1152,7 @@ def push_work(conn: Connection, job: dict, owner: IntegrationOwner) -> None:
 
 
 def process_one(conn: Connection) -> bool:
+    expire_stale_browse(conn)
     with conn.transaction():
         candidates = conn.execute(
             """SELECT j.id, j.bot_id FROM agent_jobs j JOIN conversations c ON c.id = j.conversation_id

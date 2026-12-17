@@ -49,3 +49,28 @@ def test_resolve_asks_supervisor_once_and_caches(monkeypatch):
     again_url, _ = browser._resolve(BOT)
     assert again_url == url
     assert len(calls) == 1  # cache de 10s: não pergunta de novo a cada passo
+
+
+def test_resolve_falls_back_to_single_service_when_supervisor_is_down(monkeypatch):
+    monkeypatch.setenv("BROWSER_SUPERVISOR_URL", "http://supervisor:9100")
+    monkeypatch.setenv("BROWSER_TOKEN", "mestre")
+    monkeypatch.setenv("BROWSER_URL", "http://browser:9000")
+    browser._machine_cache.clear()
+    browser._supervisor_down_until = 0.0
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(503, json={})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        browser.httpx, "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+    url, headers = browser._resolve(BOT)
+    assert url == "http://browser:9000"
+    assert headers == {"X-Browser-Token": "mestre"}
+    # Janela de 30s sem martelar o supervisor que caiu.
+    again_url, _ = browser._resolve(BOT)
+    assert again_url == url
+    assert len(calls) == 1

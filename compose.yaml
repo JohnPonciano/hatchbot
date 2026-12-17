@@ -109,7 +109,7 @@ services:
       DOT_PLATFORM_ADMINS: ${DOT_PLATFORM_ADMINS:-}
       DOT_INTEGRATIONS_KEY_FILE: /var/lib/dot-secrets/integrations.key
       BROWSER_URL: http://browser:9000
-      BROWSER_SUPERVISOR_URL: ${BROWSER_SUPERVISOR_URL:-}
+      BROWSER_SUPERVISOR_URL: ${BROWSER_SUPERVISOR_URL:-http://browser-supervisor:9100}
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/v1}
       LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
@@ -195,7 +195,7 @@ services:
       CREDIT_PRICE_AVANCADO: ${CREDIT_PRICE_AVANCADO:-}
       DOT_INTEGRATIONS_KEY_FILE: /var/lib/dot-secrets/integrations.key
       BROWSER_URL: http://browser:9000
-      BROWSER_SUPERVISOR_URL: ${BROWSER_SUPERVISOR_URL:-}
+      BROWSER_SUPERVISOR_URL: ${BROWSER_SUPERVISOR_URL:-http://browser-supervisor:9100}
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/v1}
       LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
@@ -274,7 +274,7 @@ services:
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
       # Conferência periódica do computador do bot: o worker liga o navegador e desliga depois.
       BROWSER_URL: http://browser:9000
-      BROWSER_SUPERVISOR_URL: ${BROWSER_SUPERVISOR_URL:-}
+      BROWSER_SUPERVISOR_URL: ${BROWSER_SUPERVISOR_URL:-http://browser-supervisor:9100}
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
       WORKER_COMPUTER_CHECKS: ${WORKER_COMPUTER_CHECKS:-2}
     extra_hosts:

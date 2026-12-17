@@ -1894,15 +1894,17 @@ async def voice_call(websocket: WebSocket, bot_id: UUID | None = None) -> None:
 def control_bot_agent(bot_id: UUID, payload: AgentCommand, conn: DB, user: CurrentUser) -> dict:
     """Assumir controle, devolver ao bot ou parar o modo agente pelo chat."""
     owned_bot(conn, user, bot_id)
+    if payload.command == "stop":
+        # Banco primeiro: se o serviço estiver travado, o cartão/job conclui igual
+        # e a tela sai do "running" órfão na hora (o resto é best-effort).
+        with conn.transaction():
+            jobs.stop_bot_browse(conn, bot_id)
     try:
         state = browser.agent_control(bot_id, payload.command)
     except browser.BrowserUnavailable as exc:
+        if payload.command == "stop":
+            return {"active": False, "paused": False}
         raise HTTPException(503, str(exc)) from exc
-    if payload.command == "stop":
-        # O serviço pode já não ter agente (morreu/reiniciou): conclui o job e o
-        # cartão no banco para a tela sair do "running" órfão.
-        with conn.transaction():
-            jobs.stop_bot_browse(conn, bot_id)
     return {"active": not state.get("gone"), "paused": bool(state.get("paused"))}
 
 
