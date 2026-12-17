@@ -3,7 +3,8 @@
 from psycopg.types.json import Jsonb
 
 from app import jobs
-from tests.test_flow import database, pytestmark  # noqa: F401
+from tests.test_flow import database  # noqa: F401
+from tests.test_flow import pytestmark as needs_database
 
 pytestmark = needs_database
 
