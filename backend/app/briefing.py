@@ -130,14 +130,18 @@ def send_due(conn: Connection, now: datetime | None = None) -> bool:
     if local.weekday() >= 5 or local.hour < BRIEFING_HOUR:
         return False
     today = local.date()
-    users = conn.execute(
-        """SELECT u.id, u.company_id, u.last_briefing_on FROM users u
-           JOIN companies c ON c.id = u.company_id
-           WHERE u.briefing_enabled AND u.disabled_at IS NULL
-             AND (u.last_briefing_on IS DISTINCT FROM %s::date)
-             AND NOT c.is_demo AND c.suspended_at IS NULL""",
-        (today,),
-    ).fetchall()
+    # Leitura em transação própria: um SELECT solto abre transação implícita, e o
+    # `with conn.transaction()` abaixo vira só savepoint — nada commita e a linha de
+    # `users` fica travada (login caía em lock timeout).
+    with conn.transaction():
+        users = conn.execute(
+            """SELECT u.id, u.company_id, u.last_briefing_on FROM users u
+               JOIN companies c ON c.id = u.company_id
+               WHERE u.briefing_enabled AND u.disabled_at IS NULL
+                 AND (u.last_briefing_on IS DISTINCT FROM %s::date)
+                 AND NOT c.is_demo AND c.suspended_at IS NULL""",
+            (today,),
+        ).fetchall()
     sent = False
     for user in users:
         if not due_on(user["last_briefing_on"], today=today, hour=local.hour, weekday=local.weekday()):

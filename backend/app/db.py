@@ -1,12 +1,15 @@
+import logging
 import os
 import re
 from pathlib import Path
 
 import psycopg
 from psycopg import sql
+from psycopg.pq import TransactionStatus
 from psycopg.rows import DictRow, dict_row
 
 Connection = psycopg.Connection[DictRow]
+logger = logging.getLogger(__name__)
 
 
 def schema() -> str | None:
@@ -31,6 +34,15 @@ def connect(database_url: str | None = None) -> Connection:
         conn.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(name)))
         conn.commit()
     return conn
+
+
+def close_leftover_transaction(conn: Connection, where: str) -> None:
+    """Rede de segurança do loop: nenhuma volta pode terminar com transação implícita
+    aberta, senão os `conn.transaction()` seguintes viram savepoints e as travas
+    ficam presas para sempre."""
+    if conn.info.transaction_status == TransactionStatus.INTRANS:
+        logger.warning("%s: transação implícita aberta no fim da volta; commitando.", where)
+        conn.commit()
 
 
 def migrate(conn: Connection) -> None:
