@@ -159,6 +159,18 @@ def _evict_oldest_idle() -> bool:
     return False
 
 
+def _legacy_volume() -> str | None:
+    """Volume do serviço único antigo (browser-profiles), para migrar logins na 1ª subida."""
+    status, volumes = client.request("GET", "/volumes")
+    if status != 200 or not isinstance(volumes, dict):
+        return None
+    for item in volumes.get("Volumes") or []:
+        name = str(item.get("Name") or "")
+        if "browser-profiles" in name and not name.startswith("zaizai-profiles-"):
+            return name
+    return None
+
+
 def ensure_machine(bot_id: str) -> dict:
     name = machine_name(bot_id)
     info = _find(bot_id)
@@ -167,18 +179,24 @@ def ensure_machine(bot_id: str) -> dict:
             raise HTTPException(503, "Limite de máquinas simultâneas atingido.")
         volume = f"zaizai-profiles-{bot_id}"
         client.request("POST", "/volumes/create", {"Name": volume})
+        binds = [f"{volume}:/profiles"]
+        env = [
+            f"BROWSER_TOKEN={machine_token(bot_id)}",
+            "PROFILE_DIR=/profiles",
+            f"BROWSER_EGRESS_PROXY={EGRESS_PROXY}",
+            "BROWSER_MAX_SESSIONS=4",
+            "BROWSER_IDLE_SECONDS=120",
+        ]
+        legacy = _legacy_volume()
+        if legacy:
+            binds.append(f"{legacy}:/legacy-profiles:ro")
+            env.append("LEGACY_PROFILE_ROOT=/legacy-profiles")
         body = {
             "Image": _machine_image(),
-            "Env": [
-                f"BROWSER_TOKEN={machine_token(bot_id)}",
-                "PROFILE_DIR=/profiles",
-                f"BROWSER_EGRESS_PROXY={EGRESS_PROXY}",
-                "BROWSER_MAX_SESSIONS=4",
-                "BROWSER_IDLE_SECONDS=120",
-            ],
+            "Env": env,
             "Labels": {"zaizai.bot": bot_id},
             "HostConfig": {
-                "Binds": [f"{volume}:/profiles"],
+                "Binds": binds,
                 "ShmSize": 268435456,
                 "NetworkMode": _machine_network(),
                 "RestartPolicy": {"Name": "no"},
