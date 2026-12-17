@@ -988,9 +988,27 @@ def retired_marker(key: str) -> Path:
     return PROFILE_DIR / ".retired" / key
 
 
+LEGACY_PROFILE_ROOT = Path(os.getenv("LEGACY_PROFILE_ROOT", "/legacy-profiles"))
+
+
 def profile_path(key: str) -> Path:
     """Pasta do perfil de um bot. A chave é sempre um UUID: nada de caminho vindo de fora."""
     return PROFILE_DIR / str(UUID(key))
+
+
+def adopt_legacy_profile(profile: Path) -> None:
+    """Primeira subida como máquina própria: copia o perfil do serviço único, se houver.
+
+    O volume antigo (browser-profiles) é montado read-only em LEGACY_PROFILE_ROOT
+    pelo supervisor; perfil novo vazio com pasta legada correspondente recebe a
+    cópia inteira (logins/cookies preservados), e a legada nunca é apagada daqui.
+    """
+    if profile.exists() and any(profile.iterdir()):
+        return
+    legacy = LEGACY_PROFILE_ROOT / profile.name
+    if legacy.is_dir() and any(legacy.iterdir()):
+        shutil.copytree(legacy, profile, dirs_exist_ok=True)
+        logger.info("perfil migrado do serviço único bot=%s", profile.name)
 
 
 def clear_stale_locks(profile: Path) -> None:
@@ -1040,6 +1058,7 @@ async def get_session(key: str) -> Session:
             await close_session(idle[0].key)
         assert playwright is not None
         profile = profile_path(key)
+        await asyncio.to_thread(adopt_legacy_profile, profile)
         await asyncio.to_thread(clear_stale_locks, profile)
         # Porta CDP por bot: o motor browser-use (opcional) conecta ao MESMO Chromium que o
         # painel transmite, compartilhando login/cookies com a tela ao vivo.

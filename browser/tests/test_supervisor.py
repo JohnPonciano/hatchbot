@@ -51,6 +51,8 @@ class FakeDocker:
         if method == "DELETE" and len(parts) == 2 and parts[0] == "containers":
             self.containers = {n: c for n, c in self.containers.items() if c["Id"] != parts[1]}
             return 204, {}
+        if method == "GET" and parts == ["volumes"]:
+            return 200, {"Volumes": [{"Name": name} for name in sorted(self.volumes)]}
         if method == "POST" and parts == ["volumes", "create"]:
             self.volumes.add(body["Name"])
             return 201, {"Name": body["Name"]}
@@ -105,6 +107,14 @@ def test_cap_evicts_oldest_idle_machine(fake, monkeypatch):
     states = {name: c["Running"] for name, c in fake.containers.items()}
     assert states[supervisor.machine_name(BOT_B)] is True
     assert states[supervisor.machine_name(BOT_A)] is False
+
+
+def test_ensure_binds_legacy_profiles_read_only_when_present(fake):
+    fake.volumes.add("proj_browser-profiles")
+    supervisor.ensure_machine(BOT_A)
+    container = next(iter(fake.containers.values()))
+    assert "proj_browser-profiles:/legacy-profiles:ro" in container["Binds"]
+    assert "LEGACY_PROFILE_ROOT=/legacy-profiles" in container["Env"]
 
 
 def test_delete_retire_removes_container_and_volume(fake):
