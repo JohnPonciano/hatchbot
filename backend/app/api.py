@@ -1104,10 +1104,11 @@ def _login_failed(key: str) -> None:
 
 @router.post("/login")
 def login(
-    request: Request, payload: Login, response: Response, conn: DB,
-    dot_session: SessionToken = None,
+    payload: Login, response: Response, conn: DB,
+    dot_session: SessionToken = None, request: Request | None = None,
 ) -> User:
-    attempt_key = f"{payload.email.lower()}|{client_ip(request)}"
+    # request por último e opcional: convites aceitos chamam login() por dentro.
+    attempt_key = f"{payload.email.lower()}|{client_ip(request) if request is not None else 'internal'}"
     if _login_blocked(attempt_key):
         raise HTTPException(
             429, "Muitas tentativas de login. Aguarde alguns minutos e tente de novo.")
