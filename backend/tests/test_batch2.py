@@ -75,6 +75,25 @@ def test_login_with_other_companys_password_explains(database):  # noqa: F811
     assert "senha desta empresa é outra" in wrong_company.json()["detail"]
 
 
+def test_switch_company_from_platform_access_session(database):  # noqa: F811
+    ana = login(client())
+    own_company = ana.get("/api/me").json()["company_id"]
+    created = ana.post("/api/platform/companies", json={
+        "name": "Empresa Shadow", "email": "chefe@shadow.test"})
+    assert created.status_code == 201, created.text
+    target_id = created.json()["company_id"]
+
+    accessed = ana.post(f"/api/platform/companies/{target_id}/access")
+    assert accessed.status_code == 200, accessed.text
+    assert ana.get("/api/me").json()["company_id"] == target_id
+
+    # Da sessão de acesso (shadow), trocar para a própria empresa encerra o shadow.
+    switched = ana.post("/api/me/switch-company", json={"company_id": own_company})
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["company_id"] == own_company
+    assert ana.get("/api/me").json()["company_id"] == own_company
+
+
 def _contents(browser, bot_id):
     chat = browser.get(f"/api/chat?bot_id={bot_id}").json()
     messages = chat if isinstance(chat, list) else chat.get("messages", [])
