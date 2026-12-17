@@ -1,4 +1,4 @@
-import { Brain, Check, KeyRound, LogOut, ShieldCheck, Trash2, UserRound } from 'lucide-react'
+import { Brain, Check, KeyRound, LogOut, ShieldCheck, Sunrise, Trash2, UserRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
@@ -227,6 +227,48 @@ function MemoryPanel({ readOnly, onExpired }: { readOnly: boolean; onExpired: ()
   </div>
 }
 
+/** Briefing matinal consolidado (Chief of Staff) na conversa principal. */
+function BriefingPanel({ readOnly, onExpired }: { readOnly: boolean; onExpired: () => void }) {
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.briefing(controller.signal).then(result => setEnabled(result.enabled)).catch((failure: unknown) => {
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+    })
+    return () => controller.abort()
+  }, [onExpired])
+
+  async function toggle(on: boolean) {
+    setBusy(true)
+    setError('')
+    try {
+      const result = await api.setBriefing(on)
+      setEnabled(result.enabled)
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onExpired()
+      else setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (enabled === null) return null
+  return <div className="bot-editor">
+    <h2><Sunrise size={18} /> Briefing da manhã</h2>
+    <p className="muted">Segunda a sexta às 8h, um resumo só na conversa principal: agenda de hoje,
+      e-mails não lidos, tarefas e o que os bots fizeram durante a noite.</p>
+    <label className="plugin-switch-row">
+      <span>{enabled ? 'Briefing ligado' : 'Briefing desligado'}</span>
+      <input type="checkbox" className="plugin-switch" checked={enabled} disabled={readOnly || busy}
+        aria-label="Briefing da manhã" onChange={event => void toggle(event.target.checked)} />
+    </label>
+    {error && <div className="feedback" role="alert">{error}</div>}
+  </div>
+}
+
 /** Permissões salvas nos cartões de aprovação: a ferramenta roda sem perguntar de novo. */
 function ApprovalRulesPanel({ readOnly, onExpired }: { readOnly: boolean; onExpired: () => void }) {
   const [items, setItems] = useState<ApprovalRule[] | null>(null)
@@ -326,5 +368,6 @@ export function ProfileView({ user, onUser, onExpired }: {
     <AgentDocsPanel readOnly={support} onExpired={onExpired} />
     <MemoryPanel readOnly={support} onExpired={onExpired} />
     <ApprovalRulesPanel readOnly={support} onExpired={onExpired} />
+    <BriefingPanel readOnly={support} onExpired={onExpired} />
   </section>
 }

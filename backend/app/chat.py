@@ -9,7 +9,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import attachments, context_room, memory as bot_memory, public_pages, python_sandbox
+from . import attachments, cards, context_room, memory as bot_memory, public_pages, python_sandbox
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
@@ -45,6 +45,7 @@ from .providers import (
     FileContext,
     Forget,
     MakeFile,
+    ShowCard,
     Memory,
     Remember,
     Reply,
@@ -783,6 +784,23 @@ def run_turn(
                 if artifact_text:
                     result.result = f"{artifact_text}\n\n{result.result}"
             keep_going(bot, result)
+            continue
+
+        if isinstance(decision, ShowCard):
+            step(bot, "Montando o cartão…")
+            spec = cards.sanitize_card(decision.card.model_dump())
+            if spec is not None:
+                with publish():
+                    post(conn, conversation_id, spec["title"] or "Cartão", bot_name, "result",
+                         {"action": "show_card", "card": spec})
+                keep_going(bot, ToolResult(
+                    server="ZaiZai", tool="show_card",
+                    result=(f"Mostrei o cartão '{spec['title']}' para a pessoa. "
+                            "Comente os destaques na resposta final, sem repetir os dados inteiros.")))
+            else:
+                keep_going(bot, ToolResult(
+                    server="ZaiZai", tool="show_card", error=True,
+                    result="O cartão veio sem dados aproveitáveis. Responda em texto ou monte outro com números reais."))
             continue
 
         if isinstance(decision, (Remember, Forget)):

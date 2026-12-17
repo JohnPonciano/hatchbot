@@ -914,6 +914,26 @@ def voice_prefs(conn: Connection, user: User, bot_id: UUID | None) -> dict:
     return choice
 
 
+class BriefingPref(Payload):
+    enabled: bool
+
+
+@router.get("/me/briefing")
+def briefing_get(conn: DB, user: CurrentUser) -> dict:
+    row = conn.execute(
+        "SELECT briefing_enabled FROM users WHERE id = %s", (user.id,)).fetchone()
+    return {"enabled": bool(row and row["briefing_enabled"])}
+
+
+@router.put("/me/briefing")
+def briefing_put(payload: BriefingPref, conn: DB, user: CurrentUser) -> dict:
+    with conn.transaction():
+        conn.execute(
+            "UPDATE users SET briefing_enabled = %s WHERE id = %s",
+            (payload.enabled, user.id))
+    return {"enabled": payload.enabled}
+
+
 @router.get("/voice/prefs")
 def get_voice_prefs(conn: DB, user: CurrentUser, bot_id: UUID | None = None) -> dict:
     with conn.transaction():

@@ -9,7 +9,7 @@ import { api, ApiError, errorMessage } from './api'
 import { Markdown } from './Markdown'
 import { ClearContextDialog, ContextMeter } from './ChatContext'
 import type { ChatContextUsage, ChatState } from './api'
-import type { AlertPayload, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, MemoryProposalPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, Task, User, WatchProposal } from './api'
+import type { AlertPayload, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, MemoryProposalPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, ShowCardPayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { RoutineCard, RoutineDialog, RoutineForm, scheduleLabel } from './Routines'
 import { InstallMcpCard, McpCallCard } from './Mcp'
@@ -18,7 +18,7 @@ import { DevCard } from './Dev'
 import { modeText } from './Credits'
 import { PlatformView } from './Platform'
 import { SystemBanners } from './SystemBanners'
-import { ApprovalCard, intervals, ResultCard, StatusLine } from './Cards'
+import { ApprovalCard, ShowCardView, intervals, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
 import { BotActionsMenu, DeleteBotDialog } from './BotActions'
 import { ChatMessageArticle, EditMessageDialog, MessageMenu, copyMessageText } from './MessageActions'
@@ -26,7 +26,7 @@ import type { MessageAnchor } from './MessageActions'
 import type { BotMenuAnchor } from './BotActions'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
 import { BrowseCard, BuiltinOutput, ComposerExtras, FILE_ACCEPT, IMAGE_ACCEPT, isBuiltin, isUserExtras, MessageExtras, PlusMenu, useUploads } from './ChatExtras'
-import { Creature } from './Egg'
+import { BotAvatar, Creature } from './Egg'
 import { useVoiceConfig, VoiceCall, VoiceInput } from './Voice'
 import type { Mood } from './Egg'
 import { DelegationCard, DelegationDialog } from './Delegation'
@@ -795,6 +795,8 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                     : message.payload?.action === 'memory_proposal' && message.payload && 'memory_id' in message.payload
                       ? <MemoryProposalCard payload={message.payload as MemoryProposalPayload}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
+                    : message.payload?.action === 'show_card' && message.payload && 'card' in message.payload
+                      ? <ShowCardView payload={message.payload as ShowCardPayload} />
                     : (message.kind === 'mcp' || message.payload?.action === 'mcp_call' || message.payload?.action === 'google_call') && message.payload && 'tool' in message.payload
                       ? <McpCallCard payload={message.payload as McpCallPayload} approvalId={message.approval_id}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
@@ -1320,7 +1322,18 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const [botMenu, setBotMenu] = useState<BotMenuAnchor | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<Bot | null>(null)
   const dismissBotMenu = useCallback(() => setBotMenu(null), [])
-  const [browsing, setBrowsing] = useState<BrowseTarget | null>(null)
+  // Navegadores abertos (um por bot): ficam montados em abas para assistir a
+  // dois bots trabalhando ao mesmo tempo, cada um com seu stream.
+  const [browsers, setBrowsers] = useState<BrowseTarget[]>([])
+  const [activeBrowser, setActiveBrowser] = useState<string | null>(null)
+  const openBrowser = useCallback((target: BrowseTarget) => {
+    setBrowsers(current => [...current.filter(item => item.id !== target.id), target])
+    setActiveBrowser(target.id)
+  }, [])
+  const closeBrowser = useCallback((id: string) => {
+    setBrowsers(current => current.filter(item => item.id !== id))
+    setActiveBrowser(current => current === id ? null : current)
+  }, [])
   const [pulse, setPulse] = useState(0)
   // Etapa em que cada bot está agora (Pensando…, Rodando código…), chega ao vivo pelo /api/events.
   const [liveSteps, setLiveSteps] = useState<Record<string, string>>({})
@@ -1375,7 +1388,8 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       } else return
       setRailOpen(false)
       setSettings(false)
-      setBrowsing(null)
+      setBrowsers([])
+      setActiveBrowser(null)
       setHatching(false)
       setError('')
       setPulse(value => value + 1)
@@ -1444,7 +1458,8 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       if (event.type === 'bot_deleted' && typeof botId === 'string') {
         setBots(items => items?.filter(item => item.id !== botId) ?? null)
         setActive(current => current === botId ? HANNI.id : current)
-        setBrowsing(current => current?.id === botId ? null : current)
+        setBrowsers(current => current.filter(item => item.id !== botId))
+        setActiveBrowser(current => current === botId ? null : current)
       }
       if (event.type === 'message' && (botId ?? HANNI.id) === activeRef.current) setPulse(value => value + 1)
       if (event.type === 'message') {
@@ -1597,7 +1612,6 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     setPage(null)
     setError('')
     setSettings(false)
-    setBrowsing(null)
   }
 
   function showBotActions(event: MouseEvent<HTMLButtonElement>, target: Bot) {
@@ -1611,7 +1625,8 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
 
   function removeBotFromWorkspace(botId: string) {
     setBots(items => items?.filter(item => item.id !== botId) ?? null)
-    setBrowsing(current => current?.id === botId ? null : current)
+    setBrowsers(current => current.filter(item => item.id !== botId))
+    setActiveBrowser(current => current === botId ? null : current)
     if (active === botId) {
       setActive(HANNI.id)
       setSettings(false)
@@ -1640,6 +1655,9 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     onLogout()
     if (subscription) void subscription.unsubscribe().catch(() => undefined)
   }
+
+  const shownBrowserId = activeBrowser && browsers.some(item => item.id === activeBrowser)
+    ? activeBrowser : browsers[browsers.length - 1]?.id ?? null
 
   return <div ref={rail} className={`messenger${railOpen ? ' rail-open' : ''}`}>
     <BotRail bots={availableBots} active={active} page={page} unread={unread} alerts={alerts} user={user} busy={busy === 'logout'}
@@ -1683,7 +1701,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
           <button className="icon-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}
             aria-pressed={!!bot.pinned} aria-label={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}
             title={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}>{bot.pinned ? <PinOff size={17} /> : <Pin size={17} />}</button>
-          <AgentBrowserButton key={bot.id} botId={bot.id} onOpen={() => setBrowsing({ id: bot.id })} />
+          <AgentBrowserButton key={bot.id} botId={bot.id} onOpen={() => openBrowser({ id: bot.id })} />
           <button className="icon-button" onClick={event => showBotActions(event, bot)}
             aria-label={`Opções de ${bot.name}`} title="Opções do bot" aria-haspopup="menu"
             aria-expanded={botMenu?.bot.id === bot.id}><Ellipsis size={19} /></button>
@@ -1695,7 +1713,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         if (bots === null) void loadBots().catch(report)
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
       {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
-      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={setBrowsing}
+      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={openBrowser}
         onSent={refreshList} pulse={pulse + calls} voice={voice} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen}
         step={liveSteps[active]} stream={liveText[active]} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
@@ -1747,8 +1765,23 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     {settings && !isPrimary && <BotSettings key={bot.id} bot={bot} saving={busy === 'bot'} save={async (input, id) => (await storeBot(input, id)) !== null}
       onAutonomyChange={enabled => setBots(items => items?.map(item => item.id === bot.id ? { ...item, external_autonomy: enabled } : item) ?? null)}
       close={() => setSettings(false)} />}
-    {browsing && availableBots.some(item => item.id === browsing.id && item.id !== HANNI.id) && <BrowserPanel key={`${browsing.id}-${browsing.takeOver ? 'take' : 'view'}`}
-      bot={availableBots.find(item => item.id === browsing.id)!} takeOver={browsing.takeOver} onClose={() => setBrowsing(null)} />}
+    {browsers.length > 1 && <div className="browser-tabbar" role="tablist" aria-label="Navegadores abertos">
+      {browsers.map(entry => {
+        const entryBot = availableBots.find(item => item.id === entry.id)
+        return entryBot ? <span key={entry.id} className={`browser-tab-chip ${entry.id === shownBrowserId ? 'active' : ''}`}>
+          <button type="button" role="tab" aria-selected={entry.id === shownBrowserId}
+            onClick={() => setActiveBrowser(entry.id)}><BotAvatar name={entryBot.name} color={entryBot.color} />{entryBot.name}</button>
+          <button type="button" className="browser-tab-close" aria-label={`Fechar navegador de ${entryBot.name}`}
+            onClick={() => closeBrowser(entry.id)}><X size={13} /></button>
+        </span> : null
+      })}
+    </div>}
+    {browsers.map(entry => {
+      const entryBot = availableBots.find(item => item.id === entry.id)
+      return entryBot && entryBot.id !== HANNI.id ? <div key={entry.id} hidden={entry.id !== shownBrowserId}>
+        <BrowserPanel bot={entryBot} takeOver={entry.takeOver} onClose={() => closeBrowser(entry.id)} />
+      </div> : null
+    })}
   </div>
 }
 

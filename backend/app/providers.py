@@ -89,6 +89,36 @@ class Forget(Action):
     memory: Annotated[int, Field(ge=1, le=500)]
 
 
+class CardItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    label: str = ""
+    value: str = ""
+    delta: str = ""
+
+
+class CardSpec(BaseModel):
+    """Cartão generativo: gráfico de barras, tabela ou KPIs desenhados pelo front."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: Literal["chart", "table", "kpis"]
+    title: str = ""
+    unit: str = ""
+    labels: list[str] = Field(default_factory=list)
+    values: list[float] = Field(default_factory=list)
+    columns: list[str] = Field(default_factory=list)
+    rows: list[list[str]] = Field(default_factory=list)
+    items: list[CardItem] = Field(default_factory=list)
+
+
+class ShowCard(Action):
+    """Mostra um cartão visual (gráfico/tabela/KPIs) dos dados que o bot já tem."""
+
+    action: Literal["show_card"] = "show_card"
+    card: CardSpec
+
+
 class SuggestBot(Action):
     action: Literal["suggest_bot"] = "suggest_bot"
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=48)]
@@ -278,12 +308,13 @@ Decision = Annotated[
     | Builtin
     | ReadPage
     | Remember
-    | Forget,
+    | Forget
+    | ShowCard,
     Field(discriminator="action"),
 ]
 decision_adapter: TypeAdapter[Decision] = TypeAdapter(Decision)
 DECISION_MODELS = (Check, Recall, Review, CampaignFailures, Schedule, Reply, SuggestBot, Browse,
-                   Delegate, WatchRequest, RoutineRequest, UseTool, InstallMcp, Develop, MakeFile, Builtin, ReadPage, Remember, Forget)
+                   Delegate, WatchRequest, RoutineRequest, UseTool, InstallMcp, Develop, MakeFile, Builtin, ReadPage, Remember, Forget, ShowCard)
 
 
 class ChatMessage(BaseModel):
@@ -1860,6 +1891,11 @@ há mais ferramentas MCP guardadas fora da lista: chame search_tools com
 {"action":"use_tool","server":"ZaiZai","tool":"search_tools","arguments":{"query":"palavras do que você procura"},"why":"Achar a ferramenta certa"}
 e o resultado devolve server, tool e argumentos das encontradas — chame-as em seguida pelos
 nomes reais. Sem tools, você não tem ferramentas.
+{"action":"show_card","card":{"type":"chart","title":"Vendas da semana","unit":"R$","labels":["Seg","Ter","Qua"],"values":[1200,800,1500]}}
+quando os dados que você já tem pedirem visual: gráfico de barras (chart: labels+values numéricos
+iguais em tamanho, unit opcional), tabela (table: columns+rows de textos) ou indicadores (kpis:
+items com label/value/delta). Use só com números reais que você já buscou; depois do cartão,
+comente os destaques em texto na resposta final sem repetir a tabela inteira.
 {"action":"install_mcp","name":"Nome curto","url":"https://exemplo.com/mcp","why":"Para que ele serve"}
 quando a pessoa pedir para adicionar/instalar um servidor MCP novo (nome e URL que ela deu).
 A pessoa aprova no cartão antes de instalar; token/segredo nunca vai na proposta — se o servidor
