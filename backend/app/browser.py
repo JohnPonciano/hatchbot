@@ -114,6 +114,7 @@ def machine_token(bot_id: UUID) -> str:
 
 _machine_cache: dict[str, tuple[str, float]] = {}
 _machine_lock = threading.Lock()
+_supervisor_down_until = 0.0
 
 
 def _machine_headers(bot_id: UUID) -> dict[str, str]:
@@ -127,6 +128,7 @@ def _resolve(bot_id: UUID) -> tuple[str, dict[str, str]]:
     O cache de 10s também é o toque de atividade que mantém a máquina acordada
     enquanto o bot trabalha (o supervisor para o ocioso depois de 5 min).
     """
+    global _supervisor_down_until
     supervisor = _supervisor_url()
     if not supervisor:
         return _base_url(), _headers()
@@ -138,6 +140,8 @@ def _resolve(bot_id: UUID) -> tuple[str, dict[str, str]]:
         hit = _machine_cache.get(str(bot_id))
         if hit and hit[1] > now:
             return hit[0], _machine_headers(bot_id)
+        if _supervisor_down_until > now:
+            return _base_url(), _headers()
     try:
         with httpx.Client(timeout=60, trust_env=False) as client:
             response = client.post(
@@ -146,7 +150,12 @@ def _resolve(bot_id: UUID) -> tuple[str, dict[str, str]]:
             response.raise_for_status()
             url = str(response.json()["url"]).rstrip("/")
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-        raise BrowserUnavailable("Não consegui ligar o computador do bot.") from exc
+        # Supervisor fora do ar não pode travar o bot: cai para o serviço único
+        # e não tenta de novo por 30s.
+        logger.warning("Supervisor indisponível (%s); usando o navegador único.", exc)
+        with _machine_lock:
+            _supervisor_down_until = time.monotonic() + 30
+        return _base_url(), _headers()
     with _machine_lock:
         _machine_cache[str(bot_id)] = (url, now + 10)
     return url, _machine_headers(bot_id)
@@ -210,7 +219,7 @@ def capacity() -> dict[str, int | bool]:
             logger.warning("Supervisor de navegadores indisponível: %s", exc)
         except BrowserUnavailable:
             pass
-        return {"available": False, "sessions": 0, "max": 0}
+        # Supervisor fora: sonda o serviço único como reserva antes de desistir.
     try:
         with httpx.Client(timeout=5, trust_env=False) as client:
             response = client.get(f"{_base_url()}/health", headers=_headers())
