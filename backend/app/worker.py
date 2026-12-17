@@ -8,7 +8,7 @@ from . import briefing, computer, heartbeat, platform_tools, routines
 from .actions import run_routine_action
 from .auth import demo_mode
 from .computer import Checks
-from .db import Connection, connect
+from .db import Connection, close_leftover_transaction, connect
 from .leads import check_leads, check_summary
 from .push import process_delivery
 from .watch import poll_one, triage_one
@@ -167,6 +167,7 @@ def main() -> None:
                     ran_watch = poll_one(conn, demo_mode())
                     ran_triage = triage_one(conn, demo_mode())
                     ran_briefing = briefing.send_due(conn)
+                    close_leftover_transaction(conn, "worker")
                     if not (ran_task or ran_routine or ran_push or ran_watch or ran_triage
                             or ran_briefing):
                         time.sleep(1)

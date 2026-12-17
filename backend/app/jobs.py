@@ -17,7 +17,7 @@ from . import agent, approval_rules, attachments, bot_skills, browser, chat_hist
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
-from .db import Connection, connect
+from .db import Connection, close_leftover_transaction, connect
 from .integrations import IntegrationOwner, load_integration, workspace_provider
 from .providers import (
     BotProfile, Browse, ChatContext, ChatMessage, Delegate, Develop, InstallMcp, LLMProvider,
@@ -529,11 +529,14 @@ def expire_stale_browse(conn: Connection) -> bool:
     if now - _last_expire_at < 60:
         return False
     _last_expire_at = now
-    rows = conn.execute(
-        """SELECT j.* FROM agent_jobs j
-           WHERE j.kind = 'browse' AND j.state <> 'finished'
-             AND j.created_at < clock_timestamp() - interval '30 minutes'""",
-    ).fetchall()
+    # Em transação própria: SELECT solto deixaria transação implícita aberta e o prune
+    # de sessões viraria savepoint sem commit (sessions travada).
+    with conn.transaction():
+        rows = conn.execute(
+            """SELECT j.* FROM agent_jobs j
+               WHERE j.kind = 'browse' AND j.state <> 'finished'
+                 AND j.created_at < clock_timestamp() - interval '30 minutes'""",
+        ).fetchall()
     for row in rows:
         conclude(conn, dict(row), "error",
                  "A navegação expirou sem concluir. Abra o navegador para conferir onde parou.")
@@ -1235,6 +1238,7 @@ def run_worker(stop: Event) -> None:
                     if not process_one(conn):
                         expire_stale_browse(conn)
                         prune_all_sessions(conn)
+                        close_leftover_transaction(conn, "agent-worker")
                         stop.wait(1)
         except Error:
             logger.exception("Falha no worker de agentes. Nova tentativa em 2 segundos.")
