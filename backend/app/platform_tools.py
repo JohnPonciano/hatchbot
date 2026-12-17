@@ -323,6 +323,85 @@ def create_company(
     }
 
 
+def delete_company(conn: Connection, actor_id: UUID, company_id: UUID) -> dict[str, Any]:
+    """Apaga a empresa e tudo dela, em ordem de dependência, com auditoria.
+
+    Descobre as tabelas pelas colunas de escopo (company/user/conversation/bot)
+    e repete passes até nada mais sair — quem referencia o quê se resolve sozinho.
+    Registros históricos com company_id anulável (auditoria da plataforma, erros)
+    são desvinculados em vez de apagados. Qualquer FK restante no fim derruba a
+    transação inteira (nada fica pela metade).
+    """
+    import re
+
+    from psycopg import Error as PgError
+
+    company = conn.execute(
+        "SELECT name FROM companies WHERE id = %s", (company_id,)).fetchone()
+    if company is None:
+        raise PlatformError(404, "Empresa não encontrada.")
+    user_ids = [row["id"] for row in conn.execute(
+        "SELECT id FROM users WHERE company_id = %s", (company_id,)).fetchall()]
+    conv_ids = [row["id"] for row in conn.execute(
+        "SELECT id FROM conversations WHERE company_id = %s", (company_id,)).fetchall()]
+    bot_ids = [row["id"] for row in conn.execute(
+        "SELECT id FROM bots WHERE company_id = %s", (company_id,)).fetchall()]
+    columns = conn.execute(
+        """SELECT table_name, column_name, is_nullable FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND column_name IN ('company_id', 'user_id', 'conversation_id', 'bot_id')""",
+    ).fetchall()
+    tables: dict[str, dict[str, bool]] = {}
+    for row in columns:
+        if re.fullmatch(r"[a-z_][a-z0-9_]*", row["table_name"]):
+            tables.setdefault(row["table_name"], {})[row["column_name"]] = (
+                row["is_nullable"] == "YES")
+    deleted: dict[str, int] = {}
+    with conn.transaction():
+        for table, cols in sorted(tables.items()):
+            if table == "companies":
+                continue
+            if cols.get("company_id"):
+                conn.execute(
+                    f'UPDATE "{table}" SET company_id = NULL WHERE company_id = %s',
+                    (company_id,))
+        for _pass in range(12):
+            removed = 0
+            for table, cols in sorted(tables.items()):
+                if table == "companies":
+                    continue
+                clauses: list[str] = []
+                params: list[Any] = []
+                if "company_id" in cols:
+                    clauses.append("company_id = %s")
+                    params.append(company_id)
+                if "user_id" in cols and user_ids:
+                    clauses.append("user_id = ANY(%s)")
+                    params.append(user_ids)
+                if "conversation_id" in cols and conv_ids:
+                    clauses.append("conversation_id = ANY(%s)")
+                    params.append(conv_ids)
+                if "bot_id" in cols and bot_ids:
+                    clauses.append("bot_id = ANY(%s)")
+                    params.append(bot_ids)
+                if not clauses:
+                    continue
+                try:
+                    with conn.transaction():
+                        removed += conn.execute(
+                            f'DELETE FROM "{table}" WHERE ' + " OR ".join(clauses), params,
+                        ).rowcount
+                except PgError:
+                    continue
+            if not removed:
+                break
+        conn.execute("DELETE FROM companies WHERE id = %s", (company_id,))
+        audit(conn, actor_id, None, "company.deleted",
+              f"{company['name']} ({company_id}) · usuários: {len(user_ids)} · bots: {len(bot_ids)}")
+    deleted["company"] = 1
+    return {"company_id": str(company_id), "users": len(user_ids), "bots": len(bot_ids)}
+
+
 def invite_admin(
     conn: Connection, actor_id: UUID, company_id: UUID, email: str, role: str, base_url: str
 ) -> dict[str, Any]:

@@ -1300,6 +1300,8 @@ export const api = {
     plan?: string; extra_bots?: number; extra_seats?: number; extra_machines?: number
   }) =>
     request<void>(`/platform/companies/${id}`, { method: 'POST', body: change }),
+  deleteCompany: (id: string) =>
+    request<void>(`/platform/companies/${id}`, { method: 'DELETE' }),
   platformGrant: (id: string, credits: number, note: string) =>
     request<{ id: string }>(`/platform/companies/${id}/grant`, { method: 'POST', body: { credits, note } }),
   platformSignups: (status: SignupStatus, signal?: AbortSignal) =>
