@@ -1172,8 +1172,13 @@ class SwitchCompanyInput(Payload):
 def switch_company(
     payload: SwitchCompanyInput, conn: DB, user: CurrentUser, dot_session: SessionToken = None,
 ) -> User:
-    """Troca a sessão para outra empresa da própria pessoa (mesmo e-mail), sem nova senha."""
-    if not dot_session or user.company_access or user.impersonated_by:
+    """Troca a sessão para outra empresa da própria pessoa (mesmo e-mail), sem nova senha.
+
+    De uma sessão de acesso via Plataforma (shadow) também vale — mas só para
+    empresa em que a pessoa tem conta própria: o shadow encerra e a sessão
+    passa a ser a da conta escolhida.
+    """
+    if not dot_session or user.impersonated_by:
         raise HTTPException(409, "Saia do acesso atual antes de trocar de empresa.")
     with conn.transaction():
         target = conn.execute(
@@ -1186,8 +1191,8 @@ def switch_company(
             raise HTTPException(404, "Empresa não encontrada para este usuário.")
         changed = conn.execute(
             """UPDATE sessions SET user_id = %s, active_company_id = NULL
-               WHERE token_hash = %s AND active_company_id IS NULL RETURNING token_hash""",
-            (target["id"], token_hash(dot_session)),
+               WHERE token_hash = %s AND user_id = %s RETURNING token_hash""",
+            (target["id"], token_hash(dot_session), user.id),
         ).fetchone()
         if changed is None:
             raise HTTPException(409, "Sessão atual não permite trocar de empresa.")
