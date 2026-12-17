@@ -1105,9 +1105,9 @@ def _login_failed(key: str) -> None:
 @router.post("/login")
 def login(
     payload: Login, response: Response, conn: DB,
-    dot_session: SessionToken = None, request: Request | None = None,
+    dot_session: SessionToken = None, request: Request = None,  # type: ignore[assignment]
 ) -> User:
-    # request por último e opcional: convites aceitos chamam login() por dentro.
+    # request no fim (anotação pura p/ o FastAPI injetar; default p/ chamadas internas).
     attempt_key = f"{payload.email.lower()}|{client_ip(request) if request is not None else 'internal'}"
     if _login_blocked(attempt_key):
         raise HTTPException(
