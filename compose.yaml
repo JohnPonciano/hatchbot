@@ -109,6 +109,7 @@ services:
       DOT_PLATFORM_ADMINS: ${DOT_PLATFORM_ADMINS:-}
       DOT_INTEGRATIONS_KEY_FILE: /var/lib/dot-secrets/integrations.key
       BROWSER_URL: http://browser:9000
+      BROWSER_SUPERVISOR_URL: ${BROWSER_SUPERVISOR_URL:-}
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/v1}
       LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
@@ -194,6 +195,7 @@ services:
       CREDIT_PRICE_AVANCADO: ${CREDIT_PRICE_AVANCADO:-}
       DOT_INTEGRATIONS_KEY_FILE: /var/lib/dot-secrets/integrations.key
       BROWSER_URL: http://browser:9000
+      BROWSER_SUPERVISOR_URL: ${BROWSER_SUPERVISOR_URL:-}
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434/v1}
       LMSTUDIO_URL: ${LMSTUDIO_URL:-http://host.docker.internal:1234/v1}
@@ -272,6 +274,7 @@ services:
       LOCAL_LLM_TIMEOUT: ${LOCAL_LLM_TIMEOUT:-120}
       # Conferência periódica do computador do bot: o worker liga o navegador e desliga depois.
       BROWSER_URL: http://browser:9000
+      BROWSER_SUPERVISOR_URL: ${BROWSER_SUPERVISOR_URL:-}
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
       WORKER_COMPUTER_CHECKS: ${WORKER_COMPUTER_CHECKS:-2}
     extra_hosts:
@@ -345,6 +348,28 @@ services:
       timeout: 5s
       retries: 3
     networks: [browser, egress, workstation]
+    restart: unless-stopped
+
+  # Supervisor: sobe um container Chromium isolado por bot sob demanda (máquinas
+  # dormem ociosas). Com BROWSER_SUPERVISOR_URL ligado nos serviços que usam o
+  # navegador, o browser estático sai de cena e cada bot ganha o seu PC.
+  browser-supervisor:
+    build: ./browser
+    command: ["uvicorn", "supervisor:app", "--host", "0.0.0.0", "--port", "9100"]
+    environment:
+      SUPERVISOR_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
+      BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
+      MACHINES_MAX: ${MACHINES_MAX:-12}
+      MACHINE_IDLE_SECONDS: ${MACHINE_IDLE_SECONDS:-300}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on: [browser-egress]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [browser]
     restart: unless-stopped
 
   # Máquina de desenvolvimento dos bots: git, Node, Python, Claude Code e Codex. Cada bot roda com
