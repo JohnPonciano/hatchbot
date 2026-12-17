@@ -203,6 +203,7 @@ class Session:
         self.next_tab += 1
         page.on("close", lambda _: asyncio.create_task(self._closed(page)))
         page.on("framenavigated", lambda frame: frame == page.main_frame and asyncio.create_task(self.publish()))
+        page.on("framenavigated", lambda frame: frame == page.main_frame and asyncio.create_task(ensure_cursor(page)))
         page.on("load", lambda _: asyncio.create_task(self.publish()))
 
     async def opened(self, page: Page) -> None:
@@ -333,6 +334,8 @@ class Session:
         page = self.page
         if page is None or page.is_closed():
             return
+        if kind in ("mouse", "wheel"):
+            await ensure_cursor(page)
         x = number(event.get("x"), 0, VIEWPORT["width"])
         y = number(event.get("y"), 0, VIEWPORT["height"])
         if kind == "mouse":
@@ -502,6 +505,31 @@ async def snapshot(session: Session) -> dict[str, Any]:
     return {"url": page.url, "title": "", "text": "", "elements": []}
 
 
+CURSOR_JS = """() => {
+  if (document.getElementById('zaizai-cursor-host')) return
+  const host = document.createElement('div')
+  host.id = 'zaizai-cursor-host'
+  host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;'
+  const shadow = host.attachShadow({mode: 'closed'})
+  shadow.innerHTML = '<div id="c" style="position:fixed;left:0;top:0;width:20px;height:20px;transform:translate(-2px,-2px);transition:transform .18s ease-out;will-change:transform">' +
+    '<svg width="20" height="20" viewBox="0 0 20 20"><path d="M3 1 L17 10 L10 12 L13 19 L10.5 20 L7.5 13 L3 17 Z" fill="white" stroke="black" stroke-width="1.2"/></svg></div>'
+  document.documentElement.appendChild(host)
+  const cursor = shadow.getElementById('c')
+  const move = (x, y) => { cursor.style.transform = `translate(${x - 2}px, ${y - 2}px)` }
+  window.addEventListener('mousemove', event => move(event.clientX, event.clientY), {passive: true})
+  window.addEventListener('mousedown', () => { cursor.style.opacity = '.55' })
+  window.addEventListener('mouseup', () => { cursor.style.opacity = '1' })
+  move(window.innerWidth / 2, window.innerHeight / 2)
+}"""
+
+
+async def ensure_cursor(page: Page) -> None:
+    """Cursor visível na transmissão: o Chromium headless não desenha o do sistema,
+    então um overlay (shadow DOM) segue os mousemove reais do agente e da pessoa."""
+    with contextlib.suppress(PlaywrightError, TimeoutError):
+        await page.evaluate(CURSOR_JS)
+
+
 async def human_move(page: Page, session: "Session", x: float, y: float) -> None:
     """Leva o mouse até o alvo numa trajetória levemente curva, em velocidade de gente, e pousa."""
     sx, sy = getattr(session, "mouse", (VIEWPORT["width"] / 2, VIEWPORT["height"] / 2))
@@ -630,6 +658,7 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
     page = session.page
     if page is None or page.is_closed():
         return "Nenhuma aba aberta."
+    await ensure_cursor(page)
     kind = step.get("do")
     try:
         if kind == "navigate":
