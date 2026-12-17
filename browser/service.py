@@ -54,6 +54,7 @@ CAPTURE_MAX_PIXELS = 20_000_000
 # Chromium enxuto: sem GPU, extensões, sincronização, tradução e serviços em segundo plano,
 # e com menos processos de renderização. Corta memória e CPU sem mudar o que a página mostra.
 LIGHT_ARGS = (
+    "--disable-blink-features=AutomationControlled",
     "--disable-gpu", "--disable-extensions", "--disable-component-extensions-with-background-pages",
     "--disable-background-networking", "--disable-component-update", "--disable-default-apps",
     "--disable-sync", "--disable-domain-reliability", "--disable-breakpad", "--metrics-recording-only",

@@ -339,6 +339,10 @@ services:
     build:
       context: ./browser
       target: egress
+    environment:
+      # Proxy de saída opcional (residencial BR) para sites com bot manager que
+      # negam IP de datacenter: http://usuario:senha@host:porta
+      BROWSER_UPSTREAM_PROXY: ${BROWSER_UPSTREAM_PROXY:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9001), 3).close()"]
       interval: 30s
