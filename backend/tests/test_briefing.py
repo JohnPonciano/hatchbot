@@ -35,6 +35,8 @@ def test_send_due_posts_once_and_marks_the_day(database):  # noqa: F811
         ana = conn.execute(
             "SELECT * FROM users WHERE email = 'ana@demo.local'").fetchone()
         assert ana["briefing_enabled"] is True
+        # A empresa do seed é demo (briefing pula demo de propósito): vira real neste teste.
+        conn.execute("UPDATE companies SET is_demo = false WHERE id = %s", (ana["company_id"],))
         moment = datetime(2026, 12, 14, 9, 0)  # segunda 9h (hora local tratada como naive aqui)
         sent = briefing.send_due(conn, now=moment)
         assert sent is True
