@@ -501,6 +501,38 @@ def conclude(
             post(conn, job["conversation_id"], result, job["bot_name"], "text", payload)
 
 
+def stop_bot_browse(conn: Connection, bot_id: UUID) -> int:
+    """Conclui as navegações abertas do bot — mesmo quando o agente já morreu no
+    serviço (cartão órfão em 'running' que o botão Parar não destravava)."""
+    stopped = 0
+    with conn.transaction():
+        rows = conn.execute(
+            """SELECT j.* FROM agent_jobs j
+               WHERE j.bot_id = %s AND j.kind = 'browse' AND j.state <> 'finished'
+               ORDER BY j.id""",
+            (bot_id,),
+        ).fetchall()
+        for row in rows:
+            conclude(conn, dict(row), "error", "Parado pela pessoa.")
+            stopped += 1
+    return stopped
+
+
+def expire_stale_browse(conn: Connection) -> bool:
+    """Navegação 'running' há mais de 30 min é órfã (o agente tem teto de 15):
+    conclui o cartão para não ficar girando para sempre na tela."""
+    rows = conn.execute(
+        """SELECT j.* FROM agent_jobs j
+           WHERE j.kind = 'browse' AND j.state = 'running'
+             AND j.created_at < clock_timestamp() - interval '30 minutes'""",
+    ).fetchall()
+    for row in rows:
+        conclude(conn, dict(row), "error",
+                 "A navegação expirou sem concluir. Abra o navegador para conferir onde parou.")
+        logger.warning("navegação expirada concluída job=%s bot=%s", row["id"], row["bot_id"])
+    return bool(rows)
+
+
 def execute(conn: Connection, job: dict) -> None:
     """Roda o job já marcando quem iniciou (auditoria): rotina/vigia/delegação ou pessoa."""
     data = job.get("payload") or {}
@@ -1173,6 +1205,7 @@ def run_worker(stop: Event) -> None:
             with connect() as conn:
                 while not stop.is_set():
                     if not process_one(conn):
+                        expire_stale_browse(conn)
                         stop.wait(1)
         except Error:
             logger.exception("Falha no worker de agentes. Nova tentativa em 2 segundos.")
