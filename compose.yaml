@@ -359,6 +359,10 @@ services:
   # navegador, o browser estático sai de cena e cada bot ganha o seu PC.
   browser-supervisor:
     build: ./browser
+    # root só aqui: o socket do Docker é do grupo docker no host e o pwuser da
+    # imagem não acessa (PermissionError no /health). As máquinas dos bots
+    # continuam pwuser pela USER da imagem.
+    user: "0:0"
     command: ["uvicorn", "supervisor:app", "--host", "0.0.0.0", "--port", "9100"]
     environment:
       SUPERVISOR_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
