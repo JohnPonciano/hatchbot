@@ -465,6 +465,9 @@ PlatformAdmin = Annotated[User, Depends(require_platform_admin)]
 
 @router.get("/auth/config")
 def public_config(request: Request, conn: DB) -> dict[str, bool]:
+    # Só o app lê (header interno): scanner/curl nem sabe que o endpoint existe.
+    if request.headers.get("x-dot-request") != "1":
+        raise HTTPException(404, "Não encontrado.")
     return {
         "demo": demo_mode(),
         "registration": registration_enabled(),
@@ -1075,10 +1078,43 @@ def _login_candidates(conn: Connection, payload: Login) -> list[dict]:
     return [{"_expired": True}] if expired else []
 
 
+_login_failures: dict[str, tuple[int, float]] = {}
+LOGIN_LIMIT = 10
+LOGIN_WINDOW = 300.0
+
+
+def _login_blocked(key: str) -> bool:
+    hit = _login_failures.get(key)
+    if hit is None:
+        return False
+    count, since = hit
+    if time.monotonic() - since > LOGIN_WINDOW:
+        _login_failures.pop(key, None)
+        return False
+    return count >= LOGIN_LIMIT
+
+
+def _login_failed(key: str) -> None:
+    now = time.monotonic()
+    count, since = _login_failures.get(key, (0, now))
+    if now - since > LOGIN_WINDOW:
+        count, since = 0, now
+    _login_failures[key] = (count + 1, since)
+
+
 @router.post("/login")
-def login(payload: Login, response: Response, conn: DB, dot_session: SessionToken = None) -> User:
+def login(
+    payload: Login, response: Response, conn: DB,
+    dot_session: SessionToken = None, request: Request = None,  # type: ignore[assignment]
+) -> User:
+    # request no fim (anotação pura p/ o FastAPI injetar; default p/ chamadas internas).
+    attempt_key = f"{payload.email.lower()}|{client_ip(request) if request is not None else 'internal'}"
+    if _login_blocked(attempt_key):
+        raise HTTPException(
+            429, "Muitas tentativas de login. Aguarde alguns minutos e tente de novo.")
     candidates = _login_candidates(conn, payload)
     if not candidates:
+        _login_failed(attempt_key)
         if payload.company_id is not None:
             probe = _login_candidates(
                 conn, payload.model_copy(update={"company_id": None}))
@@ -1088,6 +1124,7 @@ def login(payload: Login, response: Response, conn: DB, dot_session: SessionToke
                          "confira a senha usada nela ou recupere o acesso.")
         raise HTTPException(401, "E-mail ou senha inválidos.")
     if candidates[0].get("_expired"):
+        _login_failed(attempt_key)
         raise HTTPException(
             401, "Essa senha temporária expirou. Peça uma nova ao administrador do workspace."
         )
@@ -1107,9 +1144,20 @@ def login(payload: Login, response: Response, conn: DB, dot_session: SessionToke
             ],
         })
     row = candidates[0]
+    _login_failures.pop(attempt_key, None)
     if dot_session:
         conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(dot_session),))
-    conn.execute("DELETE FROM sessions WHERE expires_at <= clock_timestamp()")
+    # Limpeza de expiradas só deste usuário: a global varria a tabela inteira no
+    # caminho do login e pendurava a segunda chamada (504 no proxy). A global
+    # roda fora do caminho quente, no worker (jobs.prune_all_sessions).
+    try:
+        with conn.transaction():
+            conn.execute("SET LOCAL lock_timeout = '3s'")
+            conn.execute(
+                "DELETE FROM sessions WHERE user_id = %s AND expires_at <= clock_timestamp()",
+                (row["id"],))
+    except psycopg.Error:
+        logger.warning("Prune de sessões do login falhou; seguindo a entrada.", exc_info=True)
     conn.execute("UPDATE users SET last_seen_at = now() WHERE id = %s", (row["id"],))
     token = secrets.token_urlsafe(32)
     conn.execute(

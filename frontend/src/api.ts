@@ -986,7 +986,7 @@ async function request<T>(
   options: { method?: 'POST' | 'PUT' | 'DELETE'; body?: object; signal?: AbortSignal } = {},
 ): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' })
-  if (options.method) headers.set('X-Dot-Request', '1')
+  headers.set('X-Dot-Request', '1')
   if (options.body) headers.set('Content-Type', 'application/json')
   const response = await fetch('/api' + route, {
     method: options.method,
