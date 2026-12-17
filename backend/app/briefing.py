@@ -96,8 +96,10 @@ def _overnight(conn: Connection, user) -> str:
               "dev": "códigos", "dev_push": "publicações"}
     parts = [f"{row['n']} {labels.get(row['kind'], row['kind'])}" for row in jobs]
     unread = conn.execute(
-        """SELECT count(*) AS n FROM notices
-           WHERE user_id = %s AND read_at IS NULL""",
+        """SELECT count(*) AS n FROM notifications n
+           JOIN executions e ON e.task_id = n.task_id
+           JOIN tasks t ON t.id = e.task_id
+           WHERE t.user_id = %s AND n.read_at IS NULL""",
         (user["id"],),
     ).fetchone()
     if unread and unread["n"]:
@@ -106,11 +108,16 @@ def _overnight(conn: Connection, user) -> str:
 
 
 def compose(conn: Connection, user) -> str:
+    try:
+        overnight = _overnight(conn, user)
+    except Exception:  # noqa: BLE001 - seção quebrada não derruba o briefing inteiro
+        logger.warning("briefing: atividade da noite indisponível", exc_info=True)
+        overnight = ""
     return format_briefing(
         agenda=_google_lines(conn, user, "agenda", "agenda_consultar"),
         unread=_unread_email_count(conn, user),
         tasks=_google_lines(conn, user, "tasks", "tarefas_listar"),
-        overnight=_overnight(conn, user),
+        overnight=overnight,
     )
 
 
