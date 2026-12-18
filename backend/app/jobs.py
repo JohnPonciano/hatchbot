@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, memory, python_sandbox, routines, usage, workstation
+from . import agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, memory, python_sandbox, routines, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -269,8 +269,10 @@ def chat_tools(
                     if allow_external_ai and bot_id is not None else [])
         workspace = [spec for spec in personal if spec.name in google_workspace.TOOLS]
         core = [spec for spec in personal if spec.name not in google_workspace.TOOLS]
+        computer_specs = (desktop.specs_for_owner(owner.user_id)
+                          if allow_external_ai and bot_id is not None else [])
         visible, deferred = split_mcp_tools(tools.specs if tools else [])
-        return visible + core, deferred + workspace
+        return visible + core + computer_specs, deferred + workspace
 
     def specs(bot: BotProfile | None) -> list[ToolSpec]:
         offered, deferred = lists(bot)
@@ -354,6 +356,97 @@ def chat_tools(
                                        "status": "running", "read_only": True})
                 result = google_plugins.run(conn, owner.company_id, owner.user_id, bot_id,
                                             decision.tool, decision.arguments)
+                update_card(conn, card_id, "error" if result.error else "done",
+                            result=result.result[:1500])
+            return result
+        if decision.server == desktop.SERVER:
+            # Ferramentas do computador da pessoa (app desktop pareado): leitura
+            # roda direto; escrita/terminal abrem programa só com aprovação.
+            if bot_id is None or not allow_external_ai:
+                return ToolResult(server=decision.server, tool=decision.tool,
+                                  arguments=decision.arguments, error=True,
+                                  result="Computador não autorizado.")
+            machine_id = desktop.machine_for_owner(owner.user_id)
+            if machine_id is None:
+                return ToolResult(server=decision.server, tool=decision.tool,
+                                  arguments=decision.arguments, error=True,
+                                  result="O app desktop não está conectado agora. Abra o ZaiZai "
+                                         "no computador da pessoa e tente de novo.")
+            available = {spec.name for spec in desktop.specs_for_owner(owner.user_id)}
+            if decision.tool not in available:
+                return ToolResult(server=decision.server, tool=decision.tool,
+                                  arguments=decision.arguments, error=True,
+                                  result="Essa ferramenta do computador não está disponível "
+                                         "(sem permissão nas configurações do app).")
+            is_write = decision.tool in desktop.WRITE_TOOLS
+
+            def execute_tool() -> ToolResult:
+                try:
+                    text = desktop.run_tool_sync(machine_id, decision.tool, decision.arguments)
+                    return ToolResult(server=decision.server, tool=decision.tool,
+                                      arguments=decision.arguments, result=text)
+                except desktop.DesktopOffline as exc:
+                    return ToolResult(server=decision.server, tool=decision.tool,
+                                      arguments=decision.arguments, error=True, result=str(exc))
+                except desktop.DesktopRpcError as exc:
+                    return ToolResult(server=decision.server, tool=decision.tool,
+                                      arguments=decision.arguments, error=True, result=str(exc))
+
+            if is_write:
+                allowed_by = approval_rules.allowed(
+                    conn, owner.company_id, owner.user_id, bot_id, conversation_id,
+                    desktop.SERVER, decision.tool,
+                )
+                if not allowed_by:
+                    with conn.transaction():
+                        if chat_turn is not None:
+                            chat_turn.ensure(conn, lock=lock_turn)
+                        payload = {
+                            "server": desktop.SERVER, "tool": decision.tool,
+                            "arguments": decision.arguments, "why": decision.why,
+                            "bot_name": bot_name, "bot_id": str(bot_id),
+                            "action": "computer_call", "status": "review",
+                            "read_only": False,
+                        }
+                        card_id = post(conn, conversation_id, f"Usar {decision.tool}",
+                                       bot_name, "approval", payload)
+                        conn.execute(
+                            """INSERT INTO approvals (conversation_id, message_id, action, payload)
+                               VALUES (%s, %s, 'computer_call', %s)""",
+                            (conversation_id, card_id, Jsonb(payload)),
+                        )
+                    return None
+                with conn.transaction():
+                    if chat_turn is not None:
+                        chat_turn.ensure(conn, lock=lock_turn)
+                    card_id = post(conn, conversation_id, f"Usando {decision.tool}", bot_name,
+                                   "mcp", {"server": desktop.SERVER, "tool": decision.tool,
+                                           "arguments": decision.arguments, "why": decision.why,
+                                           "bot_name": bot_name, "bot_id": str(bot_id),
+                                           "action": "computer_call", "status": "running",
+                                           "read_only": False, "allowed_by": allowed_by})
+                result = execute_tool()
+                with conn.transaction():
+                    if chat_turn is not None:
+                        chat_turn.ensure(conn, lock=lock_turn)
+                    update_card(conn, card_id, "error" if result.error else "done",
+                                result=result.result[:1500])
+                    enterprise.audit(conn, owner.company_id, owner.user_id,
+                                     "computer.executed",
+                                     f"{desktop.SERVER} · {decision.tool}")
+                return result
+            with conn.transaction():
+                if chat_turn is not None:
+                    chat_turn.ensure(conn, lock=lock_turn)
+                card_id = post(conn, conversation_id, f"Consultando {decision.tool}", bot_name,
+                               "mcp", {"server": desktop.SERVER, "tool": decision.tool,
+                                       "arguments": decision.arguments, "why": decision.why,
+                                       "bot_name": bot_name,
+                                       "status": "running", "read_only": True})
+            result = execute_tool()
+            with conn.transaction():
+                if chat_turn is not None:
+                    chat_turn.ensure(conn, lock=lock_turn)
                 update_card(conn, card_id, "error" if result.error else "done",
                             result=result.result[:1500])
             return result
@@ -641,6 +734,9 @@ def _execute_inner(conn: Connection, job: dict) -> None:
         return
     if job["kind"] == "google":
         run_google_tool(conn, job, owner, bot, build, byok)
+        return
+    if job["kind"] == "computer":
+        run_computer_tool(conn, job, owner, bot, build, byok)
         return
     if job["kind"] == "dev":
         develop(conn, job, owner, bot)
@@ -994,6 +1090,68 @@ def run_google_tool(
                 decision = build(plan.tier).decide(ChatContext(
                     history=[ChatMessage(**item) for item in reversed(history)], recent_checks=[],
                     message=f"A pessoa aprovou e a ação {result.tool} no Google rodou. Conte o resultado.",
+                    bot=bot, tool_results=[result],
+                ))
+                meter.charge(plan, credits.credits_for(plan.tier, calls), job["bot_id"], "reply")
+            usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
+        text = decision.text if isinstance(decision, Reply) else fallback
+    except (credits.LimitReached, ProviderError):
+        text = fallback
+    conclude(conn, job, status, text)
+
+
+def run_computer_tool(
+    conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfile,
+    build: Callable[[str], LLMProvider], byok: bool,
+) -> None:
+    """Ação no computador aprovada no chat: roda no app desktop e o bot responde."""
+    data = job["payload"] or {}
+    if job["state"] == "running":
+        conclude(conn, job, "error", f"A ação {data.get('tool')} foi interrompida por um "
+                 "reinício. Confira no computador antes de pedir de novo.")
+        return
+    if not job["allow_external_ai"]:
+        conclude(conn, job, "error", "O administrador desligou as integrações externas; "
+                 f"a ação {data.get('tool')} no computador não foi executada.")
+        return
+    machine_id = desktop.machine_for_owner(owner.user_id)
+    if machine_id is None:
+        conclude(conn, job, "error", "O app desktop não está conectado agora; "
+                 f"a ação {data.get('tool')} no computador não foi executada.")
+        return
+    with conn.transaction():
+        conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
+    try:
+        text = desktop.run_tool_sync(
+            machine_id, str(data.get("tool")), data.get("arguments") or {})
+        result = ToolResult(server=str(data.get("server") or desktop.SERVER),
+                            tool=str(data.get("tool")), arguments=data.get("arguments") or {},
+                            result=text)
+    except (desktop.DesktopOffline, desktop.DesktopRpcError) as exc:
+        result = ToolResult(server=str(data.get("server") or desktop.SERVER),
+                            tool=str(data.get("tool")), arguments=data.get("arguments") or {},
+                            error=True, result=str(exc))
+    status = "error" if result.error else "done"
+    with conn.transaction():
+        update_card(conn, job["card_id"], status, result=result.result[:1500])
+        enterprise.audit(conn, owner.company_id, owner.user_id, "computer.executed",
+                         f"{data.get('server')} · {data.get('tool')}")
+    meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
+    fallback = f"{'Deu erro ao usar' if result.error else 'Usei'} {result.tool} no computador: {result.result[:900]}"
+    try:
+        with conn.transaction(), usage.recording() as calls:
+            with meter.reserve(bot.model_tier) as plan:
+                history = conn.execute(
+                    """SELECT m.role, m.content, m.bot_name FROM messages m
+                       JOIN conversations c ON c.id = m.conversation_id
+                       WHERE c.id = %s AND m.kind = 'text' AND m.id > c.cleared_through_message_id
+                       ORDER BY m.id DESC LIMIT 8""",
+                    (job["conversation_id"],),
+                ).fetchall()
+                decision = build(plan.tier).decide(ChatContext(
+                    history=[ChatMessage(**item) for item in reversed(history)], recent_checks=[],
+                    message=f"A pessoa aprovou e a ferramenta {result.tool} rodou no computador "
+                            "dela. Conte o resultado.",
                     bot=bot, tool_results=[result],
                 ))
                 meter.charge(plan, credits.credits_for(plan.tier, calls), job["bot_id"], "reply")

@@ -393,7 +393,7 @@ export interface ShowCardPayload {
 }
 
 export interface McpCallPayload {
-  action?: 'mcp_call' | 'google_call'
+  action?: 'mcp_call' | 'google_call' | 'computer_call'
   server_id?: string
   server: string
   tool: string
