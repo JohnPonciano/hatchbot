@@ -10,17 +10,82 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import secrets
 import time
 from typing import Any
 from uuid import UUID
 
+import httpx
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .auth import token_hash
 from .db import Connection, connect
 
 logger = logging.getLogger(__name__)
+
+# Pseudo-servidor das ferramentas do computador da pessoa no fluxo de tools do
+# chat (mesmo caminho das ferramentas Google): leitura roda direto; escrita,
+# terminal e abrir programas passam pelo cartão de aprovação.
+SERVER = "Computador"
+
+WRITE_TOOLS = frozenset({"fs_write", "shell_exec", "clipboard_write", "app_open"})
+
+_TOOL_DEFS: dict[str, dict[str, Any]] = {
+    "computer_info": {
+        "description": "Resumo do computador pareado: pastas liberadas e permissões ativas.",
+        "read_only": True, "input_schema": {"type": "object", "properties": {}},
+    },
+    "fs_list": {
+        "description": "Lista os arquivos de uma pasta liberada do computador da pessoa "
+                       "(sem path, lista a primeira pasta liberada).",
+        "read_only": True,
+        "input_schema": {"type": "object", "properties": {"path": {"type": "string"}}},
+    },
+    "fs_read": {
+        "description": "Lê um arquivo de texto de uma pasta liberada do computador da pessoa.",
+        "read_only": True,
+        "input_schema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+    },
+    "fs_write": {
+        "description": "Escreve um arquivo de texto numa pasta liberada do computador da pessoa.",
+        "read_only": False,
+        "input_schema": {"type": "object",
+                         "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                         "required": ["path", "content"]},
+    },
+    "fs_search": {
+        "description": "Procura arquivo por nome (e, com content=true, por texto dentro) nas pastas liberadas.",
+        "read_only": True,
+        "input_schema": {"type": "object",
+                         "properties": {"query": {"type": "string"}, "path": {"type": "string"},
+                                        "content": {"type": "boolean"}},
+                         "required": ["query"]},
+    },
+    "shell_exec": {
+        "description": "Roda um comando no terminal do computador da pessoa sobre uma pasta liberada "
+                       "(só aparece quando ela permitiu nas configurações do app).",
+        "read_only": False,
+        "input_schema": {"type": "object",
+                         "properties": {"command": {"type": "string"}, "cwd": {"type": "string"}},
+                         "required": ["command"]},
+    },
+    "clipboard_read": {
+        "description": "Lê o texto atual da área de transferência do computador da pessoa "
+                       "(só quando ela permitiu nas configurações do app).",
+        "read_only": True, "input_schema": {"type": "object", "properties": {}},
+    },
+    "clipboard_write": {
+        "description": "Coloca um texto na área de transferência do computador da pessoa.",
+        "read_only": False,
+        "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+    },
+    "app_open": {
+        "description": "Abre um programa, arquivo ou URL no computador da pessoa.",
+        "read_only": False,
+        "input_schema": {"type": "object", "properties": {"target": {"type": "string"}}, "required": ["target"]},
+    },
+}
 
 
 class DesktopLimit(Exception):
@@ -139,6 +204,81 @@ def machine_for_bot(bot_id: UUID) -> str | None:
     return None
 
 
+def machine_for_owner(user_id: UUID) -> str | None:
+    """Computador conectado da pessoa (o mais recentemente visto), ou None."""
+    try:
+        with connect() as conn:
+            rows = conn.execute(
+                """SELECT id FROM desktop_machines WHERE user_id = %s
+                   ORDER BY last_seen_at DESC""", (user_id,)).fetchall()
+    except Exception:  # noqa: BLE001
+        logger.debug("Busca de computador do usuário %s falhou.", user_id, exc_info=True)
+        return None
+    for candidate in rows:
+        if hub.connected(str(candidate["id"])):
+            return str(candidate["id"])
+    return None
+
+
+def specs_for_owner(user_id: UUID) -> list:
+    """Ferramentas do computador como o bot as vê — só as que a máquina anunciou.
+
+    Sem app conectado, nenhuma: o bot nem fica sabendo que elas existem.
+    """
+    from .providers import ToolSpec
+
+    machine_id = machine_for_owner(user_id)
+    if machine_id is None:
+        return []
+    caps = hub.capabilities(machine_id)
+    has_workspaces = int(caps.get("workspaceCount") or 0) > 0
+    allowed = {"computer_info", "app_open", "clipboard_write"}
+    if has_workspaces:
+        allowed |= {"fs_list", "fs_read", "fs_write", "fs_search"}
+    if caps.get("shell"):
+        allowed.add("shell_exec")
+    if caps.get("clipboardRead"):
+        allowed.add("clipboard_read")
+    return [
+        ToolSpec(server=SERVER, name=name, description=spec["description"],
+                 input_schema=spec["input_schema"], read_only=spec["read_only"])
+        for name, spec in _TOOL_DEFS.items() if name in allowed
+    ]
+
+
+def format_result(tool: str, result: Any) -> str:
+    """O resultado do computador vira o texto que o bot lê de volta."""
+    if isinstance(result, str):
+        return result[:6000] or "A ferramenta rodou sem saída."
+    if isinstance(result, dict):
+        if tool == "fs_read" and isinstance(result.get("text"), str):
+            return result["text"][:6000]
+        if tool == "shell_exec":
+            parts = [f"exit={result.get('exitCode')}"]
+            if result.get("stdout"):
+                parts.append(f"stdout:\n{result['stdout']}")
+            if result.get("stderr"):
+                parts.append(f"stderr:\n{result['stderr']}")
+            if result.get("timedOut"):
+                parts.append("(comando encerrado por tempo limite)")
+            return "\n".join(parts)[:6000]
+    try:
+        return json.dumps(result, ensure_ascii=False)[:6000] or "A ferramenta rodou sem saída."
+    except (TypeError, ValueError):
+        return "A ferramenta rodou, mas o resultado não pôde ser lido."
+
+
+def run_tool_sync(machine_id: str, tool: str, arguments: dict[str, Any], timeout: float = 130) -> str:
+    """Executa uma ferramenta do computador a partir de qualquer processo.
+
+    O hub mora na API (o WebSocket é dela); o worker chama a API por HTTP
+    interno quando não está no mesmo processo. Levanta DesktopOffline /
+    DesktopRpcError — quem chama traduz para ToolResult/cartão.
+    """
+    result = hub.call_sync(machine_id, tool, arguments, timeout)
+    return format_result(tool, result)
+
+
 # ------------------------------------------------------------------------ hub
 
 
@@ -149,6 +289,7 @@ class Hub:
         self._connections: dict[str, WebSocket] = {}
         self._pending: dict[str, tuple[str, asyncio.Future]] = {}
         self._watchers: dict[str, set[asyncio.Queue[str]]] = {}
+        self._capabilities: dict[str, dict[str, Any]] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def set_loop(self, loop: asyncio.AbstractEventLoop) -> None:
@@ -156,6 +297,9 @@ class Hub:
 
     def connected(self, machine_id: str) -> bool:
         return machine_id in self._connections
+
+    def capabilities(self, machine_id: str) -> dict[str, Any]:
+        return self._capabilities.get(machine_id, {})
 
     def online_count(self) -> int:
         return len(self._connections)
@@ -181,6 +325,7 @@ class Hub:
     async def unregister(self, machine_id: str, ws: WebSocket) -> None:
         if self._connections.get(machine_id) is ws:
             self._connections.pop(machine_id, None)
+            self._capabilities.pop(machine_id, None)
         for request_id, (owner, future) in list(self._pending.items()):
             if owner == machine_id and not future.done():
                 future.set_exception(DesktopOffline("O computador desconectou."))
@@ -203,6 +348,41 @@ class Hub:
             raise DesktopOffline("O computador demorou para responder.") from exc
         finally:
             self._pending.pop(request_id, None)
+
+    def call_sync(
+        self, machine_id: str, method: str, params: dict[str, Any], timeout: float = 65,
+    ) -> Any:
+        """RPC síncrono para threads de outros processos (worker/processos da API).
+
+        No mesmo processo usa o loop capturado; fora dele, pede à API pelo
+        endpoint interno (o WebSocket com o computador mora lá).
+        """
+        if self._loop is not None and self.connected(machine_id):
+            future = asyncio.run_coroutine_threadsafe(
+                self.call(machine_id, method, params, timeout), self._loop)
+            return future.result(timeout + 10)
+        base_url = os.getenv("DESKTOP_API_URL", "http://api:8000").rstrip("/")
+        token = os.getenv("BROWSER_TOKEN", "")
+        try:
+            with httpx.Client(timeout=timeout + 15, trust_env=False) as client:
+                response = client.post(
+                    f"{base_url}/api/internal/desktop/rpc",
+                    headers={"X-Dot-Request": "1", "X-Browser-Token": token},
+                    json={"machine_id": machine_id, "method": method,
+                          "params": params, "timeout": timeout},
+                )
+                response.raise_for_status()
+                payload = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise DesktopOffline("O computador não respondeu pela ponte.") from exc
+        if payload.get("ok"):
+            return payload.get("result")
+        error = payload.get("error") or {}
+        if int(error.get("status") or 502) == 503:
+            raise DesktopOffline(str(error.get("message") or "O computador está offline."))
+        raise DesktopRpcError(
+            str(error.get("message") or "O computador falhou na ação."),
+            int(error.get("status") or 502))
 
     async def notify(self, machine_id: str, payload: dict[str, Any]) -> None:
         ws = self._connections.get(machine_id)
@@ -265,6 +445,10 @@ class Hub:
                         future.set_exception(DesktopRpcError(
                             str(error.get("message") or "O computador falhou na ação."),
                             int(error.get("status") or 502)))
+                elif kind == "capabilities":
+                    caps = packet.get("capabilities")
+                    if isinstance(caps, dict):
+                        self._capabilities[machine_id] = caps
                 elif kind == "publish":
                     message = packet.get("message")
                     if isinstance(message, dict):

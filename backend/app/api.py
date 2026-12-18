@@ -1799,6 +1799,46 @@ def delete_desktop_machine(machine_id: UUID, conn: DB, user: CurrentUser) -> Res
     return Response(status_code=204)
 
 
+class DesktopRpcInput(Payload):
+    machine_id: str | None = None
+    bot_id: str | None = None
+    method: str = ""
+    params: dict = {}
+    timeout: float = 65
+
+
+@app.post("/api/internal/desktop/rpc")
+async def desktop_internal_rpc(payload: DesktopRpcInput, request: Request) -> dict:
+    """Ponte do worker para o computador: o WebSocket mora neste processo.
+
+    Autenticado pelo token interno dos navegadores (X-Browser-Token), o mesmo
+    que protege o serviço em nuvem. Só os próprios serviços chamam.
+    """
+    import secrets as _secrets
+
+    expected = os.getenv("BROWSER_TOKEN", "")
+    if not expected or not _secrets.compare_digest(
+            request.headers.get("x-browser-token", ""), expected):
+        raise HTTPException(401, "Token inválido.")
+    machine_id = payload.machine_id
+    if not machine_id and payload.bot_id:
+        try:
+            machine_id = await asyncio.to_thread(desktop.machine_for_bot, UUID(payload.bot_id))
+        except ValueError:
+            machine_id = None
+    if not machine_id:
+        return {"ok": False, "error": {"message": "O computador não está conectado.", "status": 503}}
+    try:
+        result = await desktop.hub.call(
+            machine_id, payload.method, payload.params or {},
+            min(max(payload.timeout, 1), 180))
+    except desktop.DesktopOffline as exc:
+        return {"ok": False, "error": {"message": str(exc), "status": 503}}
+    except desktop.DesktopRpcError as exc:
+        return {"ok": False, "error": {"message": str(exc), "status": exc.status}}
+    return {"ok": True, "result": result}
+
+
 @app.websocket("/api/desktop/connect")
 async def desktop_connect(websocket: WebSocket) -> None:
     """Conexão longa do app desktop (autenticada pelo token de pareamento)."""
@@ -4019,6 +4059,26 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
             else:
                 post(conn, approval["conversation_id"],
                      f"Combinado, não fiz {data['tool']} no Google.", data["bot_name"])
+            jobs.update_card(conn, card_id, "queued" if approved else "rejected", **scope_note)
+            return {"id": approval_id, "status": status}
+        if approval["action"] == "computer_call":
+            card_id = approval["message_id"]
+            data = approval["payload"]
+            scope_note: dict = {}
+            if approved:
+                target = UUID(data["bot_id"])
+                owned_bot(conn, user, target)
+                if payload.scope != "once":
+                    approval_rules.grant(
+                        conn, user.company_id, user.id, target, payload.scope,
+                        approval["conversation_id"], desktop.SERVER, desktop.SERVER, data["tool"],
+                    )
+                    scope_note = {"scope": payload.scope}
+                jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
+                             "computer", f"{data['server']} · {data['tool']}", payload=data)
+            else:
+                post(conn, approval["conversation_id"],
+                     f"Combinado, não fiz {data['tool']} no seu computador.", data["bot_name"])
             jobs.update_card(conn, card_id, "queued" if approved else "rejected", **scope_note)
             return {"id": approval_id, "status": status}
         if approved:

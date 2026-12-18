@@ -797,7 +797,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                         report={report} onChanged={() => { void refresh(); onSent() }} />
                     : message.payload?.action === 'show_card' && message.payload && 'card' in message.payload
                       ? <ShowCardView payload={message.payload as ShowCardPayload} />
-                    : (message.kind === 'mcp' || message.payload?.action === 'mcp_call' || message.payload?.action === 'google_call') && message.payload && 'tool' in message.payload
+                    : (message.kind === 'mcp' || message.payload?.action === 'mcp_call' || message.payload?.action === 'google_call' || message.payload?.action === 'computer_call') && message.payload && 'tool' in message.payload
                       ? <McpCallCard payload={message.payload as McpCallPayload} approvalId={message.approval_id}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
                     : message.payload?.action === 'delegate' && message.approval_id

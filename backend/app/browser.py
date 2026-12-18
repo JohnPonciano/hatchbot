@@ -162,12 +162,8 @@ def _desktop_machine(bot_id: UUID) -> str | None:
 
 
 def _rpc(machine_id: str, method_name: str, params: dict, timeout: float = 65) -> object:
-    if _event_loop is None:
-        raise BrowserUnavailable("A ponte com o computador não está ligada.")
     try:
-        future = asyncio.run_coroutine_threadsafe(
-            desktop_hub.call(machine_id, method_name, params, timeout), _event_loop)
-        return future.result(timeout + 10)
+        return desktop_hub.call_sync(machine_id, method_name, params, timeout)
     except DesktopOffline as exc:
         raise BrowserUnavailable(
             "O computador do ZaiZai desconectou no meio. Confira o app desktop.") from exc
