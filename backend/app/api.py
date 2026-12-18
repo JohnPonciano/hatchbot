@@ -1764,6 +1764,58 @@ class DesktopMachineInput(Payload):
     app_version: str = ""
 
 
+class DesktopDeviceStart(Payload):
+    name: str = ""
+    platform: str = ""
+    app_version: str = ""
+
+
+class DesktopDeviceAuthorize(Payload):
+    user_code: str = ""
+
+
+@router.post("/desktop/device/start")
+def start_desktop_device(
+    payload: DesktopDeviceStart, request: Request, conn: DB,
+) -> dict:
+    """Login por código (sem sessão): o app pede o código e abre o navegador."""
+    if not desktop.start_allowed(client_ip(request)):
+        raise HTTPException(429, "Muitas tentativas. Aguarde alguns minutos.")
+    started = desktop.start_device(conn, payload.name, payload.platform, payload.app_version)
+    return {
+        **started,
+        "verification_url": f"{public_base(request)}/desktop-pair?code={started['user_code']}",
+        "expires_in": desktop.DEVICE_CODE_TTL_SECONDS,
+        "interval": 3,
+    }
+
+
+@router.get("/desktop/device/info")
+def desktop_device_info(conn: DB, user_code: str = "") -> dict:
+    try:
+        return desktop.device_info(conn, user_code)
+    except desktop.DeviceError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
+@router.post("/desktop/device/authorize")
+def authorize_desktop_device(payload: DesktopDeviceAuthorize, conn: DB, user: CurrentUser) -> dict:
+    try:
+        return desktop.authorize_device(conn, user, payload.user_code)
+    except desktop.DeviceError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    except desktop.DesktopLimit as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/desktop/device/token")
+def exchange_desktop_device(conn: DB, device_code: str = "") -> dict:
+    try:
+        return desktop.exchange_device(conn, device_code)
+    except desktop.DeviceError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+
+
 @router.post("/desktop/machines", status_code=201)
 def create_desktop_machine(payload: DesktopMachineInput, conn: DB, user: CurrentUser) -> dict:
     """Pareia um computador (app desktop). O token aparece só nesta resposta."""

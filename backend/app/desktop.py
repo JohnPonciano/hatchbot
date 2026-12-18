@@ -149,6 +149,113 @@ def revoke_machine(conn: Connection, user: Any, machine_id: UUID) -> bool:
     return deleted is not None
 
 
+# ------------------------------------------------- login por código (dispositivo)
+#
+# O app pede um código, abre o navegador para a pessoa logar e autorizar, e
+# troca o código pelo token de pareamento. O user_code é curto e digitável;
+# o device_code (segredo, hasheado) é o que o app guarda para a troca.
+
+DEVICE_CODE_TTL_SECONDS = 600
+_USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+_starts: dict[str, list[float]] = {}
+
+
+class DeviceError(Exception):
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _format_user_code(stripped: str) -> str:
+    return f"{stripped[:4]}-{stripped[4:]}" if len(stripped) == 8 else stripped
+
+
+def _normalize_user_code(value: str) -> str:
+    cleaned = "".join(ch for ch in (value or "").upper() if ch.isalnum())
+    return cleaned
+
+
+def start_allowed(ip: str) -> bool:
+    """Teto simples de inícios por IP (a tabela é limpa de expirados a cada pedido)."""
+    now = time.monotonic()
+    recent = [stamp for stamp in _starts.get(ip, []) if now - stamp < 3600]
+    _starts[ip] = recent
+    if len(recent) >= 10:
+        return False
+    recent.append(now)
+    return True
+
+
+def start_device(conn: Connection, name: str, platform: str, app_version: str) -> dict:
+    user_code = "".join(secrets.choice(_USER_CODE_ALPHABET) for _ in range(8))
+    device_code = secrets.token_urlsafe(32)
+    with conn.transaction():
+        conn.execute(
+            "DELETE FROM desktop_device_codes WHERE expires_at <= clock_timestamp()")
+        conn.execute(
+            """INSERT INTO desktop_device_codes
+               (device_code_hash, user_code, name, platform, app_version, expires_at)
+               VALUES (%s, %s, %s, %s, %s, clock_timestamp() + %s * interval '1 second')""",
+            (token_hash(device_code), user_code, name.strip()[:80], platform.strip()[:24],
+             app_version.strip()[:24], DEVICE_CODE_TTL_SECONDS),
+        )
+    return {"device_code": device_code, "user_code": _format_user_code(user_code)}
+
+
+def _device_row(conn: Connection, column: str, value: str) -> dict | None:
+    row = conn.execute(
+        f"""SELECT id, user_code, name, platform, status, machine_token, machine_id,
+                   expires_at <= clock_timestamp() AS expired, expires_at
+            FROM desktop_device_codes WHERE {column} = %s""", (value,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def device_info(conn: Connection, user_code: str) -> dict:
+    row = _device_row(conn, "user_code", _normalize_user_code(user_code))
+    if row is None:
+        raise DeviceError("Código não encontrado. Confira e tente de novo.", 404)
+    if row["expired"] or row["status"] != "pending":
+        raise DeviceError("Este código expirou. Gere outro no aplicativo ZaiZai.", 410)
+    return {"name": row["name"], "platform": row["platform"], "expires_at": row["expires_at"]}
+
+
+def authorize_device(conn: Connection, user: Any, user_code: str) -> dict:
+    """A pessoa (logada) autoriza: cria a máquina e guarda o token para a troca."""
+    row = _device_row(conn, "user_code", _normalize_user_code(user_code))
+    if row is None:
+        raise DeviceError("Código não encontrado. Confira e tente de novo.", 404)
+    if row["expired"] or row["status"] != "pending":
+        raise DeviceError("Este código expirou. Gere outro no aplicativo ZaiZai.", 410)
+    machine = create_machine(conn, user, row["name"] or "Meu computador",
+                             row["platform"], "")
+    with conn.transaction():
+        conn.execute(
+            """UPDATE desktop_device_codes
+               SET status = 'authorized', company_id = %s, user_id = %s,
+                   machine_id = %s, machine_token = %s
+               WHERE id = %s""",
+            (user.company_id, user.id, machine["id"], machine["token"], row["id"]))
+    return {"machine_id": str(machine["id"]), "name": machine["name"]}
+
+
+def exchange_device(conn: Connection, device_code: str) -> dict:
+    """A troca do app: pendente -> pending; autorizado -> token uma única vez."""
+    row = _device_row(conn, "device_code_hash", token_hash(device_code or ""))
+    if row is None:
+        raise DeviceError("Sessão de login não encontrada. Comece de novo no aplicativo.", 404)
+    if row["expired"]:
+        with conn.transaction():
+            conn.execute("DELETE FROM desktop_device_codes WHERE id = %s", (row["id"],))
+        raise DeviceError("O código expirou antes da autorização. Comece de novo no aplicativo.", 410)
+    if row["status"] != "authorized":
+        return {"status": "pending"}
+    with conn.transaction():
+        conn.execute("DELETE FROM desktop_device_codes WHERE id = %s", (row["id"],))
+    return {"status": "authorized", "token": row["machine_token"],
+            "machine_id": str(row["machine_id"]) if row["machine_id"] else None}
+
+
 def machine_by_token(conn: Connection, token: str | None) -> dict | None:
     if not token:
         return None
