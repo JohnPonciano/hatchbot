@@ -17,6 +17,7 @@ import { LibraryView } from './Library'
 import { DevCard } from './Dev'
 import { modeText } from './Credits'
 import { PlatformView } from './Platform'
+import { DesktopPairView } from './DesktopPair'
 import { SystemBanners } from './SystemBanners'
 import { ApprovalCard, ShowCardView, intervals, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
@@ -1792,6 +1793,11 @@ export function App() {
   const [invite, setInvite] = useState(() => new URLSearchParams(location.hash.slice(1)).get('convite'))
   const [confirmation, setConfirmation] = useState(() => new URLSearchParams(location.hash.slice(1)).get('cadastro'))
   const [resetToken, setResetToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get('redefinir'))
+  const [pairCode, setPairCode] = useState<string | null>(() => {
+    const params = new URLSearchParams(location.search)
+    if (location.pathname.startsWith('/desktop-pair')) return params.get('code') || params.get('pair') || ''
+    return params.get('pair') || null
+  })
   const [recovering, setRecovering] = useState(false)
   const [signup, setSignup] = useState<SignupMode | null>(null)
   const [newWorkspace, setNewWorkspace] = useState(false)
@@ -1886,6 +1892,10 @@ export function App() {
     return <LoginView onLogin={setUser} onSignup={setSignup} onForgot={() => setRecovering(true)} />
   }
   if (user.must_change_password) return <PasswordGate user={user} onDone={setUser} onLogout={logout} />
+  if (pairCode !== null) return <DesktopPairView code={pairCode} onDone={() => {
+    window.history.replaceState(null, '', '/')
+    setPairCode(null)
+  }} />
   if (showPicker && companies) return <CompanyPicker user={user} companies={companies} error={pickerError}
     onPick={company => void pickCompany(company)}
     onDismiss={() => { sessionStorage.setItem('zz-company-picked', '1'); setShowPicker(false) }} />

@@ -1351,6 +1351,12 @@ export const api = {
   cancelWatch: (messageId: number) => request<void>(`/watch-proposals/${messageId}/cancel`, { method: 'POST' }),
   updateWatch: (id: string, change: { active?: boolean; urgent_when?: string; interval_minutes?: number }) =>
     request<Watch>(`/watches/${id}`, { method: 'POST', body: change }),
+  desktopDeviceInfo: (userCode: string, signal?: AbortSignal) =>
+    request<{ name: string; platform: string; expires_at: string }>(
+      `/desktop/device/info?user_code=${encodeURIComponent(userCode)}`, { signal }),
+  desktopDeviceAuthorize: (userCode: string) =>
+    request<{ machine_id: string; name: string }>('/desktop/device/authorize',
+      { method: 'POST', body: { user_code: userCode } }),
   desktopMachines: (signal?: AbortSignal) => request<DesktopMachine[]>('/desktop/machines', { signal }),
   createDesktopMachine: (body: { name: string; platform: string; app_version: string }) =>
     request<DesktopMachineCreated>('/desktop/machines', { method: 'POST', body }),

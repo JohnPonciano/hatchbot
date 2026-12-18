@@ -126,6 +126,67 @@ def test_desktop_rpc_roundtrip_drives_browser_status(database):  # noqa: F811
     browser_module._desktop_cache.clear()
 
 
+def test_device_login_flow_authorize_and_exchange(database):  # noqa: F811
+    from app import desktop as desktop_module
+
+    desktop_module._starts.clear()
+    started = client().post("/api/desktop/device/start", json={
+        "name": "Notebook de teste", "platform": "windows", "app_version": "0.1.0"})
+    assert started.status_code == 200, started.text
+    payload = started.json()
+    assert payload["device_code"] and payload["user_code"]
+    assert payload["verification_url"].endswith(f"/desktop-pair?code={payload['user_code']}")
+
+    missing = client().get("/api/desktop/device/info?user_code=ZZZZ-9999")
+    assert missing.status_code == 404
+
+    info = client().get(f"/api/desktop/device/info?user_code={payload['user_code']}")
+    assert info.status_code == 200, info.text
+    assert info.json()["name"] == "Notebook de teste"
+
+    pending = client().get(f"/api/desktop/device/token?device_code={payload['device_code']}")
+    assert pending.status_code == 200 and pending.json()["status"] == "pending"
+
+    # Sem login, autorizar não vale.
+    refused = client().post("/api/desktop/device/authorize",
+                            json={"user_code": payload["user_code"]})
+    assert refused.status_code in (401, 403)
+
+    ana = login(client())
+    authorized = ana.post("/api/desktop/device/authorize",
+                          json={"user_code": payload["user_code"]})
+    assert authorized.status_code == 200, authorized.text
+    assert authorized.json()["name"] == "Notebook de teste"
+
+    exchanged = client().get(f"/api/desktop/device/token?device_code={payload['device_code']}")
+    assert exchanged.status_code == 200, exchanged.text
+    exchanged_body = exchanged.json()
+    assert exchanged_body["status"] == "authorized" and exchanged_body["token"]
+
+    # Troca é de uma vez só.
+    again = client().get(f"/api/desktop/device/token?device_code={payload['device_code']}")
+    assert again.status_code == 404
+
+    # E o token trocado conecta de verdade.
+    with ana.websocket_connect(
+            "/api/desktop/connect",
+            headers={"x-desktop-token": exchanged_body["token"]}) as ws:
+        assert ws.receive_json()["kind"] == "hello"
+
+    # Código expirado: nem autoriza nem troca.
+    second = client().post("/api/desktop/device/start", json={"name": "PC velho"})
+    assert second.status_code == 200, second.text
+    second_body = second.json()
+    with database() as conn:
+        with conn.transaction():
+            conn.execute(
+                """UPDATE desktop_device_codes SET expires_at = clock_timestamp() - interval '1 minute'
+                   WHERE user_code = %s""",
+                (second_body["user_code"].replace("-", ""),))
+    expired = client().get(f"/api/desktop/device/token?device_code={second_body['device_code']}")
+    assert expired.status_code == 410
+
+
 def test_computer_tools_specs_and_rpc(database):  # noqa: F811
     from uuid import UUID
 
