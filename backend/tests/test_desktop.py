@@ -124,3 +124,69 @@ def test_desktop_rpc_roundtrip_drives_browser_status(database):  # noqa: F811
         assert "já estou usando" in box["value"].lower()
 
     browser_module._desktop_cache.clear()
+
+
+def test_computer_tools_specs_and_rpc(database):  # noqa: F811
+    from uuid import UUID
+
+    from app import desktop as desktop_module
+
+    ana = login(client())
+    me = ana.get("/api/me").json()
+    machine = _pair(ana)
+
+    with ana.websocket_connect(
+            "/api/desktop/connect", headers={"x-desktop-token": machine["token"]}) as ws:
+        assert ws.receive_json()["kind"] == "hello"
+        ws.send_json({"kind": "capabilities", "capabilities": {
+            "shell": True, "screen": False, "clipboardRead": False, "workspaceCount": 1}})
+
+        specs = desktop_module.specs_for_owner(UUID(me["id"]))
+        names = {spec.name for spec in specs}
+        assert names >= {"fs_list", "fs_read", "fs_write", "shell_exec", "computer_info"}
+        assert "clipboard_read" not in names  # permissão desligada no app
+        assert all(spec.server == desktop_module.SERVER for spec in specs)
+        by_name = {spec.name: spec for spec in specs}
+        assert by_name["fs_read"].read_only is True
+        assert by_name["shell_exec"].read_only is False
+
+        box = {}
+
+        def run_tool():
+            try:
+                box["text"] = desktop_module.run_tool_sync(
+                    machine["id"], "fs_list", {"path": "Documentos"})
+            except Exception as exc:  # noqa: BLE001
+                box["error"] = exc
+
+        thread = threading.Thread(target=run_tool, daemon=True)
+        thread.start()
+        request = ws.receive_json()
+        assert request["method"] == "fs_list"
+        assert request["params"]["path"] == "Documentos"
+        ws.send_json({
+            "kind": "rpc_result", "id": request["id"], "ok": True,
+            "result": {"path": "C:/Users/x/Documentos",
+                       "entries": [{"name": "nota.txt", "type": "file"}]},
+        })
+        thread.join(timeout=15)
+        assert "error" not in box, box.get("error")
+        assert "nota.txt" in box["text"]
+
+        # Erro do app (ex.: caminho fora das pastas) vira texto de erro legível.
+        def run_blocked():
+            try:
+                desktop_module.run_tool_sync(machine["id"], "fs_read", {"path": "../fora.txt"})
+                box["blocked"] = ""
+            except desktop_module.DesktopRpcError as exc:
+                box["blocked"] = str(exc)
+
+        thread = threading.Thread(target=run_blocked, daemon=True)
+        thread.start()
+        request = ws.receive_json()
+        ws.send_json({
+            "kind": "rpc_result", "id": request["id"], "ok": False,
+            "error": {"message": "Caminho fora das pastas liberadas.", "status": 403},
+        })
+        thread.join(timeout=15)
+        assert "fora das pastas" in box["blocked"]

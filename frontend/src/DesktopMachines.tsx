@@ -4,7 +4,7 @@ import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
 import type { DesktopMachine } from './api'
 
-const DESKTOP_DOWNLOAD = 'https://github.com/JohnPonciano/hatchbot/releases'
+const DESKTOP_DOWNLOAD = 'https://github.com/JohnPonciano/zaizai-desktop/releases'
 
 function when(value: string): string {
   const date = new Date(value)
