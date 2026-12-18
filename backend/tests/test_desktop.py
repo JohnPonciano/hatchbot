@@ -1,0 +1,126 @@
+"""App desktop: pareamento de computador, relay de comandos e status do bot."""
+
+import threading
+
+import pytest
+from starlette.websockets import WebSocketDisconnect
+
+from app import browser as browser_module
+from tests.test_agent import new_bot
+from tests.test_flow import client, database, login  # noqa: F401
+from tests.test_flow import pytestmark as needs_database
+
+pytestmark = needs_database
+
+
+def _pair(browser, name="PC de teste"):
+    created = browser.post("/api/desktop/machines", json={
+        "name": name, "platform": "win32", "app_version": "0.1.0"})
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+def test_pairing_create_list_revoke_and_limit(database):  # noqa: F811
+    ana = login(client())
+    first = _pair(ana, "Notebook")
+    assert first["token"]
+    assert first["online"] is False
+
+    listed = ana.get("/api/desktop/machines")
+    assert listed.status_code == 200, listed.text
+    machines = listed.json()
+    assert [m["name"] for m in machines] == ["Notebook"]
+    assert "token" not in machines[0]  # token só aparece na criação
+
+    _pair(ana, "Desktop")
+    refused = ana.post("/api/desktop/machines", json={"name": "Terceiro"})
+    assert refused.status_code == 409, refused.text  # plano essencial: 2 máquinas
+
+    removed = ana.delete(f"/api/desktop/machines/{first['id']}")
+    assert removed.status_code == 204, removed.text
+    remaining = ana.get("/api/desktop/machines").json()
+    assert [m["name"] for m in remaining] == ["Desktop"]
+    assert ana.delete(f"/api/desktop/machines/{first['id']}").status_code == 404
+
+
+def test_desktop_connect_rejects_bad_token(database):  # noqa: F811
+    with pytest.raises(WebSocketDisconnect) as caught:
+        with client().websocket_connect(
+                "/api/desktop/connect", headers={"x-desktop-token": "errado"}):
+            pass
+    assert caught.value.code == 1008
+
+
+def test_desktop_rpc_roundtrip_drives_browser_status(database):  # noqa: F811
+    ana = login(client())
+    machine = _pair(ana)
+    bot_id = new_bot(ana, "Bot Desktop")
+    browser_module._desktop_cache.clear()
+
+    def run_in_thread(fn):
+        box = {}
+
+        def target():
+            try:
+                box["value"] = fn()
+            except Exception as exc:  # noqa: BLE001 - repassado pela asserção abaixo
+                box["error"] = exc
+
+        thread = threading.Thread(target=target, daemon=True)
+        thread.start()
+        return box, thread
+
+    with ana.websocket_connect(
+            "/api/desktop/connect", headers={"x-desktop-token": machine["token"]}) as ws:
+        hello = ws.receive_json()
+        assert hello["kind"] == "hello" and hello["machine_id"] == machine["id"]
+
+        listed = ana.get("/api/desktop/machines").json()
+        assert listed[0]["online"] is True
+
+        box, thread = run_in_thread(lambda: browser_module.status(bot_id))
+        request = ws.receive_json()
+        assert request["kind"] == "rpc" and request["method"] == "profile_status"
+        ws.send_json({
+            "kind": "rpc_result", "id": request["id"], "ok": True,
+            "result": {"running": True, "has_profile": True,
+                       "cookies": [{"name": "SID", "domain": ".google.com"}]},
+        })
+        thread.join(timeout=15)
+        assert "error" not in box, box.get("error")
+        status = box["value"]
+        assert status.running is True and status.available is True
+        google = next(app for app in status.apps if app.id == "google")
+        assert google.connected is True
+
+        box, thread = run_in_thread(
+            lambda: browser_module.agent_start(bot_id, "Bot Desktop", "conferir e-mails"))
+        request = ws.receive_json()
+        assert request["method"] == "agent_start"
+        assert request["params"]["goal"] == "conferir e-mails"
+        ws.send_json({
+            "kind": "rpc_result", "id": request["id"], "ok": True,
+            "result": {"step": "Começando…"},
+        })
+        thread.join(timeout=15)
+        assert "error" not in box, box.get("error")
+
+        # Erro 409 do computador vira AgentBusy ("já estou usando o navegador").
+        def busy_start():
+            try:
+                browser_module.agent_start(bot_id, "Bot Desktop", "de novo")
+            except browser_module.AgentBusy as exc:
+                return str(exc)
+            return ""
+
+        box, thread = run_in_thread(busy_start)
+        request = ws.receive_json()
+        ws.send_json({
+            "kind": "rpc_result", "id": request["id"], "ok": False,
+            "error": {"message": "O bot já está usando o navegador.", "status": 409},
+        })
+        thread.join(timeout=15)
+        assert "error" not in box, box.get("error")
+        assert "já estou usando" in box["value"].lower()
+
+    browser_module._desktop_cache.clear()

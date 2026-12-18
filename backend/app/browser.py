@@ -1,6 +1,8 @@
 """Cliente do serviço de navegador isolado: cada bot tem um perfil Chromium próprio."""
 
 import asyncio
+import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -21,6 +23,9 @@ from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
 from .attachments import MAX_BYTES
+from .desktop import DesktopOffline, DesktopRpcError
+from .desktop import hub as desktop_hub
+from .desktop import machine_for_bot as _desktop_machine_for_bot
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +124,55 @@ _supervisor_down_until = 0.0
 
 def _machine_headers(bot_id: UUID) -> dict[str, str]:
     return {"X-Browser-Token": machine_token(bot_id)}
+
+
+# ------------------------------------------------- computador da pessoa (desktop)
+#
+# Se o dono do bot está com o app desktop conectado, o navegador roda no
+# Chrome/Edge dele — a mesma máquina de sempre, só muda o transporte: em vez de
+# HTTP no serviço em nuvem, comandos vão por RPC pelo WebSocket do pareamento.
+
+_event_loop: asyncio.AbstractEventLoop | None = None
+_desktop_cache: dict[str, tuple[str | None, float]] = {}
+_desktop_lock = threading.Lock()
+
+
+def set_loop(loop: asyncio.AbstractEventLoop) -> None:
+    global _event_loop
+    _event_loop = loop
+    desktop_hub.set_loop(loop)
+
+
+class _DesktopFailed(Exception):
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _desktop_machine(bot_id: UUID) -> str | None:
+    now = time.monotonic()
+    with _desktop_lock:
+        hit = _desktop_cache.get(str(bot_id))
+        if hit and hit[1] > now:
+            return hit[0]
+    machine = _desktop_machine_for_bot(bot_id)
+    with _desktop_lock:
+        _desktop_cache[str(bot_id)] = (machine, now + 3)
+    return machine
+
+
+def _rpc(machine_id: str, method_name: str, params: dict, timeout: float = 65) -> object:
+    if _event_loop is None:
+        raise BrowserUnavailable("A ponte com o computador não está ligada.")
+    try:
+        future = asyncio.run_coroutine_threadsafe(
+            desktop_hub.call(machine_id, method_name, params, timeout), _event_loop)
+        return future.result(timeout + 10)
+    except DesktopOffline as exc:
+        raise BrowserUnavailable(
+            "O computador do ZaiZai desconectou no meio. Confira o app desktop.") from exc
+    except DesktopRpcError as exc:
+        raise _DesktopFailed(str(exc), exc.status) from exc
 
 
 def _resolve(bot_id: UUID) -> tuple[str, dict[str, str]]:
@@ -238,6 +292,19 @@ def capacity() -> dict[str, int | bool]:
 
 
 def status(bot_id: UUID) -> BrowserStatus:
+    machine = _desktop_machine(bot_id)
+    if machine:
+        try:
+            body = _rpc(machine, "profile_status", {"bot_id": str(bot_id)}, timeout=10)
+        except (BrowserUnavailable, _DesktopFailed):
+            return BrowserStatus(available=False, running=False, apps=app_statuses([]))
+        body = body if isinstance(body, dict) else {}
+        return BrowserStatus(
+            available=True,
+            running=bool(body.get("running")),
+            has_profile=bool(body.get("has_profile") or body.get("running") or body.get("cookies")),
+            apps=app_statuses(body.get("cookies", [])),
+        )
     if _supervisor_url():
         machine = _machine_status(bot_id)
         if machine is None:
@@ -269,6 +336,15 @@ def status(bot_id: UUID) -> BrowserStatus:
 
 
 def reset(bot_id: UUID, *, retire: bool = False) -> None:
+    machine = _desktop_machine(bot_id)
+    if machine:
+        try:
+            _rpc(machine, "delete_profile",
+                 {"bot_id": str(bot_id), "retire": retire}, timeout=15)
+            return
+        except _DesktopFailed as exc:
+            raise BrowserUnavailable(
+                "Não foi possível encerrar e apagar o navegador do bot.") from exc
     supervisor = _supervisor_url()
     try:
         with httpx.Client(timeout=15, trust_env=False) as client:
@@ -355,6 +431,71 @@ async def proxy(
     await _close(websocket, 1000, "")
 
 
+async def proxy_desktop(
+    websocket: WebSocket,
+    bot_id: UUID,
+    machine_id: str,
+    start_url: str | None,
+    authorized: Callable[[], Awaitable[bool]],
+) -> None:
+    """Liga o painel à tela do Chrome/Edge no computador da pessoa (mesmo protocolo)."""
+    set_loop(asyncio.get_running_loop())
+    key = str(bot_id)
+    queue = desktop_hub.subscribe(key)
+    try:
+        await desktop_hub.notify(machine_id, {"kind": "watch", "bot_id": key, "on": True})
+        if start_url:
+            await desktop_hub.notify(machine_id, {
+                "kind": "event", "bot_id": key,
+                "event": {"type": "navigate", "url": start_url}})
+    except DesktopOffline:
+        desktop_hub.unsubscribe(key, queue)
+        await _close(websocket, 1011, "O computador do ZaiZai está desligado.")
+        return
+
+    async def client_to_machine() -> None:
+        while True:
+            message = await websocket.receive_text()
+            if len(message) > 16_384:
+                continue
+            try:
+                event = json.loads(message)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict):
+                await desktop_hub.notify(machine_id, {
+                    "kind": "event", "bot_id": key, "event": event})
+
+    async def machine_to_client() -> None:
+        while True:
+            await websocket.send_text(await queue.get())
+
+    guard = asyncio.create_task(_wait_for_revocation(authorized))
+    tasks = [
+        guard,
+        asyncio.create_task(client_to_machine()),
+        asyncio.create_task(machine_to_client()),
+    ]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            error = task.exception()
+            if error and not isinstance(error, (WebSocketDisconnect, ConnectionClosed)):
+                logger.error("Falha na transmissão do computador", exc_info=error)
+        if guard in done:
+            await _close(websocket, 1008, "Sessão inválida.")
+            return
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        desktop_hub.unsubscribe(key, queue)
+        if desktop_hub.watcher_count(key) == 0:
+            with contextlib.suppress(DesktopOffline, RuntimeError):
+                await desktop_hub.notify(machine_id, {"kind": "watch", "bot_id": key, "on": False})
+    await _close(websocket, 1000, "")
+
+
 async def _close(websocket: WebSocket, code: int, reason: str) -> None:
     try:
         await websocket.close(code=code, reason=reason)
@@ -366,8 +507,39 @@ class AgentBusy(BrowserUnavailable):
     pass
 
 
+_AGENT_ROUTES = {
+    ("POST", ""): "agent_start",
+    ("GET", ""): "agent_status",
+    ("POST", "/control"): "agent_control",
+    ("GET", "/snapshot"): "agent_snapshot",
+    ("POST", "/act"): "agent_act",
+    ("DELETE", ""): "agent_finish",
+}
+
+
 def _agent(method: str, bot_id: UUID, path: str = "", body: dict | None = None) -> dict:
     """Chamada ao modo agente do serviço. 404 = o agente já foi encerrado."""
+    machine = _desktop_machine(bot_id)
+    if machine:
+        rpc_method = _AGENT_ROUTES.get((method, path))
+        if rpc_method is None:
+            raise BrowserUnavailable("O computador não suporta essa ação do navegador.")
+        try:
+            payload = _rpc(machine, rpc_method,
+                           {"bot_id": str(bot_id), **(body or {})}, timeout=65)
+        except _DesktopFailed as exc:
+            if exc.status == 409:
+                raise AgentBusy(
+                    "Já estou usando o navegador agora. Espere eu terminar ou clique em Parar."
+                ) from exc
+            if exc.status == 429:
+                raise BrowserUnavailable(
+                    "Limite de navegadores abertos. Feche o navegador de outro bot e tente de novo."
+                ) from exc
+            if exc.status == 404:
+                return {"gone": True}
+            raise BrowserUnavailable("O navegador não conseguiu concluir essa ação.") from exc
+        return payload if isinstance(payload, dict) else {}
     base, headers = _resolve(bot_id)
     try:
         with httpx.Client(timeout=60, trust_env=False) as client:
@@ -411,6 +583,12 @@ def agent_control(bot_id: UUID, command: str) -> dict:
 
 def stop_run(bot_id: UUID, run_id: int) -> None:
     """Sinaliza só a execução cancelada. A fila já registra o cancelamento no banco."""
+    machine = _desktop_machine(bot_id)
+    if machine:
+        with contextlib.suppress(BrowserUnavailable, _DesktopFailed):
+            _rpc(machine, "agent_control",
+                 {"bot_id": str(bot_id), "command": "stop", "run_id": run_id}, timeout=3)
+        return
     try:
         if _supervisor_url():
             # Parar não acorda máquina dormindo: sem máquina ligada, nada a sinalizar.
@@ -432,6 +610,21 @@ def agent_snapshot(bot_id: UUID) -> dict:
 
 
 def agent_screenshot(bot_id: UUID) -> bytes:
+    machine = _desktop_machine(bot_id)
+    if machine:
+        try:
+            payload = _rpc(machine, "agent_screenshot", {"bot_id": str(bot_id)}, timeout=18)
+        except _DesktopFailed as exc:
+            if exc.status == 413:
+                raise BrowserUnavailable("A página é grande demais para capturar inteira.") from exc
+            raise BrowserUnavailable("Não consegui capturar a página inteira.") from exc
+        encoded = payload.get("png") if isinstance(payload, dict) else None
+        data = base64.b64decode(encoded or "")
+        if len(data) > MAX_BYTES:
+            raise BrowserUnavailable("A captura da página inteira excedeu 10 MB.")
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise BrowserUnavailable("O navegador devolveu uma captura inválida.")
+        return data
     base, headers = _resolve(bot_id)
     try:
         with httpx.Client(timeout=18, trust_env=False) as client:
@@ -478,6 +671,15 @@ def send_locked(url: str) -> bool:
 
 def page_snapshot(bot_id: UUID) -> dict:
     """Texto da aba aberta, sem precisar do modo agente. {"gone": True} se o navegador fechou."""
+    machine = _desktop_machine(bot_id)
+    if machine:
+        try:
+            payload = _rpc(machine, "snapshot", {"bot_id": str(bot_id)}, timeout=30)
+        except _DesktopFailed as exc:
+            if exc.status == 404:
+                return {"gone": True}
+            raise BrowserUnavailable("Não consegui ler a página aberta.") from exc
+        return payload if isinstance(payload, dict) else {}
     base, headers = _resolve(bot_id)
     try:
         with httpx.Client(timeout=30, trust_env=False) as client:
@@ -507,6 +709,22 @@ def check(bot_id: UUID, target: str = "whatsapp") -> dict:
     status: ok (com unread e, se houver, chats), needs_login, busy (alguém usando o navegador
     ou limite de navegadores abertos), timeout ou error.
     """
+    machine = _desktop_machine(bot_id)
+    if machine:
+        params: dict = {"bot_id": str(bot_id)}
+        if target.startswith("https://"):
+            params["url"] = target
+        else:
+            params["app"] = target
+        try:
+            payload = _rpc(machine, "check", params, timeout=95)
+        except _DesktopFailed as exc:
+            if exc.status in (409, 429):
+                return {"status": "busy"}
+            if exc.status == 410:
+                return {"status": "gone"}
+            raise BrowserUnavailable("O navegador não conseguiu conferir o app.") from exc
+        return payload if isinstance(payload, dict) else {"status": "error"}
     base, headers = _resolve(bot_id)
     try:
         with httpx.Client(timeout=90, trust_env=False) as client:

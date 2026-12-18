@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
-    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines,
+    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, desktop, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines,
     signups,
     password_recovery,
     templates, usage, voice, watch, workstation,
@@ -1766,6 +1766,61 @@ def reset_bot_browser(bot_id: UUID, conn: DB, user: CurrentUser) -> Response:
     return Response(status_code=204)
 
 
+class DesktopMachineInput(Payload):
+    name: str = ""
+    platform: str = ""
+    app_version: str = ""
+
+
+@router.post("/desktop/machines", status_code=201)
+def create_desktop_machine(payload: DesktopMachineInput, conn: DB, user: CurrentUser) -> dict:
+    """Pareia um computador (app desktop). O token aparece só nesta resposta."""
+    try:
+        machine = desktop.create_machine(
+            conn, user, payload.name, payload.platform, payload.app_version)
+    except desktop.DesktopLimit as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {
+        "id": str(machine["id"]), "name": machine["name"], "platform": machine["platform"],
+        "app_version": machine["app_version"], "token": machine["token"],
+        "online": False,
+    }
+
+
+@router.get("/desktop/machines")
+def list_desktop_machines(conn: DB, user: CurrentUser) -> list[dict]:
+    return [
+        {
+            "id": str(machine["id"]), "name": machine["name"],
+            "platform": machine["platform"], "app_version": machine["app_version"],
+            "last_seen_at": machine["last_seen_at"], "created_at": machine["created_at"],
+            "online": machine["online"],
+        }
+        for machine in desktop.list_machines(conn, user)
+    ]
+
+
+@router.delete("/desktop/machines/{machine_id}", status_code=204)
+def delete_desktop_machine(machine_id: UUID, conn: DB, user: CurrentUser) -> Response:
+    if not desktop.revoke_machine(conn, user, machine_id):
+        raise HTTPException(404, "Computador não encontrado.")
+    return Response(status_code=204)
+
+
+@app.websocket("/api/desktop/connect")
+async def desktop_connect(websocket: WebSocket) -> None:
+    """Conexão longa do app desktop (autenticada pelo token de pareamento)."""
+    browser.set_loop(asyncio.get_running_loop())
+    machine = await asyncio.to_thread(
+        desktop.machine_for_token, websocket.headers.get("x-desktop-token"))
+    if machine is None:
+        await websocket.close(code=1008, reason="Token inválido.")
+        return
+    await websocket.accept()
+    await asyncio.to_thread(desktop.touch_machine, str(machine["id"]))
+    await desktop.hub.handle(websocket, str(machine["id"]))
+
+
 def websocket_owner(token: str | None, origin: str | None, host: str | None, bot_id: UUID) -> bool:
     if not token or not origin or not host or urlsplit(origin).netloc != host:
         return False
@@ -1801,6 +1856,12 @@ async def bot_browser_stream(websocket: WebSocket, bot_id: UUID, app_id: str | N
         return await asyncio.to_thread(websocket_owner, token, origin, host, bot_id)
 
     await websocket.accept()
+    browser.set_loop(asyncio.get_running_loop())
+    machine_id = await asyncio.to_thread(desktop.machine_for_bot, bot_id)
+    if machine_id:
+        await browser.proxy_desktop(
+            websocket, bot_id, machine_id, APP_URLS.get(app_id or ""), still_authorized)
+        return
     await browser.proxy(websocket, bot_id, APP_URLS.get(app_id or ""), still_authorized)
 
 

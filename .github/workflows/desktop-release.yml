@@ -1,0 +1,46 @@
+# Release do app desktop: tag desktop-v* (ex.: desktop-v0.1.0) gera instalador
+# Windows (.exe NSIS) e Linux (AppImage/.deb) e publica na aba Releases.
+# Os instaladores NÃO são assinados por enquanto: o Windows mostra o SmartScreen
+# ("Mais informações → Executar assim mesmo") até comprarmos um certificado.
+name: Desktop release
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - name: Gerar instaladores e publicar a release
+        if: github.ref_type == 'tag'
+        run: npm run build && npx electron-builder --publish always
+      - name: Gerar instaladores (manual, sem publicar)
+        if: github.ref_type != 'tag'
+        run: npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zaizai-desktop-${{ matrix.os }}
+          path: desktop/release/*
+          if-no-files-found: error
