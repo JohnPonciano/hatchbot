@@ -345,6 +345,20 @@ export interface McpServerInput {
   clear_token?: boolean
 }
 
+export interface DesktopMachine {
+  id: string
+  name: string
+  platform: string
+  app_version: string
+  last_seen_at: string
+  created_at: string
+  online: boolean
+}
+
+export interface DesktopMachineCreated extends DesktopMachine {
+  token: string
+}
+
 export interface InstallMcpPayload {
   action: 'install_mcp'
   name: string
@@ -1337,6 +1351,11 @@ export const api = {
   cancelWatch: (messageId: number) => request<void>(`/watch-proposals/${messageId}/cancel`, { method: 'POST' }),
   updateWatch: (id: string, change: { active?: boolean; urgent_when?: string; interval_minutes?: number }) =>
     request<Watch>(`/watches/${id}`, { method: 'POST', body: change }),
+  desktopMachines: (signal?: AbortSignal) => request<DesktopMachine[]>('/desktop/machines', { signal }),
+  createDesktopMachine: (body: { name: string; platform: string; app_version: string }) =>
+    request<DesktopMachineCreated>('/desktop/machines', { method: 'POST', body }),
+  deleteDesktopMachine: (id: string) =>
+    request<void>(`/desktop/machines/${id}`, { method: 'DELETE' }),
   mcpServers: (signal?: AbortSignal) => request<McpServer[]>('/mcp/servers', { signal }),
   addMcpServer: (input: McpServerInput) => request<McpServer>('/mcp/servers', { method: 'POST', body: input }),
   updateMcpServer: (id: string, input: McpServerInput) => request<McpServer>(`/mcp/servers/${id}`, { method: 'POST', body: input }),

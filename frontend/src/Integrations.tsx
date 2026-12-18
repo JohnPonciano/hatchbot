@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import type { IntegrationInput, IntegrationProvider, IntegrationStatus } from './api'
+import { DesktopMachinesSection } from './DesktopMachines'
 import { McpSection } from './Mcp'
 import { PluginsSection } from './Plugins'
 
@@ -295,5 +296,6 @@ export function IntegrationsView({ onExpired, googleReturn, googleReason }: { on
         'Não foi possível conectar a conta Google. Abra Plugins e inicie a conexão novamente.'}
     </p>}
     <PluginsSection allowExternal={allowExternal} />
+    <DesktopMachinesSection />
   </section>
 }

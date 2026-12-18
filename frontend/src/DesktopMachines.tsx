@@ -1,0 +1,119 @@
+import { Check, Copy, Download, MonitorSmartphone, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { api, errorMessage } from './api'
+import type { DesktopMachine } from './api'
+
+const DESKTOP_DOWNLOAD = 'https://github.com/JohnPonciano/hatchbot/releases'
+
+function when(value: string): string {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('pt-BR')
+}
+
+/** Computadores pareados com o app desktop: os bots navegam no Chrome/Edge deles. */
+export function DesktopMachinesSection() {
+  const [machines, setMachines] = useState<DesktopMachine[]>([])
+  const [name, setName] = useState('')
+  const [token, setToken] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function load(signal?: AbortSignal) {
+    try {
+      setMachines(await api.desktopMachines(signal))
+    } catch (failure) {
+      if (!signal?.aborted) setError(errorMessage(failure))
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.desktopMachines(controller.signal)
+      .then(setMachines)
+      .catch(failure => { if (!controller.signal.aborted) setError(errorMessage(failure)) })
+    const timer = window.setInterval(() => { void load() }, 20_000)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setCopied(false)
+    try {
+      const created = await api.createDesktopMachine({
+        name: name.trim() || 'Meu computador',
+        platform: navigator.platform || '',
+        app_version: '',
+      })
+      setToken(created.token)
+      setName('')
+      await load()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function revoke(machine: DesktopMachine) {
+    if (!window.confirm(`Revogar "${machine.name}"? O aplicativo para de conectar na hora.`)) return
+    setError('')
+    try {
+      await api.deleteDesktopMachine(machine.id)
+      await load()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    }
+  }
+
+  return <section className="desktop-section">
+    <div className="card-heading"><MonitorSmartphone size={17} /> App desktop — navegador neste computador</div>
+    <p className="card-summary">
+      Instale o ZaiZai no seu Windows ou Linux: enquanto ele estiver aberto e conectado,
+      o navegador dos seus bots abre no Chrome ou Edge <strong>deste computador</strong> (perfil
+      separado por bot, sem mexer no seu perfil pessoal) — útil para sites que bloqueiam
+      servidores. Fora isso, tudo continua igual.
+    </p>
+    <p className="card-summary">
+      <a href={DESKTOP_DOWNLOAD} target="_blank" rel="noreferrer">
+        <Download size={14} /> Baixar o app ZaiZai para Windows/Linux
+      </a>
+    </p>
+    {error && <p className="feedback" role="alert">{error}</p>}
+    <form className="desktop-create" onSubmit={event => { void create(event) }}>
+      <label>Nome deste computador
+        <input value={name} maxLength={80} disabled={busy} onChange={event => setName(event.target.value)}
+          placeholder="Ex.: Notebook do escritório" />
+      </label>
+      <button className="primary small" disabled={busy}>
+        <Plus size={15} /> {busy ? 'Gerando…' : 'Gerar código de pareamento'}
+      </button>
+    </form>
+    {token && <div className="desktop-token" role="status">
+      <p>Cole este código no app desktop para parear. Ele aparece <strong>só agora</strong> —
+        se fechar esta tela, gere outro e revogue este.</p>
+      <code>{token}</code>
+      <button className="secondary small" type="button" onClick={() => {
+        void navigator.clipboard?.writeText(token)
+        setCopied(true)
+      }}>{copied ? <><Check size={14} /> Copiado</> : <><Copy size={14} /> Copiar</>}</button>
+    </div>}
+    {machines.length > 0 && <ul className="desktop-list">
+      {machines.map(machine => <li key={machine.id}>
+        <span className={machine.online ? 'card-tag' : 'card-tag'}>{machine.online ? 'conectado' : 'offline'}</span>
+        <strong>{machine.name}</strong>
+        <small>{machine.platform}{machine.app_version ? ` · v${machine.app_version}` : ''} ·
+          visto por último {when(machine.last_seen_at)}</small>
+        <button className="text-button danger-text" type="button" onClick={() => { void revoke(machine) }}>
+          <Trash2 size={14} /> Revogar
+        </button>
+      </li>)}
+    </ul>}
+  </section>
+}
