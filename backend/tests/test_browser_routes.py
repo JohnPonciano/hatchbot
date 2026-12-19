@@ -6,6 +6,11 @@ import pytest
 from app import browser
 
 
+@pytest.fixture(autouse=True)
+def memory_routes(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+
 def test_cloud_run_stays_in_cloud_after_computer_is_enabled(monkeypatch):
     bot_id = uuid4()
     machine = None
