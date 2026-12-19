@@ -1816,6 +1816,57 @@ def exchange_desktop_device(conn: DB, device_code: str = "") -> dict:
         raise HTTPException(exc.status, str(exc)) from exc
 
 
+def _desktop_machine_from_request(conn: Connection, request: Request) -> dict:
+    machine = desktop.machine_by_token(conn, request.headers.get("x-desktop-token"))
+    if machine is None:
+        raise HTTPException(401, "Computador não pareado.")
+    return machine
+
+
+@router.post("/desktop/session-code")
+def create_desktop_session_code(request: Request, conn: DB) -> dict:
+    """Login único: o app troca um código de 60 s por uma sessão web na janela."""
+    machine = _desktop_machine_from_request(conn, request)
+    if not desktop.start_allowed(f"machine:{machine['id']}"):
+        raise HTTPException(429, "Muitas tentativas. Aguarde alguns minutos.")
+    code = desktop.create_session_code(conn, machine)
+    return {"code": code, "expires_in": desktop.SESSION_CODE_TTL_SECONDS}
+
+
+@router.get("/desktop/session")
+def exchange_desktop_session(conn: DB, code: str = "") -> Response:
+    try:
+        exchanged = desktop.exchange_session_code(conn, code)
+    except desktop.DeviceError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    token = secrets.token_urlsafe(32)
+    with conn.transaction():
+        conn.execute(
+            """INSERT INTO sessions (token_hash, user_id, expires_at, desktop_machine_id)
+               VALUES (%s, %s, clock_timestamp() + %s * interval '1 second', %s)""",
+            (token_hash(token), exchanged["user_id"], SESSION_SECONDS, exchanged["machine_id"]),
+        )
+        conn.execute(
+            "UPDATE users SET last_seen_at = now() WHERE id = %s", (exchanged["user_id"],))
+        enterprise.audit(
+            conn, exchanged["company_id"], exchanged["user_id"], "desktop.session",
+            f"App desktop · {exchanged['machine_name']}")
+    response = RedirectResponse(url="/", status_code=302)
+    response.set_cookie(
+        SESSION_COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
+        samesite="strict", secure=os.getenv("COOKIE_SECURE") == "1",
+    )
+    return response
+
+
+@router.delete("/desktop/me", status_code=204)
+def delete_desktop_me(request: Request, conn: DB) -> Response:
+    """Sair da conta pelo app: encerra o pareamento e as sessões web dele."""
+    if not desktop.revoke_machine_by_token(conn, request.headers.get("x-desktop-token")):
+        raise HTTPException(401, "Computador não pareado.")
+    return Response(status_code=204)
+
+
 @router.post("/desktop/machines", status_code=201)
 def create_desktop_machine(payload: DesktopMachineInput, conn: DB, user: CurrentUser) -> dict:
     """Pareia um computador (app desktop). O token aparece só nesta resposta."""
@@ -1838,7 +1889,7 @@ def list_desktop_machines(conn: DB, user: CurrentUser) -> list[dict]:
             "id": str(machine["id"]), "name": machine["name"],
             "platform": machine["platform"], "app_version": machine["app_version"],
             "last_seen_at": machine["last_seen_at"], "created_at": machine["created_at"],
-            "online": machine["online"],
+            "online": machine["online"], "web_session": machine.get("web_session", False),
         }
         for machine in desktop.list_machines(conn, user)
     ]

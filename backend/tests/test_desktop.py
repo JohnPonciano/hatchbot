@@ -126,6 +126,42 @@ def test_desktop_rpc_roundtrip_drives_browser_status(database):  # noqa: F811
     browser_module._desktop_cache.clear()
 
 
+def test_session_code_exchange_and_revoke_drops_web_session(database):  # noqa: F811
+    ana = login(client())
+    machine = _pair(ana)
+    token_headers = {"x-desktop-token": machine["token"]}
+
+    refused = client().post("/api/desktop/session-code")
+    assert refused.status_code == 401
+
+    issued = client().post("/api/desktop/session-code", headers=token_headers)
+    assert issued.status_code == 200, issued.text
+    code = issued.json()["code"]
+    assert issued.json()["expires_in"] == 60
+
+    app_window = client()
+    exchanged = app_window.get(f"/api/desktop/session?code={code}", follow_redirects=False)
+    assert exchanged.status_code == 302, exchanged.text
+    assert exchanged.headers["location"] == "/"
+    web_cookie = exchanged.cookies.get("dot_session")
+    assert web_cookie
+    me = app_window.get("/api/me")
+    assert me.status_code == 200 and me.json()["email"] == "ana@demo.local"
+
+    reused = client().get(f"/api/desktop/session?code={code}", follow_redirects=False)
+    assert reused.status_code == 410
+
+    listed = ana.get("/api/desktop/machines").json()
+    assert listed[0]["web_session"] is True
+
+    # Sair da conta pelo app: derruba o pareamento e a sessão web dele.
+    logged_out = client().delete("/api/desktop/me", headers=token_headers)
+    assert logged_out.status_code == 204, logged_out.text
+    assert app_window.get("/api/me").status_code == 401
+    assert client().post("/api/desktop/session-code", headers=token_headers).status_code == 401
+    assert ana.get("/api/desktop/machines").json() == []
+
+
 def test_device_login_flow_authorize_and_exchange(database):  # noqa: F811
     from app import desktop as desktop_module
 

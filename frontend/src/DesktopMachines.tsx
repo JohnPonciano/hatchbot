@@ -109,7 +109,8 @@ export function DesktopMachinesSection() {
         <span className={machine.online ? 'card-tag' : 'card-tag'}>{machine.online ? 'conectado' : 'offline'}</span>
         <strong>{machine.name}</strong>
         <small>{machine.platform}{machine.app_version ? ` · v${machine.app_version}` : ''} ·
-          visto por último {when(machine.last_seen_at)}</small>
+          visto por último {when(machine.last_seen_at)}
+          {machine.web_session ? ' · janela do app logada' : ''}</small>
         <button className="text-button danger-text" type="button" onClick={() => { void revoke(machine) }}>
           <Trash2 size={14} /> Revogar
         </button>
