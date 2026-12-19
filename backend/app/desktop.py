@@ -722,9 +722,29 @@ def mark_system_login(conn: Connection, system_id: UUID) -> None:
             (system_id,))
 
 
+def owner_desktop_online(user_id: UUID) -> bool:
+    """O app da pessoa está conectado? No processo da API o hub responde na
+    hora; no worker (hub vazio por definição) vale o last_seen recente."""
+    if hub._connections:
+        return machine_for_owner(user_id) is not None
+    try:
+        with connect() as conn:
+            row = conn.execute(
+                """SELECT 1 FROM desktop_machines
+                   WHERE user_id = %s AND last_seen_at > clock_timestamp() - interval '2 minutes'
+                   LIMIT 1""", (user_id,),
+            ).fetchone()
+    except Exception:  # noqa: BLE001
+        return False
+    return row is not None
+
+
 def augment_instructions(conn: Connection, bot_id: UUID, user_id: UUID, instructions: str) -> str:
     """Acrescenta ao briefing a lista curta de sistemas do bot (nome, URL, login)."""
-    rows = list_systems(conn, bot_id)
+    # Transação própria: chamado do worker fora de bloco, um SELECT solto
+    # abriria transação implícita e o resto do job viraria savepoint.
+    with conn.transaction():
+        rows = list_systems(conn, bot_id)
     if not rows:
         return instructions
     lines = [
@@ -741,7 +761,7 @@ def augment_instructions(conn: Connection, bot_id: UUID, user_id: UUID, instruct
     lines.append(
         "Prefira estes sistemas quando o pedido for sobre eles. Ler e procurar roda "
         "direto; enviar, salvar, excluir, comprar ou mandar mensagem pedem aprovação.")
-    if has_local and machine_for_owner(user_id) is None:
+    if has_local and not owner_desktop_online(user_id):
         lines.append(
             "O app desktop está desconectado agora: para acessar um sistema da rede "
             "local, diga que você precisa do ZaiZai aberto no computador da pessoa.")
