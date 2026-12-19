@@ -2099,6 +2099,29 @@ async def desktop_internal_rpc(payload: DesktopRpcInput, request: Request) -> di
     return {"ok": True, "result": result}
 
 
+class DesktopNotifyInput(Payload):
+    machine_id: str = ""
+    payload: dict = {}
+
+
+@app.post("/api/internal/desktop/notify")
+async def desktop_internal_notify(payload: DesktopNotifyInput, request: Request) -> dict:
+    """Entrega um aviso ao app desktop (chamado pelo worker via HTTP interno)."""
+    import secrets as _secrets
+
+    expected = os.getenv("BROWSER_TOKEN", "")
+    if not expected or not _secrets.compare_digest(
+            request.headers.get("x-browser-token", ""), expected):
+        raise HTTPException(401, "Token inválido.")
+    if not desktop.hub.connected(payload.machine_id):
+        return {"delivered": False}
+    try:
+        await desktop.hub.notify(payload.machine_id, {"kind": "notify", **(payload.payload or {})})
+    except desktop.DesktopOffline:
+        return {"delivered": False}
+    return {"delivered": True}
+
+
 @app.websocket("/api/desktop/connect")
 async def desktop_connect(websocket: WebSocket) -> None:
     """Conexão longa do app desktop (autenticada pelo token de pareamento)."""

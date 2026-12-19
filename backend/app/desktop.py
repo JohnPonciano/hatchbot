@@ -550,6 +550,37 @@ def machine_for_owner(user_id: UUID) -> str | None:
     return next((machine_id for machine_id in machine_ids if machine_id in online), None)
 
 
+def latest_machine_id(user_id: UUID) -> str | None:
+    """Destino conectado confirmado pela API, não só o pareamento mais recente."""
+    return machine_for_owner(user_id)
+
+
+def notify_owner_sync(user_id: UUID, payload: dict[str, Any]) -> bool:
+    """Avisa o app desktop da pessoa (melhor esforço; nunca derruba o fluxo)."""
+    machine_id = latest_machine_id(user_id)
+    if machine_id is None:
+        return False
+    packet = {"kind": "notify", **payload}
+    if hub._loop is not None and hub.connected(machine_id):
+        try:
+            asyncio.run_coroutine_threadsafe(
+                hub.notify(machine_id, packet), hub._loop).result(timeout=5)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+    base_url = os.getenv("DESKTOP_API_URL", "http://api:8000").rstrip("/")
+    try:
+        with httpx.Client(timeout=6, trust_env=False) as client:
+            response = client.post(
+                f"{base_url}/api/internal/desktop/notify",
+                headers={"X-Dot-Request": "1", "X-Browser-Token": os.getenv("BROWSER_TOKEN", "")},
+                json={"machine_id": machine_id, "payload": packet},
+            )
+            return bool(response.status_code == 200 and response.json().get("delivered"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def specs_for_owner(user_id: UUID, bot_id: UUID | None = None) -> list:
     """Ferramentas do computador como o bot as vê — só as que a máquina anunciou.
 
@@ -881,6 +912,12 @@ class Hub:
             int(error.get("status") or 502))
 
     async def notify(self, machine_id: str, payload: dict[str, Any]) -> None:
+        # A conexão pertence ao loop que a registrou. TestClient (ou outra
+        # thread da API) pode chamar a ponte a partir de um loop diferente.
+        if self._loop is not None and asyncio.get_running_loop() is not self._loop:
+            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(
+                self.notify(machine_id, payload), self._loop))
+            return
         ws = self._connections.get(machine_id)
         if ws is None:
             raise DesktopOffline("O computador não está conectado.")

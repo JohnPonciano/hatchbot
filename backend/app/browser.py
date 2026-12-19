@@ -383,6 +383,13 @@ async def _wait_for_revocation(authorized: Callable[[], Awaitable[bool]]) -> Non
             return
 
 
+async def _wait_for_desktop_route(bot_id: UUID) -> None:
+    while True:
+        await asyncio.sleep(2)
+        if await asyncio.to_thread(stream_machine, bot_id):
+            return
+
+
 async def proxy(
     websocket: WebSocket,
     bot_id: UUID,
@@ -403,8 +410,10 @@ async def proxy(
             if start_url:
                 await upstream.send(json.dumps({"type": "navigate", "url": start_url}))
             guard = asyncio.create_task(_wait_for_revocation(authorized))
+            route_guard = asyncio.create_task(_wait_for_desktop_route(bot_id))
             tasks = [
                 guard,
+                route_guard,
                 asyncio.create_task(_client_to_upstream(websocket, upstream)),
                 asyncio.create_task(_upstream_to_client(websocket, upstream)),
             ]
@@ -420,6 +429,9 @@ async def proxy(
                 await asyncio.gather(*tasks, return_exceptions=True)
             if guard in done:
                 await _close(websocket, 1008, "Sessão inválida.")
+                return
+            if route_guard in done:
+                await _close(websocket, 1012, "O destino do navegador mudou. Reconectando.")
                 return
     except (OSError, InvalidHandshake, TimeoutError) as exc:
         logger.warning("Serviço de navegador indisponível: %s", exc)
@@ -439,6 +451,11 @@ async def proxy_desktop(
     set_loop(asyncio.get_running_loop())
     key = str(bot_id)
     queue = desktop_hub.subscribe(key)
+    route_changed = False
+
+    def unavailable() -> bool:
+        return (desktop_hub.capabilities(machine_id).get("paused", False)
+                or not desktop_hub.connected(machine_id))
     try:
         await desktop_hub.notify(machine_id, {"kind": "watch", "bot_id": key, "on": True})
         if start_url:
@@ -451,8 +468,12 @@ async def proxy_desktop(
         return
 
     async def client_to_machine() -> None:
+        nonlocal route_changed
         while True:
             message = await websocket.receive_text()
+            if unavailable():
+                route_changed = True
+                return
             if len(message) > 16_384:
                 continue
             try:
@@ -464,14 +485,31 @@ async def proxy_desktop(
                     "kind": "event", "bot_id": key, "event": event})
 
     async def machine_to_client() -> None:
+        nonlocal route_changed
         while True:
-            await websocket.send_text(await queue.get())
+            message = await queue.get()
+            if unavailable():
+                route_changed = True
+                return
+            await websocket.send_text(message)
+
+    async def watch_route() -> None:
+        nonlocal route_changed
+        # Pausou (ou o PC caiu) com o painel aberto: fecha este stream para o
+        # painel reconectar — na próxima vez a rota já resolve pro destino novo.
+        while True:
+            await asyncio.sleep(2)
+            if (unavailable()
+                    or await asyncio.to_thread(stream_machine, bot_id) != machine_id):
+                route_changed = True
+                return
 
     guard = asyncio.create_task(_wait_for_revocation(authorized))
     tasks = [
         guard,
         asyncio.create_task(client_to_machine()),
         asyncio.create_task(machine_to_client()),
+        asyncio.create_task(watch_route()),
     ]
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -490,7 +528,9 @@ async def proxy_desktop(
         if desktop_hub.watcher_count(key) == 0:
             with contextlib.suppress(DesktopOffline, RuntimeError):
                 await desktop_hub.notify(machine_id, {"kind": "watch", "bot_id": key, "on": False})
-    await _close(websocket, 1000, "")
+    await _close(
+        websocket, 1012 if route_changed else 1000,
+        "O destino do navegador mudou. Reconectando." if route_changed else "")
 
 
 async def _close(websocket: WebSocket, code: int, reason: str) -> None:
