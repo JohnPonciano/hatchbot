@@ -351,10 +351,12 @@ def test_min_version_rejects_old_app(database, monkeypatch):  # noqa: F811
     ana = login(client())
     machine = _pair(ana)
     monkeypatch.setenv("DESKTOP_MIN_VERSION", "9.9.9")
+    # O servidor aceita a conexão e fecha com 1008+motivo em seguida: é o
+    # receive que estoura (fechar antes do accept viraria 403 no upgrade).
     with pytest.raises(WebSocketDisconnect) as caught:
         with ana.websocket_connect("/api/desktop/connect", headers={
-                "x-desktop-token": machine["token"], "x-desktop-version": "0.1.0"}):
-            pass
+                "x-desktop-token": machine["token"], "x-desktop-version": "0.1.0"}) as ws:
+            ws.receive_json()
     assert caught.value.code == 1008
     assert "Atualize" in (caught.value.reason or "")
 
