@@ -1352,6 +1352,9 @@ export const api = {
   cancelWatch: (messageId: number) => request<void>(`/watch-proposals/${messageId}/cancel`, { method: 'POST' }),
   updateWatch: (id: string, change: { active?: boolean; urgent_when?: string; interval_minutes?: number }) =>
     request<Watch>(`/watches/${id}`, { method: 'POST', body: change }),
+  desktopLatestRelease: (signal?: AbortSignal) =>
+    request<{ version: string | null; windows_url: string; linux_url: string; page_url: string }>(
+      '/desktop/latest-release', { signal }),
   desktopDeviceInfo: (userCode: string, signal?: AbortSignal) =>
     request<{ name: string; platform: string; expires_at: string }>(
       `/desktop/device/info?user_code=${encodeURIComponent(userCode)}`, { signal }),

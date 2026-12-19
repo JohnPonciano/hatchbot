@@ -1876,6 +1876,12 @@ def delete_desktop_me(request: Request, conn: DB) -> Response:
     return Response(status_code=204)
 
 
+@router.get("/desktop/latest-release")
+def desktop_latest_release(user: CurrentUser) -> dict:
+    """Link e versão do instalador mais recente do app (página de download)."""
+    return desktop.latest_release()
+
+
 @router.post("/desktop/machines", status_code=201)
 def create_desktop_machine(payload: DesktopMachineInput, conn: DB, user: CurrentUser) -> dict:
     """Pareia um computador (app desktop). O token aparece só nesta resposta."""
@@ -1959,6 +1965,14 @@ async def desktop_connect(websocket: WebSocket) -> None:
         desktop.machine_for_token, websocket.headers.get("x-desktop-token"))
     if machine is None:
         await websocket.close(code=1008, reason="Token inválido.")
+        return
+    minimum = os.getenv("DESKTOP_MIN_VERSION", "").strip()
+    if minimum and not desktop.version_at_least(
+            websocket.headers.get("x-desktop-version", ""), minimum):
+        # Aceita antes de fechar: fechar a seco vira HTTP 403 no upgrade e o
+        # app nunca recebe o código/motivo para mostrar o pedido de update.
+        await websocket.accept()
+        await websocket.close(code=1008, reason="Atualize o app ZaiZai para continuar.")
         return
     await websocket.accept()
     await asyncio.to_thread(desktop.touch_machine, str(machine["id"]))
