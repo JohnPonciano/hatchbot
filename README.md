@@ -733,6 +733,7 @@ Variáveis úteis no Coolify:
 
 - `DESKTOP_DOWNLOAD_URL`: URL direta de um instalador `.exe` (espelho) para o botão de Windows, quando não se quer depender do GitHub.
 - `DESKTOP_MIN_VERSION` (ex.: `0.2.0`): apps abaixo dessa versão são recusados na conexão do computador, com pedido de atualização na tela.
+- `DESKTOP_API_URL` (padrão `http://api:8000`): ponte interna usada pelos workers para consultar conexão/capacidades e executar comandos no desktop. Os endpoints internos exigem `BROWSER_TOKEN`; o último heartbeat não substitui a conexão real nem permite usar uma máquina pausada.
 
 Cada bot também pode ter **sistemas conectados** (nome + endereço, ex.: a intranet da clínica): a pessoa cadastra em Configurações do bot, loga uma vez no navegador local do PC (a sessão fica só lá) e o bot passa a enxergar a lista no contexto. Endereços privados e da rede local só são alcançados pelo app desktop — o navegador em nuvem continua bloqueando IP privado e nome interno (SSRF). Permissão de uso do computador é por bot (`computer_enabled`, nas Ações externas) e toda ação no PC fica no registro de atividade (30 dias, sem conteúdo).
 

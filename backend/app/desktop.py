@@ -458,6 +458,32 @@ def bot_computer_enabled(conn: Connection, bot_id: UUID) -> bool:
     return bool(row and row["computer_enabled"])
 
 
+def machine_status(machine_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Estado vivo na API, inclusive para workers sem acesso ao hub."""
+    if hub._loop is not None:
+        return {
+            machine_id: hub.capabilities(machine_id)
+            for machine_id in machine_ids
+            if hub.connected(machine_id) and not hub.capabilities(machine_id).get("paused")
+        }
+    token = os.getenv("BROWSER_TOKEN", "")
+    if not machine_ids or not token:
+        return {}
+    base_url = os.getenv("DESKTOP_API_URL", "http://api:8000").rstrip("/")
+    try:
+        with httpx.Client(timeout=6, trust_env=False) as client:
+            response = client.post(
+                f"{base_url}/api/internal/desktop/status",
+                headers={"X-Dot-Request": "1", "X-Browser-Token": token},
+                json={"machine_ids": machine_ids},
+            )
+            response.raise_for_status()
+            return response.json()["machines"]
+    except (httpx.HTTPError, ValueError, KeyError):
+        logger.debug("Consulta do estado do desktop pela ponte falhou.", exc_info=True)
+        return {}
+
+
 def machine_for_bot(bot_id: UUID) -> str | None:
     """Computador conectado do dono do bot (o mais recente), ou None.
 
@@ -476,10 +502,9 @@ def machine_for_bot(bot_id: UUID) -> str | None:
     except Exception:  # noqa: BLE001 - banco fora não pode parecer "tem computador"
         logger.debug("Busca de computador do bot %s falhou.", bot_id, exc_info=True)
         return None
-    for candidate in rows:
-        if hub.connected(str(candidate["id"])):
-            return str(candidate["id"])
-    return None
+    machine_ids = [str(candidate["id"]) for candidate in rows]
+    online = machine_status(machine_ids)
+    return next((machine_id for machine_id in machine_ids if machine_id in online), None)
 
 
 def machine_for_owner(user_id: UUID) -> str | None:
@@ -492,10 +517,9 @@ def machine_for_owner(user_id: UUID) -> str | None:
     except Exception:  # noqa: BLE001
         logger.debug("Busca de computador do usuário %s falhou.", user_id, exc_info=True)
         return None
-    for candidate in rows:
-        if hub.connected(str(candidate["id"])):
-            return str(candidate["id"])
-    return None
+    machine_ids = [str(candidate["id"]) for candidate in rows]
+    online = machine_status(machine_ids)
+    return next((machine_id for machine_id in machine_ids if machine_id in online), None)
 
 
 def specs_for_owner(user_id: UUID, bot_id: UUID | None = None) -> list:
@@ -517,7 +541,9 @@ def specs_for_owner(user_id: UUID, bot_id: UUID | None = None) -> list:
     machine_id = machine_for_owner(user_id)
     if machine_id is None:
         return []
-    caps = hub.capabilities(machine_id)
+    caps = machine_status([machine_id]).get(machine_id)
+    if caps is None:
+        return []
     has_workspaces = int(caps.get("workspaceCount") or 0) > 0
     allowed = {"computer_info", "app_open", "clipboard_write"}
     if has_workspaces:
@@ -676,20 +702,8 @@ def mark_system_login(conn: Connection, system_id: UUID) -> None:
 
 
 def owner_desktop_online(user_id: UUID) -> bool:
-    """O app da pessoa está conectado? No processo da API o hub responde na
-    hora; no worker (hub vazio por definição) vale o last_seen recente."""
-    if hub._connections:
-        return machine_for_owner(user_id) is not None
-    try:
-        with connect() as conn:
-            row = conn.execute(
-                """SELECT 1 FROM desktop_machines
-                   WHERE user_id = %s AND last_seen_at > clock_timestamp() - interval '2 minutes'
-                   LIMIT 1""", (user_id,),
-            ).fetchone()
-    except Exception:  # noqa: BLE001
-        return False
-    return row is not None
+    """Consulta conexão e pausa reais, nunca apenas o último heartbeat."""
+    return machine_for_owner(user_id) is not None
 
 
 def augment_instructions(conn: Connection, bot_id: UUID, user_id: UUID, instructions: str) -> str:

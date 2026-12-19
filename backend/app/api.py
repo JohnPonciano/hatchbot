@@ -2049,6 +2049,24 @@ class DesktopRpcInput(Payload):
     timeout: float = 65
 
 
+class DesktopStatusInput(Payload):
+    machine_ids: Annotated[list[BotId], Field(max_length=100)]
+
+
+@app.post("/api/internal/desktop/status")
+def desktop_internal_status(payload: DesktopStatusInput, request: Request) -> dict:
+    expected = os.getenv("BROWSER_TOKEN", "")
+    if not expected or not secrets.compare_digest(
+            request.headers.get("x-browser-token", ""), expected):
+        raise HTTPException(401, "Token inválido.")
+    return {"machines": {
+        str(machine_id): desktop.hub.capabilities(str(machine_id))
+        for machine_id in payload.machine_ids
+        if desktop.hub.connected(str(machine_id))
+        and not desktop.hub.capabilities(str(machine_id)).get("paused")
+    }}
+
+
 @app.post("/api/internal/desktop/rpc")
 async def desktop_internal_rpc(payload: DesktopRpcInput, request: Request) -> dict:
     """Ponte do worker para o computador: o WebSocket mora neste processo.
@@ -3753,6 +3771,9 @@ def agui_run(
     thread_id = payload.thread_id or str(conversation_id)
     events: queue.Queue[dict | None] = queue.Queue()
     bot_ids = {id(profile): bot_id}
+    # O produtor usa outra conexão. Publique o turno e solte a trava antes
+    # de iniciar a thread, sem depender do encerramento da resposta SSE.
+    conn.commit()
 
     def produce() -> None:
         text_message_id = f"msg-{run_id}"
@@ -3789,6 +3810,7 @@ def agui_run(
         try:
             with connect() as tconn:
                 notifier = StepNotifier(user, chat_turn, bot_id)
+                calls = []
                 notifier.start()
                 try:
                     with tconn.transaction():
@@ -3803,7 +3825,7 @@ def agui_run(
 
                         def on_browse(bot: BotProfile, decision: Browse, card_id: int, steps_: int) -> None:
                             jobs.queue_browse(
-                                tconn, meter, conversation_id, bot_ids[id(bot)], bot, decision,
+                                tconn, meter, conversation_id, card_id, bot_ids[id(bot)], bot, decision,
                                 context, steps_, [], chat_turn=chat_turn,
                                 read_only=isinstance(decision, BrowserFallback),
                             )
