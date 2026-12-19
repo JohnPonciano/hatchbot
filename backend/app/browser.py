@@ -513,8 +513,8 @@ _AGENT_ROUTES = {
 }
 
 
-# Corridas de navegador começadas no desktop: o finish/stop precisa voltar
-# para a MESMA máquina mesmo se a permissão mudar no meio do caminho.
+# Destino original de cada corrida; "" representa nuvem e None, sem corrida.
+# Nenhuma mudança de permissão pode transferir uma corrida já iniciada.
 _desktop_agent_machines: dict[str, tuple[str, float]] = {}
 
 
@@ -540,14 +540,21 @@ def _desktop_lifecycle_machine(bot_id: UUID) -> str | None:
         return machine_id
 
 
+def _agent_machine(bot_id: UUID, *, lifecycle: bool = False) -> str | None:
+    original = _desktop_lifecycle_machine(bot_id)
+    current = _desktop_machine(bot_id)
+    if original is None:
+        return current
+    if original and not lifecycle and current != original:
+        raise BrowserUnavailable("O acesso ao computador desta execução foi interrompido.")
+    return original
+
+
 def _agent(method: str, bot_id: UUID, path: str = "", body: dict | None = None) -> dict:
     """Chamada ao modo agente do serviço. 404 = o agente já foi encerrado."""
     rpc_method = _AGENT_ROUTES.get((method, path))
-    machine = _desktop_machine(bot_id)
-    if rpc_method in {"agent_status", "agent_control", "agent_finish"}:
-        # Ciclo de vida fica com a máquina que começou a corrida, mesmo se a
-        # permissão do computador mudar no meio (as ações novas já vão pra nuvem).
-        machine = _desktop_lifecycle_machine(bot_id) or machine
+    machine = (_desktop_machine(bot_id) if rpc_method == "agent_start" else _agent_machine(
+        bot_id, lifecycle=rpc_method in {"agent_status", "agent_control", "agent_finish"}))
     if machine:
         if rpc_method is None:
             raise BrowserUnavailable("O computador não suporta essa ação do navegador.")
@@ -598,6 +605,8 @@ def _agent(method: str, bot_id: UUID, path: str = "", body: dict | None = None) 
         )
     if response.status_code == 404:
         return {"gone": True}
+    if rpc_method == "agent_start" and 200 <= response.status_code < 300:
+        _remember_desktop_agent(bot_id, "")
     if response.status_code == 204:
         return {}
     try:
@@ -622,7 +631,7 @@ def agent_control(bot_id: UUID, command: str) -> dict:
 
 def stop_run(bot_id: UUID, run_id: int) -> None:
     """Sinaliza só a execução cancelada. A fila já registra o cancelamento no banco."""
-    machine = _desktop_lifecycle_machine(bot_id) or _desktop_machine(bot_id)
+    machine = _agent_machine(bot_id, lifecycle=True)
     if machine:
         with contextlib.suppress(BrowserUnavailable, _DesktopFailed):
             _rpc(machine, "agent_control",
@@ -649,7 +658,7 @@ def agent_snapshot(bot_id: UUID) -> dict:
 
 
 def agent_screenshot(bot_id: UUID) -> bytes:
-    machine = _desktop_machine(bot_id)
+    machine = _agent_machine(bot_id)
     if machine:
         try:
             payload = _rpc(machine, "agent_screenshot", {"bot_id": str(bot_id)}, timeout=18)
@@ -740,6 +749,8 @@ def agent_finish(bot_id: UUID) -> None:
         _agent("DELETE", bot_id)
     except BrowserUnavailable:
         logger.warning("Não consegui encerrar o modo agente do bot %s", bot_id)
+    finally:
+        _forget_desktop_agent(bot_id)
 
 
 def check(bot_id: UUID, target: str = "whatsapp") -> dict:
