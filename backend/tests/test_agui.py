@@ -43,7 +43,7 @@ def test_agui_endpoint_streams_a_chat_turn(database):  # noqa: F811
     types = [event["type"] for event in events]
     assert types[0] == "RUN_STARTED"
     assert events[0]["threadId"] == "thread-1" and events[0]["runId"] == "run-1"
-    assert "TEXT_MESSAGE_CONTENT" in types and types[-1] == "RUN_FINISHED"
+    assert "TEXT_MESSAGE_CONTENT" in types and types[-1] == "RUN_FINISHED", events
     assert "".join(e.get("delta", "") for e in events if e["type"] == "TEXT_MESSAGE_CONTENT")
 
     # O turno entrou na conversa do bot, como no chat normal.
