@@ -336,6 +336,82 @@ def exchange_device(conn: Connection, device_code: str) -> dict:
             "machine_id": str(row["machine_id"]) if row["machine_id"] else None}
 
 
+# ------------------------------------------------- release pública e versão mínima
+
+RELEASES_PAGE = "https://github.com/JohnPonciano/zaizai-desktop/releases"
+_RELEASE_CACHE: dict[str, Any] = {}
+_RELEASE_CACHE_AT = 0.0
+_RELEASE_TTL_SECONDS = 600
+
+
+def _github_latest_payload() -> dict | None:
+    try:
+        with httpx.Client(
+            timeout=8, trust_env=False,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "zaizai-server"},
+        ) as client:
+            response = client.get(
+                "https://api.github.com/repos/JohnPonciano/zaizai-desktop/releases/latest")
+            if response.status_code != 200:
+                return None
+            data = response.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    assets = data.get("assets") or []
+
+    def pick(suffixes: tuple[str, ...]) -> str | None:
+        for asset in assets:
+            if str(asset.get("name", "")).lower().endswith(suffixes):
+                return asset.get("browser_download_url")
+        return None
+
+    return {
+        "version": str(data.get("tag_name") or "").lstrip("v") or None,
+        "windows_url": pick((".exe",)),
+        "linux_url": pick((".appimage", ".deb")),
+        "page_url": data.get("html_url"),
+    }
+
+
+def latest_release() -> dict:
+    """Versão e links da release mais recente do app (cache de 10 min).
+
+    DESKTOP_DOWNLOAD_URL (.exe) tem prioridade para o Windows — permite
+    espelhar o instalador sem depender do GitHub em produção.
+    """
+    global _RELEASE_CACHE_AT
+    fresh = None
+    if time.monotonic() - _RELEASE_CACHE_AT >= _RELEASE_TTL_SECONDS:
+        fresh = _github_latest_payload()
+        if fresh is not None:
+            _RELEASE_CACHE.update(fresh)
+            _RELEASE_CACHE_AT = time.monotonic()
+    data = _RELEASE_CACHE
+    override = os.getenv("DESKTOP_DOWNLOAD_URL", "").strip()
+    windows = override if override.lower().endswith(".exe") else (
+        data.get("windows_url") or f"{RELEASES_PAGE}/latest")
+    return {
+        "version": data.get("version"),
+        "windows_url": windows,
+        "linux_url": data.get("linux_url") or f"{RELEASES_PAGE}/latest",
+        "page_url": data.get("page_url") or RELEASES_PAGE,
+    }
+
+
+def _version_parts(value: str) -> list[int]:
+    parts: list[int] = []
+    for chunk in str(value or "").strip().lstrip("v").split("."):
+        digits = "".join(ch for ch in chunk if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    return (parts + [0, 0, 0])[:3]
+
+
+def version_at_least(current: str, minimum: str) -> bool:
+    return _version_parts(current) >= _version_parts(minimum)
+
+
 def machine_by_token(conn: Connection, token: str | None) -> dict | None:
     if not token:
         return None

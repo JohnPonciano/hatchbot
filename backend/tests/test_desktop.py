@@ -126,6 +126,64 @@ def test_desktop_rpc_roundtrip_drives_browser_status(database):  # noqa: F811
     browser_module._desktop_cache.clear()
 
 
+def test_latest_release_endpoint_maps_assets_and_caches(database, monkeypatch):  # noqa: F811
+    from app import desktop as desktop_module
+
+    desktop_module._RELEASE_CACHE.clear()
+    desktop_module._RELEASE_CACHE_AT = 0.0
+    monkeypatch.delenv("DESKTOP_DOWNLOAD_URL", raising=False)
+    calls = {"n": 0}
+
+    def fake_payload():
+        calls["n"] += 1
+        return {
+            "version": "9.9.9",
+            "windows_url": "https://cdn.test/ZaiZai-Setup-9.9.9.exe",
+            "linux_url": "https://cdn.test/ZaiZai-9.9.9.AppImage",
+            "page_url": "https://github.com/JohnPonciano/zaizai-desktop/releases/tag/v9.9.9",
+        }
+
+    monkeypatch.setattr(desktop_module, "_github_latest_payload", fake_payload)
+    ana = login(client())
+    first = ana.get("/api/desktop/latest-release")
+    assert first.status_code == 200, first.text
+    assert first.json()["version"] == "9.9.9"
+    assert first.json()["windows_url"].endswith(".exe")
+
+    second = ana.get("/api/desktop/latest-release")
+    assert second.status_code == 200
+    assert calls["n"] == 1  # cache de 10 min: o GitHub é consultado uma vez
+
+    monkeypatch.setenv("DESKTOP_DOWNLOAD_URL", "https://espelho.test/ZaiZai.exe")
+    overridden = ana.get("/api/desktop/latest-release")
+    assert overridden.json()["windows_url"] == "https://espelho.test/ZaiZai.exe"
+    desktop_module._RELEASE_CACHE.clear()
+    desktop_module._RELEASE_CACHE_AT = 0.0
+
+
+def test_min_version_rejects_old_app(database, monkeypatch):  # noqa: F811
+    from app import desktop as desktop_module
+
+    assert desktop_module.version_at_least("0.2.0", "0.2.0")
+    assert desktop_module.version_at_least("0.10.1", "0.2.0")
+    assert not desktop_module.version_at_least("0.1.9", "0.2.0")
+    assert not desktop_module.version_at_least("", "0.2.0")
+
+    ana = login(client())
+    machine = _pair(ana)
+    monkeypatch.setenv("DESKTOP_MIN_VERSION", "9.9.9")
+    with pytest.raises(WebSocketDisconnect) as caught:
+        with ana.websocket_connect("/api/desktop/connect", headers={
+                "x-desktop-token": machine["token"], "x-desktop-version": "0.1.0"}):
+            pass
+    assert caught.value.code == 1008
+    assert "Atualize" in (caught.value.reason or "")
+
+    with ana.websocket_connect("/api/desktop/connect", headers={
+            "x-desktop-token": machine["token"], "x-desktop-version": "9.9.9"}) as ws:
+        assert ws.receive_json()["kind"] == "hello"
+
+
 def test_session_code_exchange_and_revoke_drops_web_session(database):  # noqa: F811
     ana = login(client())
     machine = _pair(ana)

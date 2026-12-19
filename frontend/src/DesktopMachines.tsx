@@ -6,6 +6,13 @@ import type { DesktopMachine } from './api'
 
 const DESKTOP_DOWNLOAD = 'https://github.com/JohnPonciano/zaizai-desktop/releases'
 
+interface DesktopRelease {
+  version: string | null
+  windows_url: string
+  linux_url: string
+  page_url: string
+}
+
 function when(value: string): string {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('pt-BR')
@@ -14,6 +21,7 @@ function when(value: string): string {
 /** Computadores pareados com o app desktop: os bots navegam no Chrome/Edge deles. */
 export function DesktopMachinesSection() {
   const [machines, setMachines] = useState<DesktopMachine[]>([])
+  const [release, setRelease] = useState<DesktopRelease | null>(null)
   const [name, setName] = useState('')
   const [token, setToken] = useState('')
   const [copied, setCopied] = useState(false)
@@ -33,6 +41,9 @@ export function DesktopMachinesSection() {
     api.desktopMachines(controller.signal)
       .then(setMachines)
       .catch(failure => { if (!controller.signal.aborted) setError(errorMessage(failure)) })
+    api.desktopLatestRelease(controller.signal)
+      .then(setRelease)
+      .catch(() => undefined) // sem a versão, o link genérico de downloads serve
     const timer = window.setInterval(() => { void load() }, 20_000)
     return () => {
       controller.abort()
@@ -81,9 +92,19 @@ export function DesktopMachinesSection() {
       servidores. Fora isso, tudo continua igual.
     </p>
     <p className="card-summary">
-      <a href={DESKTOP_DOWNLOAD} target="_blank" rel="noreferrer">
-        <Download size={14} /> Baixar o app ZaiZai para Windows/Linux
-      </a>
+      {release
+        ? <><Download size={14} /> Baixar para{' '}
+          <a href={release.windows_url} target="_blank" rel="noreferrer">Windows</a> ·{' '}
+          <a href={release.linux_url} target="_blank" rel="noreferrer">Linux</a>
+          {release.version ? <> (versão {release.version})</> : null} ·{' '}
+          <a href={release.page_url} target="_blank" rel="noreferrer">todas as versões</a></>
+        : <a href={DESKTOP_DOWNLOAD} target="_blank" rel="noreferrer">
+          <Download size={14} /> Baixar o app ZaiZai para Windows/Linux
+        </a>}
+    </p>
+    <p className="card-summary">
+      Se o Windows mostrar um aviso de segurança ao abrir o instalador, toque em
+      “Mais informações” → “Executar assim mesmo”. O app se atualiza sozinho depois de instalado.
     </p>
     {error && <p className="feedback" role="alert">{error}</p>}
     <form className="desktop-create" onSubmit={event => { void create(event) }}>
