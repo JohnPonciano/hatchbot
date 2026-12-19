@@ -466,11 +466,21 @@ async def proxy_desktop(
         while True:
             await websocket.send_text(await queue.get())
 
+    async def watch_route() -> None:
+        # Pausou (ou o PC caiu) com o painel aberto: fecha este stream para o
+        # painel reconectar — na próxima vez a rota já resolve pro destino novo.
+        while True:
+            await asyncio.sleep(2)
+            if (desktop_hub.capabilities(machine_id).get("paused")
+                    or not desktop_hub.connected(machine_id)):
+                return
+
     guard = asyncio.create_task(_wait_for_revocation(authorized))
     tasks = [
         guard,
         asyncio.create_task(client_to_machine()),
         asyncio.create_task(machine_to_client()),
+        asyncio.create_task(watch_route()),
     ]
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
