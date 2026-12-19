@@ -551,22 +551,8 @@ def machine_for_owner(user_id: UUID) -> str | None:
 
 
 def latest_machine_id(user_id: UUID) -> str | None:
-    """Máquina mais recente da pessoa (só banco) — para processos fora da API.
-
-    O hub mora na API; o worker não enxerga as conexões vivas, então usa o
-    last_seen_at recente como aproximação de "online" para avisos.
-    """
-    try:
-        with connect() as conn:
-            row = conn.execute(
-                """SELECT id FROM desktop_machines
-                   WHERE user_id = %s AND last_seen_at > clock_timestamp() - interval '2 minutes'
-                   ORDER BY last_seen_at DESC LIMIT 1""", (user_id,),
-            ).fetchone()
-    except Exception:  # noqa: BLE001
-        logger.debug("Busca de máquina recente do usuário %s falhou.", user_id, exc_info=True)
-        return None
-    return str(row["id"]) if row else None
+    """Destino conectado confirmado pela API, não só o pareamento mais recente."""
+    return machine_for_owner(user_id)
 
 
 def notify_owner_sync(user_id: UUID, payload: dict[str, Any]) -> bool:

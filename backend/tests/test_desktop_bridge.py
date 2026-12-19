@@ -1,5 +1,8 @@
 """O worker consulta a conexão real da API, sem inferir pelo heartbeat."""
 
+import asyncio
+from uuid import UUID
+
 import httpx
 from fastapi.testclient import TestClient
 
@@ -49,3 +52,68 @@ def test_status_endpoint_authenticates_and_excludes_paused_or_disconnected(monke
     assert client.post(url, json=payload, headers=headers).json() == {"machines": {}}
     desktop.hub._connections.clear()
     assert client.post(url, json=payload, headers=headers).json() == {"machines": {}}
+
+
+def test_notification_skips_newer_offline_machine(monkeypatch):
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def execute(self, *_args):
+            return self
+
+        def fetchall(self):
+            return [{"id": "offline"}, {"id": "online"}]
+
+    monkeypatch.setattr(desktop, "connect", Connection)
+    monkeypatch.setattr(desktop.hub, "_loop", None)
+    monkeypatch.setenv("BROWSER_TOKEN", "test-internal-token")
+    client_class = httpx.Client
+
+    def respond(request):
+        if request.url.path.endswith("/status"):
+            return httpx.Response(200, json={"machines": {"online": {}}})
+        assert b'"machine_id":"online"' in request.content.replace(b" ", b"")
+        return httpx.Response(200, json={"delivered": True})
+
+    monkeypatch.setattr(desktop.httpx, "Client", lambda **kw: client_class(
+        transport=httpx.MockTransport(respond), **kw))
+    assert desktop.notify_owner_sync(None, {"title": "Concluído"})
+
+
+def test_paused_stream_drops_input_and_requests_reconnect(monkeypatch):
+    from app import browser
+
+    paused = False
+    sent = []
+    closed = []
+
+    class Socket:
+        async def receive_text(self):
+            nonlocal paused
+            paused = True
+            return '{"type":"click","x":1,"y":1}'
+
+        async def send_text(self, _message):
+            raise AssertionError("A tela pausada não deve transmitir.")
+
+        async def close(self, code, reason):
+            closed.append(code)
+
+    async def notify(_machine, packet):
+        sent.append(packet)
+
+    async def authorized():
+        return True
+
+    monkeypatch.setattr(desktop.hub, "capabilities", lambda _id: {"paused": paused})
+    monkeypatch.setattr(desktop.hub, "connected", lambda _id: True)
+    monkeypatch.setattr(desktop.hub, "notify", notify)
+    asyncio.run(browser.proxy_desktop(
+        Socket(), UUID("00000000-0000-0000-0000-000000000001"), "pc", None, authorized))
+    assert [packet["kind"] for packet in sent] == ["watch", "watch"]
+    assert sent[-1]["on"] is False
+    assert closed == [1012]
