@@ -1969,6 +1969,9 @@ async def desktop_connect(websocket: WebSocket) -> None:
     minimum = os.getenv("DESKTOP_MIN_VERSION", "").strip()
     if minimum and not desktop.version_at_least(
             websocket.headers.get("x-desktop-version", ""), minimum):
+        # Aceita antes de fechar: fechar a seco vira HTTP 403 no upgrade e o
+        # app nunca recebe o código/motivo para mostrar o pedido de update.
+        await websocket.accept()
         await websocket.close(code=1008, reason="Atualize o app ZaiZai para continuar.")
         return
     await websocket.accept()
