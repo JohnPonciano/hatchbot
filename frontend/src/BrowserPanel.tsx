@@ -180,7 +180,6 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
 
   useEffect(() => {
     let retry: number | undefined
-    setLink('connecting')
     const ws = new WebSocket(browserStreamUrl(bot.id, startApp))
     socket.current = ws
     ws.onopen = () => { setLink('live'); setNotice('') }
@@ -203,7 +202,10 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
       if (event.reason) setNotice(event.reason)
       if (event.code === 1012) {
         setFrame(null); setAgent(null); setTabs([])
-        retry = window.setTimeout(() => setAttempt(value => value + 1), 250)
+        retry = window.setTimeout(() => {
+          setLink('connecting')
+          setAttempt(value => value + 1)
+        }, 250)
       }
     }
     return () => { window.clearTimeout(retry); ws.onclose = null; ws.close() }
