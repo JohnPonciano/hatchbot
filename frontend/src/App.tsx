@@ -1766,6 +1766,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       close={() => setDeleteTarget(null)} deleted={() => removeBotFromWorkspace(deleteTarget.id)} />}
     {settings && !isPrimary && <BotSettings key={bot.id} bot={bot} saving={busy === 'bot'} save={async (input, id) => (await storeBot(input, id)) !== null}
       onAutonomyChange={enabled => setBots(items => items?.map(item => item.id === bot.id ? { ...item, external_autonomy: enabled } : item) ?? null)}
+      onComputerAccessChange={enabled => setBots(items => items?.map(item => item.id === bot.id ? { ...item, computer_enabled: enabled } : item) ?? null)}
       close={() => setSettings(false)} />}
     {browsers.length > 1 && <div className="browser-tabbar" role="tablist" aria-label="Navegadores abertos">
       {browsers.map(entry => {
