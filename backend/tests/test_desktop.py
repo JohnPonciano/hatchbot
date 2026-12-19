@@ -241,7 +241,7 @@ def test_latest_release_endpoint_maps_assets_and_caches(database, monkeypatch): 
     from app import desktop as desktop_module
 
     desktop_module._RELEASE_CACHE.clear()
-    desktop_module._RELEASE_CACHE_AT = 0.0
+    desktop_module._RELEASE_CACHE_AT = float("-inf")
     monkeypatch.delenv("DESKTOP_DOWNLOAD_URL", raising=False)
     calls = {"n": 0}
 
@@ -269,7 +269,7 @@ def test_latest_release_endpoint_maps_assets_and_caches(database, monkeypatch): 
     overridden = ana.get("/api/desktop/latest-release")
     assert overridden.json()["windows_url"] == "https://espelho.test/ZaiZai.exe"
     desktop_module._RELEASE_CACHE.clear()
-    desktop_module._RELEASE_CACHE_AT = 0.0
+    desktop_module._RELEASE_CACHE_AT = float("-inf")
 
 
 def test_min_version_rejects_old_app(database, monkeypatch):  # noqa: F811
