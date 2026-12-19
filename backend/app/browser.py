@@ -13,7 +13,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from pydantic import BaseModel
@@ -23,6 +23,7 @@ from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
 from .attachments import MAX_BYTES
+from .db import connect
 from .desktop import DesktopOffline, DesktopRpcError, log_activity_for_bot
 from .desktop import hub as desktop_hub
 from .desktop import machine_for_bot as _desktop_machine_for_bot
@@ -515,29 +516,69 @@ _AGENT_ROUTES = {
 
 # Destino original de cada corrida; "" representa nuvem e None, sem corrida.
 # Nenhuma mudança de permissão pode transferir uma corrida já iniciada.
-_desktop_agent_machines: dict[str, tuple[str, float]] = {}
+_desktop_agent_machines: dict[str, tuple[str, float, str]] = {}
 
 
 def _remember_desktop_agent(bot_id: UUID, machine_id: str) -> None:
+    token = str(uuid4())
+    if os.getenv("DATABASE_URL"):
+        with connect() as conn, conn.transaction():
+            conn.execute(
+                """INSERT INTO browser_run_routes (bot_id, machine_id, route_token)
+                   VALUES (%s, %s, %s) ON CONFLICT (bot_id) DO UPDATE
+                   SET machine_id = EXCLUDED.machine_id, route_token = EXCLUDED.route_token,
+                       started_at = clock_timestamp()""",
+                (bot_id, UUID(machine_id) if machine_id else None, UUID(token)))
     with _desktop_lock:
-        _desktop_agent_machines[str(bot_id)] = (machine_id, time.monotonic())
+        _desktop_agent_machines[str(bot_id)] = (machine_id, time.monotonic(), token)
 
 
 def _forget_desktop_agent(bot_id: UUID) -> None:
     with _desktop_lock:
-        _desktop_agent_machines.pop(str(bot_id), None)
+        hit = _desktop_agent_machines.pop(str(bot_id), None)
+    if hit and os.getenv("DATABASE_URL"):
+        with connect() as conn, conn.transaction():
+            conn.execute(
+                "DELETE FROM browser_run_routes WHERE bot_id = %s AND route_token = %s",
+                (bot_id, UUID(hit[2])))
 
 
 def _desktop_lifecycle_machine(bot_id: UUID) -> str | None:
+    if os.getenv("DATABASE_URL"):
+        with connect() as conn:
+            row = conn.execute(
+                """SELECT machine_id, route_token FROM browser_run_routes WHERE bot_id = %s
+                   AND started_at > clock_timestamp() - interval '2 hours'""", (bot_id,),
+            ).fetchone()
+        if row is None:
+            with _desktop_lock:
+                _desktop_agent_machines.pop(str(bot_id), None)
+            return None
+        machine_id = str(row["machine_id"]) if row["machine_id"] else ""
+        with _desktop_lock:
+            _desktop_agent_machines[str(bot_id)] = (
+                machine_id, time.monotonic(), str(row["route_token"]))
+        return machine_id
     with _desktop_lock:
         hit = _desktop_agent_machines.get(str(bot_id))
         if hit is None:
             return None
-        machine_id, started = hit
+        machine_id, started, _token = hit
         if time.monotonic() - started > 2 * 3600:
             _desktop_agent_machines.pop(str(bot_id), None)
             return None
         return machine_id
+
+
+def stream_machine(bot_id: UUID) -> str | None:
+    """Painel e takeover usam a mesma corrida, inclusive em outro processo."""
+    original = _desktop_lifecycle_machine(bot_id)
+    if original is not None:
+        if not original:
+            return None
+        # Pausa/revogação interrompe o stream local; não mantém captura aberta.
+        return original if _desktop_machine_for_bot(bot_id) == original else None
+    return _desktop_machine_for_bot(bot_id)
 
 
 def _agent_machine(bot_id: UUID, *, lifecycle: bool = False) -> str | None:

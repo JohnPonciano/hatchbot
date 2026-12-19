@@ -2051,7 +2051,7 @@ async def bot_browser_stream(websocket: WebSocket, bot_id: UUID, app_id: str | N
 
     await websocket.accept()
     browser.set_loop(asyncio.get_running_loop())
-    machine_id = await asyncio.to_thread(desktop.machine_for_bot, bot_id)
+    machine_id = await asyncio.to_thread(browser.stream_machine, bot_id)
     if machine_id:
         await browser.proxy_desktop(
             websocket, bot_id, machine_id, APP_URLS.get(app_id or ""), still_authorized)
