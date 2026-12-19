@@ -142,10 +142,17 @@ def list_machines(conn: Connection, user: Any) -> list[dict]:
 
 
 def _delete_machine_tree(conn: Connection, machine_id: UUID, user_id: UUID | None) -> bool:
-    """Apaga o computador e, antes dele sumir, as sessões web que ele abriu."""
+    """Apaga o computador e, antes dele sumir, as sessões web que ele abriu.
+
+    A linha da máquina é travada (FOR UPDATE) antes de apagar as sessões: a
+    troca de código de sessão também trava essa linha antes de inserir, então
+    nenhuma sessão nova escapa entre o DELETE das sessões e o da máquina
+    (senão o ON DELETE SET NULL a deixaria órfã e autenticada).
+    """
     with conn.transaction():
         exists = conn.execute(
-            "SELECT 1 FROM desktop_machines WHERE id = %s AND (%s::uuid IS NULL OR user_id = %s)",
+            """SELECT 1 FROM desktop_machines
+               WHERE id = %s AND (%s::uuid IS NULL OR user_id = %s) FOR UPDATE""",
             (machine_id, user_id, user_id),
         ).fetchone()
         if exists is None:
@@ -181,6 +188,12 @@ SESSION_CODE_TTL_SECONDS = 60
 def create_session_code(conn: Connection, machine: dict) -> str:
     code = secrets.token_urlsafe(32)
     with conn.transaction():
+        # Mesma trava da revogação: sem máquina, nada de código novo.
+        locked = conn.execute(
+            "SELECT 1 FROM desktop_machines WHERE id = %s FOR UPDATE", (machine["id"],),
+        ).fetchone()
+        if locked is None:
+            raise DeviceError("Computador não pareado.", 401)
         conn.execute(
             "DELETE FROM desktop_session_codes WHERE expires_at <= clock_timestamp()")
         conn.execute(

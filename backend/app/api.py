@@ -1841,6 +1841,15 @@ def exchange_desktop_session(conn: DB, code: str = "") -> Response:
         raise HTTPException(exc.status, str(exc)) from exc
     token = secrets.token_urlsafe(32)
     with conn.transaction():
+        # Trava a máquina antes de inserir: se a revogação correr no meio, ou
+        # ela espera e apaga esta sessão junto, ou o computador já sumiu e a
+        # troca é recusada aqui (sem sessão órfã autenticada).
+        machine = conn.execute(
+            "SELECT 1 FROM desktop_machines WHERE id = %s FOR UPDATE",
+            (exchanged["machine_id"],)).fetchone()
+        if machine is None:
+            raise HTTPException(
+                410, "Este computador foi revogado. Entre de novo pelo aplicativo.")
         conn.execute(
             """INSERT INTO sessions (token_hash, user_id, expires_at, desktop_machine_id)
                VALUES (%s, %s, clock_timestamp() + %s * interval '1 second', %s)""",
