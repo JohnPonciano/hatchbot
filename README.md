@@ -725,6 +725,15 @@ npm run lint
 npm run build
 ```
 
+## App desktop (Windows/Linux)
+
+O cliente Electron mora no repositório separado [`JohnPonciano/zaizai-desktop`](https://github.com/JohnPonciano/zaizai-desktop); este servidor guarda o pareamento de computadores (`desktop.py`, migrações 064–066), o login por código no navegador, a sessão web da janela do app e as ferramentas do computador (`fs_*`, `shell_exec`, clipboard, abrir programas) com aprovação para escrita/terminal. A página de download em **Integrações → App desktop** lê a versão mais recente das releases daquele repositório (cache de 10 min).
+
+Variáveis úteis no Coolify:
+
+- `DESKTOP_DOWNLOAD_URL`: URL direta de um instalador `.exe` (espelho) para o botão de Windows, quando não se quer depender do GitHub.
+- `DESKTOP_MIN_VERSION` (ex.: `0.2.0`): apps abaixo dessa versão são recusados na conexão do computador, com pedido de atualização na tela.
+
 ## PWA e notificações push
 
 Abra o Dot pela URL HTTPS do servidor. No Android e no desktop, use **Instalar** no menu do navegador. No iPhone e no iPad (iOS/iPadOS 16.4 ou mais recente), use **Compartilhar → Adicionar à Tela de Início** no Safari e abra o app pelo ícone. A tela de indisponibilidade funciona offline. As conversas e tarefas precisam de conexão.
