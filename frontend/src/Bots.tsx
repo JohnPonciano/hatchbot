@@ -153,8 +153,7 @@ function BotSystemsPanel({ bot }: { bot: Bot }) {
     return () => controller.abort()
   }, [bot.id])
 
-  async function add(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function add() {
     setBusy('add')
     setError('')
     setNotice('')
@@ -216,15 +215,22 @@ function BotSystemsPanel({ bot }: { bot: Bot }) {
       <button className="text-button danger-text" type="button" disabled={busy === system.id}
         onClick={() => void remove(system)}>Remover</button>
     </div>)}
-    <form onSubmit={event => { void add(event) }} className="bot-system-add">
-      <label>Nome<input value={name} maxLength={80} required disabled={busy === 'add'}
-        onChange={event => setName(event.target.value)} placeholder="Ex.: Sistema da clínica" /></label>
-      <label>Endereço<input value={url} maxLength={2048} required disabled={busy === 'add'}
-        onChange={event => setUrl(event.target.value)} placeholder="Ex.: http://192.168.0.10:8080" /></label>
-      <button className="primary small" disabled={busy === 'add' || !name.trim() || !url.trim()}>
+    {/* Sem <form>: este painel vive dentro do formulário de configurações do bot;
+        um submit aqui salvaria o perfil e fecharia a gaveta junto. */}
+    <div className="bot-system-add">
+      <label>Nome<input value={name} maxLength={80} disabled={busy === 'add'}
+        onChange={event => setName(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void add() } }}
+        placeholder="Ex.: Sistema da clínica" /></label>
+      <label>Endereço<input value={url} maxLength={2048} disabled={busy === 'add'}
+        onChange={event => setUrl(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void add() } }}
+        placeholder="Ex.: http://192.168.0.10:8080" /></label>
+      <button className="primary small" type="button" disabled={busy === 'add' || !name.trim() || !url.trim()}
+        onClick={() => void add()}>
         {busy === 'add' ? 'Adicionando…' : 'Adicionar sistema'}
       </button>
-    </form>
+    </div>
     {notice && <p role="status" className="feedback">{notice}</p>}
     {error && <p role="alert" className="feedback">{error}</p>}
   </fieldset>
