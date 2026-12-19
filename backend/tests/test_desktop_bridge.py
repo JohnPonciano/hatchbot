@@ -117,3 +117,42 @@ def test_paused_stream_drops_input_and_requests_reconnect(monkeypatch):
     assert [packet["kind"] for packet in sent] == ["watch", "watch"]
     assert sent[-1]["on"] is False
     assert closed == [1012]
+
+
+def test_cloud_stream_requests_reconnect_when_desktop_resumes(monkeypatch):
+    from app import browser
+
+    closed = []
+
+    class Socket:
+        async def receive_text(self):
+            await asyncio.Event().wait()
+
+        async def close(self, code, reason):
+            closed.append(code)
+
+    class Upstream:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            pass
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.Event().wait()
+
+    async def resumed(_bot_id):
+        return
+
+    async def authorized():
+        return True
+
+    monkeypatch.setattr(browser, "_resolve", lambda _bot: ("http://browser", {}))
+    monkeypatch.setattr(browser, "ws_connect", lambda *_a, **_kw: Upstream())
+    monkeypatch.setattr(browser, "_wait_for_desktop_route", resumed)
+    asyncio.run(browser.proxy(Socket(), UUID(
+        "00000000-0000-0000-0000-000000000001"), None, authorized))
+    assert closed == [1012]
