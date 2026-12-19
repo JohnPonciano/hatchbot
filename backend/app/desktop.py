@@ -8,12 +8,14 @@ e faz a ponte — quem decide a rota é `browser.py` (máquina online tem priori
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import logging
 import os
 import secrets
 import time
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -611,6 +613,90 @@ def log_activity_for_bot(
                          tool, target, summary)
     except Exception:  # noqa: BLE001
         logger.debug("Registro de atividade do bot %s falhou.", bot_id, exc_info=True)
+
+
+# ------------------------------------------------------------ sistemas do bot
+#
+# Sistemas que a pessoa já usa (intranet, sistema da oficina): o endereço fica
+# aqui, o login fica só no perfil do navegador no PC dela. O bot vê a lista no
+# contexto e navega pelo app desktop — a nuvem continua sem IPs privados.
+
+
+def is_local_url(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    if not host or host == "localhost" or host.endswith((".local", ".internal")):
+        return host != ""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_private or address.is_loopback or address.is_link_local
+
+
+def list_systems(conn: Connection, bot_id: UUID) -> list[dict]:
+    rows = conn.execute(
+        """SELECT id, name, url, last_login_at, created_at FROM bot_systems
+           WHERE bot_id = %s ORDER BY created_at, id""", (bot_id,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def create_system(conn: Connection, user: Any, bot_id: UUID, name: str, url: str) -> dict:
+    parsed = urlsplit(url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username:
+        raise DeviceError("Informe um endereço válido (http:// ou https://), sem usuário na URL.", 422)
+    with conn.transaction():
+        row = conn.execute(
+            """INSERT INTO bot_systems (bot_id, company_id, user_id, name, url)
+               VALUES (%s, %s, %s, %s, %s)
+               RETURNING id, name, url, last_login_at, created_at""",
+            (bot_id, user.company_id, user.id, name.strip()[:80], url.strip()[:2048]),
+        ).fetchone()
+    return dict(row)
+
+
+def delete_system(conn: Connection, user: Any, bot_id: UUID, system_id: UUID) -> bool:
+    with conn.transaction():
+        deleted = conn.execute(
+            """DELETE FROM bot_systems
+               WHERE id = %s AND bot_id = %s AND company_id = %s AND user_id = %s
+               RETURNING id""",
+            (system_id, bot_id, user.company_id, user.id),
+        ).fetchone()
+    return deleted is not None
+
+
+def mark_system_login(conn: Connection, system_id: UUID) -> None:
+    with conn.transaction():
+        conn.execute(
+            "UPDATE bot_systems SET last_login_at = clock_timestamp() WHERE id = %s",
+            (system_id,))
+
+
+def augment_instructions(conn: Connection, bot_id: UUID, user_id: UUID, instructions: str) -> str:
+    """Acrescenta ao briefing a lista curta de sistemas do bot (nome, URL, login)."""
+    rows = list_systems(conn, bot_id)
+    if not rows:
+        return instructions
+    lines = [
+        "Sistemas da pessoa (use o navegador deste bot; o login foi feito pela pessoa "
+        "no computador dela e o ZaiZai nunca vê nem guarda a senha):",
+    ]
+    has_local = False
+    for row in rows:
+        has_local = has_local or is_local_url(str(row["url"]))
+        logged = row["last_login_at"]
+        state = (f"logado em {logged.strftime('%d/%m/%Y %H:%M')}" if logged
+                 else "ainda não logado — peça para a pessoa usar Entrar agora nas configurações deste bot")
+        lines.append(f"- {row['name']} — {row['url']} ({state})")
+    lines.append(
+        "Prefira estes sistemas quando o pedido for sobre eles. Ler e procurar roda "
+        "direto; enviar, salvar, excluir, comprar ou mandar mensagem pedem aprovação.")
+    if has_local and machine_for_owner(user_id) is None:
+        lines.append(
+            "O app desktop está desconectado agora: para acessar um sistema da rede "
+            "local, diga que você precisa do ZaiZai aberto no computador da pessoa.")
+    return f"{instructions}\n\n" + "\n".join(lines)
 
 
 def activity_for_user(conn: Connection, user: Any, limit: int = 50) -> list[dict]:

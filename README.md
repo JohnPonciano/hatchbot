@@ -734,6 +734,8 @@ Variáveis úteis no Coolify:
 - `DESKTOP_DOWNLOAD_URL`: URL direta de um instalador `.exe` (espelho) para o botão de Windows, quando não se quer depender do GitHub.
 - `DESKTOP_MIN_VERSION` (ex.: `0.2.0`): apps abaixo dessa versão são recusados na conexão do computador, com pedido de atualização na tela.
 
+Cada bot também pode ter **sistemas conectados** (nome + endereço, ex.: a intranet da clínica): a pessoa cadastra em Configurações do bot, loga uma vez no navegador local do PC (a sessão fica só lá) e o bot passa a enxergar a lista no contexto. Endereços privados e da rede local só são alcançados pelo app desktop — o navegador em nuvem continua bloqueando IP privado e nome interno (SSRF). Permissão de uso do computador é por bot (`computer_enabled`, nas Ações externas) e toda ação no PC fica no registro de atividade (30 dias, sem conteúdo).
+
 ## PWA e notificações push
 
 Abra o Dot pela URL HTTPS do servidor. No Android e no desktop, use **Instalar** no menu do navegador. No iPhone e no iPad (iOS/iPadOS 16.4 ou mais recente), use **Compartilhar → Adicionar à Tela de Início** no Safari e abra o app pelo ícone. A tela de indisponibilidade funciona offline. As conversas e tarefas precisam de conexão.

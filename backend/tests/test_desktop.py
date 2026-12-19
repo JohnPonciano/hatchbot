@@ -126,6 +126,76 @@ def test_desktop_rpc_roundtrip_drives_browser_status(database):  # noqa: F811
     browser_module._desktop_cache.clear()
 
 
+def test_bot_systems_crud_context_and_open_via_desktop(database):  # noqa: F811
+    from uuid import UUID
+
+    from app import desktop as desktop_module
+
+    assert desktop_module.is_local_url("http://192.168.0.10:8080/x")
+    assert desktop_module.is_local_url("http://localhost:3000")
+    assert not desktop_module.is_local_url("https://www.google.com")
+
+    ana = login(client())
+    me = ana.get("/api/me").json()
+    bot_id = new_bot(ana, "Secretária")
+
+    invalid = ana.post(f"/api/bots/{bot_id}/systems", json={"name": "X", "url": "ftp://host/x"})
+    assert invalid.status_code == 422
+
+    created = ana.post(f"/api/bots/{bot_id}/systems", json={
+        "name": "Sistema da clínica", "url": "http://192.168.0.10:8080/pacientes"})
+    assert created.status_code == 201, created.text
+    system = created.json()
+    assert system["last_login_at"] is None
+
+    with database() as conn:
+        note = desktop_module.augment_instructions(conn, UUID(bot_id), UUID(me["id"]), "Base.")
+        assert "Sistema da clínica" in note and "192.168.0.10" in note
+        assert "ainda não logado" in note
+        desktop_module.mark_system_login(conn, UUID(system["id"]))
+        note_after = desktop_module.augment_instructions(conn, UUID(bot_id), UUID(me["id"]), "Base.")
+        assert "logado em" in note_after
+
+    # Sem o app aberto, abrir o sistema intranet falha com explicação clara.
+    offline = ana.post(f"/api/bots/{bot_id}/systems/{system['id']}/open")
+    assert offline.status_code == 409, offline.text
+
+    machine = _pair(ana)
+    with ana.websocket_connect(
+            "/api/desktop/connect", headers={"x-desktop-token": machine["token"]}) as ws:
+        assert ws.receive_json()["kind"] == "hello"
+        box = {}
+
+        def open_it():
+            try:
+                box["response"] = ana.post(f"/api/bots/{bot_id}/systems/{system['id']}/open")
+            except Exception as exc:  # noqa: BLE001
+                box["error"] = exc
+
+        thread = threading.Thread(target=open_it, daemon=True)
+        thread.start()
+        request = ws.receive_json()
+        assert request["method"] == "open_system"
+        assert request["params"]["url"] == "http://192.168.0.10:8080/pacientes"
+        ws.send_json({
+            "kind": "rpc_result", "id": request["id"], "ok": True,
+            "result": {"ok": True, "url": "http://192.168.0.10:8080/login"},
+        })
+        thread.join(timeout=20)
+        assert "error" not in box, box.get("error")
+        opened = box["response"]
+        assert opened.status_code == 200, opened.text
+        assert opened.json()["opened_url"] == "http://192.168.0.10:8080/login"
+        assert opened.json()["last_login_at"]
+
+    activity = ana.get("/api/desktop/activity").json()
+    assert any(entry["tool"] == "system_open" for entry in activity)
+
+    removed = ana.delete(f"/api/bots/{bot_id}/systems/{system['id']}")
+    assert removed.status_code == 204
+    assert ana.get(f"/api/bots/{bot_id}/systems").json() == []
+
+
 def test_bot_computer_access_gates_specs_routing_and_activity(database):  # noqa: F811
     from uuid import UUID
 
