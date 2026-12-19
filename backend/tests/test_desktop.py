@@ -347,6 +347,11 @@ def test_min_version_rejects_old_app(database, monkeypatch):  # noqa: F811
     assert desktop_module.version_at_least("0.10.1", "0.2.0")
     assert not desktop_module.version_at_least("0.1.9", "0.2.0")
     assert not desktop_module.version_at_least("", "0.2.0")
+    # Build metadata não muda a ordem; pré-release fica abaixo da release.
+    assert not desktop_module.version_at_least("0.1.0+build123", "0.1.1")
+    assert not desktop_module.version_at_least("0.2.0-rc.1", "0.2.0")
+    assert desktop_module.version_at_least("0.2.0", "0.2.0-rc.1")
+    assert desktop_module.version_at_least("0.2.0-rc.2", "0.2.0-rc.1")
 
     ana = login(client())
     machine = _pair(ana)
