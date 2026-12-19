@@ -611,10 +611,13 @@ def conclude(
             post(conn, job["conversation_id"], result, job["bot_name"], "text", payload)
     if updated and not quiet and job.get("kind") in {"routine", "delegate"}:
         # Aviso no app desktop da pessoa (a janela decide se está em foco).
+        # A leitura roda em transação própria: solta, abriria uma implícita que
+        # só fechava quando a fila esvaziasse (o resto viraria savepoint).
         try:
-            owner_row = conn.execute(
-                "SELECT user_id FROM conversations WHERE id = %s",
-                (job["conversation_id"],)).fetchone()
+            with conn.transaction():
+                owner_row = conn.execute(
+                    "SELECT user_id FROM conversations WHERE id = %s",
+                    (job["conversation_id"],)).fetchone()
             if owner_row:
                 desktop.notify_owner_sync(owner_row["user_id"], {
                     "title": "Rotina concluída" if job["kind"] == "routine" else "Tarefa concluída",
