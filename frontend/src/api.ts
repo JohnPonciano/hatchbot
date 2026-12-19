@@ -913,6 +913,7 @@ export interface PlatformAnnouncement extends Announcement {
 export interface Bot extends BotInput {
   id: string
   external_autonomy: boolean
+  computer_enabled: boolean
   pinned?: boolean
   last_message?: string | null
   last_at?: string | null
@@ -1233,6 +1234,11 @@ export const api = {
   setBotTier: (id: string, tier: ModelTier) => request<Bot>(`/bots/${id}/tier`, { method: 'POST', body: { tier } }),
   setBotAutonomy: (id: string, enabled: boolean) =>
     request<Bot>(`/bots/${id}/autonomy`, { method: 'POST', body: { enabled } }),
+  setBotComputerAccess: (id: string, enabled: boolean) =>
+    request<Bot>(`/bots/${id}/computer-access`, { method: 'POST', body: { enabled } }),
+  desktopActivity: (signal?: AbortSignal) =>
+    request<Array<{ id: number; tool: string; target: string; result_summary: string; bot_name: string | null; created_at: string }>>(
+      '/desktop/activity', { signal }),
   saveBot: (input: BotInput, id?: string) =>
     request<Bot>(id ? `/bots/${id}` : '/bots', { method: 'POST', body: input }),
   installBotSkill: (botId: string, skillId: string) =>

@@ -145,6 +145,9 @@ export function BotSettings({ bot, saving, save, close, onAutonomyChange }: {
   const [autonomy, setAutonomy] = useState(bot.external_autonomy ?? false)
   const [autonomyBusy, setAutonomyBusy] = useState(false)
   const [autonomyError, setAutonomyError] = useState('')
+  const [computerAccess, setComputerAccess] = useState(bot.computer_enabled ?? true)
+  const [computerBusy, setComputerBusy] = useState(false)
+  const [computerError, setComputerError] = useState('')
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -161,6 +164,16 @@ export function BotSettings({ bot, saving, save, close, onAutonomyChange }: {
       onAutonomyChange(saved.external_autonomy)
     } catch (error) { setAutonomyError(errorMessage(error)) }
     finally { setAutonomyBusy(false) }
+  }
+
+  async function chooseComputerAccess(enabled: boolean) {
+    setComputerBusy(true)
+    setComputerError('')
+    try {
+      const saved = await api.setBotComputerAccess(bot.id, enabled)
+      setComputerAccess(saved.computer_enabled)
+    } catch (error) { setComputerError(errorMessage(error)) }
+    finally { setComputerBusy(false) }
   }
 
   return <div className="drawer-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
@@ -202,6 +215,11 @@ export function BotSettings({ bot, saving, save, close, onAutonomyChange }: {
           <label><input type="radio" name="external_autonomy" checked={autonomy}
             disabled={autonomyBusy} onChange={() => void chooseAutonomy(true)} /> Autonomia para enviar, alterar e publicar sem confirmação por ação</label>
           {autonomyError && <p role="alert" className="feedback">{autonomyError}</p>}
+          <label><input type="checkbox" checked={computerAccess}
+            disabled={computerBusy} onChange={event => void chooseComputerAccess(event.target.checked)} />
+            Usar o meu computador (app desktop): navegador local, pastas liberadas e sistemas daqui</label>
+          {computerError && <p role="alert" className="feedback">{computerError}</p>}
+          <p className="tier-hint">Desligado, este Zaibot nunca usa o seu PC — mesmo com o app conectado. O que ele lê no computador passa pela IA na nuvem.</p>
         </fieldset>
         <BotMcpPicker botId={bot.id} botName={bot.name} />
         <BotPluginsPanel bot={bot} />

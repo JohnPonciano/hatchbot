@@ -22,6 +22,9 @@ function when(value: string): string {
 export function DesktopMachinesSection() {
   const [machines, setMachines] = useState<DesktopMachine[]>([])
   const [release, setRelease] = useState<DesktopRelease | null>(null)
+  const [activity, setActivity] = useState<Array<{
+    id: number; tool: string; target: string; result_summary: string; bot_name: string | null; created_at: string
+  }>>([])
   const [name, setName] = useState('')
   const [token, setToken] = useState('')
   const [copied, setCopied] = useState(false)
@@ -44,6 +47,9 @@ export function DesktopMachinesSection() {
     api.desktopLatestRelease(controller.signal)
       .then(setRelease)
       .catch(() => undefined) // sem a versão, o link genérico de downloads serve
+    api.desktopActivity(controller.signal)
+      .then(setActivity)
+      .catch(() => undefined)
     const timer = window.setInterval(() => { void load() }, 20_000)
     return () => {
       controller.abort()
@@ -137,5 +143,16 @@ export function DesktopMachinesSection() {
         </button>
       </li>)}
     </ul>}
+    {activity.length > 0 && <>
+      <div className="card-heading">Atividade no computador (30 dias)</div>
+      <ul className="desktop-list">
+        {activity.map(entry => <li key={entry.id}>
+          <strong>{entry.bot_name ?? 'Zaibot'}</strong>
+          <span>{entry.tool}{entry.target ? ` · ${entry.target}` : ''}</span>
+          <small>{entry.result_summary} · {when(entry.created_at)}</small>
+        </li>)}
+      </ul>
+      <p className="card-summary">Guardamos só o que foi feito (ferramenta e alvo), nunca o conteúdo dos arquivos ou das páginas.</p>
+    </>}
   </section>
 }

@@ -23,7 +23,7 @@ from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
 from .attachments import MAX_BYTES
-from .desktop import DesktopOffline, DesktopRpcError
+from .desktop import DesktopOffline, DesktopRpcError, log_activity_for_bot
 from .desktop import hub as desktop_hub
 from .desktop import machine_for_bot as _desktop_machine_for_bot
 
@@ -535,6 +535,14 @@ def _agent(method: str, bot_id: UUID, path: str = "", body: dict | None = None) 
             if exc.status == 404:
                 return {"gone": True}
             raise BrowserUnavailable("O navegador não conseguiu concluir essa ação.") from exc
+        if rpc_method == "agent_start":
+            log_activity_for_bot(
+                bot_id, "browse_start",
+                str((body or {}).get("url") or (body or {}).get("goal") or "")[:160],
+                "navegação iniciada", machine)
+        elif rpc_method == "agent_finish":
+            log_activity_for_bot(
+                bot_id, "browse_finish", "", "navegação encerrada", machine)
         return payload if isinstance(payload, dict) else {}
     base, headers = _resolve(bot_id)
     try:

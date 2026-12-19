@@ -268,6 +268,7 @@ class Bot(BotProfile):
     id: UUID
     skills: list[str] = Field(default_factory=list)
     external_autonomy: bool = False
+    computer_enabled: bool = True
     # No perfil o nível fica fora do prompt; na API ele aparece.
     model_tier: ModelTier = "equilibrado"
     color: BotColor = "pearl"
@@ -347,7 +348,7 @@ class HookEvent(BaseModel):
 
 BOT_COLUMNS = (
     "id, name, instructions, focus, tone, color, shape, model_tier, default_plugins, skills, "
-    "external_autonomy, pinned_at IS NOT NULL AS pinned"
+    "external_autonomy, computer_enabled, pinned_at IS NOT NULL AS pinned"
 )
 MAX_PINNED = 3
 
@@ -1348,7 +1349,8 @@ def conversation_for(conn: Connection, user: User, bot_id: UUID | None = None) -
 def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
     rows = conn.execute(
         """SELECT b.id, b.name, b.instructions, b.focus, b.tone, b.color, b.shape, b.model_tier,
-                   b.default_plugins, b.external_autonomy, b.pinned_at IS NOT NULL AS pinned,
+                   b.default_plugins, b.external_autonomy, b.computer_enabled,
+                   b.pinned_at IS NOT NULL AS pinned,
                   last.content AS last_message, last.created_at AS last_at,
                   COALESCE(c.busy_since > clock_timestamp() - interval '5 minutes', false)
                       AS working,
@@ -1518,6 +1520,27 @@ def choose_bot_autonomy(bot_id: UUID, payload: AutonomyChoice, conn: DB, user: C
     with conn.transaction():
         row = conn.execute(
             f"""UPDATE bots SET external_autonomy = %s
+                WHERE id = %s AND company_id = %s AND user_id = %s
+                RETURNING {BOT_COLUMNS}""",
+            (payload.enabled, bot_id, user.company_id, user.id),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Zaibot não encontrado.")
+    return Bot(**row)
+
+
+class ComputerAccessChoice(Payload):
+    enabled: bool
+
+
+@router.post("/bots/{bot_id}/computer-access")
+def choose_bot_computer_access(
+    bot_id: UUID, payload: ComputerAccessChoice, conn: DB, user: CurrentUser,
+) -> Bot:
+    """Permissão deste bot para usar o computador pareado (app desktop)."""
+    with conn.transaction():
+        row = conn.execute(
+            f"""UPDATE bots SET computer_enabled = %s
                 WHERE id = %s AND company_id = %s AND user_id = %s
                 RETURNING {BOT_COLUMNS}""",
             (payload.enabled, bot_id, user.company_id, user.id),
@@ -1874,6 +1897,19 @@ def delete_desktop_me(request: Request, conn: DB) -> Response:
     if not desktop.revoke_machine_by_token(conn, request.headers.get("x-desktop-token")):
         raise HTTPException(401, "Computador não pareado.")
     return Response(status_code=204)
+
+
+@router.get("/desktop/activity")
+def desktop_activity(conn: DB, user: CurrentUser) -> list[dict]:
+    """O que os bots fizeram no computador desta pessoa (últimos 30 dias)."""
+    return [
+        {
+            "id": row["id"], "tool": row["tool"], "target": row["target"],
+            "result_summary": row["result_summary"], "bot_name": row["bot_name"],
+            "created_at": row["created_at"],
+        }
+        for row in desktop.activity_for_user(conn, user)
+    ]
 
 
 @router.get("/desktop/latest-release")

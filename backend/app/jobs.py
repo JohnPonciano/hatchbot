@@ -269,7 +269,7 @@ def chat_tools(
                     if allow_external_ai and bot_id is not None else [])
         workspace = [spec for spec in personal if spec.name in google_workspace.TOOLS]
         core = [spec for spec in personal if spec.name not in google_workspace.TOOLS]
-        computer_specs = (desktop.specs_for_owner(owner.user_id)
+        computer_specs = (desktop.specs_for_owner(owner.user_id, bot_id)
                           if allow_external_ai and bot_id is not None else [])
         visible, deferred = split_mcp_tools(tools.specs if tools else [])
         return visible + core + computer_specs, deferred + workspace
@@ -372,7 +372,7 @@ def chat_tools(
                                   arguments=decision.arguments, error=True,
                                   result="O app desktop não está conectado agora. Abra o ZaiZai "
                                          "no computador da pessoa e tente de novo.")
-            available = {spec.name for spec in desktop.specs_for_owner(owner.user_id)}
+            available = {spec.name for spec in desktop.specs_for_owner(owner.user_id, bot_id)}
             if decision.tool not in available:
                 return ToolResult(server=decision.server, tool=decision.tool,
                                   arguments=decision.arguments, error=True,
@@ -383,14 +383,20 @@ def chat_tools(
             def execute_tool() -> ToolResult:
                 try:
                     text = desktop.run_tool_sync(machine_id, decision.tool, decision.arguments)
-                    return ToolResult(server=decision.server, tool=decision.tool,
-                                      arguments=decision.arguments, result=text)
+                    result = ToolResult(server=decision.server, tool=decision.tool,
+                                        arguments=decision.arguments, result=text)
                 except desktop.DesktopOffline as exc:
-                    return ToolResult(server=decision.server, tool=decision.tool,
-                                      arguments=decision.arguments, error=True, result=str(exc))
+                    result = ToolResult(server=decision.server, tool=decision.tool,
+                                        arguments=decision.arguments, error=True, result=str(exc))
                 except desktop.DesktopRpcError as exc:
-                    return ToolResult(server=decision.server, tool=decision.tool,
-                                      arguments=decision.arguments, error=True, result=str(exc))
+                    result = ToolResult(server=decision.server, tool=decision.tool,
+                                        arguments=decision.arguments, error=True, result=str(exc))
+                if bot_id is not None:
+                    desktop.log_activity_for_bot(
+                        bot_id, decision.tool,
+                        desktop.activity_target(decision.arguments),
+                        "erro" if result.error else "ok", machine_id)
+                return result
 
             if is_write:
                 allowed_by = approval_rules.allowed(
@@ -1132,6 +1138,10 @@ def run_computer_tool(
                             tool=str(data.get("tool")), arguments=data.get("arguments") or {},
                             error=True, result=str(exc))
     status = "error" if result.error else "done"
+    desktop.log_activity_for_bot(
+        job["bot_id"], str(data.get("tool") or ""),
+        desktop.activity_target(data.get("arguments") or {}),
+        "erro" if result.error else "ok", machine_id)
     with conn.transaction():
         update_card(conn, job["card_id"], status, result=result.result[:1500])
         enterprise.audit(conn, owner.company_id, owner.user_id, "computer.executed",

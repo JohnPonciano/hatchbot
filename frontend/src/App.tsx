@@ -66,6 +66,7 @@ function pushDestination(search: string) {
 const HANNI: Bot = {
   id: 'principal', name: 'ZaiZai', focus: 'custom', tone: 'friendly', color: 'pearl', shape: 'flower', pinned: true,
   external_autonomy: false,
+  computer_enabled: true,
   instructions: 'Oi! Eu sou a ZaiZai. Te ajudo a usar o app, dou dicas e sugiro bots para cada trabalho da sua rotina.',
 }
 const greeting = () => {
