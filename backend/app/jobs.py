@@ -1150,7 +1150,12 @@ def run_computer_tool(
         conclude(conn, job, "error", "O administrador desligou as integrações externas; "
                  f"a ação {data.get('tool')} no computador não foi executada.")
         return
-    if job["bot_id"] and not desktop.bot_computer_enabled(conn, job["bot_id"]):
+    # A leitura roda em transação própria: solta no worker, abriria uma
+    # implícita e o resto do job viraria savepoint sem commitar.
+    with conn.transaction():
+        computer_enabled = (desktop.bot_computer_enabled(conn, job["bot_id"])
+                            if job["bot_id"] else False)
+    if job["bot_id"] and not computer_enabled:
         # A permissão é relida na execução: desligar depois da aprovação cancela.
         conclude(conn, job, "error", "O uso do computador foi desligado para este bot; "
                  f"a ação {data.get('tool')} no computador não foi executada.")
