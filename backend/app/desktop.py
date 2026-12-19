@@ -340,7 +340,7 @@ def exchange_device(conn: Connection, device_code: str) -> dict:
 
 RELEASES_PAGE = "https://github.com/JohnPonciano/zaizai-desktop/releases"
 _RELEASE_CACHE: dict[str, Any] = {}
-_RELEASE_CACHE_AT = 0.0
+_RELEASE_CACHE_AT = float("-inf")  # a primeira leitura sempre busca
 _RELEASE_TTL_SECONDS = 600
 
 
@@ -383,9 +383,11 @@ def latest_release() -> dict:
     fresh = None
     if time.monotonic() - _RELEASE_CACHE_AT >= _RELEASE_TTL_SECONDS:
         fresh = _github_latest_payload()
+        # Marca a tentativa mesmo se falhou: sem isso, cada abertura da página
+        # pagaria outra espera de até 8 s durante uma queda do GitHub.
+        _RELEASE_CACHE_AT = time.monotonic()
         if fresh is not None:
             _RELEASE_CACHE.update(fresh)
-            _RELEASE_CACHE_AT = time.monotonic()
     data = _RELEASE_CACHE
     override = os.getenv("DESKTOP_DOWNLOAD_URL", "").strip()
     windows = override if override.lower().endswith(".exe") else (
