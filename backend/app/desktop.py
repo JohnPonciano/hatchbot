@@ -402,18 +402,46 @@ def latest_release() -> dict:
     }
 
 
-def _version_parts(value: str) -> list[int]:
+def _parse_version(value: str) -> tuple[list[int], list[str]]:
+    """Semver de verdade: build metadata (+...) não afeta a ordem e
+    pré-release (-...) ordena abaixo da release correspondente."""
+    core = str(value or "").strip().lstrip("v").split("+", 1)[0]
+    numbers, _, prerelease = core.partition("-")
     parts: list[int] = []
-    for chunk in str(value or "").strip().lstrip("v").split("."):
-        digits = "".join(ch for ch in chunk if ch.isdigit())
-        if not digits:
-            break
-        parts.append(int(digits))
-    return (parts + [0, 0, 0])[:3]
+    for chunk in numbers.split("."):
+        digits = ""
+        for ch in chunk:
+            if ch.isdigit():
+                digits += ch
+            else:
+                break
+        parts.append(int(digits) if digits else 0)
+    return (parts + [0, 0, 0])[:3], prerelease.split(".") if prerelease else []
 
 
 def version_at_least(current: str, minimum: str) -> bool:
-    return _version_parts(current) >= _version_parts(minimum)
+    cur_nums, cur_pre = _parse_version(current)
+    min_nums, min_pre = _parse_version(minimum)
+    if cur_nums != min_nums:
+        return cur_nums > min_nums
+    if not cur_pre and not min_pre:
+        return True
+    if not cur_pre:
+        return True  # estável >= pré-release do mesmo núcleo
+    if not min_pre:
+        return False  # pré-release < estável do mesmo núcleo
+    for left, right in zip(cur_pre, min_pre):
+        if left == right:
+            continue
+        left_num, right_num = left.isdigit(), right.isdigit()
+        if left_num and right_num:
+            return int(left) > int(right)
+        if left_num:
+            return False  # numérico < alfanumérico (semver)
+        if right_num:
+            return True
+        return left > right
+    return len(cur_pre) >= len(min_pre)
 
 
 def machine_by_token(conn: Connection, token: str | None) -> dict | None:
