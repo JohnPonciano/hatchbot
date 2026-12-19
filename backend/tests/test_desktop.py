@@ -20,6 +20,26 @@ def _pair(browser, name="PC de teste"):
     return created.json()
 
 
+def test_active_route_is_shared_between_worker_and_stream(database, monkeypatch):  # noqa: F811
+    from uuid import UUID
+
+    ana = login(client())
+    bot_id = UUID(new_bot(ana, "Rota compartilhada"))
+    machine = _pair(ana)
+    monkeypatch.setattr(browser_module, "_desktop_machine_for_bot", lambda _bot: machine["id"])
+    browser_module._remember_desktop_agent(bot_id, "")
+    browser_module._desktop_agent_machines.clear()  # API não tem o cache do worker.
+    assert browser_module.stream_machine(bot_id) is None
+    browser_module._forget_desktop_agent(bot_id)
+    assert browser_module.stream_machine(bot_id) == machine["id"]
+    browser_module._remember_desktop_agent(bot_id, machine["id"])
+    browser_module._desktop_agent_machines.clear()
+    assert browser_module.stream_machine(bot_id) == machine["id"]
+    browser_module._forget_desktop_agent(bot_id)
+    with database() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM browser_run_routes").fetchone()["n"] == 0
+
+
 def test_pairing_create_list_revoke_and_limit(database):  # noqa: F811
     ana = login(client())
     first = _pair(ana, "Notebook")
