@@ -386,7 +386,7 @@ async def _wait_for_revocation(authorized: Callable[[], Awaitable[bool]]) -> Non
 async def _wait_for_desktop_route(bot_id: UUID) -> None:
     while True:
         await asyncio.sleep(2)
-        if await asyncio.to_thread(_desktop_machine_for_bot, bot_id):
+        if await asyncio.to_thread(stream_machine, bot_id):
             return
 
 
@@ -500,7 +500,7 @@ async def proxy_desktop(
         while True:
             await asyncio.sleep(2)
             if (unavailable()
-                    or await asyncio.to_thread(_desktop_machine_for_bot, bot_id) != machine_id):
+                    or await asyncio.to_thread(stream_machine, bot_id) != machine_id):
                 route_changed = True
                 return
 
