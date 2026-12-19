@@ -353,6 +353,14 @@ BOT_COLUMNS = (
 MAX_PINNED = 3
 
 
+def _with_bot_systems(
+    conn: Connection, bot_id: UUID, user_id: UUID, profile: BotProfile,
+) -> BotProfile:
+    """Acrescenta os sistemas cadastrados do bot ao contexto dele (só em memória)."""
+    return profile.model_copy(update={
+        "instructions": desktop.augment_instructions(conn, bot_id, user_id, profile.instructions)})
+
+
 @dataclass(frozen=True)
 class User:
     id: UUID
@@ -1550,6 +1558,86 @@ def choose_bot_computer_access(
     return Bot(**row)
 
 
+class BotSystemInput(Payload):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
+
+
+def _system_row(row: dict) -> dict:
+    return {
+        "id": str(row["id"]), "name": row["name"], "url": row["url"],
+        "last_login_at": row["last_login_at"], "created_at": row["created_at"],
+    }
+
+
+@router.get("/bots/{bot_id}/systems")
+def list_bot_systems(bot_id: UUID, conn: DB, user: CurrentUser) -> list[dict]:
+    owned_bot(conn, user, bot_id)
+    return [_system_row(row) for row in desktop.list_systems(conn, bot_id)]
+
+
+@router.post("/bots/{bot_id}/systems", status_code=201)
+def create_bot_system(
+    bot_id: UUID, payload: BotSystemInput, conn: DB, user: CurrentUser,
+) -> dict:
+    owned_bot(conn, user, bot_id)
+    try:
+        row = desktop.create_system(conn, user, bot_id, payload.name, payload.url)
+    except desktop.DeviceError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
+    return _system_row(row)
+
+
+@router.delete("/bots/{bot_id}/systems/{system_id}", status_code=204)
+def delete_bot_system(
+    bot_id: UUID, system_id: UUID, conn: DB, user: CurrentUser,
+) -> Response:
+    owned_bot(conn, user, bot_id)
+    if not desktop.delete_system(conn, user, bot_id, system_id):
+        raise HTTPException(404, "Sistema não encontrado.")
+    return Response(status_code=204)
+
+
+@router.post("/bots/{bot_id}/systems/{system_id}/open")
+def open_bot_system(
+    bot_id: UUID, system_id: UUID, conn: DB, user: CurrentUser,
+) -> dict:
+    """Abre o sistema no navegador local do bot (a pessoa loga lá, visível).
+
+    A senha digitada fica só no perfil do PC — o servidor nunca a vê.
+    """
+    owned_bot(conn, user, bot_id)
+    row = conn.execute(
+        """SELECT id, name, url, last_login_at FROM bot_systems
+           WHERE id = %s AND bot_id = %s AND company_id = %s AND user_id = %s""",
+        (system_id, bot_id, user.company_id, user.id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Sistema não encontrado.")
+    machine_id = desktop.machine_for_bot(bot_id)
+    if machine_id is None:
+        raise HTTPException(
+            409, "Abra o app ZaiZai no seu computador para acessar este sistema.")
+    try:
+        result = desktop.hub.call_sync(
+            machine_id, "open_system",
+            {"bot_id": str(bot_id), "url": row["url"]}, timeout=30)
+    except desktop.DesktopOffline as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except desktop.DesktopRpcError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    desktop.mark_system_login(conn, system_id)
+    desktop.log_activity(
+        conn, user.company_id, user.id, bot_id, machine_id, "system_open",
+        f"{row['name']} ({row['url']})", "navegador aberto para login")
+    updated = conn.execute(
+        "SELECT last_login_at FROM bot_systems WHERE id = %s", (system_id,)).fetchone()
+    return {
+        "ok": True, "opened_url": (result or {}).get("url") if isinstance(result, dict) else None,
+        "last_login_at": updated["last_login_at"] if updated else None,
+    }
+
+
 @router.post("/bots/{bot_id}")
 def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> Bot:
     if payload.name.casefold() == HANNI_NAME.casefold():
@@ -1959,6 +2047,24 @@ class DesktopRpcInput(Payload):
     method: str = ""
     params: dict = {}
     timeout: float = 65
+
+
+class DesktopStatusInput(Payload):
+    machine_ids: Annotated[list[BotId], Field(max_length=100)]
+
+
+@app.post("/api/internal/desktop/status")
+def desktop_internal_status(payload: DesktopStatusInput, request: Request) -> dict:
+    expected = os.getenv("BROWSER_TOKEN", "")
+    if not expected or not secrets.compare_digest(
+            request.headers.get("x-browser-token", ""), expected):
+        raise HTTPException(401, "Token inválido.")
+    return {"machines": {
+        str(machine_id): desktop.hub.capabilities(str(machine_id))
+        for machine_id in payload.machine_ids
+        if desktop.hub.connected(str(machine_id))
+        and not desktop.hub.capabilities(str(machine_id)).get("paused")
+    }}
 
 
 @app.post("/api/internal/desktop/rpc")
@@ -3393,7 +3499,9 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             (user.company_id, user.id),
         ).fetchall()
         team = {
-            row["id"]: BotProfile(**{k: v for k, v in row.items() if k != "id"}).with_skills()
+            row["id"]: _with_bot_systems(
+                conn, row["id"], user.id,
+                BotProfile(**{k: v for k, v in row.items() if k != "id"}).with_skills())
             for row in rows
         }
         roster: list[tuple[str, BotProfile | None]] = [(HANNI_NAME, None)]
@@ -3605,7 +3713,9 @@ def agui_run(
         (user.company_id, user.id),
     ).fetchall()
     team = {
-        row["id"]: BotProfile(**{k: v for k, v in row.items() if k != "id"}).with_skills()
+        row["id"]: _with_bot_systems(
+            conn, row["id"], user.id,
+            BotProfile(**{k: v for k, v in row.items() if k != "id"}).with_skills())
         for row in rows
     }
     profile = team.get(bot_id)
@@ -3661,6 +3771,9 @@ def agui_run(
     thread_id = payload.thread_id or str(conversation_id)
     events: queue.Queue[dict | None] = queue.Queue()
     bot_ids = {id(profile): bot_id}
+    # O produtor usa outra conexão. Publique o turno e solte a trava antes
+    # de iniciar a thread, sem depender do encerramento da resposta SSE.
+    conn.commit()
 
     def produce() -> None:
         text_message_id = f"msg-{run_id}"
@@ -3697,6 +3810,7 @@ def agui_run(
         try:
             with connect() as tconn:
                 notifier = StepNotifier(user, chat_turn, bot_id)
+                calls = []
                 notifier.start()
                 try:
                     with tconn.transaction():
@@ -3711,7 +3825,7 @@ def agui_run(
 
                         def on_browse(bot: BotProfile, decision: Browse, card_id: int, steps_: int) -> None:
                             jobs.queue_browse(
-                                tconn, meter, conversation_id, bot_ids[id(bot)], bot, decision,
+                                tconn, meter, conversation_id, card_id, bot_ids[id(bot)], bot, decision,
                                 context, steps_, [], chat_turn=chat_turn,
                                 read_only=isinstance(decision, BrowserFallback),
                             )

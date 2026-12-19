@@ -713,6 +713,8 @@ def _execute_inner(conn: Connection, job: dict) -> None:
         if browser_result is None:
             update_card(conn, job["card_id"], "running")
     bot = BotProfile(**profile).with_skills()
+    bot = bot.model_copy(update={"instructions": desktop.augment_instructions(
+        conn, job["bot_id"], owner.user_id, bot.instructions)})
     build, byok = workspace_provider(owner, integration, job["allow_external_ai"])
     if job["kind"] == "browse":
         result: ToolResult | None

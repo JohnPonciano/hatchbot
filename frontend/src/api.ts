@@ -1236,6 +1236,17 @@ export const api = {
     request<Bot>(`/bots/${id}/autonomy`, { method: 'POST', body: { enabled } }),
   setBotComputerAccess: (id: string, enabled: boolean) =>
     request<Bot>(`/bots/${id}/computer-access`, { method: 'POST', body: { enabled } }),
+  botSystems: (botId: string, signal?: AbortSignal) =>
+    request<Array<{ id: string; name: string; url: string; last_login_at: string | null; created_at: string }>>(
+      `/bots/${botId}/systems`, { signal }),
+  createBotSystem: (botId: string, body: { name: string; url: string }) =>
+    request<{ id: string; name: string; url: string; last_login_at: string | null; created_at: string }>(
+      `/bots/${botId}/systems`, { method: 'POST', body }),
+  deleteBotSystem: (botId: string, systemId: string) =>
+    request<void>(`/bots/${botId}/systems/${systemId}`, { method: 'DELETE' }),
+  openBotSystem: (botId: string, systemId: string) =>
+    request<{ ok: boolean; opened_url: string | null; last_login_at: string | null }>(
+      `/bots/${botId}/systems/${systemId}/open`, { method: 'POST', body: {} }),
   desktopActivity: (signal?: AbortSignal) =>
     request<Array<{ id: number; tool: string; target: string; result_summary: string; bot_name: string | null; created_at: string }>>(
       '/desktop/activity', { signal }),

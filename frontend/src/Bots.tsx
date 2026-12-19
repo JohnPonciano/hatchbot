@@ -133,6 +133,109 @@ function BotPluginsPanel({ bot }: { bot: Bot }) {
   </fieldset>
 }
 
+type BotSystem = {
+  id: string; name: string; url: string; last_login_at: string | null; created_at: string
+}
+
+/** Sistemas da pessoa para este bot (intranet, sistema da clínica...): o login
+ * acontece no navegador local deste PC; o ZaiZai nunca vê nem guarda a senha. */
+function BotSystemsPanel({ bot }: { bot: Bot }) {
+  const [systems, setSystems] = useState<BotSystem[]>([])
+  const [name, setName] = useState('')
+  const [url, setUrl] = useState('')
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api.botSystems(bot.id, controller.signal).then(setSystems).catch(() => undefined)
+    return () => controller.abort()
+  }, [bot.id])
+
+  async function add() {
+    setBusy('add')
+    setError('')
+    setNotice('')
+    try {
+      const created = await api.createBotSystem(bot.id, { name: name.trim(), url: url.trim() })
+      setSystems(current => [...current, created])
+      setName('')
+      setUrl('')
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function openNow(system: BotSystem) {
+    setBusy(system.id)
+    setError('')
+    setNotice('')
+    try {
+      const opened = await api.openBotSystem(bot.id, system.id)
+      setSystems(current => current.map(item => item.id === system.id
+        ? { ...item, last_login_at: opened.last_login_at } : item))
+      setNotice(`Navegador de ${bot.name} aberto neste computador em ${system.name} — faça login lá, uma vez só.`)
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function remove(system: BotSystem) {
+    setBusy(system.id)
+    setError('')
+    try {
+      await api.deleteBotSystem(bot.id, system.id)
+      setSystems(current => current.filter(item => item.id !== system.id))
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return <fieldset className="drawer-section"><legend>Sistemas conectados</legend>
+    <p className="tier-hint">
+      Cadastre os sistemas que você já usa (a intranet da clínica, o sistema da oficina…).
+      {' '}{bot.name} procura neles pelo navegador do seu computador, com o seu login já feito lá —
+      a senha fica só no seu PC e o ZaiZai nunca a vê. Sistemas da rede local precisam do app desktop aberto.
+    </p>
+    {systems.map(system => <div key={system.id} className="plugin-switch-row">
+      <span className="plugin-service-name">
+        {system.name}<small> · {system.url} · {system.last_login_at
+          ? `logado em ${new Date(system.last_login_at).toLocaleString('pt-BR')}`
+          : 'ainda não logado'}</small>
+      </span>
+      <button className="secondary small" type="button" disabled={busy === system.id}
+        onClick={() => void openNow(system)}>Entrar agora</button>
+      <button className="text-button danger-text" type="button" disabled={busy === system.id}
+        onClick={() => void remove(system)}>Remover</button>
+    </div>)}
+    {/* Sem <form>: este painel vive dentro do formulário de configurações do bot;
+        um submit aqui salvaria o perfil e fecharia a gaveta junto. */}
+    <div className="bot-system-add">
+      <label>Nome<input value={name} maxLength={80} disabled={busy === 'add'}
+        onChange={event => setName(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void add() } }}
+        placeholder="Ex.: Sistema da clínica" /></label>
+      <label>Endereço<input value={url} maxLength={2048} disabled={busy === 'add'}
+        onChange={event => setUrl(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void add() } }}
+        placeholder="Ex.: http://192.168.0.10:8080" /></label>
+      <button className="primary small" type="button" disabled={busy === 'add' || !name.trim() || !url.trim()}
+        onClick={() => void add()}>
+        {busy === 'add' ? 'Adicionando…' : 'Adicionar sistema'}
+      </button>
+    </div>
+    {notice && <p role="status" className="feedback">{notice}</p>}
+    {error && <p role="alert" className="feedback">{error}</p>}
+  </fieldset>
+}
+
 /** Painel lateral com as configurações do bot: carinha, papel, tom, instruções e apps. */
 export function BotSettings({ bot, saving, save, close, onAutonomyChange, onComputerAccessChange }: {
   bot: Bot; saving: boolean; save: (input: BotInput, id?: string) => Promise<boolean>;
@@ -225,6 +328,7 @@ export function BotSettings({ bot, saving, save, close, onAutonomyChange, onComp
         </fieldset>
         <BotMcpPicker botId={bot.id} botName={bot.name} />
         <BotPluginsPanel bot={bot} />
+        <BotSystemsPanel bot={bot} />
         <div className="drawer-actions">
           <button className="primary" disabled={saving || !profile.name.trim() || !profile.instructions.trim()}>
             <Check size={17} /> {saving ? 'Salvando…' : 'Salvar'}
