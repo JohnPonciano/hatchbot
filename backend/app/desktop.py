@@ -750,9 +750,11 @@ def augment_instructions(conn: Connection, bot_id: UUID, user_id: UUID, instruct
 
 def activity_for_user(conn: Connection, user: Any, limit: int = 50) -> list[dict]:
     rows = conn.execute(
-        """SELECT a.id, a.tool, a.target, a.result_summary, a.created_at, b.name AS bot_name
+        f"""SELECT a.id, a.tool, a.target, a.result_summary, a.created_at, b.name AS bot_name
            FROM computer_activity a LEFT JOIN bots b ON b.id = a.bot_id
-           WHERE a.user_id = %s ORDER BY a.id DESC LIMIT %s""",
+           WHERE a.user_id = %s
+             AND a.created_at > clock_timestamp() - interval '{ACTIVITY_DAYS} days'
+           ORDER BY a.id DESC LIMIT %s""",
         (user.id, limit),
     ).fetchall()
     return [dict(row) for row in rows]

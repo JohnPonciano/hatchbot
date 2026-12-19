@@ -1147,6 +1147,11 @@ def run_computer_tool(
         conclude(conn, job, "error", "O administrador desligou as integrações externas; "
                  f"a ação {data.get('tool')} no computador não foi executada.")
         return
+    if job["bot_id"] and not desktop.bot_computer_enabled(conn, job["bot_id"]):
+        # A permissão é relida na execução: desligar depois da aprovação cancela.
+        conclude(conn, job, "error", "O uso do computador foi desligado para este bot; "
+                 f"a ação {data.get('tool')} no computador não foi executada.")
+        return
     machine_id = desktop.machine_for_owner(owner.user_id)
     if machine_id is None:
         conclude(conn, job, "error", "O app desktop não está conectado agora; "

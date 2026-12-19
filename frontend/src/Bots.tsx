@@ -231,9 +231,10 @@ function BotSystemsPanel({ bot }: { bot: Bot }) {
 }
 
 /** Painel lateral com as configurações do bot: carinha, papel, tom, instruções e apps. */
-export function BotSettings({ bot, saving, save, close, onAutonomyChange }: {
+export function BotSettings({ bot, saving, save, close, onAutonomyChange, onComputerAccessChange }: {
   bot: Bot; saving: boolean; save: (input: BotInput, id?: string) => Promise<boolean>;
   close: () => void; onAutonomyChange: (enabled: boolean) => void;
+  onComputerAccessChange?: (enabled: boolean) => void;
 }) {
   const [profile, setProfile] = useState<BotInput>({
     name: bot.name, focus: bot.focus, tone: bot.tone, color: bot.color, shape: bot.shape, instructions: bot.instructions,
@@ -269,6 +270,7 @@ export function BotSettings({ bot, saving, save, close, onAutonomyChange }: {
     try {
       const saved = await api.setBotComputerAccess(bot.id, enabled)
       setComputerAccess(saved.computer_enabled)
+      onComputerAccessChange?.(saved.computer_enabled)
     } catch (error) { setComputerError(errorMessage(error)) }
     finally { setComputerBusy(false) }
   }
