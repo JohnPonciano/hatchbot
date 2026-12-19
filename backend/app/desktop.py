@@ -131,22 +131,102 @@ def create_machine(conn: Connection, user: Any, name: str, platform: str, app_ve
 
 def list_machines(conn: Connection, user: Any) -> list[dict]:
     rows = conn.execute(
-        """SELECT id, name, platform, app_version, last_seen_at, created_at
-           FROM desktop_machines WHERE user_id = %s ORDER BY last_seen_at DESC""",
+        """SELECT m.id, m.name, m.platform, m.app_version, m.last_seen_at, m.created_at,
+                  EXISTS (SELECT 1 FROM sessions s
+                          WHERE s.desktop_machine_id = m.id
+                            AND s.expires_at > clock_timestamp()) AS web_session
+           FROM desktop_machines m WHERE m.user_id = %s ORDER BY m.last_seen_at DESC""",
         (user.id,),
     ).fetchall()
     return [{**dict(row), "online": hub.connected(str(row["id"]))} for row in rows]
 
 
-def revoke_machine(conn: Connection, user: Any, machine_id: UUID) -> bool:
+def _delete_machine_tree(conn: Connection, machine_id: UUID, user_id: UUID | None) -> bool:
+    """Apaga o computador e, antes dele sumir, as sessões web que ele abriu.
+
+    A linha da máquina é travada (FOR UPDATE) antes de apagar as sessões: a
+    troca de código de sessão também trava essa linha antes de inserir, então
+    nenhuma sessão nova escapa entre o DELETE das sessões e o da máquina
+    (senão o ON DELETE SET NULL a deixaria órfã e autenticada).
+    """
     with conn.transaction():
-        deleted = conn.execute(
-            "DELETE FROM desktop_machines WHERE id = %s AND user_id = %s RETURNING id",
-            (machine_id, user.id),
+        exists = conn.execute(
+            """SELECT 1 FROM desktop_machines
+               WHERE id = %s AND (%s::uuid IS NULL OR user_id = %s) FOR UPDATE""",
+            (machine_id, user_id, user_id),
         ).fetchone()
-    if deleted:
-        hub.close_soon(str(machine_id))
-    return deleted is not None
+        if exists is None:
+            return False
+        conn.execute("DELETE FROM sessions WHERE desktop_machine_id = %s", (machine_id,))
+        conn.execute("DELETE FROM desktop_machines WHERE id = %s", (machine_id,))
+    hub.close_soon(str(machine_id))
+    return True
+
+
+def revoke_machine(conn: Connection, user: Any, machine_id: UUID) -> bool:
+    return _delete_machine_tree(conn, machine_id, user.id)
+
+
+def revoke_machine_by_token(conn: Connection, token: str | None) -> bool:
+    """'Sair da conta' do app: o próprio token do computador encerra o pareamento."""
+    machine = machine_by_token(conn, token)
+    if machine is None:
+        return False
+    return _delete_machine_tree(conn, UUID(str(machine["id"])), None)
+
+
+# ------------------------------------------------------- sessão web do app (SSO)
+#
+# Um clique em Entrar e a janela está logada: o app pede um código único (60 s)
+# com o token dele, carrega /api/desktop/session?code=… e recebe o mesmo cookie
+# do login comum. A sessão guarda o computador para aparecer na lista e ser
+# revogada junto com o pareamento.
+
+SESSION_CODE_TTL_SECONDS = 60
+
+
+def create_session_code(conn: Connection, machine: dict) -> str:
+    code = secrets.token_urlsafe(32)
+    with conn.transaction():
+        # Mesma trava da revogação: sem máquina, nada de código novo.
+        locked = conn.execute(
+            "SELECT 1 FROM desktop_machines WHERE id = %s FOR UPDATE", (machine["id"],),
+        ).fetchone()
+        if locked is None:
+            raise DeviceError("Computador não pareado.", 401)
+        conn.execute(
+            "DELETE FROM desktop_session_codes WHERE expires_at <= clock_timestamp()")
+        conn.execute(
+            """INSERT INTO desktop_session_codes
+               (code_hash, machine_id, user_id, company_id, expires_at)
+               VALUES (%s, %s, %s, %s, clock_timestamp() + %s * interval '1 second')""",
+            (token_hash(code), machine["id"], machine["user_id"], machine["company_id"],
+             SESSION_CODE_TTL_SECONDS),
+        )
+    return code
+
+
+def exchange_session_code(conn: Connection, code: str) -> dict:
+    code_hash = token_hash(code or "")
+    with conn.transaction():
+        row = conn.execute(
+            """UPDATE desktop_session_codes SET used_at = clock_timestamp()
+               WHERE code_hash = %s AND used_at IS NULL
+                 AND expires_at > clock_timestamp()
+               RETURNING machine_id, user_id, company_id""",
+            (code_hash,),
+        ).fetchone()
+        if row is not None:
+            machine = conn.execute(
+                "SELECT name FROM desktop_machines WHERE id = %s", (row["machine_id"],)
+            ).fetchone()
+            return {**dict(row), "machine_name": machine["name"] if machine else ""}
+        existing = conn.execute(
+            "SELECT 1 FROM desktop_session_codes WHERE code_hash = %s", (code_hash,)
+        ).fetchone()
+    if existing is None:
+        raise DeviceError("Código de login inválido.", 404)
+    raise DeviceError("Este código já foi usado ou expirou. Feche e tente de novo pelo aplicativo.", 410)
 
 
 # ------------------------------------------------- login por código (dispositivo)

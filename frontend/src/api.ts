@@ -353,6 +353,7 @@ export interface DesktopMachine {
   last_seen_at: string
   created_at: string
   online: boolean
+  web_session: boolean
 }
 
 export interface DesktopMachineCreated extends DesktopMachine {
