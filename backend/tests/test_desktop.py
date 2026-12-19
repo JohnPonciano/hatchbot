@@ -20,6 +20,26 @@ def _pair(browser, name="PC de teste"):
     return created.json()
 
 
+def test_active_route_is_shared_between_worker_and_stream(database, monkeypatch):  # noqa: F811
+    from uuid import UUID
+
+    ana = login(client())
+    bot_id = UUID(new_bot(ana, "Rota compartilhada"))
+    machine = _pair(ana)
+    monkeypatch.setattr(browser_module, "_desktop_machine_for_bot", lambda _bot: machine["id"])
+    browser_module._remember_desktop_agent(bot_id, "")
+    browser_module._desktop_agent_machines.clear()  # API não tem o cache do worker.
+    assert browser_module.stream_machine(bot_id) is None
+    browser_module._forget_desktop_agent(bot_id)
+    assert browser_module.stream_machine(bot_id) == machine["id"]
+    browser_module._remember_desktop_agent(bot_id, machine["id"])
+    browser_module._desktop_agent_machines.clear()
+    assert browser_module.stream_machine(bot_id) == machine["id"]
+    browser_module._forget_desktop_agent(bot_id)
+    with database() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM browser_run_routes").fetchone()["n"] == 0
+
+
 def test_pairing_create_list_revoke_and_limit(database):  # noqa: F811
     ana = login(client())
     first = _pair(ana, "Notebook")
@@ -124,6 +144,47 @@ def test_desktop_rpc_roundtrip_drives_browser_status(database):  # noqa: F811
         assert "já estou usando" in box["value"].lower()
 
     browser_module._desktop_cache.clear()
+
+
+def test_bot_computer_access_gates_specs_routing_and_activity(database):  # noqa: F811
+    from uuid import UUID
+
+    from app import desktop as desktop_module
+
+    ana = login(client())
+    me = ana.get("/api/me").json()
+    bot_id = new_bot(ana, "Bot PC")
+    machine = _pair(ana)
+
+    with ana.websocket_connect(
+            "/api/desktop/connect", headers={"x-desktop-token": machine["token"]}) as ws:
+        assert ws.receive_json()["kind"] == "hello"
+        ws.send_json({"kind": "capabilities", "capabilities": {
+            "shell": False, "screen": False, "clipboardRead": False, "workspaceCount": 1}})
+
+        assert desktop_module.machine_for_bot(UUID(bot_id)) == machine["id"]
+        assert desktop_module.specs_for_owner(UUID(me["id"]), UUID(bot_id))
+
+        turned_off = ana.post(f"/api/bots/{bot_id}/computer-access", json={"enabled": False})
+        assert turned_off.status_code == 200, turned_off.text
+        assert turned_off.json()["computer_enabled"] is False
+        listed = ana.get("/api/bots").json()
+        assert next(b for b in listed if b["id"] == bot_id)["computer_enabled"] is False
+
+        # Desligado: sem ferramentas no contexto e sem rota de navegador local.
+        assert desktop_module.specs_for_owner(UUID(me["id"]), UUID(bot_id)) == []
+        assert desktop_module.machine_for_bot(UUID(bot_id)) is None
+
+        turned_on = ana.post(f"/api/bots/{bot_id}/computer-access", json={"enabled": True})
+        assert turned_on.json()["computer_enabled"] is True
+        assert desktop_module.specs_for_owner(UUID(me["id"]), UUID(bot_id))
+
+    desktop_module.log_activity_for_bot(UUID(bot_id), "fs_list", "Documentos", "ok")
+    activity = ana.get("/api/desktop/activity")
+    assert activity.status_code == 200, activity.text
+    entries = activity.json()
+    assert entries and entries[0]["tool"] == "fs_list"
+    assert entries[0]["target"] == "Documentos" and entries[0]["bot_name"] == "Bot PC"
 
 
 def test_latest_release_endpoint_maps_assets_and_caches(database, monkeypatch):  # noqa: F811

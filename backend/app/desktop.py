@@ -478,12 +478,23 @@ def machine_for_token(token: str | None) -> dict | None:
         return None
 
 
+def bot_computer_enabled(conn: Connection, bot_id: UUID) -> bool:
+    row = conn.execute(
+        "SELECT computer_enabled FROM bots WHERE id = %s", (bot_id,)).fetchone()
+    return bool(row and row["computer_enabled"])
+
+
 def machine_for_bot(bot_id: UUID) -> str | None:
-    """Computador conectado do dono do bot (o mais recente), ou None."""
+    """Computador conectado do dono do bot (o mais recente), ou None.
+
+    Bot com o uso do computador desligado nas configurações nem aparece aqui:
+    o navegador dele volta para a nuvem mesmo com o app conectado.
+    """
     try:
         with connect() as conn:
-            row = conn.execute("SELECT user_id FROM bots WHERE id = %s", (bot_id,)).fetchone()
-            if row is None:
+            row = conn.execute(
+                "SELECT user_id, computer_enabled FROM bots WHERE id = %s", (bot_id,)).fetchone()
+            if row is None or not row["computer_enabled"]:
                 return None
             rows = conn.execute(
                 """SELECT id FROM desktop_machines WHERE user_id = %s
@@ -513,13 +524,22 @@ def machine_for_owner(user_id: UUID) -> str | None:
     return None
 
 
-def specs_for_owner(user_id: UUID) -> list:
+def specs_for_owner(user_id: UUID, bot_id: UUID | None = None) -> list:
     """Ferramentas do computador como o bot as vê — só as que a máquina anunciou.
 
     Sem app conectado, nenhuma: o bot nem fica sabendo que elas existem.
+    Bot com computer_enabled desligado também não vê nenhuma.
     """
     from .providers import ToolSpec
 
+    if bot_id is not None:
+        try:
+            with connect() as conn:
+                if not bot_computer_enabled(conn, bot_id):
+                    return []
+        except Exception:  # noqa: BLE001
+            logger.debug("Permissão de computador do bot %s falhou.", bot_id, exc_info=True)
+            return []
     machine_id = machine_for_owner(user_id)
     if machine_id is None:
         return []
@@ -570,6 +590,69 @@ def run_tool_sync(machine_id: str, tool: str, arguments: dict[str, Any], timeout
     """
     result = hub.call_sync(machine_id, tool, arguments, timeout)
     return format_result(tool, result)
+
+
+# --------------------------------------------------------- registro de atividade
+#
+# O que os bots fizeram no PC da pessoa, visível para ela por 30 dias: data,
+# bot, ferramenta, alvo (pasta/URL/comando) e resumo curto do resultado —
+# nunca o conteúdo lido de arquivos ou páginas.
+
+ACTIVITY_DAYS = 30
+
+
+def activity_target(arguments: dict[str, Any]) -> str:
+    for key in ("path", "command", "target", "url", "query"):
+        value = arguments.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:160]
+    return ""
+
+
+def log_activity(
+    conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID | None,
+    machine_id: str | None, tool: str, target: str, summary: str,
+) -> None:
+    with conn.transaction():
+        conn.execute(
+            """INSERT INTO computer_activity
+               (company_id, user_id, bot_id, machine_id, tool, target, result_summary)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+            (company_id, user_id, bot_id,
+             UUID(machine_id) if machine_id else None,
+             tool[:60], target[:200], summary[:200]),
+        )
+        conn.execute(
+            f"DELETE FROM computer_activity WHERE created_at < clock_timestamp() - interval '{ACTIVITY_DAYS} days'")
+
+
+def log_activity_for_bot(
+    bot_id: UUID, tool: str, target: str, summary: str, machine_id: str | None = None,
+) -> None:
+    """Registra uso do computador por um bot; falha aqui nunca derruba o fluxo."""
+    try:
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT company_id, user_id FROM bots WHERE id = %s", (bot_id,)).fetchone()
+            if row is None:
+                return
+            log_activity(conn, row["company_id"], row["user_id"], bot_id,
+                         machine_id or machine_for_owner(row["user_id"]),
+                         tool, target, summary)
+    except Exception:  # noqa: BLE001
+        logger.debug("Registro de atividade do bot %s falhou.", bot_id, exc_info=True)
+
+
+def activity_for_user(conn: Connection, user: Any, limit: int = 50) -> list[dict]:
+    rows = conn.execute(
+        f"""SELECT a.id, a.tool, a.target, a.result_summary, a.created_at, b.name AS bot_name
+           FROM computer_activity a LEFT JOIN bots b ON b.id = a.bot_id
+           WHERE a.user_id = %s
+             AND a.created_at > clock_timestamp() - interval '{ACTIVITY_DAYS} days'
+           ORDER BY a.id DESC LIMIT %s""",
+        (user.id, limit),
+    ).fetchall()
+    return [dict(row) for row in rows]
 
 
 # ------------------------------------------------------------------------ hub

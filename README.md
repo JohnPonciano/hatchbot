@@ -727,6 +727,9 @@ npm run build
 
 ## App desktop (Windows/Linux)
 
+Uma navegação já iniciada mantém seu destino original (nuvem ou computador) até encerrar. Desligar a permissão bloqueia novas ações no PC, sem desviar a limpeza da execução para outro navegador.
+Essa rota fica em `browser_run_routes`, compartilhada pela API e pelos workers, para que a transmissão e **Assumir controle** mostrem a mesma execução.
+
 O cliente Electron mora no repositório separado [`JohnPonciano/zaizai-desktop`](https://github.com/JohnPonciano/zaizai-desktop); este servidor guarda o pareamento de computadores (`desktop.py`, migrações 064–066), o login por código no navegador, a sessão web da janela do app e as ferramentas do computador (`fs_*`, `shell_exec`, clipboard, abrir programas) com aprovação para escrita/terminal. A página de download em **Integrações → App desktop** lê a versão mais recente das releases daquele repositório (cache de 10 min).
 
 Variáveis úteis no Coolify:
