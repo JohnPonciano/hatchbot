@@ -912,6 +912,12 @@ class Hub:
             int(error.get("status") or 502))
 
     async def notify(self, machine_id: str, payload: dict[str, Any]) -> None:
+        # A conexão pertence ao loop que a registrou. TestClient (ou outra
+        # thread da API) pode chamar a ponte a partir de um loop diferente.
+        if self._loop is not None and asyncio.get_running_loop() is not self._loop:
+            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(
+                self.notify(machine_id, payload), self._loop))
+            return
         ws = self._connections.get(machine_id)
         if ws is None:
             raise DesktopOffline("O computador não está conectado.")
