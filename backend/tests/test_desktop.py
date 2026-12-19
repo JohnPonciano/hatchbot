@@ -126,6 +126,74 @@ def test_desktop_rpc_roundtrip_drives_browser_status(database):  # noqa: F811
     browser_module._desktop_cache.clear()
 
 
+def test_internal_notify_delivers_to_connected_app(database, monkeypatch):  # noqa: F811
+    from uuid import UUID
+
+    from app import desktop as desktop_module
+
+    monkeypatch.setenv("BROWSER_TOKEN", "segredo-interno")
+    ana = login(client())
+    me = ana.get("/api/me").json()
+    machine = _pair(ana)
+
+    with ana.websocket_connect(
+            "/api/desktop/connect", headers={"x-desktop-token": machine["token"]}) as ws:
+        assert ws.receive_json()["kind"] == "hello"
+
+        refused = client().post("/api/internal/desktop/notify", json={
+            "machine_id": machine["id"], "payload": {"title": "x"}},
+            headers={"x-browser-token": "errado"})
+        assert refused.status_code == 401
+
+        box = {}
+
+        def send_notify():
+            box["response"] = client().post("/api/internal/desktop/notify", json={
+                "machine_id": machine["id"],
+                "payload": {"title": "Hanni pede sua aprovação", "body": "fs_write (Computador)",
+                            "url": "/?bot=abc"}}, headers={"x-browser-token": "segredo-interno"})
+
+        thread = threading.Thread(target=send_notify, daemon=True)
+        thread.start()
+        packet = ws.receive_json()
+        thread.join(timeout=15)
+        assert packet["kind"] == "notify" and packet["title"] == "Hanni pede sua aprovação"
+        assert box["response"].json()["delivered"] is True
+
+        # notify_owner_sync (o caminho do worker) entrega pelo mesmo canal.
+        def send_owner():
+            box["delivered"] = desktop_module.notify_owner_sync(
+                UUID(me["id"]), {"title": "Rotina concluída", "body": "resumo novo", "url": "/"})
+
+        thread = threading.Thread(target=send_owner, daemon=True)
+        thread.start()
+        packet = ws.receive_json()
+        thread.join(timeout=15)
+        assert packet["kind"] == "notify" and packet["title"] == "Rotina concluída"
+        assert box["delivered"] is True
+
+
+def test_paused_machine_is_skipped_everywhere(database):  # noqa: F811
+    from uuid import UUID
+
+    from app import desktop as desktop_module
+
+    ana = login(client())
+    me = ana.get("/api/me").json()
+    bot_id = new_bot(ana, "Bot Pausado")
+    machine = _pair(ana)
+
+    with ana.websocket_connect(
+            "/api/desktop/connect", headers={"x-desktop-token": machine["token"]}) as ws:
+        assert ws.receive_json()["kind"] == "hello"
+        ws.send_json({"kind": "capabilities", "capabilities": {
+            "shell": True, "screen": False, "clipboardRead": False,
+            "workspaceCount": 1, "paused": True}})
+        assert desktop_module.machine_for_owner(UUID(me["id"])) is None
+        assert desktop_module.machine_for_bot(UUID(bot_id)) is None
+        assert desktop_module.specs_for_owner(UUID(me["id"]), UUID(bot_id)) == []
+
+
 def test_bot_systems_crud_context_and_open_via_desktop(database):  # noqa: F811
     from uuid import UUID
 

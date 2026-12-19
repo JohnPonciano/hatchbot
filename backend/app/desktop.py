@@ -475,8 +475,9 @@ def machine_for_bot(bot_id: UUID) -> str | None:
         logger.debug("Busca de computador do bot %s falhou.", bot_id, exc_info=True)
         return None
     for candidate in rows:
-        if hub.connected(str(candidate["id"])):
-            return str(candidate["id"])
+        machine_id = str(candidate["id"])
+        if hub.connected(machine_id) and not hub.capabilities(machine_id).get("paused"):
+            return machine_id
     return None
 
 
@@ -491,9 +492,55 @@ def machine_for_owner(user_id: UUID) -> str | None:
         logger.debug("Busca de computador do usuário %s falhou.", user_id, exc_info=True)
         return None
     for candidate in rows:
-        if hub.connected(str(candidate["id"])):
-            return str(candidate["id"])
+        machine_id = str(candidate["id"])
+        if hub.connected(machine_id) and not hub.capabilities(machine_id).get("paused"):
+            return machine_id
     return None
+
+
+def latest_machine_id(user_id: UUID) -> str | None:
+    """Máquina mais recente da pessoa (só banco) — para processos fora da API.
+
+    O hub mora na API; o worker não enxerga as conexões vivas, então usa o
+    last_seen_at recente como aproximação de "online" para avisos.
+    """
+    try:
+        with connect() as conn:
+            row = conn.execute(
+                """SELECT id FROM desktop_machines
+                   WHERE user_id = %s AND last_seen_at > clock_timestamp() - interval '2 minutes'
+                   ORDER BY last_seen_at DESC LIMIT 1""", (user_id,),
+            ).fetchone()
+    except Exception:  # noqa: BLE001
+        logger.debug("Busca de máquina recente do usuário %s falhou.", user_id, exc_info=True)
+        return None
+    return str(row["id"]) if row else None
+
+
+def notify_owner_sync(user_id: UUID, payload: dict[str, Any]) -> bool:
+    """Avisa o app desktop da pessoa (melhor esforço; nunca derruba o fluxo)."""
+    machine_id = latest_machine_id(user_id)
+    if machine_id is None:
+        return False
+    packet = {"kind": "notify", **payload}
+    if hub._loop is not None and hub.connected(machine_id):
+        try:
+            asyncio.run_coroutine_threadsafe(
+                hub.notify(machine_id, packet), hub._loop).result(timeout=5)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+    base_url = os.getenv("DESKTOP_API_URL", "http://api:8000").rstrip("/")
+    try:
+        with httpx.Client(timeout=6, trust_env=False) as client:
+            response = client.post(
+                f"{base_url}/api/internal/desktop/notify",
+                headers={"X-Dot-Request": "1", "X-Browser-Token": os.getenv("BROWSER_TOKEN", "")},
+                json={"machine_id": machine_id, "payload": packet},
+            )
+            return bool(response.status_code == 200 and response.json().get("delivered"))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def specs_for_owner(user_id: UUID, bot_id: UUID | None = None) -> list:

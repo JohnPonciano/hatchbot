@@ -345,6 +345,11 @@ def chat_tools(
                            VALUES (%s, %s, 'google_call', %s)""",
                         (conversation_id, card_id, Jsonb(payload)),
                     )
+                desktop.notify_owner_sync(owner.user_id, {
+                    "title": f"{bot_name} pede sua aprovação",
+                    "body": f"{decision.tool} (Google)",
+                    "url": f"/?bot={bot_id}",
+                })
                 return None
             with conn.transaction():
                 if chat_turn is not None:
@@ -421,6 +426,11 @@ def chat_tools(
                                VALUES (%s, %s, 'computer_call', %s)""",
                             (conversation_id, card_id, Jsonb(payload)),
                         )
+                    desktop.notify_owner_sync(owner.user_id, {
+                        "title": f"{bot_name} pede sua aprovação",
+                        "body": f"{decision.tool} no seu computador",
+                        "url": f"/?bot={bot_id}",
+                    })
                     return None
                 with conn.transaction():
                     if chat_turn is not None:
@@ -588,7 +598,7 @@ def conclude(
         if quiet:
             extra["quiet"] = True
         update_card(conn, job["card_id"], status, step=None, **extra)
-        if conn.execute(
+        updated = conn.execute(
             """UPDATE agent_jobs SET state = 'finished',
                    payload = CASE WHEN kind = 'browse' THEN NULL
                                   WHEN kind IN ('routine', 'delegate')
@@ -596,8 +606,23 @@ def conclude(
                                   ELSE payload END
                WHERE id = %s AND state <> 'finished' RETURNING id""",
             (job["id"],),
-        ).fetchone() and not quiet:
+        ).fetchone()
+        if updated and not quiet:
             post(conn, job["conversation_id"], result, job["bot_name"], "text", payload)
+    if updated and not quiet and job.get("kind") in {"routine", "delegate"}:
+        # Aviso no app desktop da pessoa (a janela decide se está em foco).
+        try:
+            owner_row = conn.execute(
+                "SELECT user_id FROM conversations WHERE id = %s",
+                (job["conversation_id"],)).fetchone()
+            if owner_row:
+                desktop.notify_owner_sync(owner_row["user_id"], {
+                    "title": "Rotina concluída" if job["kind"] == "routine" else "Tarefa concluída",
+                    "body": result[:140],
+                    "url": f"/?bot={job['bot_id']}" if job.get("bot_id") else "/",
+                })
+        except Exception:  # noqa: BLE001 - aviso nunca derruba a conclusão
+            logger.debug("Notificação de conclusão falhou.", exc_info=True)
 
 
 def stop_bot_browse(conn: Connection, bot_id: UUID) -> int:
