@@ -90,6 +90,8 @@ def work(provider: LLMProvider, context: ChatContext, run_tool: RunTool, stop: E
                 isinstance(decision, Builtin) and decision.tool in TOOLS)
             if context.last_step or not allowed:
                 raise Misstep("Um subagente só pesquisa, lê páginas, calcula e responde.")
+            if stop.is_set():
+                break  # a parada pode ter chegado durante a decisão: não gasta mais uma consulta
         except Misstep as exc:
             problem = str(exc)
             if context.last_step:
@@ -108,9 +110,12 @@ def work(provider: LLMProvider, context: ChatContext, run_tool: RunTool, stop: E
 
 def run_team(
     provider: LLMProvider, parent: ChatContext, tasks: Sequence[str], run_tool: RunTool,
-    tick: Callable[[int], None],
+    tick: Callable[[int], bool],
 ) -> list[Part]:
-    """Roda as partes juntas. tick recebe quantas já terminaram e pode cancelar com uma exceção."""
+    """Roda as partes juntas. tick recebe quantas já terminaram: devolve False para fechar com o que
+    já houver (acabou o saldo) e lança exceção para cancelar tudo."""
+    if not tick(0):
+        return [Part(task, "Não há créditos para dividir este trabalho.", False) for task in tasks]
     stop = Event()
     deadline = time.monotonic() + TIME_BUDGET_SECONDS
     pool = ThreadPoolExecutor(max_workers=len(tasks), thread_name_prefix="subagente")
@@ -123,10 +128,12 @@ def run_team(
         pending = set(futures)
         while pending:
             _, pending = wait(pending, timeout=1, return_when=FIRST_COMPLETED)
-            tick(len(futures) - len(pending))
+            if not tick(len(futures) - len(pending)):
+                stop.set()
     finally:
         stop.set()
-        pool.shutdown(wait=False, cancel_futures=True)
+        # Espera as chamadas em curso: o gasto delas precisa entrar na conta antes de o turno fechar.
+        pool.shutdown(wait=True, cancel_futures=True)
     parts = []
     for task, future in zip(tasks, futures):
         try:

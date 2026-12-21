@@ -217,7 +217,7 @@ def test_a_subagent_cannot_act_nor_split_again():
             tried.append(context.last_step)
             return [Remember(fact="segredo"), Subagents(tasks=PARTS), Browse(goal="abrir site")][len(tried) - 1]
 
-    [part] = subagents.run_team(Eager(), context(), PARTS[:1], consult, lambda done: None)
+    [part] = subagents.run_team(Eager(), context(), PARTS[:1], consult, lambda done: True)
     assert not part.ok and tried == [False, False, True]
     child = subagents.child_context(context(can_split=True), PARTS[0]).model_copy(
         update={"builtin_tools": ["web_search", "deep_research"], "agent_mode": True})
@@ -234,19 +234,62 @@ def test_cancelling_the_turn_stops_the_subagents():
             calls.append(1)
             return ReadPage(url="https://example.com")
 
-    started, release, calls = threading.Event(), threading.Event(), []
+    started, release, calls, consulted = threading.Event(), threading.Event(), [], []
 
     def cancelled(done):
-        assert started.wait(5)
+        if not started.is_set():
+            return True
+        threading.Timer(0.3, release.set).start()
         raise RuntimeError("cancelado")
 
     with pytest.raises(RuntimeError, match="cancelado"):
-        subagents.run_team(Endless(), context(), PARTS[:1], consult, cancelled)
-    release.set()
-    for thread in threading.enumerate():
-        if thread.name.startswith("subagente"):
-            thread.join(5)
-    assert len(calls) == 1
+        subagents.run_team(Endless(), context(), PARTS[:1], lambda *args: consulted.append(1), cancelled)
+    # A chamada em curso terminou antes de o turno fechar a conta, e nenhuma consulta nova saiu.
+    assert calls == [1] and consulted == []
+
+
+def test_subagents_stop_when_the_credits_run_out():
+    class Endless(MockProvider):
+        def decide(self, context):
+            calls.append(1)
+            time.sleep(0.02)
+            return ReadPage(url="https://example.com")
+
+    calls = []
+    assert not any(part.ok for part in subagents.run_team(
+        Endless(), context(), PARTS, consult, lambda done: False))
+    assert calls == []
+
+    def slow(*args):
+        time.sleep(1.2)
+        return consult(*args)
+
+    # O saldo acaba na primeira conferência: cada parte fecha com o que já tinha.
+    answers = iter([True])
+    parts = subagents.run_team(Endless(), context(), PARTS, slow, lambda done: next(answers, False))
+    assert len(calls) == len(PARTS) and all("achei" in part.text for part in parts)
+
+
+@needs_database
+@pytest.mark.parametrize("balance, goes_on", [("1.00", True), ("0.50", False), (None, False)])
+def test_the_running_cost_counts_against_the_balance(database, monkeypatch, balance, goes_on):  # noqa: F811
+    from decimal import Decimal
+
+    from app import credits
+    from app.usage import UsageEvent
+
+    def plan(self, tier):
+        if balance is None:
+            raise credits.LimitReached("Acabou.")
+        return credits.Plan("pool", tier, available=Decimal(balance))
+
+    monkeypatch.setattr(credits.Meter, "plan", plan)
+    calls = [UsageEvent("mock", "simulado", 200, 1, 3000, 400)]
+    spent = credits.credits_for("rapido", calls)
+    assert Decimal("0.50") < spent < Decimal("1.00")
+    with database() as conn:
+        billing = credits.TurnBilling(credits.Meter(conn, None, None), None, calls, {})
+        assert billing.affords("rapido", 0) is goes_on
 
 
 def test_splitting_is_offered_only_when_it_fits():

@@ -422,6 +422,15 @@ class TurnBilling:
             bot_id = None if bot is None else self.bot_ids.get(id(bot))
             self.meter.charge(plan, spent, bot_id, "reply")
 
+    def affords(self, tier: Tier, mark: int) -> bool:
+        """O saldo ainda cobre o que já rodou desde mark, sem travar a empresa?"""
+        try:
+            plan = self.meter.plan(tier)
+        except LimitReached:
+            return False
+        return not plan.econ and (
+            plan.available is None or plan.available > credits_for(tier, self.calls[mark:]))
+
     def settle(self, bot: Any, tier: Tier, mark: int) -> None:
         """Cobra as chamadas feitas fora da reserva (subagentes), a partir da posição mark."""
         spent = credits_for(tier, self.calls[mark:])

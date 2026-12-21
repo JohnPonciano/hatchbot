@@ -510,13 +510,14 @@ def run_turn(
         """Fora da reserva de créditos: o saldo da empresa não fica travado enquanto as partes rodam."""
         shown = -1
 
-        def tick(done: int) -> None:
+        def tick(done: int) -> bool:
             nonlocal shown
             if chat_turn is not None:
                 chat_turn.ensure(conn)
             if done != shown:
                 shown = done
                 step(bot, f"Subagentes trabalhando… {done} de {len(tasks)} partes prontas")
+            return billing is None or plan is None or billing.affords(plan.tier, mark)
 
         def consult(active: LLMProvider, choice: Builtin | ReadPage, inner: ChatContext) -> ToolResult:
             made = write_file(active, choice, inner, None)
