@@ -204,6 +204,24 @@ def describe(step: BrowseStep, page: PageSnapshot) -> str:
     return "Esperando a página carregar"
 
 
+def autonomy_handoff(step: BrowseStep, page: PageSnapshot) -> str:
+    """Explique a permissão ausente sem confundi-la com login ou navegador fora do ar."""
+    action = "Digitar no campo da página" if isinstance(step, TypeText) else describe(step, page)
+    message = (
+        f"Não executei esta ação: {action}. "
+        "A autonomia para ações externas está desativada neste bot. "
+        "Modo agente ligado não ativa essa permissão. "
+        "Você pode abrir o navegador e assumir o controle para fazer esta etapa, "
+        "ou, se quiser autorizar o bot, ir a Configurações do bot → Ações externas "
+        "e ativar “Autonomia para enviar, alterar e publicar sem confirmação por ação”. "
+        "Essa opção também permite alterações e envios, não só consultas. "
+        "Depois, peça para tentar novamente."
+    )
+    if isinstance(step, TypeText):
+        message += f"\n\nPreparei este rascunho. Confira antes de usar no navegador:\n\n{step.text}"
+    return message
+
+
 def collected_excerpt(reason: str, url: str, excerpt: str) -> str:
     return f"{reason} A coleta está parcial.\n\nTrechos coletados em {url}\n\n{excerpt[:3300]}"
 
@@ -475,12 +493,8 @@ class Run:
                 return "ask", "Esta leitura precisa de interação. Abra o navegador para continuar."
             # O banco, não o modelo, decide. Releia para captar revogação durante o passo.
             autonomy = self.autonomous()
-            if isinstance(step, TypeText) and requires_handoff(step, page, autonomy):
-                return "ask", (
-                    f"Preparei este rascunho. Confira antes de usar no navegador:\n\n{step.text}"
-                )
             if requires_handoff(step, page, autonomy):
-                return "ask", "Esta etapa precisa da sua ação. Abra o navegador para continuar."
+                return "ask", autonomy_handoff(step, page)
             if isinstance(step, Scroll) and step.direction in unavailable:
                 blocked = (step.direction, *scroll_position[:3])
                 if blocked_scroll == blocked:

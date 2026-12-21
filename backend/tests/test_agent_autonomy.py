@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from app import agent
-from app.providers import Click, Element, PageSnapshot, Press, TypeText
+from app.providers import Click, ClickAt, Element, PageSnapshot, Press, TypeText
 
 
 def page(*elements: Element) -> PageSnapshot:
@@ -114,3 +114,28 @@ def test_external_actions_require_approval_by_default_but_not_after_opt_in():
         assert not agent.requires_handoff(step, snapshot, True)
     assert not agent.requires_handoff(Click(do="click", index=4),
                                       page(el(4, "a", "link", "Ler")), False)
+
+
+def test_autonomy_handoff_explains_setting_and_manual_alternative():
+    snapshot = page(el(1, "button", "button", "Pesquisar"))
+    for step in (Click(do="click", index=1), ClickAt(do="click_xy", x=0.5, y=0.5),
+                 Press(do="key", key="Enter"), TypeText(do="type", index=1, text="SS novembro")):
+        assert agent.requires_handoff(step, snapshot, False)
+        message = agent.autonomy_handoff(step, snapshot)
+        assert "Não executei esta ação:" in message
+        assert "autonomia para ações externas está desativada" in message
+        assert "Modo agente ligado não ativa essa permissão" in message
+        assert "Configurações do bot → Ações externas" in message
+        assert "assumir o controle" in message
+        assert "também permite alterações e envios" in message
+        assert "tentar novamente" in message
+        assert not agent.requires_handoff(step, snapshot, True)
+
+
+def test_autonomy_handoff_keeps_draft_and_identifies_blocked_action():
+    snapshot = page(el(1, "button", "button", "Pesquisar"))
+    assert "Clicando em “Pesquisar”" in agent.autonomy_handoff(Click(do="click", index=1), snapshot)
+    draft = agent.autonomy_handoff(TypeText(do="type", index=1, text="SS novembro"), snapshot)
+    assert "Digitar no campo da página" in draft
+    assert "Preparei este rascunho." in draft
+    assert draft.endswith("SS novembro")
