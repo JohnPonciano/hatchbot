@@ -47,6 +47,9 @@ PROFILE_DIR = Path(os.getenv("PROFILE_DIR", "/profiles"))
 MAX_SESSIONS = int(os.getenv("BROWSER_MAX_SESSIONS", "3"))
 MAX_TABS = int(os.getenv("BROWSER_MAX_TABS", "6"))
 IDLE_SECONDS = int(os.getenv("BROWSER_IDLE_SECONDS", "120"))
+# Agente sem nenhum contato (nem do worker, nem de quem assiste) por este tempo é
+# considerado abandonado: o worker morreu no meio e o bot ficava travado para sempre.
+AGENT_STALE_SECONDS = int(os.getenv("BROWSER_AGENT_STALE_SECONDS", "600"))
 CHECK_TIMEOUT = float(os.getenv("BROWSER_CHECK_TIMEOUT", "45"))
 VIEWPORT = {"width": 1280, "height": 800}
 CAPTURE_MAX_BYTES = 10 * 1024 * 1024
@@ -1042,12 +1045,34 @@ def empty_trash() -> None:
             shutil.rmtree(leftover, ignore_errors=True)
 
 
+async def session_alive(session: Session) -> bool:
+    """O Chromium desta sessão ainda responde?
+
+    Se o processo morreu (OOM, crash), o objeto continua no cache e devolver a
+    sessão assim fazia o painel ficar para sempre em "Abrindo o navegador…",
+    sem quadro nenhum: ninguém reabria o perfil. A sonda é um título de aba,
+    leitura barata que só falha quando o navegador já era.
+    """
+    page = session.page
+    if page is None or page.is_closed():
+        return False
+    try:
+        await asyncio.wait_for(page.title(), 2)
+    except (PlaywrightError, TimeoutError):
+        return False
+    return True
+
+
 async def get_session(key: str) -> Session:
     async with opening:
         if retired_marker(key).exists():
             raise Retired
         if key in sessions:
-            return sessions[key]
+            cached = sessions[key]
+            if await session_alive(cached):
+                return cached
+            logger.warning("sessão de navegador morta descartada bot=%s; abrindo de novo", key)
+            await close_session(key)
         if len(sessions) >= MAX_SESSIONS:
             idle = sorted(
                 (s for s in sessions.values() if not s.in_use()),
@@ -1063,29 +1088,49 @@ async def get_session(key: str) -> Session:
         # Porta CDP por bot: o motor browser-use (opcional) conecta ao MESMO Chromium que o
         # painel transmite, compartilhando login/cookies com a tela ao vivo.
         cdp_port = 9222 + (zlib.crc32(key.encode()) % 1000)
-        context = await playwright.chromium.launch_persistent_context(
-            str(profile),
-            headless=True,
-            # Sem downloads: iriam para uma pasta temporária que some quando o navegador fecha.
-            accept_downloads=False,
-            viewport=VIEWPORT,
-            user_agent=USER_AGENT,
-            locale="pt-BR",
-            timezone_id="America/Sao_Paulo",
-            proxy={"server": egress_proxy, "bypass": "<-loopback>"},
-            args=[
-                "--disable-blink-features=AutomationControlled", "--disable-dev-shm-usage",
-                "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                f"--remote-debugging-port={cdp_port}",
-                *LIGHT_ARGS,
-            ],
-        )
-        await context.route(is_internal, block_internal)
-        session = Session(key, context)
-        session.cdp_url = f"http://127.0.0.1:{cdp_port}"
-        context.on("page", lambda page: asyncio.create_task(session.opened(page)))
-        page = context.pages[0] if context.pages else await context.new_page()
-        await session.attach(page)
+
+        async def launch() -> BrowserContext:
+            return await playwright.chromium.launch_persistent_context(  # type: ignore[union-attr]
+                str(profile),
+                headless=True,
+                # Sem downloads: iriam para uma pasta temporária que some quando o navegador fecha.
+                accept_downloads=False,
+                viewport=VIEWPORT,
+                user_agent=USER_AGENT,
+                locale="pt-BR",
+                timezone_id="America/Sao_Paulo",
+                proxy={"server": egress_proxy, "bypass": "<-loopback>"},
+                args=[
+                    "--disable-blink-features=AutomationControlled", "--disable-dev-shm-usage",
+                    "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                    f"--remote-debugging-port={cdp_port}",
+                    *LIGHT_ARGS,
+                ],
+            )
+
+        try:
+            context = await launch()
+        except PlaywrightError:
+            # Perfil meio-liberado de um Chromium que acabou de cair (trava velha,
+            # processo ainda encerrando): limpa as travas e tenta mais uma vez.
+            await asyncio.to_thread(clear_stale_locks, profile)
+            await asyncio.sleep(1)
+            context = await launch()
+        try:
+            await context.route(is_internal, block_internal)
+            session = Session(key, context)
+            session.cdp_url = f"http://127.0.0.1:{cdp_port}"
+            context.on("page", lambda page: asyncio.create_task(session.opened(page)))
+            context.on("close", lambda _: sessions.pop(key, None))
+            page = context.pages[0] if context.pages else await context.new_page()
+            await session.attach(page)
+        except BaseException:
+            # Sem fechar, o Chromium vazava aberto segurando o perfil — e toda
+            # tentativa seguinte de abrir este bot falhava para sempre.
+            with contextlib.suppress(PlaywrightError):
+                await context.close()
+            sessions.pop(key, None)
+            raise
         sessions[key] = session
         return session
 
@@ -1105,11 +1150,30 @@ def stored_cookies(profile: Path) -> list[dict[str, str]]:
     return [{"domain": host, "name": name} for host, name in rows]
 
 
+async def expire_stale_agent(session: Session) -> bool:
+    """Encerra o modo agente abandonado: worker morto não chama mais a API, mas
+    `session.agent` continuava marcado — a sessão nunca fechava (in_use) e o bot
+    ficava travado, sem aceitar tarefa nova. Pausado esperando a pessoa, não expira.
+    """
+    agent = session.agent
+    if not agent or agent.get("paused") or session.viewers or session.checking:
+        return False
+    if time.monotonic() - session.last_used < AGENT_STALE_SECONDS:
+        return False
+    logger.warning("agente sem contato encerrado bot=%s ocioso há %ss",
+                   session.key, int(time.monotonic() - session.last_used))
+    session.agent = None
+    session.last_used = time.monotonic()
+    await session.publish()
+    return True
+
+
 async def reaper() -> None:
     while True:
         await asyncio.sleep(60)
         limit = time.monotonic() - IDLE_SECONDS
         for session in list(sessions.values()):
+            await expire_stale_agent(session)
             if not session.in_use() and session.last_used < limit:
                 logger.info("sessão ociosa encerrada bot=%s ociosa há %ss",
                             session.key, int(time.monotonic() - session.last_used))
@@ -1398,6 +1462,7 @@ async def agent_engine(
         ) as engine:
             async def pump() -> None:
                 while session.agent and not session.agent.get("stopped"):
+                    session.last_used = time.monotonic()
                     if engine.steps:
                         session.agent["step"] = engine.steps[-1][:160]
                         await session.publish()
