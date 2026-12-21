@@ -422,7 +422,17 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [ready, setReady] = useState(false)
   const [hasMore, setHasMore] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
-  const [draft, setDraft] = useState('')
+  // UI-01: rascunho guardado por bot (sobrevive à troca de conversa e ao refresh até enviar).
+  const draftKey = `zz-draft:${bot.id}`
+  const [draftValue, setDraftValue] = useState(() => localStorage.getItem(draftKey) ?? '')
+  const setDraft = useCallback((next: string | ((current: string) => string)) => {
+    setDraftValue(current => {
+      const value = typeof next === 'function' ? next(current) : next
+      if (value) localStorage.setItem(draftKey, value); else localStorage.removeItem(draftKey)
+      return value
+    })
+  }, [draftKey])
+  const draft = draftValue
   const [thinking, setThinking] = useState(false)
   const [searchMode, setSearchMode] = useState<'web' | 'research'>()
   const [working, setWorking] = useState('')

@@ -109,9 +109,19 @@ def is_internal(url: str) -> bool:
     return not public_ip(str(address))
 
 
+SCHEME = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*):(.*)$", re.S)
+
+
 def normalize_url(raw: str) -> str | None:
     value = raw.strip()[:2048]
     if not value:
+        return None
+    # Esquema sem "//" (data:, about:, javascript:, file:) nunca vira busca:
+    # mandaria o conteúdo local para um buscador externo sem intenção explícita.
+    # "host:porta" (resto só de dígitos) não é esquema e segue o caminho normal.
+    matched = SCHEME.match(value)
+    if matched and not value.lower().startswith(("http://", "https://")) \
+            and not re.fullmatch(r"\d+([/?#].*)?", matched.group(2), re.S):
         return None
     if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", value):
         value = ("https://" + value) if "." in value and " " not in value \
@@ -1442,10 +1452,14 @@ async def agent_engine(
     com percepção DOM+shadow+oclusão e retry do browser-use, no Chromium persistente do bot.
     Experimental: o legado (agent/act) continua o padrão."""
     require_token(x_browser_token)
-    from engine_browser_use import BrowserUseEngine, EngineError, enabled
-
-    if not enabled():
+    # A flag é lida do ambiente antes do import: imagem sem o motor opcional
+    # responde 400/503 limpo, nunca um 500 por módulo ausente (BROWSER-1).
+    if os.getenv("BROWSER_ENGINE", "legacy").strip().lower() != "browser-use":
         raise HTTPException(400, "BROWSER_ENGINE não está em browser-use.")
+    try:
+        from engine_browser_use import BrowserUseEngine, EngineError
+    except ImportError as exc:
+        raise HTTPException(503, "O motor opcional de navegação não está nesta imagem.") from exc
     session = await get_session(str(bot_id))
     goal = str(body.get("goal", ""))[:2000]
     if not goal:

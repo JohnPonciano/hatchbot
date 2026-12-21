@@ -96,3 +96,34 @@ def test_importing_a_file_does_not_publish_it(database):
         edit = {key: value for key, value in TEMPLATE["bot"].items() if key != "default_plugins"}
         assert reader.post(f"/api/bots/{bot['id']}", json=edit).json()["default_plugins"] == ["whatsapp"]
         assert reader.get("/api/templates").json()["items"] == []
+
+
+def test_bot_name_with_nul_is_rejected_before_the_database():
+    # BOTS-01: NUL no nome voltava 503 "banco indisponível"; agora é 422 de validação.
+    from pydantic import ValidationError
+
+    from app.templates import BotInput
+
+    with pytest.raises(ValidationError):
+        BotInput(name="Quebrado\x00nome", instructions="Oi.", focus="custom")
+
+
+def test_image_signature_must_match_declared_mime():
+    # API-01: texto arbitrário declarado PNG era persistido e servido como imagem.
+    from uuid import uuid4
+
+    from app import attachments
+
+    assert attachments.image_signature_ok("image/png", b"\x89PNG\r\n\x1a\nrest")
+    assert attachments.image_signature_ok("image/jpeg", b"\xff\xd8\xffrest")
+    assert attachments.image_signature_ok("image/gif", b"GIF89arest")
+    assert attachments.image_signature_ok("image/webp", b"RIFF\x00\x00\x00\x00WEBPrest")
+    assert not attachments.image_signature_ok("image/png", b"not an image")
+    assert not attachments.image_signature_ok("image/webp", b"RIFF\x00\x00\x00\x00WAVErest")
+
+    class NoDB:
+        def execute(self, *_args):
+            raise AssertionError("não devia tocar o banco")
+
+    with pytest.raises(attachments.AttachmentError):
+        attachments.save(NoDB(), uuid4(), uuid4(), "fake.png", "image/png", b"not an image")

@@ -485,8 +485,9 @@ def execute(job: Job) -> None:
                 else:
                     extra = {"OPENAI_API_KEY": key, "CODEX_API_KEY": key}
             job.log.append(f"$ {payload.agent} …")
+            # check=True: agente que sai com erro vira erro no cartão, nunca "Pronto" (EXEC-1).
             output = run(as_bot(uid, command), env=sandbox_env(folder, extra), cwd=code,
-                         timeout=payload.timeout or JOB_TIMEOUT, log=job.log, check=False)
+                         timeout=payload.timeout or JOB_TIMEOUT, log=job.log)
 
             job.step = "Salvando o trabalho"
             bot_git(uid, folder, ["add", "-A"], cwd=code)

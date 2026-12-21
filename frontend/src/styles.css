@@ -13,7 +13,8 @@
   --line: #222;
   --line-strong: #333;
   --text: #ececec;
-  --muted: #8b8b8b;
+  /* A11Y-1: #8b8b8b sobre #262626 dava 4,44:1 (WCAG AA exige 4,5:1); #9a9a9a dá 5,38:1. */
+  --muted: #9a9a9a;
   --faint: #5c5c5c;
   --accent: #fff;
   --accent-ink: #000;
