@@ -57,11 +57,16 @@ def test_leftover_trash_is_never_reopened(service, tmp_path):
 
 def test_only_web_addresses_open(service):
     for url in ("file:///profiles/x/Default/Cookies", "chrome://settings", "view-source:https://a.com",
-                "http://localhost:8000", "https://api/x"):
+                "http://localhost:8000", "https://api/x",
+                # CF-01: esquema local sem "//" é rejeitado, nunca vira busca externa.
+                "data:text/plain,QA-BOTS", "about:blank", "javascript:alert(1)",
+                "blob:https://example.com/1", "mailto:a@b.com"):
         assert service.normalize_url(url) is None
-    # Sem "://" vira busca, nunca um script.
-    assert service.normalize_url("javascript:alert(1)").startswith("https://www.google.com/search?q=")
+    # Texto comum sem esquema vira busca; esquema javascript: é rejeitado acima.
+    assert service.normalize_url("receita de bolo").startswith("https://www.google.com/search?q=")
     assert service.normalize_url("exemplo.com.br") == "https://exemplo.com.br"
+    # "host:porta" não é esquema: porta permitida continua abrindo.
+    assert service.normalize_url("example.com:443/x") == "https://example.com:443/x"
 
 
 class FakePage:
