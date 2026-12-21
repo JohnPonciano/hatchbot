@@ -16,7 +16,7 @@ from email.errors import HeaderParseError
 from ipaddress import ip_address
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, unquote, urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -214,6 +214,8 @@ async def private_api(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
     # A confirmação de pagamento vem do gateway, autenticada pelo próprio token.
+    # Correlação: ecoa o X-Request-Id de quem chamou ou gera um; toda resposta o carrega.
+    request_id = request.headers.get("x-request-id") or uuid4().hex
     if (
         request.method not in {"GET", "HEAD", "OPTIONS"}
         and request.headers.get("x-dot-request") != "1"
@@ -221,9 +223,12 @@ async def private_api(
         # Sistemas de fora entregam avisos aos vigias, autenticados pela chave do vigia.
         and not request.url.path.startswith("/api/hooks/")
     ):
-        return JSONResponse(status_code=403, content={"detail": "Cabeçalho da aplicação ausente."})
+        denied = JSONResponse(status_code=403, content={"detail": "Cabeçalho da aplicação ausente."})
+        denied.headers["X-Request-Id"] = request_id
+        return denied
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Request-Id"] = request_id
     return response
 
 

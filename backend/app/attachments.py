@@ -112,6 +112,19 @@ def extract_text(mime: str, data: bytes) -> str | None:
     return cut(data.decode("utf-8-sig", errors="replace"))
 
 
+def image_signature_ok(mime: str, data: bytes) -> bool:
+    """O MIME declarado bate com os primeiros bytes? Texto arbitrário como PNG não entra."""
+    if mime == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if mime == "image/jpeg":
+        return data.startswith(b"\xff\xd8\xff")
+    if mime == "image/gif":
+        return data.startswith((b"GIF87a", b"GIF89a"))
+    if mime == "image/webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return False
+
+
 def save(
     conn: Connection, company_id: UUID, user_id: UUID, name: str, mime: str, data: bytes
 ) -> AttachmentInfo:
@@ -121,6 +134,8 @@ def save(
         raise AttachmentError("O arquivo passa de 10 MB.")
     name = clean_name(name)
     mime = kind_of(name, mime)
+    if mime in IMAGE_TYPES and not image_signature_ok(mime, data):
+        raise AttachmentError("A imagem enviada está quebrada ou não é uma imagem de verdade.")
     row = conn.execute(
         """INSERT INTO attachments (company_id, user_id, name, mime, size, data, text_content)
            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id, name, mime, size""",

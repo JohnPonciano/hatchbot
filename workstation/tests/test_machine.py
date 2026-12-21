@@ -169,3 +169,11 @@ def test_company_workspace_needs_no_github(service):
     assert "Criar uma página de contato" in text and "Ajustar o título" in text
     with pytest.raises(service.Problem):
         service.push(company, service.PushInput(repo="", branch="main", target="main"))
+
+
+def test_failed_agent_command_raises_instead_of_succeeding(service):
+    # EXEC-1: comando do agente com exit != 0 era marcado done/Pronto sem erro.
+    env = dict(os.environ)
+    with pytest.raises(service.Problem):
+        service.run([sys.executable, "-c", "import sys; print('falhou'); sys.exit(7)"], env=env)
+    assert service.run([sys.executable, "-c", "print('ok')"], env=env) == "ok"
