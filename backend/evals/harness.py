@@ -53,7 +53,7 @@ ACTIONS = {
     "check_campaign_failures": "crm", "propose_recheck": "rechecagem",
     "suggest_bot": "sugerir_bot", "browse": "navegador", "delegate": "delegacao",
     "watch": "vigia", "routine": "rotina", "develop": "desenvolvimento", "make_file": "arquivo",
-    "remember": "guardar_memoria", "forget": "apagar_memoria", "read_page": "leitura_pagina",
+    "remember": "guardar_memoria", "forget": "apagar_memoria", "read_page": "leitura_pagina", "subagents": "subagentes",
 }
 BUILTINS = {
     "web_search": "busca_web",

@@ -9,7 +9,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import attachments, cards, context_room, memory as bot_memory, public_pages, python_sandbox
+from . import attachments, cards, context_room, memory as bot_memory, public_pages, python_sandbox, subagents
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
@@ -26,6 +26,7 @@ from .providers import (
     Check,
     Decision,
     LLMProvider,
+    Misstep,
     ProviderError,
     PageNeedsBrowser,
     Recall,
@@ -46,6 +47,7 @@ from .providers import (
     Forget,
     MakeFile,
     ShowCard,
+    Subagents,
     Memory,
     Remember,
     Reply,
@@ -63,6 +65,7 @@ from .providers import (
     normalize,
 )
 from .routines import proposal as routine_proposal
+from .step_labels import BUILTIN_LABELS, STEP_LABELS, step_label
 from .turns import ChatTurn
 from .watch import proposal as watch_proposal
 
@@ -134,30 +137,14 @@ def mentioned(text: str, roster: Roster) -> list[BotProfile | None]:
 
 
 # Etapas de consulta (ferramentas, código, memória) que um bot faz seguidas antes de responder.
-MAX_STEPS = 8
+MAX_STEPS = 12
+# Rotina e delegação rodam sem ninguém esperando na tela: cabe mais trabalho.
+TASK_MAX_STEPS = 20
+# Escolhas inválidas que voltam para o modelo corrigir. Na última, ele só pode fechar a resposta.
+MAX_MISSTEPS = 2
 # Mantido pelo nome antigo: quantas chamadas MCP cabem numa mensagem.
 MAX_TOOL_CALLS = MAX_STEPS
 
-# O que aparece no chat enquanto o bot trabalha numa etapa.
-STEP_LABELS = {
-    "web_search": "Pesquisando na internet…",
-    "web_ler_pagina": "Lendo a página…",
-    "code_interpreter": "Rodando código…",
-    "deep_research": "Investigando e montando o relatório…",
-    "x_search": "Buscando publicações no X…",
-    "generate_image": "Gerando imagem…",
-    "edit_image": "Editando imagem…",
-    "generate_video": "Gerando vídeo…",
-    "web_search_image": "Buscando imagens…",
-    "image_search": "Procurando imagens parecidas…",
-    "make_file": "Montando o arquivo…",
-    "use_tool": "Usando ferramenta…",
-    "remember": "Guardando na memória…",
-    "forget": "Atualizando a memória…",
-    "browse": "Abrindo o navegador…",
-    "check": "Conferindo os leads…",
-    "think": "Pensando…",
-}
 
 OnStep = Callable[[BotProfile | None, str], None]
 
@@ -319,20 +306,6 @@ def write_file(
         return f"Não consegui escrever o arquivo agora. {exc}"
 
 
-BUILTIN_LABELS = {
-    "web_search": "Pesquisei na internet.",
-    "web_ler_pagina": "Li a página.",
-    "code_interpreter": "Rodei código para isso.",
-    "web_search_image": "Separei algumas imagens.",
-    "image_search": "Procurei imagens parecidas com a sua foto.",
-    "deep_research": "Concluí a pesquisa.",
-    "x_search": "Pesquisei publicações no X.",
-    "generate_image": "Gerei a imagem.",
-    "edit_image": "Editei a imagem.",
-    "generate_video": "Gerei o vídeo.",
-}
-
-
 def builtin_reply(
     conn: Connection, conversation_id: UUID, decision: Builtin | ReadPage, made: Any, bot_name: str
 ) -> str:
@@ -386,20 +359,6 @@ def builtin_card(
             f"{source.title or source.url} ({source.url})" for source in made.sources))
     return ToolResult(server="ZaiZai", tool=tool, arguments=arguments, sources=[item.url for item in made.sources],
                       result=public_pages.shorten("\n\n".join(details), 6000) or "A ferramenta rodou sem saída.")
-
-
-def step_label(decision: Any) -> str | None:
-    if isinstance(decision, ReadPage):
-        return STEP_LABELS["web_ler_pagina"]
-    if isinstance(decision, Builtin):
-        return STEP_LABELS[decision.tool]
-    if isinstance(decision, MakeFile):
-        return STEP_LABELS["make_file"]
-    if isinstance(decision, UseTool):
-        return f"Usando {decision.tool}…"
-    if isinstance(decision, InstallMcp):
-        return f"Instalando o servidor MCP {decision.name}…"
-    return None
 
 
 def web_watch(decision: WatchRequest, context: ChatContext) -> RoutineRequest | Reply:
@@ -515,6 +474,8 @@ def run_turn(
     tool_calls = 0
     steps = resumed_steps
     step_records: list[context_room.StepRecord] = []
+    max_steps = TASK_MAX_STEPS if task_mode else MAX_STEPS
+    missteps = 0
     again = bool(resumed_steps)
     initial_sandbox_files = list(context.sandbox_files)
     task_files = list(task_artifacts or [])
@@ -522,7 +483,7 @@ def run_turn(
         url: Source(url=url) for result in context.tool_results for url in result.sources
     }
 
-    def delivery(text: str, *, failed: bool = False, reply: Reply | None = None) -> TaskDelivery:
+    def delivery(text: str, *, failed: bool = False, interrupted: bool = False, reply: Reply | None = None) -> TaskDelivery:
         payload: dict[str, Any] = {}
         if step_records:
             payload["turn_steps"] = [[record.label, record.ok] for record in step_records]
@@ -532,10 +493,41 @@ def run_turn(
             payload["attachments"] = task_files
         if task_sources:
             payload["sources"] = [source.model_dump() for source in task_sources.values()]
-        partial = any(result.arguments.get("partial") is True for result in context.tool_results)
+        partial = interrupted or any(result.arguments.get("partial") is True for result in context.tool_results)
         quiet = bool(reply and reply.quiet and context.last_result is not None and not (failed or partial or task_files))
         status = "error" if failed else "partial" if partial else "done"
         return TaskDelivery(text, status, payload or None, quiet)
+
+    def salvage(exc: Exception) -> TaskDelivery:
+        """Parada no meio de uma tarefa: entrega o que já foi levantado em vez de só o erro."""
+        found = subagents.findings(context.tool_results)
+        if not found and not task_files:
+            return delivery(str(exc), failed=True)
+        text = f"Parei antes de terminar. {exc}\n\nO que consegui até aqui:\n\n{found}"
+        return delivery(text[:REPLY_LIMIT].strip(), interrupted=True)
+
+    def split(bot: BotProfile | None, provider: LLMProvider, plan: Plan | None, tasks: list[str]) -> ToolResult:
+        """Fora da reserva de créditos: o saldo da empresa não fica travado enquanto as partes rodam."""
+        shown = -1
+
+        def tick(done: int) -> None:
+            nonlocal shown
+            if chat_turn is not None:
+                chat_turn.ensure(conn)
+            if done != shown:
+                shown = done
+                step(bot, f"Subagentes trabalhando… {done} de {len(tasks)} partes prontas")
+
+        def consult(active: LLMProvider, choice: Builtin | ReadPage, inner: ChatContext) -> ToolResult:
+            made = write_file(active, choice, inner, None)
+            return builtin_card(conn, conversation_id, choice, made, "", show=False)
+
+        mark = len(billing.calls) if billing is not None else 0
+        try:
+            return subagents.as_result(subagents.run_team(provider, context, tasks, consult, tick))
+        finally:
+            if billing is not None and plan is not None:
+                billing.settle(bot, plan.tier, mark)
 
     @contextmanager
     def publish(*, browsing: bool = False):
@@ -608,19 +600,21 @@ def run_turn(
                 isinstance(decision, Builtin) and decision.tool != "code_interpreter"
             ):
                 if WITHOUT_WEB.search(normalize(context.message)):
-                    raise ProviderError("A pesquisa foi desativada neste pedido.")
-            if not isinstance(decision, (Reply, ReadPage, Browse, MakeFile, Builtin)) or (
+                    raise Misstep("A pesquisa foi desativada neste pedido.")
+            if not isinstance(decision, (Reply, ReadPage, Browse, MakeFile, Builtin, Subagents)) or (
                 isinstance(decision, Builtin) and decision.tool not in TASK_BUILTINS
             ):
-                raise ProviderError("Esta tarefa só pode consultar fontes, analisar dados e gerar arquivos.")
+                raise Misstep("Esta tarefa só pode consultar fontes, analisar dados e gerar arquivos.")
             if context.last_step and isinstance(decision, (ReadPage, Browse, Builtin)):
-                raise ProviderError("Cheguei ao limite de etapas antes de terminar a tarefa.")
+                raise Misstep("Cheguei ao limite de etapas antes de terminar a tarefa.")
+        if isinstance(decision, Subagents) and not context.can_split:
+            raise Misstep("Não dá para dividir o trabalho agora. Faça as partes você mesmo, uma por vez.")
         if isinstance(decision, Reply) and chat_turn is not None:
             decision = web_search_suggestion(provider, context, decision)
         label = step_label(decision)
         if label:
             step(bot, label)
-        if (isinstance(decision, Builtin) and decision.tool == "code_interpreter"
+        if ((isinstance(decision, Subagents) or isinstance(decision, Builtin) and decision.tool == "code_interpreter")
                 and not context.sandbox_files and python_sandbox.runtime()):
             with conn.transaction():
                 context.sandbox_files = attachments.recent_for_sandbox(
@@ -636,14 +630,17 @@ def run_turn(
             # Bot novo na vez: começa sem resultados de ferramenta de quem veio antes.
             answered.append(bot)
             tool_calls = 0
-            steps = 0
+            steps = missteps = 0
             context.tool_results = []
             context.sandbox_files = list(initial_sandbox_files)
         again = False
         context.bot = bot
         context.is_primary = bot is None
         # Na última etapa o bot não vê mais ferramentas: tem que fechar com uma resposta.
-        context.last_step = steps >= MAX_STEPS - 1
+        context.last_step = steps >= max_steps - 1 or missteps >= MAX_MISSTEPS
+        # O chat retomado depois do navegador roda numa transação só: ali não cabe trabalho longo.
+        context.can_split = not context.last_step and (task_mode or not resumed_steps) and not WITHOUT_WEB.search(
+            normalize(context.message))
         context.tools = tools.specs(bot) if tools and not context.last_step else []
         context.dev_repo = tools.dev_repo(bot) if tools else None
         bot_name = HANNI_NAME if bot is None else bot.name
@@ -652,23 +649,45 @@ def run_turn(
         try:
             if billing is not None:
                 with billing.provider(bot, context.tier) as (active_provider, plan):
+                    # No modo econômico cada chamada conta: sem subagentes.
+                    context.can_split = context.can_split and not plan.econ
                     decision, made = execute_decision(active_provider, bot)
             else:
                 if provider is None:
                     provider = (provider_factory or configured_provider)()
+                active_provider = provider
                 decision, made = execute_decision(provider, bot)
         except LimitReached as exc:
             if task_mode:
-                return delivery(str(exc), failed=True)
+                return salvage(exc)
             with publish():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
             return
         except ProviderError as exc:
+            if isinstance(exc, Misstep) and not context.last_step:
+                # Escolha inválida não encerra o trabalho: o motivo volta e o bot tenta de outro jeito.
+                missteps += 1
+                context.tool_results.append(subagents.correction(exc))
+                queue.insert(0, bot)
+                again = True
+                continue
             if task_mode:
-                return delivery(str(exc), failed=True)
+                return salvage(exc)
             with publish():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
             raise
+
+        if isinstance(decision, Subagents):
+            result = split(bot, active_provider, plan, decision.tasks)
+            task_sources.update((url, Source(url=url)) for url in result.sources)
+            if result.sources and not task_mode:
+                with publish():
+                    post(conn, conversation_id, BUILTIN_LABELS["subagents"], bot_name, "text", {
+                        "builtin_tool": "subagents", "step": True,
+                        "sources": [{"title": "", "url": url} for url in result.sources[:12]],
+                    })
+            keep_going(bot, result)
+            continue
 
         if isinstance(decision, Delegate):
             with publish():
@@ -732,7 +751,7 @@ def run_turn(
 
         if task_mode:
             if isinstance(decision, Reply):
-                results = context.tool_results
+                results = [item for item in context.tool_results if item.tool != "correcao"]
                 failed = bool(results) and all(item.error for item in results)
                 return delivery(results[-1].result if failed else decision.text, failed=failed, reply=decision)
             if isinstance(decision, Browse):

@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+from types import SimpleNamespace
 import json
 from uuid import uuid4
 
@@ -39,6 +41,8 @@ def use_fake(monkeypatch, *, reply=None, error=None):
 
 
 class Connection:
+    transaction = staticmethod(nullcontext)
+
     """Primeira consulta: acesso do bot; segunda: a conexão Google."""
 
     def __init__(self, row):
@@ -148,11 +152,11 @@ def test_run_routes_workspace_tools_through_the_plugin(monkeypatch):
     monkeypatch.setattr("app.google_plugins._access_token", lambda *_args: "tok")
     use_fake(monkeypatch, reply={"content": [{"type": "text", "text": json.dumps(
         {"taskLists": [{"id": "L1", "title": "Mercado"}]})}]})
-    result = google_plugins.run(object(), uuid4(), uuid4(), uuid4(), "tarefas_listas", {})
+    result = google_plugins.run(SimpleNamespace(transaction=nullcontext), uuid4(), uuid4(), uuid4(), "tarefas_listas", {})
     assert not result.error
     assert "Mercado" in result.result
     assert FakeSession.seen["host"] == "tasksmcp.googleapis.com"
-    blocked = google_plugins.run(object(), uuid4(), uuid4(), uuid4(), "docs_ler", {"arquivo_id": "x12"})
+    blocked = google_plugins.run(SimpleNamespace(transaction=nullcontext), uuid4(), uuid4(), uuid4(), "docs_ler", {"arquivo_id": "x12"})
     assert blocked.error
 
 

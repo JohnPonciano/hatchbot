@@ -40,7 +40,7 @@ Só leitura. Rode primeiro quando algo parecer estranho. Um `aviso` de `Tracebac
 node .claude/skills/verify-dot/scripts/drive.cjs all
 ```
 
-Jornadas: `login`, `chat`, `tasks`, `bot` e `agent` (esta exige `--browser`). Escolha pelo
+Jornadas: `login`, `chat`, `tasks`, `bot`, `subagents` e `agent` (esta exige `--browser`). Escolha pelo
 [mapa de funcionalidades](features/README.md).
 
 Para o que as jornadas não cobrem, escreva um roteiro e rode com

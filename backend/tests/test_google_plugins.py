@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import os
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -32,6 +33,8 @@ def test_google_start_uses_owner_state_and_read_only_scopes(monkeypatch):
     company, user = uuid4(), uuid4()
 
     class Connection:
+        transaction = staticmethod(nullcontext)
+
         def execute(self, sql, args):
             assert "google_oauth_states" in sql
             assert args[1:] == (company, user, google_plugins.OAUTH_STATE_SECONDS)
@@ -51,6 +54,8 @@ def test_google_start_per_service_requests_only_that_product_scopes(monkeypatch)
     monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://example.org/api/plugins/google/callback")
 
     class Connection:
+        transaction = staticmethod(nullcontext)
+
         def execute(self, sql, args):
             assert "google_oauth_states" in sql
 
@@ -70,6 +75,8 @@ def test_google_callback_rejects_unknown_or_other_users_state(monkeypatch):
     monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://example.org/api/plugins/google/callback")
 
     class Connection:
+        transaction = staticmethod(nullcontext)
+
         def execute(self, sql, args):
             assert "DELETE FROM google_oauth_states" in sql
             assert len(args) == 3
@@ -228,6 +235,8 @@ def test_drive_rejects_unlisted_ids_and_old_oauth_scopes(monkeypatch):
     assert google_plugins.DRIVE_SCOPE in google_plugins.SCOPES
 
     class Connection:
+        transaction = staticmethod(nullcontext)
+
         def __init__(self, row):
             self.calls = 0
             self.row = row
@@ -373,7 +382,7 @@ def test_email_consultar_includes_message_id(monkeypatch):
         "app.google_plugins.httpx.Client",
         lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
     )
-    result = google_plugins.run(object(), uuid4(), uuid4(), uuid4(), "email_consultar", {})
+    result = google_plugins.run(SimpleNamespace(transaction=nullcontext), uuid4(), uuid4(), uuid4(), "email_consultar", {})
     assert not result.error
     assert '"id": "abc123"' in result.result
 

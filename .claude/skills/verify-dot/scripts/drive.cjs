@@ -149,6 +149,23 @@ const journeys = {
     await dot.shot('persistiu')
   },
 
+  async subagents(dot) {
+    const name = unique('Sub')
+    await dot.login()
+    await dot.hatch(name)
+    await dot.send('Use subagentes: preço do café em grão; preço do leite integral; preço do açúcar cristal')
+    await dot.log.getByText('Dividi a pesquisa entre subagentes.').waitFor()
+    const answer = dot.log.getByText('Juntei as partes:')
+    await answer.waitFor()
+    const text = await dot.log.innerText()
+    for (const part of ['Parte 1', 'Parte 2', 'Parte 3']) dot.check(text.includes(part), `faltou a ${part}`)
+    dot.check(!text.includes('não concluída'), 'uma parte falhou')
+    await dot.page.reload()
+    await dot.page.getByRole('list').getByRole('button', { name: new RegExp(`^${name}`) }).click()
+    await answer.waitFor()
+    await dot.shot('partes')
+  },
+
   async agent(dot) {
     const name = unique('Nav')
     await dot.login()

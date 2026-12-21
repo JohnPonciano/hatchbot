@@ -21,6 +21,7 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 | Conversa com a ZaiZai | tela inicial depois de entrar | [Perguntar no chat](chat.md) |
 | Tarefas | menu da conta → `Tarefas` | [Agendar uma checagem](tasks.md) |
 | Criação de bot | `Chocar novo bot`, o `+` da lateral | [Criar um bot](bot.md) |
+| Subagentes | conversa de um bot | [Dividir uma pesquisa](subagents.md) |
 | Navegador do bot | conversa do bot → `Abrir navegador` | [Modo agente](agent.md) |
 | Perfil, Marketplace, Biblioteca, Notificações, Vigias, Integrações, Uso e limites | menu da conta | sem mapa |
 | Workspace | menu da conta, só administrador | sem mapa |

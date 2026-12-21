@@ -244,11 +244,12 @@ def chat_tools(
     loaded: dict[UUID, mcp.BotTools] = {}
 
     def autonomous(bot_id: UUID) -> bool:
-        row = conn.execute(
-            """SELECT external_autonomy FROM bots
-               WHERE id = %s AND company_id = %s AND user_id = %s""",
-            (bot_id, owner.company_id, owner.user_id),
-        ).fetchone()
+        with conn.transaction():
+            row = conn.execute(
+                """SELECT external_autonomy FROM bots
+                   WHERE id = %s AND company_id = %s AND user_id = %s""",
+                (bot_id, owner.company_id, owner.user_id),
+            ).fetchone()
         return bool(row and row["external_autonomy"])
 
     def of(bot: BotProfile | None) -> mcp.BotTools | None:
@@ -649,8 +650,8 @@ _last_expire_at = 0.0
 
 
 def expire_stale_browse(conn: Connection) -> bool:
-    """Navegação parada há mais de 30 min é órfã (o agente tem teto de 15):
-    conclui o cartão para não ficar girando para sempre na tela."""
+    """Navegação de mais de 30 min que nenhum worker executa é órfã: conclui o cartão para
+    não ficar girando para sempre na tela. Quem trabalha segura a trava do job e não expira."""
     global _last_expire_at
     now = time.monotonic()
     if now - _last_expire_at < 60:
@@ -664,11 +665,26 @@ def expire_stale_browse(conn: Connection) -> bool:
                WHERE j.kind = 'browse' AND j.state <> 'finished'
                  AND j.created_at < clock_timestamp() - interval '30 minutes'""",
         ).fetchall()
+    expired = False
     for row in rows:
-        conclude(conn, dict(row), "error",
-                 "A navegação expirou sem concluir. Abra o navegador para conferir onde parou.")
+        with conn.transaction():
+            free = conn.execute("SELECT pg_try_advisory_lock(%s) AS free", (-row["id"],)).fetchone()["free"]
+        if not free:
+            continue
+        try:
+            with conn.transaction():
+                open_job = conn.execute(
+                    "SELECT 1 FROM agent_jobs WHERE id = %s AND state <> 'finished'", (row["id"],)).fetchone()
+            if open_job is None:
+                continue
+            expired = True
+            conclude(conn, dict(row), "error",
+                     "A navegação expirou sem concluir. Abra o navegador para conferir onde parou.")
+        finally:
+            with conn.transaction():
+                conn.execute("SELECT pg_advisory_unlock(%s)", (-row["id"],))
         logger.warning("navegação expirada concluída job=%s bot=%s", row["id"], row["bot_id"])
-    return bool(rows)
+    return expired
 
 
 def execute(conn: Connection, job: dict) -> None:
@@ -933,6 +949,11 @@ def run_background_task(
             context_summary=context_summary or "",
         )
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
+
+    def on_step(_bot: BotProfile | None, text: str) -> None:
+        with conn.transaction():
+            update_card(conn, job["card_id"], "running", step=text)
+
     reattach = False
     if pending and saved_result is None:
         recovery = retry_task_browser(conn, job, pending)
@@ -947,12 +968,16 @@ def run_background_task(
             if result is None:
                 return
             context.tool_results.append(result)
-        with conn.transaction(), usage.recording() as calls:
+        # Sem transação em volta: ela prenderia o saldo da empresa, e com ele as respostas de todos
+        # os colegas, até a tarefa acabar. Cada etapa se cobra; a entrega fecha numa transação só.
+        with usage.recording() as calls:
             billing = credits.TurnBilling(meter, build, calls, {id(bot): job["bot_id"]})
             outcome = run_turn(
                 conn, owner.company_id, job["conversation_id"], context, [bot], billing=billing, task_mode=True,
-                resumed_steps=pending["steps"] if pending else 0, task_artifacts=pending["files"] if pending else None,
+                on_step=on_step, resumed_steps=pending["steps"] if pending else 0,
+                task_artifacts=pending["files"] if pending else None,
             )
+        with conn.transaction():
             usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
             if isinstance(outcome, TaskDelivery):
                 conclude(conn, job, outcome.status, outcome.text, quiet=outcome.quiet, payload=outcome.payload)

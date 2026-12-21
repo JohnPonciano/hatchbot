@@ -21,7 +21,7 @@ Para tarefas grandes, o plugin `pstack` oferece `/pstack:poteto-mode`.
 
 | Regra | Garantia |
 |---|---|
-| Job não termina com transação aberta. Todo `SELECT` em worker fica em `with conn.transaction()` | `backend/tests/conftest.py`, em todos os testes |
+| Job e turno de chat não terminam com transação aberta. Todo `SELECT` neles fica em `with conn.transaction()` | `backend/tests/conftest.py`, em todos os testes |
 | Arquivo novo tem até 800 linhas. Os que já passaram não crescem além do teto | `.github/ratchet.py` no CI |
 | Sem `useEffect` novo | `.github/ratchet.py` no CI |
 | Sem resíduo de conflito do git | `.github/ratchet.py` no CI |

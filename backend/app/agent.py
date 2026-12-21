@@ -7,7 +7,7 @@ Cada passo é escolhido pela IA a partir do texto da página e dos elementos num
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -48,15 +48,18 @@ from .turns import ChatTurn, TurnCancelled
 
 logger = logging.getLogger(__name__)
 
+# Passos de um trecho da navegação. Quem termina um trecho avançando ganha outro, até o total.
 MAX_STEPS = 15
+MAX_SEGMENTS = 3
+MAX_NOTES = 20
 MAX_VISITED_PAGES = 6
 PAGE_EVIDENCE_LIMIT = 1800
 # Passos seguidos que a IA pode errar antes de desistir e pedir ajuda.
 MAX_MISSES = 3
 # Mesma ação repetida sem a página mudar: loop, não progresso. Para e entrega o parcial.
 MAX_REPEAT = 3
-# Teto de tempo de uma sessão de navegação (thinking longo não prende o turno para sempre).
-DRIVE_BUDGET_SECONDS = 15 * 60
+# Teto de tempo de uma sessão de navegação, sem contar a pausa em que a pessoa assume o controle.
+DRIVE_BUDGET_SECONDS = 25 * 60
 # Quanto tempo o agente espera a pessoa devolver o controle antes de desistir.
 PAUSE_LIMIT = 15 * 60
 PAUSE_POLL = 1.5
@@ -222,8 +225,12 @@ def autonomy_handoff(step: BrowseStep, page: PageSnapshot) -> str:
     return message
 
 
-def collected_excerpt(reason: str, url: str, excerpt: str) -> str:
-    return f"{reason} A coleta está parcial.\n\nTrechos coletados em {url}\n\n{excerpt[:3300]}"
+def collected_excerpt(reason: str, url: str, excerpt: str, notes: Sequence[str] = ()) -> str:
+    """As anotações vêm antes: são o que o bot achou, de todas as páginas, e não só da última."""
+    noted = "Anotações do que encontrei\n\n" + "\n".join(f"- {note}" for note in notes) if notes else ""
+    room = max(800, 3300 - len(noted))
+    pages = f"Trechos coletados em {url}\n\n{excerpt[:room]}"
+    return "\n\n".join(part for part in (f"{reason} A coleta está parcial.", noted[:2400], pages) if part)
 
 
 class Run:
@@ -236,6 +243,7 @@ class Run:
         self.started = False
         self.checkpoint: dict[str, Any] = {}
         self.visited: dict[str, VisitedPage] = {}
+        self.notes: list[str] = []
         self.meter = credits.Meter(conn, job.company_id, job.user_id, job.byok)
         self.calls: list[usage.UsageEvent] = []
         self.spent = Decimal(0)
@@ -251,6 +259,7 @@ class Run:
         if row is not None and row["checkpoint"]:
             self.checkpoint = row["checkpoint"]
             self.visited = {item["url"]: VisitedPage.model_validate(item) for item in self.checkpoint["pages"]}
+            self.notes = list(self.checkpoint.get("notes") or [])
             self.spent = Decimal(self.checkpoint["spent"])
 
     def save_checkpoint(self, thought: int) -> None:
@@ -258,7 +267,7 @@ class Run:
             return
         checkpoint = {
             "pages": [page.model_dump() for page in self.visited.values()],
-            "thought": thought, "spent": str(self.spent),
+            "thought": thought, "spent": str(self.spent), "notes": self.notes,
         }
         with self.conn.transaction():
             if self.chat_turn is not None:
@@ -345,6 +354,14 @@ class Run:
         self.update(steps=steps[-20:])
         return None
 
+    def collected(self, reason: str, *, url: str | None = None) -> tuple[str, str] | None:
+        """O parcial com o que já foi lido, ou None quando nenhuma página trouxe texto."""
+        page = self.visited.get(url) if url else next(
+            (item for item in reversed(self.visited.values()) if item.text), None)
+        if page is None or not page.text:
+            return None
+        return "partial", collected_excerpt(reason, page.url, page.text, self.notes)
+
     def drive(self) -> tuple[str, str]:
         job = self.job
         if self.chat_turn is not None:
@@ -381,30 +398,36 @@ class Run:
         last_scroll = None
         blocked_scroll = None
         drive_started = time.monotonic()
+        budget = MAX_STEPS * min(MAX_SEGMENTS, thought // max(1, MAX_STEPS) + 1)
+        # Avanço do trecho atual: páginas novas e anotações novas, sem contar a página de partida.
+        seen: set[str] = set(self.visited)
+        advanced = False
         last_signature: str | None = None
         repeats = 0
         waits_used = 0
-        while thought < MAX_STEPS:
+        while True:
+            if thought >= budget:
+                if not advanced or budget >= MAX_STEPS * MAX_SEGMENTS:
+                    break
+                budget += MAX_STEPS
+                advanced = False
+            checked = time.monotonic()
             if self.wait_while_paused() == "stopped":
                 return "stopped", ""
+            drive_started += time.monotonic() - checked
             if time.monotonic() - drive_started > DRIVE_BUDGET_SECONDS:
-                latest = next(
-                    (item for item in reversed(self.visited.values()) if item.text), None,
-                )
-                if latest:
-                    return "partial", collected_excerpt(
-                        "Usei o tempo máximo desta leitura.", latest.url, latest.text,
-                    )
-                return "limit", (
+                return self.collected("Usei o tempo máximo desta leitura.") or ("limit", (
                     "Usei o tempo máximo desta leitura e parei. Abra o navegador para ver "
                     "onde parei ou me peça para continuar."
-                )
+                ))
             raw = browser.agent_snapshot(job.bot_id)
             if raw.get("gone"):
                 return "stopped", ""
             page = PageSnapshot.model_validate(raw)
             prior_pages = list(self.visited.values())
             if page.url.startswith(("https://", "http://")):
+                advanced = advanced or bool(seen) and page.url not in seen
+                seen.add(page.url)
                 previous = self.visited.pop(page.url, None)
                 existing = previous.text if previous else ""
                 current = page.viewport_text or page.text
@@ -436,7 +459,7 @@ class Run:
                 "demais. Abra o navegador para ver onde parei ou me peça para continuar."
             )
             if remaining is not None and remaining <= 0:
-                return "limit", cap_message
+                return self.notes and self.collected(cap_message) or ("limit", cap_message)
             self.update(step="Pensando no próximo passo…")
             # snapshot/autonomous abriram transação implícita; update seria apenas um
             # savepoint e manteria a conversa travada enquanto a IA responde.
@@ -455,16 +478,20 @@ class Run:
                                 goal=job.goal,
                                 bot=job.profile,
                                 page=page,
-                                done_steps=self.card["steps"][-8:],
+                                done_steps=self.card["steps"][-12:],
                                 step=thought,
-                                max_steps=MAX_STEPS,
+                                max_steps=budget,
                                 visited_pages=prior_pages,
+                                notes=self.notes,
                                 unavailable_scroll=unavailable,
                                 capture_page=job.capture_page,
                                 external_autonomy=autonomy,
                             )
                         )
                         misses = 0
+                        if step.note and step.note not in self.notes:
+                            self.notes = [*self.notes, step.note][-MAX_NOTES:]
+                            advanced = True
                     except ProviderError as exc:
                         # Um passo quebrado (ou a API engasgou) não derruba a tarefa: tenta de novo.
                         misses += 1
@@ -499,12 +526,8 @@ class Run:
             if isinstance(step, Scroll) and step.direction in unavailable:
                 blocked = (step.direction, *scroll_position[:3])
                 if blocked_scroll == blocked:
-                    found = self.visited.get(page.url)
-                    if found and found.text:
-                        return "partial", collected_excerpt(
-                            "A rolagem parou de avançar.", found.url, found.text,
-                        )
-                    return "limit", "A rolagem não avançou e não consegui ler o conteúdo da página."
+                    return self.collected("A rolagem parou de avançar.", url=page.url) or (
+                        "limit", "A rolagem não avançou e não consegui ler o conteúdo da página.")
                 blocked_scroll = blocked
                 self.update(step="A rolagem não avançou. Revendo o que encontrei…")
                 continue
@@ -512,7 +535,7 @@ class Run:
             last_scroll = (step.direction, scroll_position) if isinstance(step, Scroll) else None
             # Repetição conta pela ação em si, sem o texto da página: app lento muda o texto a
             # cada snapshot e mascarava o loop de cliques (visto ao vivo no WhatsApp).
-            signature = json.dumps(step.model_dump(), sort_keys=True, default=str)
+            signature = json.dumps(step.model_dump(exclude={"note"}), sort_keys=True, default=str)
             if signature == last_signature:
                 repeats += 1
             else:
@@ -528,28 +551,24 @@ class Run:
                         return "stopped", ""
                     continue
                 self.update(step="Notei tentativas repetidas sem progresso. Encerrando…")
-                found = self.visited.get(page.url)
-                if found and found.text:
-                    return "partial", collected_excerpt(
-                        "A mesma ação se repetiu sem a página mudar.", found.url, found.text,
-                    )
-                return "limit", (
+                return self.collected("A mesma ação se repetiu sem a página mudar.", url=page.url) or ("limit", (
                     "A mesma ação se repetiu sem a página mudar e parei para não ficar em "
                     "loop. Abra o navegador para ver onde parei ou me peça para continuar."
-                )
-            outcome = self.act(step.model_dump(), describe(step, page))
+                ))
+            outcome = self.act(step.model_dump(exclude={"note"}), describe(step, page))
             if outcome == "stopped":
                 return "stopped", ""
             if not job.byok and self.spent >= cap:
-                return "limit", cap_message
+                return self.notes and self.collected(cap_message) or ("limit", cap_message)
         if self.visited and (job.capture_page or any(item.text for item in self.visited.values())):
             # O PNG da página inteira independe da posição. Entregue-o mesmo se a leitura
             # de todas as seções não coube no orçamento de passos da navegação.
             latest = next((item for item in reversed(self.visited.values()) if item.text), None)
             latest = latest or next(reversed(self.visited.values()))
-            return "partial", collected_excerpt("Cheguei ao limite de leitura.", latest.url, latest.text)
+            return "partial", collected_excerpt(
+                "Cheguei ao limite de leitura.", latest.url, latest.text, self.notes)
         return "limit", (
-            f"Usei {MAX_STEPS} passos e ainda não terminei. Abra o navegador para ver onde parei "
+            f"Usei {thought} passos e ainda não terminei. Abra o navegador para ver onde parei "
             "ou me peça para continuar."
         )
 

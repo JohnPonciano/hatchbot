@@ -422,6 +422,18 @@ class TurnBilling:
             bot_id = None if bot is None else self.bot_ids.get(id(bot))
             self.meter.charge(plan, spent, bot_id, "reply")
 
+    def settle(self, bot: Any, tier: Tier, mark: int) -> None:
+        """Cobra as chamadas feitas fora da reserva (subagentes), a partir da posição mark."""
+        spent = credits_for(tier, self.calls[mark:])
+        if spent <= 0:
+            return
+        try:
+            with self.meter.reserve(tier) as plan:
+                self.meter.charge(plan, spent, None if bot is None else self.bot_ids.get(id(bot)), "reply")
+        except LimitReached:
+            # O saldo acabou durante o trabalho. A próxima etapa do turno já para e avisa.
+            pass
+
 
 def public_status(conn: Connection, company_id: UUID, user_id: UUID, byok: bool) -> dict:
     state = snapshot(conn, company_id, user_id)

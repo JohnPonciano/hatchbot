@@ -34,6 +34,7 @@ from .providers import (
     FileContext,
     ImageInput,
     LLMProvider,
+    Misstep,
     ProviderError,
     Triage,
     TriageContext,
@@ -235,7 +236,7 @@ class NativeMessagesProvider:
         try:
             return check_available(context, parse_decision(text))
         except (ValueError, ValidationError) as exc:
-            raise ProviderError(
+            raise Misstep(
                 "O provedor de IA retornou uma resposta fora do formato esperado."
             ) from exc
 

@@ -1,6 +1,11 @@
 # Tarefas longas no modo agente
 
-Proposta. Nada deste documento está implementado.
+> **Já entregue fora deste plano.** O navegador continua por até três trechos de 15 passos no mesmo
+> processo, com anotações (`notes`) no checkpoint de leitura. O tempo de pausa não conta, e um job
+> vivo não expira. O que segue pendente é sobreviver a reinício em tarefas que agem (`pending_effect`),
+> esperar a pessoa (`waiting`) e o botão de continuar. As descrições de hoje abaixo são anteriores.
+
+Proposta. Só a parte citada na nota acima está implementada.
 
 ## Objetivo
 
