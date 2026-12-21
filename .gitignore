@@ -16,3 +16,6 @@ dist/
 **/.impeccable/hook.cache.json
 
 /backend/evals/out/
+
+# Evidências da skill verify-dot
+/.verify/

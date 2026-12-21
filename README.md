@@ -96,7 +96,7 @@ docker compose down
 ## Validar a demo
 
 1. Entre como Ana e pergunte **Tem lead de formulário que não chegou no CRM?**. A resposta deve indicar `FORM-102` (Campanha de inverno), `FORM-103` (Pedido de demonstração) e o horário da checagem em UTC. `FORM-101` já está no CRM.
-2. Peça **Me avisa em dois minutos se ainda tem lead faltando.**. O chat mostra a ação, o horário e o destinatário. Antes de clicar em **Confirmar agendamento**, a tela **Tarefas** deve ficar vazia. O horário é calculado quando a proposta aparece. Se o horário passar antes da confirmação, peça uma nova proposta.
+2. Peça **Me avisa em dois minutos se ainda tem lead faltando.**. O chat mostra a ação, o horário e o destinatário. Antes de clicar em **Agendar**, a tela **Tarefas** deve ficar vazia. O horário é calculado quando a proposta aparece. Se o horário passar antes da confirmação, peça uma nova proposta.
 3. Confirme, confira a tarefa **Pendente** e feche a aba. Deixe os serviços do Compose rodando. Passado o horário da proposta, reabra o app e confira a tarefa **Concluída** e o aviso em **Notificações**. Com todos os leads no CRM, o worker registra a execução sem emitir aviso.
 4. Volte à conversa e pergunte **E o lead de antes?**. O Dot recupera o resultado mais recente gravado naquela conversa, com os IDs, origens e horário originais. A consulta agendada também fica disponível como contexto.
 5. Confirme outra tarefa e teste **Cancelar tarefa** antes da execução. Saia e entre como Bruno. O histórico, as tarefas e os avisos de Ana ficam privados. A checagem de Bruno indica `FORM-202` (Página de contato).
