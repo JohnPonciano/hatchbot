@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, memory, python_sandbox, routines, usage, workstation
+from . import agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, memory, python_sandbox, routines, shutdown, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -1482,7 +1482,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     heartbeat.start()
     workers = min(8, max(1, int(os.getenv("AGENT_JOB_WORKERS") or "2")))
-    stop = Event()
+    stop = shutdown.stop_on_sigterm()
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="agent-job") as pool:
         futures = [pool.submit(run_worker, stop) for _ in range(workers)]
         try:

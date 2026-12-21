@@ -1,10 +1,9 @@
 import logging
 import os
-import time
 
 from psycopg import Error
 
-from . import briefing, computer, heartbeat, platform_tools, routines
+from . import briefing, computer, heartbeat, platform_tools, routines, shutdown
 from .actions import run_routine_action
 from .auth import demo_mode
 from .computer import Checks
@@ -157,10 +156,11 @@ def main() -> None:
     logger.info("Worker do Dot iniciado.")
     heartbeat.start()
     checks = Checks(int(os.getenv("WORKER_COMPUTER_CHECKS", "2")))
-    while True:
+    stop = shutdown.stop_on_sigterm()
+    while not stop.is_set():
         try:
             with connect() as conn:
-                while True:
+                while not stop.is_set():
                     ran_task = process_one(conn)
                     ran_routine = process_routine(conn, checks)
                     ran_push = process_delivery(conn)
@@ -170,12 +170,12 @@ def main() -> None:
                     close_leftover_transaction(conn, "worker")
                     if not (ran_task or ran_routine or ran_push or ran_watch or ran_triage
                             or ran_briefing):
-                        time.sleep(1)
+                        stop.wait(1)
         except Error:
             logger.exception(
                 "Falha de conexão ou transação no Postgres. Nova tentativa em 2 segundos."
             )
-            time.sleep(2)
+            stop.wait(2)
 
 
 if __name__ == "__main__":
