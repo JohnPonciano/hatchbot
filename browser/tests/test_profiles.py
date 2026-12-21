@@ -1,11 +1,14 @@
 """Perfis dos bots: não somem por trava velha e nunca saem do volume."""
 
+import asyncio
 import importlib
 import sys
+import time
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from playwright.async_api import Error as PlaywrightError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -59,3 +62,161 @@ def test_only_web_addresses_open(service):
     # Sem "://" vira busca, nunca um script.
     assert service.normalize_url("javascript:alert(1)").startswith("https://www.google.com/search?q=")
     assert service.normalize_url("exemplo.com.br") == "https://exemplo.com.br"
+
+
+class FakePage:
+    def __init__(self, *, dead=False, closed=False):
+        self.url = "about:blank"
+        self.dead = dead
+        self.closed = closed
+
+    def is_closed(self):
+        return self.closed
+
+    def on(self, *_args):
+        return None
+
+    async def bring_to_front(self):
+        return None
+
+    async def title(self):
+        if self.dead:
+            raise PlaywrightError("Target page, context or browser has been closed")
+        return "ok"
+
+
+class FakeCDP:
+    def on(self, *_args):
+        return None
+
+    async def send(self, *_args):
+        return {}
+
+    async def detach(self):
+        return None
+
+
+class FakeContext:
+    def __init__(self, page=None, *, fail_cdp=False):
+        self.pages = [page or FakePage()]
+        self.fail_cdp = fail_cdp
+        self.closed = False
+
+    def on(self, *_args):
+        return None
+
+    async def route(self, *_args):
+        return None
+
+    async def new_cdp_session(self, _page):
+        if self.fail_cdp:
+            raise PlaywrightError("browser has been closed")
+        return FakeCDP()
+
+    async def new_page(self):
+        page = FakePage()
+        self.pages.append(page)
+        return page
+
+    async def close(self):
+        self.closed = True
+
+
+def fake_playwright(service, *, context=None, fail_first=False):
+    calls = {"n": 0}
+
+    class FakeChromium:
+        async def launch_persistent_context(self, *_args, **_kwargs):
+            calls["n"] += 1
+            if fail_first and calls["n"] == 1:
+                raise service.PlaywrightError("profile em uso")
+            return context or FakeContext()
+
+    class FakePlaywright:
+        chromium = FakeChromium()
+
+    return FakePlaywright(), calls
+
+
+def _prepare(service, monkeypatch, playwright):
+    monkeypatch.setattr(service, "playwright", playwright)
+    monkeypatch.setattr(service, "sessions", {})
+    monkeypatch.setattr(service, "opening", asyncio.Lock())
+
+
+def test_session_alive_probe(service):
+    alive = service.Session("x", FakeContext(FakePage()))
+    alive.page = alive.context.pages[0]
+    dead = service.Session("x", FakeContext(FakePage(dead=True)))
+    dead.page = dead.context.pages[0]
+    closed = service.Session("x", FakeContext(FakePage(closed=True)))
+    closed.page = closed.context.pages[0]
+    no_page = service.Session("x", FakeContext())
+    assert asyncio.run(service.session_alive(alive)) is True
+    assert asyncio.run(service.session_alive(dead)) is False
+    assert asyncio.run(service.session_alive(closed)) is False
+    assert asyncio.run(service.session_alive(no_page)) is False
+
+
+def test_dead_cached_session_is_replaced(service, monkeypatch):
+    key = str(uuid4())
+    dead_context = FakeContext(FakePage(dead=True))
+    dead = service.Session(key, dead_context)
+    dead.page = dead_context.pages[0]
+    playwright, calls = fake_playwright(service)
+    _prepare(service, monkeypatch, playwright)
+    service.sessions[key] = dead
+    session = asyncio.run(service.get_session(key))
+    assert session is not dead
+    assert dead_context.closed
+    assert calls["n"] == 1
+    assert service.sessions[key] is session
+
+
+def test_launch_retries_once_after_failure(service, monkeypatch):
+    key = str(uuid4())
+    playwright, calls = fake_playwright(service, fail_first=True)
+    _prepare(service, monkeypatch, playwright)
+    session = asyncio.run(service.get_session(key))
+    assert calls["n"] == 2
+    assert service.sessions[key] is session
+
+
+def _agent_session(service, *, paused=False, stale=True, watching=False):
+    session = service.Session(str(uuid4()), FakeContext(FakePage()))
+    session.page = session.context.pages[0]
+    session.agent = {"name": "Bot", "goal": "x", "paused": paused, "stopped": False}
+    session.last_used = time.monotonic() - (9999 if stale else 0)
+    if watching:
+        session.viewers.add(object())
+    return session
+
+
+def test_stale_agent_expires_but_paused_or_watched_does_not(service, monkeypatch):
+    monkeypatch.setattr(service, "AGENT_STALE_SECONDS", 600)
+    abandoned = _agent_session(service)
+    assert asyncio.run(service.expire_stale_agent(abandoned)) is True
+    assert abandoned.agent is None
+
+    paused = _agent_session(service, paused=True)
+    assert asyncio.run(service.expire_stale_agent(paused)) is False
+    assert paused.agent is not None
+
+    fresh = _agent_session(service, stale=False)
+    assert asyncio.run(service.expire_stale_agent(fresh)) is False
+    assert fresh.agent is not None
+
+    watched = _agent_session(service, watching=True)
+    assert asyncio.run(service.expire_stale_agent(watched)) is False
+    assert watched.agent is not None
+
+
+def test_failed_setup_closes_context_and_keeps_no_session(service, monkeypatch):
+    key = str(uuid4())
+    context = FakeContext(fail_cdp=True)
+    playwright, _calls = fake_playwright(service, context=context)
+    _prepare(service, monkeypatch, playwright)
+    with pytest.raises(Exception):  # noqa: B017 - attach falhou no meio
+        asyncio.run(service.get_session(key))
+    assert context.closed
+    assert key not in service.sessions
