@@ -321,11 +321,12 @@ class Run:
         """Revogação vale antes de cada ação, inclusive em tarefas já enfileiradas."""
         if self.job.read_only:
             return False
-        row = self.conn.execute(
-            """SELECT external_autonomy FROM bots
-               WHERE id = %s AND company_id = %s AND user_id = %s""",
-            (self.job.bot_id, self.job.company_id, self.job.user_id),
-        ).fetchone()
+        with self.conn.transaction():
+            row = self.conn.execute(
+                """SELECT external_autonomy FROM bots
+                   WHERE id = %s AND company_id = %s AND user_id = %s""",
+                (self.job.bot_id, self.job.company_id, self.job.user_id),
+            ).fetchone()
         return bool(row and row["external_autonomy"])
 
     def act(self, step: dict[str, Any], label: str) -> str | None:
@@ -352,8 +353,8 @@ class Run:
         if opening:
             from .enterprise import company_limits
 
-            machines = company_limits(self.conn, job.company_id)["machines"]
             with self.conn.transaction():
+                machines = company_limits(self.conn, job.company_id)["machines"]
                 running = self.conn.execute(
                     """SELECT count(*) AS n FROM agent_jobs j
                        JOIN conversations c ON c.id = j.conversation_id
