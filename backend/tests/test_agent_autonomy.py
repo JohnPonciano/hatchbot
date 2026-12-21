@@ -1,5 +1,6 @@
 """Autonomia de navegação: padrão conservador; exceção explícita por Zaibot."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -82,6 +83,9 @@ def test_autonomy_is_scoped_to_bot_and_can_be_revoked():
 
     class Connection:
         enabled = False
+        def transaction(self):
+            return nullcontext()
+
         def execute(self, sql, args):
             assert "external_autonomy" in sql and args == (bot_id, owner, user)
             return self

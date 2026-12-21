@@ -1,0 +1,37 @@
+# Mapa de funcionalidades do Dot
+
+O que existe na interface, como chegar e como provar que funciona. Leia o arquivo da
+funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo PR.
+
+## Estado inicial
+
+- `dot.py up` com `doctor` respondendo `ok`.
+- Duas empresas isoladas, ambas com a senha `dot-demo-local`:
+  - `ana@demo.local`, Estúdio Aurora: administradora e superadministradora da plataforma.
+  - `bruno@demo.local`, Estúdio Horizonte: administrador.
+- Leads da Aurora: `FORM-101` já está no CRM. `FORM-102` e `FORM-103` faltam.
+- Leads do Horizonte: `FORM-201` já está no CRM. `FORM-202` falta.
+- Nenhum bot criado. ZaiZai é a assistente principal e sempre existe.
+
+## Telas
+
+| Tela | Como chegar | Mapa |
+|---|---|---|
+| Entrada | `/` sem sessão | [Entrar e sair](login.md) |
+| Conversa com a ZaiZai | tela inicial depois de entrar | [Perguntar no chat](chat.md) |
+| Tarefas | menu da conta → `Tarefas` | [Agendar uma checagem](tasks.md) |
+| Criação de bot | `Chocar novo bot`, o `+` da lateral | [Criar um bot](bot.md) |
+| Subagentes | conversa de um bot | [Dividir uma pesquisa](subagents.md) |
+| Navegador do bot | conversa do bot → `Abrir navegador` | [Modo agente](agent.md) |
+| Perfil, Marketplace, Biblioteca, Notificações, Vigias, Integrações, Uso e limites | menu da conta | sem mapa |
+| Workspace | menu da conta, só administrador | sem mapa |
+| Plataforma | menu da conta, só superadministrador | sem mapa |
+
+O menu da conta abre no botão com o nome da pessoa, no canto inferior esquerdo
+(`button.rail-user`). Nos roteiros, use `dot.menu('Tarefas')`.
+
+## Formato de cada arquivo
+
+Um parágrafo com o comportamento e quatro seções: `Partes`, `Como chegar`, `Como verificar`
+e `Armadilhas`. Só entra o que a pessoa vê. Uma entrada que ninguém executou não entra como
+verificada.

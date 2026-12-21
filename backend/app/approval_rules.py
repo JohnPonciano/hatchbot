@@ -18,14 +18,15 @@ def allowed(
     conversation_id: UUID, server_key: str, tool: str,
 ) -> str | None:
     """Escopo da regra que permite a chamada agora ('conversation'/'bot'), ou None."""
-    row = conn.execute(
-        """SELECT scope FROM approval_rules
-           WHERE company_id = %s AND user_id = %s AND bot_id = %s
-             AND server_key = %s AND tool = %s
-             AND (scope = 'bot' OR conversation_id = %s)
-           ORDER BY (scope = 'conversation') DESC LIMIT 1""",
-        (company_id, user_id, bot_id, server_key, tool, conversation_id),
-    ).fetchone()
+    with conn.transaction():
+        row = conn.execute(
+            """SELECT scope FROM approval_rules
+               WHERE company_id = %s AND user_id = %s AND bot_id = %s
+                 AND server_key = %s AND tool = %s
+                 AND (scope = 'bot' OR conversation_id = %s)
+               ORDER BY (scope = 'conversation') DESC LIMIT 1""",
+            (company_id, user_id, bot_id, server_key, tool, conversation_id),
+        ).fetchone()
     return row["scope"] if row is not None else None
 
 

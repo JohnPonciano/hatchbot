@@ -1,0 +1,219 @@
+#!/usr/bin/env node
+/* Usa o Dot pela interface, como uma pessoa, e guarda evidências em .verify/<jornada>/.
+
+   drive.cjs all                     todas as jornadas, em paralelo
+   drive.cjs login bot               só as indicadas
+   drive.cjs run caminho/passos.cjs  um roteiro seu: module.exports = async (dot) => { ... }
+*/
+const { chromium } = require('playwright')
+const { execFileSync } = require('node:child_process')
+const { mkdirSync, rmSync, writeFileSync } = require('node:fs')
+const { basename, join, resolve } = require('node:path')
+
+const repo = resolve(__dirname, '../../../..')
+const slot = Number(process.env.DOT_SLOT ?? 0)
+const base = `http://127.0.0.1:${18100 + slot}`
+const TIMEOUT = 10_000
+
+function check(condition, message) {
+  if (!condition) throw new Error(message)
+}
+
+function sql(query) {
+  return execFileSync('psql', [
+    '-h', '127.0.0.1', '-p', String(18432 + slot), '-U', 'dot', '-d', 'dot', '-tAc', query,
+  ], { encoding: 'utf8' }).trim()
+}
+
+async function session(context, name) {
+  const folder = join(repo, '.verify', name)
+  rmSync(folder, { recursive: true, force: true })
+  mkdirSync(folder, { recursive: true })
+  const page = await context.newPage()
+  page.setDefaultTimeout(TIMEOUT)
+  const faults = []
+  page.on('pageerror', error => faults.push(`erro de JavaScript: ${error.message}`))
+  page.on('response', response => {
+    if (response.status() >= 500) faults.push(`HTTP ${response.status()} em ${new URL(response.url()).pathname}`)
+  })
+  const button = label => page.getByRole('button', { name: label })
+  const log = page.getByRole('log', { name: 'Histórico da conversa' })
+  let shots = 0
+  const dot = {
+    base, page, button, check, faults, folder, log, sql,
+    async shot(label) {
+      const file = join(folder, `${++shots}-${label}`)
+      await page.screenshot({ path: `${file}.png` })
+      writeFileSync(`${file}.aria.txt`, await page.locator('body').ariaSnapshot())
+    },
+    async login(email = 'ana@demo.local', password = 'dot-demo-local') {
+      await page.goto(base)
+      await page.getByRole('textbox', { name: 'E-mail' }).fill(email)
+      await page.getByRole('textbox', { name: 'Senha' }).fill(password)
+      await button('Entrar no ZaiZai').click()
+      await page.getByRole('complementary', { name: 'Bots e atalhos' }).waitFor()
+    },
+    async send(text) {
+      await page.getByRole('textbox', { name: 'Mensagem' }).fill(text)
+      await button('Enviar mensagem').click()
+      await log.getByText(text).last().waitFor()
+    },
+    async menu(name) {
+      await page.locator('button.rail-user').click()
+      await page.getByRole('menuitem', { name }).click()
+    },
+    async hatch(name) {
+      await button('Chocar novo bot').click()
+      const field = page.getByRole('textbox', { name: 'Nome do bot' })
+      await field.or(button('Começar')).waitFor()
+      if (!await field.isVisible()) await button('Começar').click()
+      await field.fill(name)
+      await button('Continuar').click()
+      await button(/^Pesquisa/).click()
+      await button('Continuar').click()
+      await button('Tudo pronto').click()
+      await button('Chocar o ovo').click()
+      await button('Ficou ótimo').click()
+      await button(`Conversar com ${name}`).click()
+      await page.getByRole('region', { name: `Conversa com ${name}` }).waitFor()
+    },
+  }
+  return dot
+}
+
+const unique = prefix => `${prefix}${Date.now().toString(36).slice(-5)}`
+
+const journeys = {
+  async login(dot) {
+    await dot.page.goto(dot.base)
+    await dot.page.getByRole('textbox', { name: 'E-mail' }).fill('bruno@demo.local')
+    await dot.page.getByRole('textbox', { name: 'Senha' }).fill('senha-errada')
+    await dot.button('Entrar no ZaiZai').click()
+    await dot.page.locator('form.login-form [role=alert]').waitFor()
+    await dot.shot('recusado')
+    await dot.login('bruno@demo.local')
+    await dot.shot('entrou')
+    await dot.menu('Sair')
+    await dot.page.getByRole('heading', { name: 'Entre no seu espaço' }).waitFor()
+    await dot.page.reload()
+    await dot.page.getByRole('heading', { name: 'Entre no seu espaço' }).waitFor()
+    await dot.shot('saiu')
+  },
+
+  async chat(dot) {
+    await dot.login()
+    await dot.send('Tem lead de formulário que não chegou no CRM?')
+    const table = dot.log.getByRole('table', { name: 'Leads fora do CRM' }).last()
+    await table.waitFor()
+    const text = await table.innerText()
+    dot.check(text.includes('FORM-102') && text.includes('FORM-103'), `leads errados: ${text}`)
+    dot.check(!text.includes('FORM-101'), 'FORM-101 já está no CRM e não deveria aparecer')
+    dot.check(!text.includes('FORM-2'), 'apareceu lead de outra empresa')
+    await dot.page.reload()
+    await dot.log.getByRole('table', { name: 'Leads fora do CRM' }).last().waitFor()
+    await dot.shot('persistiu')
+  },
+
+  async tasks(dot) {
+    await dot.login('bruno@demo.local')
+    const pending = () => Number(dot.sql(
+      "SELECT count(*) FROM tasks t JOIN users u ON u.id = t.user_id WHERE u.email = 'bruno@demo.local' AND t.status = 'pending'",
+    ))
+    const before = pending()
+    await dot.send('Me avisa em dois minutos se ainda tem lead faltando.')
+    const approve = dot.log.getByRole('button', { name: 'Agendar', exact: true }).last()
+    await approve.waitFor()
+    await dot.shot('proposta')
+    dot.check(pending() === before, 'a tarefa foi criada antes da confirmação')
+    await approve.click()
+    await dot.log.getByText('Agendamento confirmado').last().waitFor()
+    dot.check(pending() === before + 1, 'a confirmação não criou a tarefa')
+    await dot.menu('Tarefas')
+    await dot.button('Cancelar tarefa').first().waitFor()
+    await dot.shot('pendente')
+    await dot.button('Cancelar tarefa').first().click()
+    await dot.page.getByText('Cancelada').first().waitFor()
+    dot.check(pending() === before, 'o cancelamento não chegou ao banco')
+    await dot.shot('cancelada')
+  },
+
+  async bot(dot) {
+    const name = unique('Bot')
+    await dot.login()
+    await dot.hatch(name)
+    await dot.send('Oi, quem é você?')
+    await dot.log.getByText(`Aqui é ${name}`).waitFor()
+    await dot.page.reload()
+    await dot.page.getByRole('list').getByRole('button', { name: new RegExp(`^${name}`) }).click()
+    await dot.log.getByText(`Aqui é ${name}`).waitFor()
+    await dot.shot('persistiu')
+  },
+
+  async subagents(dot) {
+    const name = unique('Sub')
+    await dot.login()
+    await dot.hatch(name)
+    await dot.send('Use subagentes: preço do café em grão; preço do leite integral; preço do açúcar cristal')
+    await dot.log.getByText('Dividi a pesquisa entre subagentes.').waitFor()
+    const answer = dot.log.getByText('Juntei as partes:')
+    await answer.waitFor()
+    const text = await dot.log.innerText()
+    for (const part of ['Parte 1', 'Parte 2', 'Parte 3']) dot.check(text.includes(part), `faltou a ${part}`)
+    dot.check(!text.includes('não concluída'), 'uma parte falhou')
+    await dot.page.reload()
+    await dot.page.getByRole('list').getByRole('button', { name: new RegExp(`^${name}`) }).click()
+    await answer.waitFor()
+    await dot.shot('partes')
+  },
+
+  async agent(dot) {
+    const name = unique('Nav')
+    await dot.login()
+    await dot.hatch(name)
+    await dot.button('Adicionar fotos, arquivos e plugins').click()
+    await dot.page.getByRole('menuitemcheckbox', { name: 'WhatsApp' }).click()
+    await dot.page.keyboard.press('Escape')
+    await dot.send('Veja as conversas novas')
+    const card = dot.page.locator('.browse-card')
+    await card.waitFor()
+    await dot.shot('card')
+    await dot.page.locator('.browse-card:not(.status-queued):not(.status-running)').waitFor({ timeout: 40_000 })
+    await dot.shot('fim')
+    const status = (await card.getAttribute('class')).match(/status-(\w+)/)[1]
+    const state = dot.sql(`SELECT state FROM agent_jobs WHERE bot_name = '${name}' ORDER BY id DESC LIMIT 1`)
+    console.log(`  agent: card=${status} job=${state}`)
+    dot.check(state === 'finished', `o job ficou em ${state}`)
+    dot.check(status !== 'error', 'a navegação terminou em erro (sem internet ou sem --browser?)')
+  },
+}
+
+async function main() {
+  const args = process.argv.slice(2)
+  const chosen = args[0] === 'run'
+    ? { [basename(args[1] ?? '', '.cjs')]: require(resolve(args[1] ?? '')) }
+    : Object.fromEntries((args[0] === 'all' ? Object.keys(journeys) : args).map(name => [name, journeys[name]]))
+  const names = Object.keys(chosen)
+  if (!names.length || names.some(name => !chosen[name])) {
+    console.error(`Uso: drive.cjs all | run arquivo.cjs | ${Object.keys(journeys).join(' | ')}`)
+    process.exit(2)
+  }
+  const browser = await chromium.launch()
+  let failed = false
+  await Promise.all(names.map(async name => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 850 }, locale: 'pt-BR' })
+    const dot = await session(context, name)
+    try {
+      await chosen[name](dot)
+      check(!dot.faults.length, dot.faults.join('; '))
+      console.log(`ok     ${name}  → .verify/${name}/`)
+    } catch (error) {
+      failed = true
+      await dot.shot('falha').catch(() => {})
+      console.log(`FALHOU ${name}: ${error.message.split('\n')[0]}  → .verify/${name}/`)
+    }
+  }))
+  await browser.close()
+  process.exit(failed ? 1 : 0)
+}
+
+main()

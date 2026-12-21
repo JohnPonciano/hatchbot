@@ -327,16 +327,19 @@ def grant(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID, enabl
 
 
 def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> list[ToolSpec]:
-    enabled = conn.execute(
-        """SELECT products FROM google_bot_access
-           WHERE company_id = %s AND user_id = %s AND bot_id = %s""",
-        (company_id, user_id, bot_id),
-    ).fetchone()
-    if enabled is None:
-        return []
-    allowed = set(enabled.get("products") or PRODUCTS)
-    return [spec for spec in _all_specs(conn, company_id, user_id)
-            if TOOL_PRODUCTS.get(spec.name) in allowed]
+    # Em transação própria: solta, ela deixaria o turno inteiro do chat numa transação só, com o
+    # saldo da empresa travado até a resposta sair.
+    with conn.transaction():
+        enabled = conn.execute(
+            """SELECT products FROM google_bot_access
+               WHERE company_id = %s AND user_id = %s AND bot_id = %s""",
+            (company_id, user_id, bot_id),
+        ).fetchone()
+        if enabled is None:
+            return []
+        allowed = set(enabled.get("products") or PRODUCTS)
+        return [spec for spec in _all_specs(conn, company_id, user_id)
+                if TOOL_PRODUCTS.get(spec.name) in allowed]
 
 
 def _all_specs(conn: Connection, company_id: UUID, user_id: UUID) -> list[ToolSpec]:
@@ -719,7 +722,8 @@ def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
     if name not in available or not drive_arguments(name, arguments):
         return result.model_copy(update={"error": True, "result": "Ferramenta Google não autorizada."})
     try:
-        token = _access_token(conn, company_id, user_id)
+        with conn.transaction():
+            token = _access_token(conn, company_id, user_id)
         headers = {"Authorization": f"Bearer {token}"}
         if name in google_workspace.TOOLS:
             return result.model_copy(update={"result": google_workspace.call(

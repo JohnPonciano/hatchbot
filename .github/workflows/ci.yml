@@ -67,6 +67,8 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Catraca (tamanho, useEffect, conflito)
+        run: python3 ../.github/ratchet.py
       - run: npm ci
       - run: npm run lint
       - run: npm run build

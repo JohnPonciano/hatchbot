@@ -11,6 +11,7 @@ NAMES = {
     "browse": "navegador_usar",
     "delegate": "equipe_delegar",
     "suggest_bot": "equipe_sugerir_bot",
+    "subagents": "subagentes_dividir",
     "develop": "dev_programar",
     "install_mcp": "mcp_instalar_servidor",
 }
@@ -186,6 +187,13 @@ DESCRIPTIONS = {
         "e marcar trechos ambíguos'. Escolha um colega diferente de você. A tarefa entra na fila "
         "somente depois de aprovação na conversa."
     ),
+    "subagentes_dividir": (
+        "Divide a pesquisa em 2 ou 3 partes independentes, feitas ao mesmo tempo por subagentes que só "
+        "pesquisam, leem páginas públicas e calculam. Use para comparar vários itens ou cobrir vários "
+        "assuntos. Em tasks, escreva cada parte como um pedido completo, com objetivo, dados, fontes e "
+        "formato da resposta, porque o subagente não vê a conversa. O retorno traz o que cada parte "
+        "achou: confira, junte e responda. Para uma pergunta simples, pesquise você mesmo."
+    ),
     "equipe_sugerir_bot": (
         "Propõe criar um novo especialista quando falta alguém na equipe para um trabalho recorrente. "
         "Use no assistente principal. Preencha name, focus, instructions e reason. Por exemplo, "
@@ -231,6 +239,11 @@ Se receber um resultado limitado, informe a limitação. Use o que conseguiu con
 o que verificou do que ainda precisa de evidência. Cite fontes ao lado das respectivas informações,
 usando os títulos e URLs fornecidos. Para notícias, escreva cada manchete com sua explicação e a
 fonte correspondente. Sem resultados, seja transparente e sugira uma alternativa executável.
+
+Trabalhe com autonomia. Se uma consulta falhar ou vier vazia, tente outro caminho, como outros
+termos, outra fonte ou outra ferramenta, antes de responder. Quando o trabalho tiver partes
+independentes e a função subagentes_dividir estiver disponível, divida. Se não conseguir concluir
+tudo, entregue a parte pronta e diga o que faltou.
 
 Use o contexto e os fatos da memória para evitar perguntas repetidas. Guarde apenas fatos
 duradouros confirmados pela pessoa e deixe dados sensíveis fora da memória. Ao aprovar uma tarefa
