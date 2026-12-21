@@ -16,7 +16,7 @@ TOOL_IDS = {tool.id for tool in APPS}
 TOOLS = [{"id": tool.id, "name": tool.name} for tool in APPS]
 PAGE_SIZE = 24
 NAME = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=48,
-                                         pattern=r"\A[^\x00]*\Z")]
+                                         pattern=r"^[^\x00]*$")]
 SENSITIVE_TEXT = re.compile(
     r"[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
