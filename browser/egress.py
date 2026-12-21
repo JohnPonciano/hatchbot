@@ -4,6 +4,7 @@ import asyncio
 import base64
 import ipaddress
 import os
+import signal
 import socket
 from contextlib import suppress
 from urllib.parse import unquote, urlsplit
@@ -137,6 +138,9 @@ async def start(host: str, port: int) -> asyncio.AbstractServer:
 
 
 async def main() -> None:
+    # PID 1 no container: sem tratador, o Linux ignora o SIGTERM e o deploy espera o Docker matar.
+    # Sai na hora: o proxy não guarda estado, e fechar o servidor esperaria cada túnel terminar.
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, os._exit, 0)
     async with await start(os.getenv("EGRESS_HOST", "0.0.0.0"), 9001) as server:
         await server.serve_forever()
 

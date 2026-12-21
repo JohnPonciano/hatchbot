@@ -29,4 +29,5 @@ RUN python /tmp/install_python_wasi.py /opt/python-wasi --packages-only \
     && rm /tmp/install_python_wasi.py
 ENV PYTHON_SANDBOX_RUNTIME=/opt/python-wasi
 USER dot
-CMD ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8000"]
+# Cada aba aberta mantém /api/events conectado: sem limite, a API só parava morta pelo Docker.
+CMD ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "5"]

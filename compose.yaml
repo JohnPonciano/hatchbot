@@ -140,12 +140,13 @@ services:
         condition: service_completed_successfully
     networks: [app, data, browser, workstation]
     healthcheck:
-      # /api/health também confere o banco.
+      # /api/health também confere o banco. Intervalo curto: no deploy o web espera a API ficar
+      # saudável e o proxy espera o web. 12 falhas mantêm a tolerância de 1 minuto.
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
-      interval: 20s
+      interval: 5s
       timeout: 5s
       start_period: 20s
-      retries: 3
+      retries: 12
     restart: unless-stopped
 
   agent-worker:
@@ -303,10 +304,10 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
-      interval: 20s
+      interval: 5s
       timeout: 5s
       start_period: 10s
-      retries: 3
+      retries: 12
     networks: [app]
     restart: unless-stopped
 

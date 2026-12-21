@@ -4,7 +4,11 @@ import asyncio
 import base64
 import importlib
 import os
+import signal
 import socket
+import subprocess
+import sys
+import time
 
 import egress
 
@@ -90,3 +94,25 @@ def test_tunnel_chains_through_upstream(monkeypatch):
     if os.name == "nt":  # Proactor quebra start_server; seletor funciona nos dois.
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     asyncio.run(scenario())
+
+
+def test_sigterm_stops_the_proxy_with_a_client_connected():
+    # No deploy o Docker manda SIGTERM; o código 0 prova que o tratador rodou.
+    proc = subprocess.Popen(
+        [sys.executable, egress.__file__], env={**os.environ, "EGRESS_HOST": "127.0.0.1"})
+    client = None
+    try:
+        limit = time.monotonic() + 15
+        while client is None and proc.poll() is None and time.monotonic() < limit:
+            try:
+                client = socket.create_connection(("127.0.0.1", 9001), 1)
+            except OSError:
+                time.sleep(0.1)
+        assert client is not None, "O proxy não abriu a porta."
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(timeout=5) == 0
+    finally:
+        if client is not None:
+            client.close()
+        proc.kill()
+        proc.wait()
