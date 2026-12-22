@@ -232,7 +232,7 @@ const journeys = {
   },
 
   async approvals(dot) {
-    // Celular: três pedidos na fila, um de cada tipo, decididos sem abrir a conversa.
+    // Celular: quatro pedidos na fila, um de cada tipo, decididos sem abrir a conversa.
     const tag = unique('apr').toLowerCase()
     const email = `rosa-${tag}@demo.local`
     dot.sql(`WITH c AS (INSERT INTO companies (id, name, allow_external_ai, is_demo)
@@ -244,6 +244,8 @@ const journeys = {
     await dot.hatch('Lia')
     await dot.send('Oi')
     await dot.log.locator('.message.assistant').first().waitFor()
+    await dot.send('Fica de olho nas notícias todo dia às 8h')
+    await dot.log.getByText('Posso fazer isso sozinho').waitFor()
     const chat = `SELECT c.id FROM conversations c JOIN users u ON u.id = c.user_id WHERE u.email = '${email}' AND c.bot_id IS NOT NULL`
     const bot = dot.sql(`SELECT b.id FROM bots b JOIN users u ON u.id = b.user_id WHERE u.email = '${email}'`)
     const made = await dot.page.evaluate(async target => (await fetch('/api/chat/delegate', {
@@ -262,7 +264,7 @@ const journeys = {
 
     await dot.page.setViewportSize({ width: 390, height: 844 })
     await dot.button('Abrir bots e atalhos').click()
-    await dot.page.getByLabel('3 esperando você').waitFor()
+    await dot.page.getByLabel('4 esperando você').waitFor()
     await dot.page.waitForTimeout(400)
     await dot.shot('menu')
     await dot.button(/^Aprovações/).click()
@@ -282,6 +284,11 @@ const journeys = {
     dot.check(dot.sql(`SELECT count(*) FROM approval_edits e JOIN users u ON u.id = e.decided_by WHERE u.email = '${email}'`) === '1', 'a edição não foi guardada')
     await card('João').getByRole('button', { name: 'Recusar' }).click()
     await card('João').waitFor({ state: 'detached' })
+    await card('Fazer sozinho').scrollIntoViewIfNeeded()
+    await dot.shot('rotina')
+    await card('Fazer sozinho').getByRole('button', { name: 'Aprovar' }).click()
+    await dot.page.getByText('Aprovado. Já está ligado.').waitFor()
+    dot.check(dot.sql(`SELECT count(*) FROM routines r JOIN conversations c ON c.id = r.conversation_id JOIN users u ON u.id = c.user_id WHERE u.email = '${email}'`) === '1', 'a rotina não foi ligada')
     await card('Separe os pedidos').getByRole('button', { name: 'Aprovar' }).click()
     await dot.page.getByRole('heading', { name: 'Nada esperando você' }).waitFor()
     await dot.shot('vazia')

@@ -13,6 +13,8 @@ const channels = {
   email: { icon: Mail, name: 'E-mail' }, app: { icon: BotIcon, name: 'ZaiZai' },
 }
 
+const runFormat = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+
 function waitingFor(value: string) {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(value)) / 60_000))
   if (minutes < 1) return 'agora'
@@ -100,9 +102,9 @@ function Item({ item, focused, onSettled, openBot }: {
         window.location.assign(await loginUrl(result.connect, item.id))
         return
       }
-      onSettled(decision === 'reject' ? 'Recusado. Nada foi enviado.'
+      onSettled(decision === 'reject' ? item.kind === 'routine' ? 'Recusado. Nada foi ligado.' : 'Recusado. Nada foi enviado.'
         : alert ? (item.body ? 'Resposta copiada. Cole na conversa com o cliente.' : 'Marcado como resolvido.')
-        : `Aprovado. ${item.bot.name} já vai fazer.`)
+        : result.note ?? (item.kind === 'routine' ? 'Aprovado. Já está ligado.' : `Aprovado. ${item.bot.name} já vai fazer.`))
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 409) onSettled(failure.message)
       else setError(errorMessage(failure))
@@ -116,6 +118,7 @@ function Item({ item, focused, onSettled, openBot }: {
     <header><Channel size={15} aria-label={channel} /><span>{item.bot.name}{item.space && ` · ${item.space}`}</span>
       <time dateTime={item.created_at} className={item.urgency === 'high' ? 'urgent' : ''}>{waitingFor(item.created_at)}</time></header>
     <h2>{item.customer ? `${item.customer}: ${title}` : title}</h2>
+    {item.run_at && <p className="approval-why">{`Em ${runFormat.format(new Date(item.run_at))}`}</p>}
     {item.why && <p className="approval-why">{item.why}</p>}
     {item.arguments && Object.keys(item.arguments).length > 0 && <ToolArguments value={item.arguments} />}
     {editing ? <textarea autoFocus aria-label={`Texto de ${item.bot.name}`} rows={5} maxLength={item.action === 'browse_permission' ? 2000 : 8000} value={text} onChange={event => setText(event.target.value)} />

@@ -1358,7 +1358,7 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
                       SELECT 1 FROM proposals p LEFT JOIN tasks t ON t.proposal_id = p.id
                       WHERE p.conversation_id = c.id AND t.id IS NULL
                           AND p.message_id > c.cleared_through_message_id
-                          AND p.run_at > clock_timestamp()
+                          AND p.run_at > clock_timestamp() AND p.dismissed_at IS NULL
                   ), false) AS needs_you,
                   COALESCE(EXISTS (
                       SELECT 1 FROM watch_events e JOIN watches w ON w.id = e.watch_id
@@ -3206,7 +3206,7 @@ def chat(
                    AND (%s::bigint IS NULL OR m.id < %s)
                ORDER BY m.id DESC LIMIT 50
            ) recent
-           LEFT JOIN proposals p ON p.message_id = recent.id
+           LEFT JOIN proposals p ON p.message_id = recent.id AND p.dismissed_at IS NULL
            LEFT JOIN tasks t ON t.proposal_id = p.id
            LEFT JOIN approvals a ON a.message_id = recent.id
            ORDER BY recent.id""",
@@ -4915,7 +4915,7 @@ def confirm(proposal_id: UUID, conn: DB, user: CurrentUser) -> dict:
                       b.name AS bot_name
                FROM proposals p JOIN conversations c ON c.id = p.conversation_id
                LEFT JOIN bots b ON b.id = c.bot_id
-               WHERE p.id = %s AND c.company_id = %s AND c.user_id = %s
+               WHERE p.id = %s AND p.dismissed_at IS NULL AND c.company_id = %s AND c.user_id = %s
                    AND p.message_id > c.cleared_through_message_id
                FOR UPDATE OF p""",
             (proposal_id, user.company_id, user.id),

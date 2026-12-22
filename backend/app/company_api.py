@@ -51,7 +51,7 @@ def with_ai[T](
 def get_profile(conn: DB, user: CurrentUser) -> dict:
     with conn.transaction():
         profile = company.load(conn, user.company_id)
-    return {"profile": profile, "filled": profile.filled, "can_edit": user.role == "admin"}
+    return {"profile": profile, "filled": profile.filled, "completeness": profile.completeness, "can_edit": user.role == "admin"}
 
 
 @router.put("/profile", status_code=204)

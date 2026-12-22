@@ -23,8 +23,8 @@ ramo, em `backend/app/company.py`, sem gastar créditos.
 
 ## Ficha da empresa
 
-Ramo, descrição, horários, contato, serviços e preços, entrega e pagamento, dúvidas e jeito de
-falar. Fica em **Workspace → Ficha da empresa**. Todos leem, só administradores mudam.
+Ramo, descrição, horários, contato, serviços e preços, entrega e pagamento, dúvidas, jeito de falar
+e quem resolve o que o bot não sabe. A tela mostra quantos campos já têm resposta. Fica em **Workspace → Ficha da empresa**. Todos leem, só administradores mudam.
 
 A ficha entra no contexto na hora da resposta, e não nas instruções de cada bot. Por isso uma
 mudança vale para todos os bots na mensagem seguinte. Campo vazio não entra, e o bot é instruído

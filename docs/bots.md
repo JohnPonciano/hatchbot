@@ -81,6 +81,8 @@ acesso e alerta de vigia) e, em cada grupo, quem espera há mais tempo.
 - **Editar** muda o texto que vai para o cliente. No navegador, o bot digita o texto aprovado palavra por
   palavra naquele campo. O original e a versão editada ficam em `approval_edits`, para o bot aprender o
   jeito da empresa depois. Eles são apagados junto com a conversa ou o bot.
+- **Rotina, vigia e checagem sugeridos** entram na mesma fila e só começam depois do OK. Rotina e vigia
+  sem resposta por 7 dias saem da fila, mas o cartão continua no chat.
 - **Alerta de vigia**: o bot não envia. O botão copia a resposta e marca o alerta como resolvido.
 
 No celular, bot parado avisa na hora, e o toque abre no pedido. O que pode esperar sai no máximo a cada

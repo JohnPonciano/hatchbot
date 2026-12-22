@@ -19,7 +19,9 @@ PAGE = 30
 TYPED_MAX = 2000
 # Argumentos de ferramenta que são o texto que o cliente vai ler.
 TEXT_KEYS = ("body", "text", "message", "content")
-ALERT = "alerta-"
+ALERT, ROUTINE, WATCH, RECHECK = "alerta-", "rotina-", "vigia-", "checagem-"
+# Sugestão ignorada por uma semana sai da fila. O cartão continua no chat.
+PROPOSAL_DAYS = 7
 
 
 class ItemBot(BaseModel):
@@ -29,7 +31,7 @@ class ItemBot(BaseModel):
 
 class Item(BaseModel):
     id: str
-    kind: Literal["draft_reply", "followup", "action", "access"]
+    kind: Literal["draft_reply", "followup", "action", "access", "routine"]
     action: str
     bot: ItemBot
     space: str | None = None
@@ -46,6 +48,7 @@ class Item(BaseModel):
     need: str | None = None
     service: str | None = None
     customer: str | None = None
+    run_at: datetime | None = None
     urgency: Literal["high", "normal"] = "normal"
     created_at: datetime
 
@@ -156,7 +159,49 @@ def pending(conn: Connection, company_id: UUID, person_id: UUID) -> list[Item]:
         body=row["draft"] or "", why=row["summary"] or "", editable=bool(row["draft"]),
         customer=row["sender"] or None, created_at=row["received_at"],
     ) for row in alerts]
+    items += proposals(conn, who)
     return sorted(items, key=lambda item: (item.urgency != "high", item.created_at))
+
+
+def proposals(conn: Connection, who: dict[str, Any]) -> list[Item]:
+    """Rotina, vigia e checagem que o bot sugeriu e só começam depois do OK."""
+    cards = conn.execute(
+        f"""SELECT m.id, m.kind, m.payload, m.created_at, c.bot_id, t.name AS space,
+                   coalesce(b.name, %(guide)s) AS bot_name
+            FROM messages m JOIN conversations c ON c.id = m.conversation_id
+            LEFT JOIN bots b ON b.id = c.bot_id LEFT JOIN team_spaces t ON t.owner_id = c.user_id
+            WHERE m.kind IN ('routine', 'watch') AND m.payload->>'status' = 'proposed'
+                AND c.company_id = %(company)s AND {OWNERS} AND m.id > c.cleared_through_message_id
+                AND m.created_at > clock_timestamp() - %(days)s * interval '1 day'
+            ORDER BY m.id LIMIT %(limit)s""",
+        {**who, "days": PROPOSAL_DAYS},
+    ).fetchall()
+    checks = conn.execute(
+        f"""SELECT p.id, p.run_at, m.created_at, c.bot_id, s.name AS space, coalesce(b.name, %(guide)s) AS bot_name
+            FROM proposals p JOIN messages m ON m.id = p.message_id JOIN conversations c ON c.id = p.conversation_id
+            LEFT JOIN tasks t ON t.proposal_id = p.id
+            LEFT JOIN bots b ON b.id = c.bot_id LEFT JOIN team_spaces s ON s.owner_id = c.user_id
+            WHERE t.id IS NULL AND p.dismissed_at IS NULL AND p.run_at > clock_timestamp()
+                AND c.company_id = %(company)s AND {OWNERS} AND p.message_id > c.cleared_through_message_id
+            ORDER BY p.message_id LIMIT %(limit)s""",
+        who,
+    ).fetchall()
+    items = []
+    for row in cards:
+        data = row["payload"]
+        routine = row["kind"] == "routine"
+        items.append(Item(
+            id=f"{ROUTINE if routine else WATCH}{row['id']}", kind="routine", action=row["kind"],
+            bot=ItemBot(id=row["bot_id"], name=row["bot_name"]), space=row["space"], created_at=row["created_at"],
+            title=f"Fazer sozinho {data['schedule']}" if routine else f"Ficar de olho: {data['label']}",
+            body=data["goal"] if routine else data["what"],
+            why="" if routine else f"Avisa quando: {data['urgent_when']}",
+        ))
+    return items + [Item(
+        id=f"{RECHECK}{row['id']}", kind="routine", action="recheck",
+        bot=ItemBot(id=row["bot_id"], name=row["bot_name"]), space=row["space"], created_at=row["created_at"],
+        title="Rechecar leads do CRM", run_at=row["run_at"],
+    ) for row in checks]
 
 
 def edit(conn: Connection, approval: dict[str, Any], text: str, person_id: UUID) -> None:
