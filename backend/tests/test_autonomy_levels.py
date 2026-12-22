@@ -86,6 +86,10 @@ def test_level_belongs_to_the_owner_and_rejects_unknown(database):  # noqa: F811
     ("notion-delete-page", {}, True), ("deletePage", {}, True), ("create_refund", {}, True),
     ("manage_event", {"action": "delete"}, True), ("tasks", {"operation": "remove"}, True),
     ("notion-update-page", {"text": "Lembrar de pagar o boleto e apagar a lista"}, False),
+    ("email_organizar", {"message_id": "a", "action": "marcador", "label": " trash "}, True),
+    ("gmail_modify", {"addLabelIds": ["STARRED", "TRASH"]}, True), ("gmail_modify", {"add_labels": ["SPAM"]}, True),
+    ("email_organizar", {"message_id": "a", "action": "marcador", "label": "Clientes"}, False),
+    ("email_organizar", {"message_id": "a", "action": "arquivar"}, False),
     ("agenda_criar", {"summary": "Pagar aluguel"}, False), ("create_payload", {}, False),
 ])
 def test_final_calls_are_told_by_the_action_not_by_the_content(tool, arguments, final):

@@ -25,6 +25,8 @@ FINAL_WORDS = re.compile(
 )
 # Argumentos em que uma ferramenta genérica diz o que vai fazer.
 ACTION_KEYS = {"action", "acao", "operation", "operacao", "method", "command", "type"}
+# No Gmail, pôr um destes marcadores manda a mensagem para a lixeira ou para o spam, que se esvaziam.
+DISCARD_LABELS = {"trash", "spam", "lixeira"}
 
 
 def level(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> Level:
@@ -40,6 +42,10 @@ def final_call(tool: str, arguments: dict[str, Any]) -> bool:
     """A chamada paga ou apaga? `deletePage`, `delete-page` e `{"action": "delete"}` contam."""
     said = [tool, *(value for key, value in arguments.items()
                     if key.lower() in ACTION_KEYS and isinstance(value, str) and len(value) <= 60)]
+    labels = [item for key, value in arguments.items() if "label" in key.lower()
+              for item in (value if isinstance(value, list) else [value])]
+    if any(isinstance(item, str) and item.strip().casefold() in DISCARD_LABELS for item in labels):
+        return True
     words = re.sub(r"(?<=[a-z])(?=[A-Z])|[_\-./:]+", " ", " | ".join(said))
     return bool(FINAL_WORDS.search(words))
 
