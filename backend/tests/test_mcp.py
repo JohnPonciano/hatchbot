@@ -273,3 +273,30 @@ def test_sse_parser_picks_the_matching_response():
     assert body_from_sse(stream, 4) is None
     assert result_text({"content": [{"type": "image", "data": "x"}]}) == "[imagem recebido]"
     assert result_text({"content": [], "structuredContent": {"a": 1}}) == '{"a": 1}'
+
+
+@needs_database
+def test_manual_list_never_touches_catalog_access(database):  # noqa: F811
+    """A lista velha da tela não religa nem derruba uma ferramenta do catálogo."""
+    ana = login(client())
+    bot_id = make_bot(ana, "Atendente")
+    with database() as conn:
+        owner = conn.execute("SELECT company_id, user_id FROM bots WHERE id = %s", (bot_id,)).fetchone()
+        manual, notion = [str(conn.execute(
+            """INSERT INTO mcp_servers (company_id, user_id, name, url, app, tools)
+               VALUES (%s, %s, %s, 'https://x.example/mcp', %s, '[]') RETURNING id""",
+            (owner["company_id"], owner["user_id"], name, app)).fetchone()["id"])
+            for name, app in (("Loja", None), ("Notion", "notion"))]
+
+    def linked():
+        return {item["id"] for item in ana.get("/api/mcp/servers").json() if bot_id in item["bot_ids"]}
+
+    def save(*ids):
+        reply = ana.post(f"/api/bots/{bot_id}/mcp", json={"server_ids": list(ids)})
+        assert reply.status_code == 200, reply.text
+
+    save(manual, notion)
+    assert linked() == {manual}
+    assert ana.post(f"/api/plugins/apps/notion/bots/{bot_id}", json={"enabled": True}).status_code == 204
+    save()
+    assert linked() == {notion}

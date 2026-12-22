@@ -306,8 +306,8 @@ export function BotMcpPicker({ botId, botName }: { botId: string; botName: strin
     setBusy(true)
     setError('')
     try {
-      const saved = await api.setBotMcp(botId, next.filter(item => item.bot_ids.includes(botId)).map(item => item.id))
-      setServers(current => current?.map(item => linked(item, saved.server_ids.includes(item.id))) ?? null)
+      const saved = await api.setBotMcp(botId, next.filter(item => !item.app && item.bot_ids.includes(botId)).map(item => item.id))
+      setServers(current => current?.map(item => item.app ? item : linked(item, saved.server_ids.includes(item.id))) ?? null)
     } catch (failure) {
       setServers(before)
       setError(errorMessage(failure))
