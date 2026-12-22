@@ -20,11 +20,12 @@ if TYPE_CHECKING:
 
 CLOSED = "O período de teste acabou. Suas conversas continuam aqui; para os bots voltarem, ative o plano."
 READS = frozenset({"GET", "HEAD", "OPTIONS"})
-# Mesmo em modo leitura: a conta da pessoa, o acesso da equipe e marcar como lido. Apagar também
-# continua valendo, porque ninguém fica preso a um dado ou a uma conta conectada.
+# Mesmo em modo leitura: a conta da pessoa, o acesso da equipe e marcar como lido. Apagar e
+# cancelar também valem, por DELETE ou por POST, porque ninguém fica preso a um dado ou a uma conta conectada.
 ALWAYS = re.compile(
     r"/api/(logout|me/.+|chat/read|notifications/[^/]+/read|spaces/open|push/.+|workspace/(members|invitations)/.+"
-    r"|platform/.+|impersonation/end|company-access/end|bots/[^/]+/browser/reset)$")
+    r"|platform/.+|impersonation/end|company-access/end|bots/[^/]+/browser/reset"
+    r"|.+/(delete|unpublish|cancel|clear))$")
 
 
 def days() -> int:

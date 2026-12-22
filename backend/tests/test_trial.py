@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from app import connections, enterprise, jobs, trial, worker
-from app.api import websocket_owner
+from app import browser, connections, enterprise, jobs, trial, worker, workstation
+from app.api import app, websocket_owner
 from tests.test_agent import new_bot
 from tests.test_company import member
 from tests.test_flow import PASSWORD, client, database, login  # noqa: F401
@@ -59,13 +59,13 @@ def test_approved_company_starts_a_trial_and_existing_ones_do_not(database, monk
 def test_login_answers_the_same_person_as_me(database):  # noqa: F811
     """O app abre com a resposta do login: faltar um campo ali esconde a faixa até recarregar."""
     billing(database, days=2, link="https://pagar.example/loja")
-    browser = client()
-    entered = browser.post("/api/login", json={"email": "ana@demo.local", "password": PASSWORD})
+    ana = client()
+    entered = ana.post("/api/login", json={"email": "ana@demo.local", "password": PASSWORD})
     assert entered.status_code == 200 and entered.json()["plan_status"] == "trial"
-    assert entered.json() == browser.get("/api/me").json()
+    assert entered.json() == ana.get("/api/me").json()
 
 
-def test_ended_trial_is_read_only_and_keeps_everything(database):  # noqa: F811
+def test_ended_trial_is_read_only_and_keeps_everything(database, monkeypatch):  # noqa: F811
     ana = login(client())
     bot = new_bot(ana)
     billing(database, days=2)
@@ -86,6 +86,11 @@ def test_ended_trial_is_read_only_and_keeps_everything(database):  # noqa: F811
     # A conta da pessoa, a leitura e a retirada de dados continuam.
     assert ana.post("/api/chat/read", json={"bot_id": bot}).status_code == 204
     assert ana.request("DELETE", "/api/memories").status_code == 204
+    assert ana.post("/api/chat/clear", json={"bot_id": bot}).status_code == 200
+    monkeypatch.setattr(browser, "reset", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(workstation, "reset", lambda *_args, **_kwargs: None)
+    assert ana.post(f"/api/bots/{bot}/delete").status_code == 204
+    assert ana.get("/api/bots").json() == []
     assert ana.post("/api/logout").status_code == 204
     # Outra empresa não é afetada.
     bruno = login(client(), "bruno@demo.local")
@@ -153,6 +158,15 @@ def test_late_payment_only_warns_and_only_admins_see_the_link(database):  # noqa
     seen = colleague.get("/api/me").json()
     assert seen["payment_link"] == "" and seen["closed"] is False
     assert ana.post("/api/chat", json={"content": "oi"}).status_code == 204
+
+
+def test_every_route_that_removes_something_works_in_read_only_mode():
+    """Rota nova de apagar por POST não pode prender o dado de quem parou de pagar."""
+    verbs = ("delete", "unpublish", "cancel", "clear", "revoke", "reset", "unsubscribe")
+    paths = [route.path for route in app.routes if "POST" in (getattr(route, "methods", None) or ())
+             and route.path.rsplit("/", 1)[-1] in verbs]
+    assert "/api/bots/{bot_id}/delete" in paths
+    assert [path for path in paths if not trial.ALWAYS.match(path)] == []
 
 
 @pytest.mark.parametrize("name", ["worker.py", "connections.py", "watch.py", "briefing.py"])
