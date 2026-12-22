@@ -152,12 +152,13 @@ def ask_browser(
     _ask(conn, conversation_id, "browse_permission", texts[request["need"]], {
         "bot_id": str(bot_id), "bot_name": bot_name, "goal": goal,
         **{key: request.get(key) for key in ("need", "site", "step", "draft")},
-    }, {**data, "browse_checkpoint": checkpoint, "confirm": request.get("confirm")})
+    }, {**data, "browse_checkpoint": checkpoint, "confirm": request.get("confirm"), "field": request.get("field")})
 
 
 def grants(data: dict[str, Any]) -> dict[str, Any]:
     """O que a pessoa liberou só para esta navegação, no formato de `agent.AgentJob`."""
-    return {"allowed": data.get("allowed") is True, "confirmed": data.get("confirmed")}
+    return {"allowed": data.get("allowed") is True, "confirmed": data.get("confirmed"),
+            "approved_text": data.get("approved_text")}
 
 
 def _continue_message(conn: Connection, conversation_id: UUID, text: str) -> int:
@@ -270,6 +271,9 @@ def _approve_browser(
     # Cada confirmação vale para uma ação: a anterior não segue junto.
     resume["confirmed"] = resume.pop("confirm", None)
     need = data["need"]
+    # O texto aprovado vai palavra por palavra: a IA não escreve outro na hora de digitar.
+    field = resume.pop("field", None)
+    resume["approved_text"] = {"text": data["draft"], "field": field} if data.get("draft") else None
     # Confirmar uma ação sem volta nunca vira permissão permanente.
     always = need == "permission" and scope == "bot"
     if always:

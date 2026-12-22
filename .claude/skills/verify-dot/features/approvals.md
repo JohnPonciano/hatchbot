@@ -1,0 +1,29 @@
+# Caixa de aprovações
+
+Uma fila com tudo que os bots prepararam e só fazem depois do OK. Junta os bots da pessoa e os
+espaços de que ela participa. Quem está com o bot parado ou com um alerta urgente vem primeiro.
+
+## Partes
+
+- `fila`: um cartão por pedido, com o bot, o canal, há quanto tempo espera e o texto pronto.
+- `decidir`: `Aprovar`, `Editar` e `Recusar`. A decisão é a mesma do cartão no chat.
+- `alerta`: rascunho de um vigia. O bot não envia: `Copiar resposta` copia e marca como resolvido.
+- `vazia`: "Nada esperando você".
+
+## Como chegar
+
+- Botão `Aprovações` acima da lista de bots, com a contagem.
+- Aviso no celular, que abre `/?page=approvals&item=<id>` com o pedido no topo.
+
+## Como verificar
+
+`drive.cjs approvals` monta três pedidos em largura de celular, edita um, recusa outro, aprova o
+último e confere no banco.
+
+Sem jornada: o aviso no celular, a segunda pessoa decidindo o mesmo pedido e o texto editado
+digitado no navegador. `backend/tests/test_inbox.py` cobre as regras.
+
+## Armadilhas
+
+- `Editar` só aparece quando o texto vai para o cliente.
+- A contagem vem da consulta de 4 em 4 segundos do app.

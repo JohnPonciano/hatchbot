@@ -231,6 +231,63 @@ const journeys = {
     dot.check(dot.sql(`SELECT count(*) FROM bots b JOIN team_spaces t ON t.owner_id = b.user_id JOIN companies c ON c.id = t.company_id WHERE c.name = 'Loja ${tag}'`) === '1', 'o bot não foi para o espaço')
   },
 
+  async approvals(dot) {
+    // Celular: três pedidos na fila, um de cada tipo, decididos sem abrir a conversa.
+    const tag = unique('apr').toLowerCase()
+    const email = `rosa-${tag}@demo.local`
+    dot.sql(`WITH c AS (INSERT INTO companies (id, name, allow_external_ai, is_demo)
+               VALUES (gen_random_uuid(), 'Loja ${tag}', true, true) RETURNING id)
+             INSERT INTO users (id, company_id, email, name, password_hash, role)
+             SELECT gen_random_uuid(), c.id, '${email}', 'Rosa', u.password_hash, 'admin' FROM c, users u WHERE u.email = 'ana@demo.local'`)
+    await dot.page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await dot.login(email)
+    await dot.hatch('Lia')
+    await dot.send('Oi')
+    await dot.log.locator('.message.assistant').first().waitFor()
+    const chat = `SELECT c.id FROM conversations c JOIN users u ON u.id = c.user_id WHERE u.email = '${email}' AND c.bot_id IS NOT NULL`
+    const bot = dot.sql(`SELECT b.id FROM bots b JOIN users u ON u.id = b.user_id WHERE u.email = '${email}'`)
+    const made = await dot.page.evaluate(async target => (await fetch('/api/chat/delegate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dot-Request': '1' }, body: JSON.stringify({ target_id: target, task: 'Separe os pedidos parados' }),
+    })).status, bot)
+    dot.check(made === 201, `a delegação respondeu ${made}`)
+    dot.sql(`WITH w AS (INSERT INTO watches (conversation_id, source, what) SELECT id, 'inbox', 'Pedidos' FROM (${chat}) c RETURNING id)
+             INSERT INTO watch_events (watch_id, external_id, sender, subject, summary, status, draft, received_at)
+             SELECT id, '1', 'Maria', 'Orçamento de cortina', 'Pediu o preço ontem e ninguém respondeu.', 'urgent',
+               'Oi, Maria! A cortina de 2 metros sai por R$ 320.', clock_timestamp() - interval '3 hours' FROM w`)
+    dot.sql(`WITH p AS (SELECT gen_random_uuid() AS id, '{"need":"permission","bot_name":"Lia","site":"WhatsApp","step":"Escrevendo","draft":"Oi, João! Seu pedido saiu para entrega.","goal":"Responder quem perguntou da entrega"}'::jsonb AS data),
+               m AS (INSERT INTO messages (conversation_id, role, content, kind, payload)
+                 SELECT c.id, 'assistant', 'Posso enviar?', 'approval', p.data || jsonb_build_object('action', 'browse_permission', 'status', 'pending') FROM (${chat}) c, p RETURNING id, conversation_id)
+             INSERT INTO approvals (id, conversation_id, message_id, action, payload)
+             SELECT p.id, m.conversation_id, m.id, 'browse_permission', p.data || '{"resume":{}}' FROM m, p`)
+
+    await dot.page.setViewportSize({ width: 390, height: 844 })
+    await dot.button('Abrir bots e atalhos').click()
+    await dot.page.getByLabel('3 esperando você').waitFor()
+    await dot.page.waitForTimeout(400)
+    await dot.shot('menu')
+    await dot.button(/^Aprovações/).click()
+    const card = text => dot.page.locator('.approval-item', { hasText: text })
+    await card('Maria').waitFor()
+    dot.check((await dot.page.locator('.approval-item').first().innerText()).includes('Maria'), 'quem espera há mais tempo não veio primeiro')
+    await dot.page.waitForTimeout(400)
+    await dot.shot('fila')
+    await card('Maria').getByRole('button', { name: 'Editar' }).click()
+    await dot.page.getByRole('textbox', { name: 'Texto de Lia' }).fill('Oi, Maria! Sai por R$ 320, com instalação.')
+    // A fila atualiza a cada 4 s: o texto em edição não pode sumir.
+    await dot.page.waitForTimeout(5000)
+    await dot.shot('editando')
+    await card('Maria').getByRole('button', { name: 'Copiar resposta' }).click()
+    await dot.page.getByText('Resposta copiada').waitFor()
+    dot.check((await dot.page.evaluate(() => navigator.clipboard.readText())).endsWith('com instalação.'), 'copiou o texto antigo')
+    dot.check(dot.sql(`SELECT count(*) FROM approval_edits e JOIN users u ON u.id = e.decided_by WHERE u.email = '${email}'`) === '1', 'a edição não foi guardada')
+    await card('João').getByRole('button', { name: 'Recusar' }).click()
+    await card('João').waitFor({ state: 'detached' })
+    await card('Separe os pedidos').getByRole('button', { name: 'Aprovar' }).click()
+    await dot.page.getByRole('heading', { name: 'Nada esperando você' }).waitFor()
+    await dot.shot('vazia')
+    dot.check(dot.sql(`SELECT string_agg(a.status, ',' ORDER BY a.status) FROM approvals a JOIN conversations c ON c.id = a.conversation_id JOIN users u ON u.id = c.user_id WHERE u.email = '${email}'`) === 'approved,rejected', 'as decisões não chegaram ao banco')
+  },
+
   async tasks(dot) {
     await dot.login('bruno@demo.local')
     const pending = () => Number(dot.sql(

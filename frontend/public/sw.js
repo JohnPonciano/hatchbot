@@ -29,10 +29,12 @@ self.addEventListener('fetch', event => {
 self.addEventListener('push', event => {
   let data
   try { data = event.data?.json() } catch { return }
-  if (!['message', 'notice', 'alert'].includes(data?.kind)) return
+  if (!['message', 'notice', 'alert', 'approval'].includes(data?.kind)) return
   const bot = typeof data.bot === 'string' && uuid.test(data.bot) ? data.bot : 'principal'
   const notice = data.kind === 'notice'
   const alert = data.kind === 'alert'
+  const approval = data.kind === 'approval'
+  const item = typeof data.item === 'string' && uuid.test(data.item) ? data.item : ''
   const alertId = typeof data.event === 'string' && /^\d{1,19}$/.test(data.event) ? data.event : null
   // O payload vai cifrado com as chaves da assinatura: título, prévia e ícone do agente
   // viajam nele e só o aparelho da pessoa consegue ler.
@@ -49,11 +51,11 @@ self.addEventListener('push', event => {
     body,
     icon,
     badge: '/icons/dot-192.png',
-    tag: alert ? 'dot-alert-' + bot + '-' + (alertId ?? Date.now()) : notice ? 'dot-notices' : 'dot-chat-' + bot,
+    tag: approval ? 'dot-approval-' + item : alert ? 'dot-alert-' + bot + '-' + (alertId ?? Date.now()) : notice ? 'dot-notices' : 'dot-chat-' + bot,
     requireInteraction: alert,
     renotify: alert && !alertId,
     vibrate: alert ? [200, 100, 200, 100, 400] : undefined,
-    data: { url: notice ? '/?page=notifications' : '/?bot=' + bot },
+    data: { url: approval ? '/?page=approvals' + (item && '&item=' + item) : notice ? '/?page=notifications' : '/?bot=' + bot },
   }))
 })
 

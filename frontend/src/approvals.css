@@ -1,0 +1,22 @@
+/* Caixa de aprovações: botões grandes, pensada para o polegar. */
+.approvals-button b { min-width: 22px; padding: 2px 7px; border-radius: 999px; background: #fbbf24; color: #1c1403; font-size: .74rem; font-weight: 700; text-align: center; }
+.approvals-button.active { background: #2a2a2a; color: #fff; }
+.approvals-page { max-width: 680px; }
+.approval-list { display: grid; gap: 14px; margin: 18px 0; padding: 0; list-style: none; }
+.approval-item { padding: 16px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--raised); }
+.approval-item.focused { border-color: #fbbf24; }
+.approval-item header { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .82rem; }
+.approval-item header span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.approval-item time.urgent { color: #fcd34d; }
+.approval-item h2 { margin: 8px 0 4px; font-size: 1.02rem; line-height: 1.35; overflow-wrap: anywhere; }
+.approval-why { color: var(--muted); font-size: .88rem; line-height: 1.5; overflow-wrap: anywhere; }
+.approval-body { max-height: 300px; margin-top: 12px; padding: 12px 14px; overflow-y: auto; border-radius: 14px; background: #1d2a24; color: var(--text); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-item textarea { width: 100%; margin-top: 12px; padding: 12px 14px; border: 1px solid #2f5a47; border-radius: 14px; background: #1d2a24; color: var(--text); font: inherit; line-height: 1.5; resize: vertical; }
+.approval-item .feedback { margin-top: 12px; }
+.approval-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.approval-actions button { min-height: 44px; }
+.approval-open { min-height: 40px; margin-top: 4px; padding: 0; font-size: .84rem; }
+@media (max-width: 760px) {
+  .approval-actions .primary { flex: 1 1 100%; justify-content: center; min-height: 50px; }
+  .approval-actions .secondary { flex: 1; justify-content: center; min-height: 48px; }
+}

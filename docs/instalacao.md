@@ -202,7 +202,7 @@ docker compose run --build --rm --no-deps api python -m app.push
 
 Copie a linha gerada para o `.env` e configure `DOT_PUSH_VAPID_SUBJECT` com um endereço de contato, como `mailto:admin@empresa.example`. Mantenha a chave privada fora do Git e preserve-a entre atualizações. Em seguida, rode `docker compose up --build -d` para aplicar a migração e atualizar a API, o worker e o frontend. Em produção, use HTTPS e `COOKIE_SECURE=1`. A instalação local em `http://127.0.0.1:8077` atende ao requisito de contexto seguro para testes em navegadores compatíveis.
 
-Dentro do Dot, abra **Notificações → Ativar neste dispositivo** e aceite a permissão do navegador. O worker envia avisos quando um bot responde ou uma checagem agendada encontra pendências. Ao tocar, o Dot abre a conversa ou a tela de notificações. A mensagem na tela de bloqueio é genérica. A opção **Desativar neste dispositivo** e a ação **Sair** removem a inscrição do dispositivo.
+Dentro do Dot, abra **Notificações → Ativar neste dispositivo** e aceite a permissão do navegador. O worker envia avisos quando um bot responde, precisa de aprovação ou uma checagem agendada encontra pendências. Ao tocar, o Dot abre a conversa ou a tela de notificações. A mensagem na tela de bloqueio é genérica. A opção **Desativar neste dispositivo** e a ação **Sair** removem a inscrição do dispositivo.
 
 ## Deploy em produção
 

@@ -30,7 +30,6 @@ Em todos, pagar, apagar e mexer nos arquivos ou programas do seu computador pede
 
 ### O que ainda não faz
 
-- **Bot compartilhado.** Bots, conversas e logins são de quem criou. A equipe ainda não divide o mesmo bot.
 - **WhatsApp oficial.** O acesso é pelo WhatsApp Web, no navegador do bot. Não há integração com a API da Meta.
 - **CRM nos vigias.** As fontes de leads e disparos leem dados de demonstração. Dados reais entram pelo
   [endereço de entrada](docs/bots.md#vigias).

@@ -2,7 +2,7 @@ import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } 
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, Building2, CalendarClock, Check, CircleHelp, Clock3, Crown, Ellipsis, FolderOpen, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown,
-  Cpu, Menu, Mic, Phone, Pause, Pin, PinOff, Play, Plug, Plus, Radar, Repeat, Search, ShieldCheck, Sparkles, Square, Store, Trash2, UserRound, X,
+  Cpu, Menu, Mic, Phone, Pin, PinOff, Plug, Plus, Radar, Search, ShieldCheck, Sparkles, Square, Store, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
 import { Markdown } from './Markdown'
@@ -11,9 +11,9 @@ import { FilePreview } from './FilePreview'
 import { conversationFiles } from './FileView'
 import { ClearContextDialog, ContextMeter } from './ChatContext'
 import type { ChatContextUsage, ChatState } from './api'
-import type { AlertPayload, Attachment, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, MemoryProposalPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, ShowCardPayload, Task, User, WatchProposal } from './api'
+import type { AlertPayload, Attachment, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, MemoryProposalPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutinePayload, ShowCardPayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
-import { RoutineCard, RoutineDialog, RoutineForm, scheduleLabel } from './Routines'
+import { RoutineCard, RoutineDialog } from './Routines'
 import { AccessCard, BrowsePermissionCard } from './Access'
 import { InstallMcpCard, McpCallCard } from './Mcp'
 import { LibraryView } from './Library'
@@ -22,7 +22,7 @@ import { modeText } from './Credits'
 import { PlatformView } from './Platform'
 import { DesktopPairView } from './DesktopPair'
 import { SystemBanners } from './SystemBanners'
-import { ApprovalCard, ShowCardView, intervals, ResultCard, StatusLine } from './Cards'
+import { ApprovalCard, ShowCardView, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
 import { BotActionsMenu, DeleteBotDialog } from './BotActions'
 import { ChatMessageArticle, EditMessageDialog, MessageMenu, copyMessageText } from './MessageActions'
@@ -40,15 +40,19 @@ import { quickActions } from './quickActions'
 import { MessageAuthor, SpaceButton, SpacesDialog, TransferDialog } from './Spaces'
 import { hasNews, markNewsSeen, NewsDialog } from './News'
 import { IntegrationsView } from './Integrations'
+import { NoticesView, routineTitle, TasksView } from './TaskViews'
+import { ApprovalsButton, ApprovalsView } from './Approvals'
+import { approvalsApi } from './approvalsApi'
+import type { ApprovalPage } from './approvalsApi'
 import { BotSuggestion } from './BotSuggestion'
 import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
 import { PasswordGate, ProfileView } from './Profile'
-import { checkTargetLabel, focuses, modelTiers, tierOptions } from './catalog'
+import { focuses, modelTiers, tierOptions } from './catalog'
 import { AuthModes, ConfirmRegistration, InviteOnlyRegistration, RequestAccess, RequestRegistration, RequestPasswordRecovery, ResetPassword } from './CompanyRegistration'
 import { UsageView } from './Usage'
 import { Marketplace } from './Marketplace'
 import type { SignupMode } from './CompanyRegistration'
-import { browserSubscription, PushSettings } from './PushSettings'
+import { browserSubscription } from './PushSettings'
 
 const dateFormat = new Intl.DateTimeFormat('pt-BR', {
   dateStyle: 'short', timeStyle: 'medium',
@@ -57,7 +61,7 @@ const timeFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '
 const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
-const pages = { profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace', platform: 'Plataforma' }
+const pages = { approvals: 'Aprovações', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace', platform: 'Plataforma' }
 type Page = keyof typeof pages
 const mobileLayout = '(max-width: 760px)'
 const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -66,6 +70,7 @@ function pushDestination(search: string) {
   const params = new URLSearchParams(search)
   const bot = params.get('bot')
   return {
+    approvals: params.get('page') === 'approvals',
     notices: params.get('page') === 'notifications',
     bot: bot && (bot === 'principal' || botIdPattern.test(bot)) ? bot : null,
   }
@@ -324,10 +329,6 @@ function CompanyPicker({ user, companies, error, onPick, onDismiss }: {
     </section>
     <p className="login-footer"><ShieldCheck size={16} />{user.company}</p>
   </main>
-}
-
-function Empty({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
-  return <div className="empty-state"><span className="empty-icon">{icon}</span><h2>{title}</h2><p>{children}</p></div>
 }
 
 /** Próximos passos que o bot sugeriu na última resposta: viram botões que mandam o texto. */
@@ -1046,97 +1047,6 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   </section>
 }
 
-const statuses = { pending: 'Pendente', completed: 'Concluída', failed: 'Falhou', cancelled: 'Cancelada' }
-
-const routineTitles: Record<RoutineAction, string> = {
-  check_campaign_failures: 'Disparos que falharam',
-  check_missing_leads: 'Leads fora do CRM',
-  check_computer: 'Conferência do computador',
-  run_goal: 'Rotina do bot',
-}
-
-function every(minutes: number) {
-  return intervals.find(option => option.minutes === minutes)?.label ?? `A cada ${minutes} min`
-}
-
-function routineTitle(routine: Routine) {
-  if (routine.action === 'run_goal') return routine.goal
-  if (routine.action === 'check_computer') return `Conferir ${checkTargetLabel(routine.target)} no computador`
-  return routineTitles[routine.action]
-}
-
-function TasksView({ tasks, ready, busy, cancel, followups, routines, toggle, bots, createRoutine, runRoutine, deleteRoutine }: {
-  tasks: Task[]; ready: boolean; busy: string; cancel: (id: string) => void;
-  followups: Followup[]; routines: Routine[]; toggle: (id: string, active: boolean) => void;
-  bots: Bot[]; createRoutine: (input: RoutineGoalInput) => Promise<void>;
-  runRoutine: (id: string) => void; deleteRoutine: (routine: Routine) => void;
-}) {
-  return <div className="list-page">
-    <h1>Tarefas</h1><p className="page-intro">O que seus bots fizeram depois do seu OK, as rotinas e as checagens agendadas.</p>
-    <h2 className="section-title">Criadas no CRM</h2>
-    {followups.length === 0 ? <p className="muted section-empty">Nenhuma ainda. Aprove um card de tarefas no chat.</p>
-      : <ul className="item-list">{followups.map(item => <li key={item.id} className="list-item">
-        <span className="item-icon"><Check size={19} /></span>
-        <div className="item-body"><h2>{item.title}</h2><p>{item.lead_name} · {item.lead_id}{item.bot_name ? ` · preparada por ${item.bot_name}` : ''} · {formatDate(item.created_at)}</p></div>
-      </li>)}</ul>}
-    <h2 className="section-title">Rotinas</h2>
-    <p className="muted section-empty">Trabalhos que os bots repetem sozinhos, mesmo com o app fechado: notícias, pesquisas, resumos. Peça no chat do bot (“me manda as notícias de IA todo dia às 8h”) ou crie aqui.</p>
-    <RoutineForm bots={bots} onCreate={createRoutine} />
-    {routines.length === 0 ? <p className="muted section-empty">Nenhuma rotina ainda.</p>
-      : <ul className="item-list">{routines.map(routine => <li key={routine.id} className="list-item">
-        <span className="item-icon"><Repeat size={19} /></span>
-        <div className="item-body">
-          <h2>{routineTitle(routine)}{routine.bot_name ? ` · ${routine.bot_name}` : ''}</h2>
-          <p>{routine.action === 'run_goal' ? scheduleLabel(routine.interval_minutes, routine.at) : every(routine.interval_minutes)} · {routine.active ? `próxima ${formatDate(routine.next_run_at)}` : 'pausada'}{routine.last_run_at ? ` · última ${formatDate(routine.last_run_at)}` : ''}</p>
-          {routine.last_error && <p className="task-error">{routine.last_error}</p>}
-        </div>
-        <div className="item-actions routine-actions">
-          {routine.action === 'run_goal' && <button className="secondary" disabled={!!busy} onClick={() => runRoutine(routine.id)}>
-            <Play size={14} /> Rodar agora
-          </button>}
-          <button className="secondary" disabled={!!busy} onClick={() => toggle(routine.id, !routine.active)}>
-            {routine.active ? <><Pause size={14} /> Pausar</> : <><Play size={14} /> Retomar</>}
-          </button>
-          <button className="text-button danger-text" disabled={!!busy} aria-label="Apagar rotina" title="Apagar rotina" onClick={() => deleteRoutine(routine)}>
-            <Trash2 size={14} />
-          </button>
-        </div>
-      </li>)}</ul>}
-    <h2 className="section-title">Checagens agendadas</h2>
-    {!ready ? <p className="loading">Carregando tarefas…</p> : tasks.length === 0
-      ? <Empty icon={<ListChecks size={23} />} title="Nenhuma tarefa ainda">Peça uma nova checagem na conversa e confirme o agendamento.</Empty>
-      : <ul className="item-list">{tasks.map(task => <li key={task.id} className="list-item">
-        <span className="item-icon"><CalendarClock size={20} /></span>
-        <div className="item-body">
-          <h2>Rechecar leads do CRM</h2>
-          <p>{task.status === 'pending' ? 'Próxima execução' : 'Horário agendado'} · {formatDate(task.run_at)}</p>
-          {task.finished_at && <p>Execução finalizada · {formatDate(task.finished_at)}</p>}
-          {task.missing_count !== null && <p>{task.missing_count === 0 ? 'Sem pendências. Nenhum aviso enviado.' : `Leads pendentes · ${task.missing_count}`}</p>}
-          {task.error && <p className="task-error">{task.error}</p>}
-        </div>
-        <div className="item-actions"><span className={`status ${task.status}`}>{statuses[task.status]}</span>
-          {task.status === 'pending' && <button className="secondary" disabled={!!busy} onClick={() => cancel(task.id)}>{busy === task.id ? 'Cancelando…' : 'Cancelar tarefa'}</button>}
-        </div>
-      </li>)}</ul>}
-  </div>
-}
-
-function NoticesView({ notices, ready, busy, read }: {
-  notices: Notice[]; ready: boolean; busy: string; read: (id: string) => void;
-}) {
-  return <div className="list-page">
-    <h1>Notificações</h1><p className="page-intro">Aqui aparecem os avisos de checagens agendadas.</p>
-    <PushSettings />
-    {!ready ? <p className="loading">Carregando notificações…</p> : notices.length === 0
-      ? <Empty icon={<Bell size={23} />} title="Tudo em dia">Quando uma tarefa encontrar leads pendentes, o ZaiZai avisa você aqui.</Empty>
-      : <ul className="item-list">{notices.map(notice => <li key={notice.id} className={`list-item ${notice.read_at ? '' : 'unread'}`}>
-        <span className="item-icon"><Bell size={19} /></span>
-        <div className="item-body"><h2>Checagem de leads</h2><p><time dateTime={notice.created_at}>{formatDate(notice.created_at)}</time></p><p className="notice-content">{notice.content}</p></div>
-        {!notice.read_at && <button className="secondary" disabled={!!busy} onClick={() => read(notice.id)}>{busy === notice.id ? 'Salvando…' : 'Marcar como lida'}</button>}
-      </li>)}</ul>}
-  </div>
-}
-
 const DOZE_AFTER = 15 * 60_000
 
 // O humor do bichinho: espanto quando algo deu errado ou um vigia achou urgência,
@@ -1248,8 +1158,8 @@ function RailMenu({ page, unread, alerts, user, busy, openPage, openNews, logout
   </div>
 }
 
-function BotRail({ bots, active, page, unread, alerts, user, busy, open, openPage, openSpaces, openNews, hatch, logout, close, openActions }: {
-  bots: Bot[]; active: string | null; page: Page | null; unread: number; alerts: number; user: User; busy: boolean;
+function BotRail({ bots, active, page, unread, alerts, approvals, user, busy, open, openPage, openSpaces, openNews, hatch, logout, close, openActions }: {
+  bots: Bot[]; active: string | null; page: Page | null; unread: number; alerts: number; approvals: number; user: User; busy: boolean;
   open: (id: string) => void; openPage: (page: Page) => void; openSpaces: () => void; openNews: () => void; hatch: () => void; logout: () => void; close: () => void;
   openActions: (event: MouseEvent<HTMLButtonElement>, bot: Bot) => void;
 }) {
@@ -1268,6 +1178,7 @@ function BotRail({ bots, active, page, unread, alerts, user, busy, open, openPag
       <button className="round-button" title="Chocar novo bot" aria-label="Chocar novo bot" onClick={hatch}><Plus size={18} /></button>
     </div>
     <SpaceButton user={user} onOpen={openSpaces} />
+    <ApprovalsButton count={approvals} active={page === 'approvals'} onOpen={() => openPage('approvals')} />
     {searching && <input className="rail-search" autoFocus aria-label="Buscar bot" placeholder="Buscar bot" value={query} onChange={event => setQuery(event.target.value)} />}
     {pinned.length > 0 && <div className="rail-pinned">
       {pinned.map(bot => <button key={bot.id} className={`pinned ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)}
@@ -1304,7 +1215,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     return () => { alive = false; window.clearInterval(timer) }
   }, [])
   const [page, setPage] = useState<Page | null>(() => googleReturn === 'connected' || googleReturn === 'failed'
-    ? 'integrations' : pushDestination(location.search).notices ? 'notifications' : initialPage)
+    ? 'integrations' : pushDestination(location.search).approvals ? 'approvals' : pushDestination(location.search).notices ? 'notifications' : initialPage)
   const [railOpen, setRailOpen] = useState(false)
   // Página que já rolou um pouco: o cabeçalho ganha vidro fosco e o título pequeno aparece.
   const [scrolledView, setScrolledView] = useState<string | null>(null)
@@ -1314,6 +1225,9 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [notices, setNotices] = useState<Notice[] | null>(null)
   const [alerts, setAlerts] = useState(0)
+  const [queue, setQueue] = useState<ApprovalPage | null>(null)
+  const approvals = queue?.total ?? 0
+  const [approvalItem, setApprovalItem] = useState(() => new URLSearchParams(location.search).get('item'))
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [syncError, setSyncError] = useState('')
@@ -1389,7 +1303,10 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     function open(event: MessageEvent) {
       if (event.data?.type !== 'dot:open' || typeof event.data.search !== 'string') return
       const destination = pushDestination(event.data.search)
-      if (destination.notices) setPage('notifications')
+      if (destination.approvals) {
+        setApprovalItem(new URLSearchParams(event.data.search).get('item'))
+        setPage('approvals')
+      } else if (destination.notices) setPage('notifications')
       else if (destination.bot) {
         setActive(destination.bot)
         setPage(null)
@@ -1515,16 +1432,18 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     async function poll() {
       try {
         const tasksPage = page === 'tasks'
-        const [nextNotices, nextTasks, nextFollowups, nextRoutines, nextWatches] = await Promise.all([
+        const [nextNotices, nextTasks, nextFollowups, nextRoutines, nextWatches, nextApprovals] = await Promise.all([
           api.notifications(controller.signal),
           tasksPage ? api.tasks(controller.signal) : Promise.resolve(null),
           tasksPage ? api.followups(controller.signal) : Promise.resolve(null),
           tasksPage ? api.routines(controller.signal) : Promise.resolve(null),
           page === 'watches' ? Promise.resolve(null) : api.watches(controller.signal),
+          approvalsApi.list(undefined, controller.signal),
         ])
         if (controller.signal.aborted) return
         setNotices(nextNotices)
         if (nextWatches) setAlerts(nextWatches.alerts.length)
+        setQueue(nextApprovals)
         if (nextTasks) setTasks(nextTasks)
         if (nextFollowups) setFollowups(nextFollowups)
         if (nextRoutines) setRoutines(nextRoutines)
@@ -1682,7 +1601,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     ? activeBrowser : browsers[browsers.length - 1]?.id ?? null
 
   return <div ref={rail} className={`messenger${railOpen ? ' rail-open' : ''}`}>
-    <BotRail bots={availableBots} active={active} page={page} unread={unread} alerts={alerts} user={user} busy={busy === 'logout'}
+    <BotRail bots={availableBots} active={active} page={page} unread={unread} alerts={alerts} approvals={approvals} user={user} busy={busy === 'logout'}
       open={openBot} openActions={showBotActions} openPage={next => { setPage(next); setRailOpen(false); setError('') }}
       close={() => {
         setRailOpen(false)
@@ -1710,7 +1629,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
           <button ref={stageMenu} className="icon-button mobile-rail-toggle" aria-label="Abrir bots e atalhos" onClick={() => {
             setRailOpen(true)
             requestAnimationFrame(() => rail.current?.querySelector<HTMLButtonElement>('.rail .mobile-rail-toggle')?.focus())
-          }}><Menu size={20} />{unread > 0 && <span className="mobile-unread" />}</button>
+          }}><Menu size={20} />{unread + approvals > 0 && <span className="mobile-unread" />}</button>
           {page && <button className="icon-button stage-back" onClick={() => setPage(null)} aria-label="Voltar para a conversa"><ArrowLeft size={18} /></button>}
         </div>
         {page ? <span className="stage-title">{pages[page]}</span>
@@ -1758,6 +1677,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
           if (confirm(`Apagar a rotina “${routineTitle(routine)}”?`)) void act(routine.id, async () => { await api.deleteRoutine(routine.id); setRoutines(await api.routines()) })
         }} />}
       {page === 'notifications' && <NoticesView notices={notices ?? []} ready={notices !== null} busy={busy} read={id => void act(id, async () => { await api.read(id); setNotices(await api.notifications()) })} />}
+      {page === 'approvals' && <ApprovalsView queue={queue} focus={approvalItem} refresh={async () => setQueue(await approvalsApi.list())} openBot={openBot} />}
       {page === 'watches' && <WatchesView bots={bots ?? []} onExpired={onLogout} openBot={openBot} onChange={setAlerts} />}
       {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
       {page === 'biblioteca' && <LibraryView onExpired={onLogout} />}
@@ -1791,6 +1711,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       closeNews()
       if (action === 'spaces') setSpacesOpen(true)
       else if (action === 'team') setWelcome(true)
+      else if (action === 'approvals') setPage('approvals')
       else setPage('workspace')
     }} />}
     {deleteTarget && <DeleteBotDialog key={deleteTarget.id} bot={deleteTarget}
@@ -1887,7 +1808,8 @@ export function App() {
       if (event.data?.type !== 'dot:open' || typeof event.data.search !== 'string') return
       const destination = pushDestination(event.data.search)
       const url = new URL(location.href)
-      if (destination.notices) {
+      if (destination.approvals) url.search = event.data.search
+      else if (destination.notices) {
         url.searchParams.delete('bot')
         url.searchParams.set('page', 'notifications')
       } else if (destination.bot) {

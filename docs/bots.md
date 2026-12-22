@@ -69,6 +69,23 @@ Em todos, pagar, apagar e mexer em arquivos ou programas do computador da pessoa
 
 Colocar um e-mail na lixeira ou no spam conta como apagar. Baixar o nível vale até para uma tarefa em andamento.
 
+## Caixa de aprovações
+
+O botão **Aprovações**, acima da lista de bots, junta em uma fila tudo que espera a pessoa: os pedidos
+dos bots dela e os dos [espaços](empresa-e-equipe.md#espaços-de-trabalho) de que ela participa. Os bots
+pessoais de um colega não aparecem. Primeiro vêm os urgentes (bot parado no navegador, pedido de
+acesso e alerta de vigia) e, em cada grupo, quem espera há mais tempo.
+
+- **Aprovar** executa pelo mesmo caminho do cartão no chat. O pedido some para todos do espaço, e quem
+  tocar depois vê quem já decidiu.
+- **Editar** muda o texto que vai para o cliente. No navegador, o bot digita o texto aprovado palavra por
+  palavra naquele campo. O original e a versão editada ficam em `approval_edits`, para o bot aprender o
+  jeito da empresa depois. Eles são apagados junto com a conversa ou o bot.
+- **Alerta de vigia**: o bot não envia. O botão copia a resposta e marca o alerta como resolvido.
+
+No celular, bot parado avisa na hora, e o toque abre no pedido. O que pode esperar sai no máximo a cada
+30 minutos por aparelho, com a contagem. As regras estão em `inbox.py`, `inbox_api.py` e `push.py`.
+
 ## Pedir acesso no chat
 
 Quando um pedido depende de algo que o bot ainda não tem, ele mostra um cartão na conversa e
