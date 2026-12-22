@@ -7,9 +7,12 @@ from app.providers import MockProvider, TypeText
 from tests.test_access import ask, drain, last_card, shop  # noqa: F401
 from tests.test_agent import new_bot
 from tests.test_company import member
-from tests.test_flow import client, database, login  # noqa: F401
+from tests.test_flow import client, database, login, propose  # noqa: F401
 from tests.test_flow import pytestmark  # noqa: F401
+from tests.test_routines import NEWS
+from tests.test_routines import ask as suggest
 from tests.test_spaces import enter, new_space, transfer
+from tests.test_watch import LEADS
 
 
 def inbox(browser, **params):
@@ -161,6 +164,59 @@ def test_watch_alert_is_resolved_from_the_queue(database):  # noqa: F811
     with database() as conn:
         assert conn.execute("SELECT edited FROM approval_edits WHERE watch_event_id = %s", (event,)
                             ).fetchone()["edited"] == "Oi, Maria, tudo bem?"
+
+
+def test_routine_and_watch_start_only_after_the_ok(database):  # noqa: F811
+    ana = login(client())
+    bot = new_bot(ana)
+    routine, vigia = suggest(ana, bot, NEWS), suggest(ana, bot, LEADS)
+    items = inbox(ana)["items"]
+    assert [item["id"] for item in items] == [f"rotina-{routine['id']}", f"vigia-{vigia['id']}"]
+    assert items[0]["body"] == NEWS and "todo dia às 08:00" in items[0]["title"]
+    assert ana.get("/api/routines").json() == [] and ana.get("/api/watches").json()["watches"] == []
+    assert decide(ana, items[0], "edit", "Outra").status_code == 422
+    assert decide(ana, items[0]).json()["status"] == "approved"
+    assert decide(ana, items[1], "reject").json()["status"] == "rejected"
+    assert len(ana.get("/api/routines").json()) == 1 and ana.get("/api/watches").json()["watches"] == []
+    assert inbox(ana)["total"] == 0
+    # Quem toca depois, na caixa ou no cartão, recebe o estado de agora.
+    assert "aprovado" in decide(ana, items[0], "reject").json()["detail"]
+    assert "recusado" in decide(ana, items[1]).json()["detail"]
+    assert ana.post(f"/api/watch-proposals/{vigia['id']}/confirm").status_code == 409
+
+
+def test_recheck_can_be_scheduled_or_refused(database):  # noqa: F811
+    ana = login(client())
+    first = propose(ana)
+    [item] = inbox(ana)["items"]
+    assert item["id"] == f"checagem-{first}" and item["run_at"]
+    assert decide(ana, item, "reject").json()["status"] == "rejected"
+    assert inbox(ana)["total"] == 0 and decide(ana, item).status_code == 409
+    # O botão do cartão antigo não agenda o que foi recusado.
+    assert ana.post(f"/api/proposals/{first}/confirm").status_code == 404
+    propose(ana)
+    [item] = inbox(ana)["items"]
+    assert decide(ana, item).json()["status"] == "approved"
+    assert [task["status"] for task in ana.get("/api/tasks").json()] == ["pending"]
+    assert decide(ana, item).status_code == 409
+
+
+def test_proposals_stay_private_and_old_ones_leave_the_queue(database):  # noqa: F811
+    member()
+    with client() as ana, client() as colleague:
+        login(ana)
+        login(colleague, "colega@demo.local")
+        card = suggest(ana, new_bot(ana), NEWS)
+        propose(ana)
+        items = inbox(ana)["items"]
+        assert len(items) == 2 and inbox(colleague)["total"] == 0
+        assert [decide(colleague, item).status_code for item in items] == [404, 404]
+        for broken in ("rotina-x", "vigia-99999999999999999999", "checagem-1"):
+            assert decide(ana, {"id": broken}).status_code == 404
+        with database() as conn:
+            conn.execute("UPDATE messages SET created_at = created_at - interval '8 days' WHERE id = %s", (card["id"],))
+            conn.commit()
+        assert [item["action"] for item in inbox(ana)["items"]] == ["recheck"]
 
 
 @pytest.fixture

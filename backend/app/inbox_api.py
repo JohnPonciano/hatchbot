@@ -7,14 +7,15 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import StringConstraints
 
-from . import inbox, watch
-from .api import DB, CurrentUser, Decision, Payload, User, decide_approval, watch_call
+from . import inbox, routines, watch
+from .api import DB, CurrentUser, Decision, Payload, User, confirm, decide_approval, routine_call, watch_call
 from .db import Connection
 
 # Em spaces.PERSONAL: a fila é da pessoa e junta todos os espaços dela.
 router = APIRouter(prefix="/api/approvals/inbox")
 
-GONE = {"approved": "aprovado", "rejected": "recusado", "resolved": "resolvido", "dismissed": "descartado"}
+GONE = {"approved": "aprovado", "rejected": "recusado", "resolved": "resolvido", "dismissed": "descartado",
+        "active": "aprovado", "cancelled": "recusado"}
 
 
 @router.get("")
@@ -45,6 +46,11 @@ def decide_item(
     with conn.transaction():
         if item_id.startswith(inbox.ALERT):
             return decide_alert(conn, user, item_id.removeprefix(inbox.ALERT), payload)
+        if item_id.startswith((inbox.ROUTINE, inbox.WATCH, inbox.RECHECK)):
+            if payload.edited_body is not None:
+                raise HTTPException(422, "Este pedido não tem texto para editar.")
+            approved = payload.decision == "approve"
+            return (decide_recheck if item_id.startswith(inbox.RECHECK) else decide_card)(conn, user, item_id, approved)
         try:
             approval_id = UUID(item_id)
         except ValueError as exc:
@@ -91,3 +97,52 @@ def decide_alert(conn: Connection, user: User, event: str, payload: InboxDecisio
     status = "dismissed" if payload.decision == "reject" else "resolved"
     watch_call(lambda: watch.resolve(conn, user.company_id, row["user_id"], row["id"], status))
     return {"id": f"{inbox.ALERT}{row['id']}", "status": status}
+
+
+def decide_card(conn: Connection, user: User, item_id: str, approved: bool) -> dict:
+    """Rotina ou vigia sugerido: liga ou recusa pelas mesmas funções do cartão no chat."""
+    kind, _, number = item_id.partition("-")
+    row = conn.execute(
+        f"""SELECT m.id, m.payload->>'status' AS status, m.payload->>'source' AS source, c.user_id
+            FROM messages m JOIN conversations c ON c.id = m.conversation_id
+            WHERE m.id = %(id)s AND m.kind = %(kind)s AND c.company_id = %(company)s AND {inbox.OWNERS}
+                AND m.id > c.cleared_through_message_id FOR UPDATE OF m""",
+        {"id": int(number), "kind": "routine" if kind == "rotina" else "watch",
+         "company": user.company_id, "person": user.id},
+    ).fetchone() if number.isdecimal() and len(number) < 19 else None
+    if row is None or row["status"] not in {"proposed", "active", "cancelled"}:
+        raise HTTPException(404, "Pedido não encontrado.")
+    if row["status"] != "proposed":
+        raise taken(row["status"], None)
+    owner = (conn, user.company_id, row["user_id"], row["id"])
+    if kind == "rotina":
+        routine_call(lambda: routines.confirm(*owner) if approved else routines.cancel(*owner))
+    else:
+        watch_call(lambda: watch.confirm(*owner) if approved else watch.cancel(*owner))
+    # A chave do endereço de entrada só aparece uma vez: aqui ela não é mostrada, e em Vigias se gera outra.
+    note = "Vigia ligado. Gere a chave de entrada na tela Vigias." if approved and row["source"] == "inbox" else None
+    return {"id": item_id, "status": "approved" if approved else "rejected", "note": note}
+
+
+def decide_recheck(conn: Connection, user: User, item_id: str, approved: bool) -> dict:
+    try:
+        proposal_id = UUID(item_id.removeprefix(inbox.RECHECK))
+    except ValueError as exc:
+        raise HTTPException(404, "Pedido não encontrado.") from exc
+    row = conn.execute(
+        f"""SELECT p.dismissed_at, c.user_id,
+                   EXISTS (SELECT 1 FROM tasks t WHERE t.proposal_id = p.id) AS scheduled
+            FROM proposals p JOIN conversations c ON c.id = p.conversation_id
+            WHERE p.id = %(id)s AND c.company_id = %(company)s AND {inbox.OWNERS}
+                AND p.message_id > c.cleared_through_message_id FOR UPDATE OF p""",
+        {"id": proposal_id, "company": user.company_id, "person": user.id},
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Pedido não encontrado.")
+    if row["scheduled"] or row["dismissed_at"]:
+        raise taken("approved" if row["scheduled"] else "rejected", None)
+    if approved:
+        confirm(proposal_id, conn, replace(user, id=row["user_id"], person_id=user.id))
+    else:
+        conn.execute("UPDATE proposals SET dismissed_at = clock_timestamp() WHERE id = %s", (proposal_id,))
+    return {"id": item_id, "status": "approved" if approved else "rejected"}

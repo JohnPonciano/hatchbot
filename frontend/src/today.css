@@ -1,0 +1,30 @@
+/* Painel Hoje. */
+.today-page { max-width: 720px; }
+.today-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 18px 0 26px; }
+.today-card { display: grid; align-content: start; justify-items: start; gap: 4px; padding: 16px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--raised); color: var(--muted); font: inherit; font-size: .88rem; text-align: left; }
+button.today-card { cursor: pointer; }
+button.today-card:hover { border-color: #777; }
+.today-card strong { color: var(--text); font-size: 2rem; line-height: 1.15; font-weight: 650; }
+.today-card span { color: var(--text); }
+.today-card small { font-size: .78rem; }
+.today-card.attention { border-color: #fbbf2466; }
+.today-card.attention svg { color: #fcd34d; }
+.today-list { display: grid; gap: 10px; margin: 12px 0 26px; padding: 0; list-style: none; }
+.today-list li { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--raised); }
+.today-list li > div:not(.today-actions) { display: grid; flex: 1; gap: 3px; min-width: 0; }
+.today-list strong { font-size: .94rem; font-weight: 600; overflow-wrap: anywhere; }
+.today-list small { color: var(--muted); font-size: .82rem; line-height: 1.45; }
+.today-list .done strong { color: var(--muted); font-weight: 500; }
+.today-mark { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line-strong); border-radius: 50%; color: #4ade80; }
+.connection:not(.connected) { border-color: #fbbf2466; }
+.connection:not(.connected) .today-mark { color: #fcd34d; }
+.today-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.today-note { margin-top: -14px; font-size: .82rem; }
+@media (max-width: 760px) {
+  .today-numbers { grid-template-columns: 1fr 1fr; }
+  .today-list li { flex-wrap: wrap; }
+  .today-list button { min-height: 44px; }
+  .connection .today-actions { width: 100%; justify-content: stretch; }
+  .connection .today-actions button { flex: 1; justify-content: center; white-space: nowrap; }
+  .today-actions .today-forget { flex-basis: 100%; }
+}

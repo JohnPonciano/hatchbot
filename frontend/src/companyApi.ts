@@ -3,7 +3,7 @@ import type { Bot, BotInput } from './api'
 
 /** Ficha da empresa: o que todos os bots, de todas as pessoas, sabem do negócio. */
 export interface CompanyProfile {
-  segment: string; about: string; hours: string; contact: string; services: string; delivery: string; faq: string; tone: string
+  segment: string; about: string; hours: string; contact: string; services: string; delivery: string; faq: string; tone: string; manager: string
 }
 export interface CompanyCard { profile: CompanyProfile; filled: boolean; can_edit: boolean }
 export interface TeamSuggestion { role: string; why: string; picked: boolean; bot: BotInput }

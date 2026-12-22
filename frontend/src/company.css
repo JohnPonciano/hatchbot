@@ -25,3 +25,8 @@
 
 .company-missing { margin: 0; padding: 10px 12px; border-radius: 12px; background: #fbbf2414; color: #fcd34d; font-size: .84rem; line-height: 1.45; }
 .hatch-top .text-button, .welcome-skip { white-space: nowrap; }
+.company-progress { display: grid; gap: 6px; color: var(--muted); font-size: .84rem; }
+.company-progress progress { width: 100%; height: 6px; border: 0; border-radius: 999px; overflow: hidden; background: var(--line-strong); appearance: none; }
+.company-progress progress::-webkit-progress-bar { background: var(--line-strong); }
+.company-progress progress::-webkit-progress-value { border-radius: 999px; background: #4ade80; }
+.company-progress progress::-moz-progress-bar { background: #4ade80; }

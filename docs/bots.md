@@ -69,6 +69,21 @@ Em todos, pagar, apagar e mexer em arquivos ou programas do computador da pessoa
 
 Colocar um e-mail na lixeira ou no spam conta como apagar. Baixar o nível vale até para uma tarefa em andamento.
 
+## Painel Hoje
+
+O botão **Hoje**, acima da lista de bots, mostra as conversas não lidas no WhatsApp, os pedidos que esperam o
+OK, as respostas aprovadas no dia e o estado das conexões. É a tela inicial de quem montou a equipe pronta. O que
+ainda não tem fonte confiável (orçamentos parados, pedidos do dia e tempo da primeira resposta) volta vazio na
+API e não aparece.
+
+**Saúde das conexões.** Um app passa a ser acompanhado quando o bot entra nele ou quando a pessoa abre o passo
+"Conecte o WhatsApp". O worker confere de hora em hora, das 8h às 20h, de segunda a sábado, sem IA e sem abrir
+conversa. Se a conta saiu, o bot avisa no chat e no celular uma vez, e no máximo a cada 4 horas. Três falhas
+seguidas para carregar viram "fora do ar", sem aviso. Contas Google conectadas em **Integrações** não entram aqui.
+
+O que aconteceu fica em `product_events` (rascunho criado, aprovado, editado ou recusado, alerta, app conectado,
+queda e volta), sem nenhum trecho de conversa. Rascunhos e alertas são gravados por gatilho no banco (migração 077).
+
 ## Caixa de aprovações
 
 O botão **Aprovações**, acima da lista de bots, junta em uma fila tudo que espera a pessoa: os pedidos
@@ -81,6 +96,8 @@ acesso e alerta de vigia) e, em cada grupo, quem espera há mais tempo.
 - **Editar** muda o texto que vai para o cliente. No navegador, o bot digita o texto aprovado palavra por
   palavra naquele campo. O original e a versão editada ficam em `approval_edits`, para o bot aprender o
   jeito da empresa depois. Eles são apagados junto com a conversa ou o bot.
+- **Rotina, vigia e checagem sugeridos** entram na mesma fila e só começam depois do OK. Rotina e vigia
+  sem resposta por 7 dias saem da fila, mas o cartão continua no chat.
 - **Alerta de vigia**: o bot não envia. O botão copia a resposta e marca o alerta como resolvido.
 
 No celular, bot parado avisa na hora, e o toque abre no pedido. O que pode esperar sai no máximo a cada

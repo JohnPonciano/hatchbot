@@ -382,6 +382,8 @@ class User:
     home_company_id: UUID | None = None
     active_company_id: UUID | None = None
     company_access: bool = False
+    # Montou a equipe pronta: o app abre no painel Hoje.
+    has_team: bool = False
     # Com um espaço de trabalho aberto, id é o dono do espaço e person_id é a pessoa (spaces.py).
     person_id: UUID | None = None
     space: dict | None = None
@@ -417,6 +419,7 @@ def session_user(conn: Connection, dot_session: str | None) -> User:
                        THEN i.name END AS impersonated_by,
                   (s.active_company_id IS NOT NULL) AS company_access,
                   u.must_change_password AND s.impersonator_id IS NULL AS must_change_password,
+                  EXISTS (SELECT 1 FROM product_events e WHERE e.user_id = u.id AND e.type = 'team_hatched') AS has_team,
                   u.last_seen_at IS NULL OR u.last_seen_at < now() - interval '5 minutes'
                       AS stale
            FROM sessions s JOIN users u ON u.id = s.user_id
@@ -1358,7 +1361,7 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
                       SELECT 1 FROM proposals p LEFT JOIN tasks t ON t.proposal_id = p.id
                       WHERE p.conversation_id = c.id AND t.id IS NULL
                           AND p.message_id > c.cleared_through_message_id
-                          AND p.run_at > clock_timestamp()
+                          AND p.run_at > clock_timestamp() AND p.dismissed_at IS NULL
                   ), false) AS needs_you,
                   COALESCE(EXISTS (
                       SELECT 1 FROM watch_events e JOIN watches w ON w.id = e.watch_id
@@ -3206,7 +3209,7 @@ def chat(
                    AND (%s::bigint IS NULL OR m.id < %s)
                ORDER BY m.id DESC LIMIT 50
            ) recent
-           LEFT JOIN proposals p ON p.message_id = recent.id
+           LEFT JOIN proposals p ON p.message_id = recent.id AND p.dismissed_at IS NULL
            LEFT JOIN tasks t ON t.proposal_id = p.id
            LEFT JOIN approvals a ON a.message_id = recent.id
            ORDER BY recent.id""",
@@ -4915,7 +4918,7 @@ def confirm(proposal_id: UUID, conn: DB, user: CurrentUser) -> dict:
                       b.name AS bot_name
                FROM proposals p JOIN conversations c ON c.id = p.conversation_id
                LEFT JOIN bots b ON b.id = c.bot_id
-               WHERE p.id = %s AND c.company_id = %s AND c.user_id = %s
+               WHERE p.id = %s AND p.dismissed_at IS NULL AND c.company_id = %s AND c.user_id = %s
                    AND p.message_id > c.cleared_through_message_id
                FOR UPDATE OF p""",
             (proposal_id, user.company_id, user.id),
@@ -5011,6 +5014,7 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
 from .company_api import router as company_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
 from .inbox_api import router as inbox_router  # noqa: E402
+from .today_api import router as today_router  # noqa: E402
 from .plugins_api import router as plugins_router  # noqa: E402
 from .push_api import router as push_router  # noqa: E402
 from .spaces_api import router as spaces_router  # noqa: E402
@@ -5021,4 +5025,5 @@ app.include_router(files_router)
 app.include_router(company_router)
 app.include_router(push_router)
 app.include_router(inbox_router)
+app.include_router(today_router)
 app.include_router(spaces_router)

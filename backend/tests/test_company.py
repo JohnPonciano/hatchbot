@@ -6,7 +6,7 @@ from tests.test_flow import client, login, pytestmark  # noqa: F401
 
 CLINIC = {
     "segment": "Clínica de estética", "about": "Tratamentos faciais.", "hours": "Seg a sex, 9h às 18h",
-    "contact": "", "services": "Limpeza de pele — R$ 180\nPeeling — R$ 250", "delivery": "", "faq": "", "tone": "Acolhedor",
+    "contact": "", "services": "Limpeza de pele — R$ 180\nPeeling — R$ 250", "delivery": "", "faq": "", "tone": "Acolhedor", "manager": "",
 }
 
 
@@ -28,6 +28,8 @@ def test_admin_fills_the_card_for_everyone_and_nobody_else(database):
         login(colleague, "colega@demo.local")
         seen = colleague.get("/api/company/profile").json()
         assert (seen["profile"], seen["can_edit"]) == (CLINIC, False)
+        assert seen["completeness"] == {
+            "filled": 5, "total": 9, "missing": ["contact", "delivery", "faq", "manager"]}
         assert colleague.put("/api/company/profile", json={**CLINIC, "hours": "24h"}).status_code == 403
         assert colleague.post("/api/company/profile/draft", json={"notes": "oi"}).status_code == 403
     with client() as other:

@@ -8,6 +8,7 @@ espaços de que ela participa. Quem está com o bot parado ou com um alerta urge
 - `fila`: um cartão por pedido, com o bot, o canal, há quanto tempo espera e o texto pronto.
 - `decidir`: `Aprovar`, `Editar` e `Recusar`. A decisão é a mesma do cartão no chat.
 - `alerta`: rascunho de um vigia. O bot não envia: `Copiar resposta` copia e marca como resolvido.
+- `sugestão`: rotina, vigia ou checagem que o bot propôs. Só começa depois do OK.
 - `vazia`: "Nada esperando você".
 
 ## Como chegar
@@ -17,8 +18,8 @@ espaços de que ela participa. Quem está com o bot parado ou com um alerta urge
 
 ## Como verificar
 
-`drive.cjs approvals` monta três pedidos em largura de celular, edita um, recusa outro, aprova o
-último e confere no banco.
+`drive.cjs approvals` monta quatro pedidos em largura de celular, edita um, recusa outro, aprova os
+outros dois, um deles uma rotina, e confere no banco.
 
 Sem jornada: o aviso no celular, a segunda pessoa decidindo o mesmo pedido e o texto editado
 digitado no navegador. `backend/tests/test_inbox.py` cobre as regras.
@@ -26,4 +27,5 @@ digitado no navegador. `backend/tests/test_inbox.py` cobre as regras.
 ## Armadilhas
 
 - `Editar` só aparece quando o texto vai para o cliente.
+- Rotina e vigia sugeridos saem da fila depois de 7 dias. O cartão continua no chat.
 - A contagem vem da consulta de 4 em 4 segundos do app.

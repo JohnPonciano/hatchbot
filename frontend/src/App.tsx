@@ -44,6 +44,9 @@ import { NoticesView, routineTitle, TasksView } from './TaskViews'
 import { ApprovalsButton, ApprovalsView } from './Approvals'
 import { approvalsApi } from './approvalsApi'
 import type { ApprovalPage } from './approvalsApi'
+import { TodayButton, TodayView } from './Today'
+import { todayApi } from './todayApi'
+import type { Today } from './todayApi'
 import { BotSuggestion } from './BotSuggestion'
 import { InvitationView, WorkspaceAdmin } from './WorkspaceAdmin'
 import { PasswordGate, ProfileView } from './Profile'
@@ -61,7 +64,7 @@ const timeFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '
 const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
-const pages = { approvals: 'Aprovações', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace', platform: 'Plataforma' }
+const pages = { today: 'Hoje', approvals: 'Aprovações', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace', platform: 'Plataforma' }
 type Page = keyof typeof pages
 const mobileLayout = '(max-width: 760px)'
 const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -1178,6 +1181,7 @@ function BotRail({ bots, active, page, unread, alerts, approvals, user, busy, op
       <button className="round-button" title="Chocar novo bot" aria-label="Chocar novo bot" onClick={hatch}><Plus size={18} /></button>
     </div>
     <SpaceButton user={user} onOpen={openSpaces} />
+    <TodayButton active={page === 'today'} onOpen={() => openPage('today')} />
     <ApprovalsButton count={approvals} active={page === 'approvals'} onOpen={() => openPage('approvals')} />
     {searching && <input className="rail-search" autoFocus aria-label="Buscar bot" placeholder="Buscar bot" value={query} onChange={event => setQuery(event.target.value)} />}
     {pinned.length > 0 && <div className="rail-pinned">
@@ -1225,6 +1229,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [notices, setNotices] = useState<Notice[] | null>(null)
   const [alerts, setAlerts] = useState(0)
+  const [today, setToday] = useState<Today | null>(null)
   const [queue, setQueue] = useState<ApprovalPage | null>(null)
   const approvals = queue?.total ?? 0
   const [approvalItem, setApprovalItem] = useState(() => new URLSearchParams(location.search).get('item'))
@@ -1432,18 +1437,20 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     async function poll() {
       try {
         const tasksPage = page === 'tasks'
-        const [nextNotices, nextTasks, nextFollowups, nextRoutines, nextWatches, nextApprovals] = await Promise.all([
+        const [nextNotices, nextTasks, nextFollowups, nextRoutines, nextWatches, nextApprovals, nextToday] = await Promise.all([
           api.notifications(controller.signal),
           tasksPage ? api.tasks(controller.signal) : Promise.resolve(null),
           tasksPage ? api.followups(controller.signal) : Promise.resolve(null),
           tasksPage ? api.routines(controller.signal) : Promise.resolve(null),
           page === 'watches' ? Promise.resolve(null) : api.watches(controller.signal),
           approvalsApi.list(undefined, controller.signal),
+          page === 'today' ? todayApi.get(controller.signal) : Promise.resolve(null),
         ])
         if (controller.signal.aborted) return
         setNotices(nextNotices)
         if (nextWatches) setAlerts(nextWatches.alerts.length)
         setQueue(nextApprovals)
+        if (nextToday) setToday(nextToday)
         if (nextTasks) setTasks(nextTasks)
         if (nextFollowups) setFollowups(nextFollowups)
         if (nextRoutines) setRoutines(nextRoutines)
@@ -1677,6 +1684,9 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
           if (confirm(`Apagar a rotina “${routineTitle(routine)}”?`)) void act(routine.id, async () => { await api.deleteRoutine(routine.id); setRoutines(await api.routines()) })
         }} />}
       {page === 'notifications' && <NoticesView notices={notices ?? []} ready={notices !== null} busy={busy} read={id => void act(id, async () => { await api.read(id); setNotices(await api.notifications()) })} />}
+      {page === 'today' && <TodayView data={today} user={user} refresh={async () => setToday(await todayApi.get())} openApprovals={() => setPage('approvals')}
+        openCompany={() => setPage('workspace')} openBrowser={id => openBrowser({ id })} hatch={() => setHatching(true)}
+        whatsappBot={(bots?.find(item => item.default_plugins?.includes('whatsapp')) ?? bots?.find(item => item.focus === 'messages') ?? bots?.[0])?.id} />}
       {page === 'approvals' && <ApprovalsView queue={queue} focus={approvalItem} refresh={async () => setQueue(await approvalsApi.list())} openBot={openBot} />}
       {page === 'watches' && <WatchesView bots={bots ?? []} onExpired={onLogout} openBot={openBot} onChange={setAlerts} />}
       {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
@@ -1711,7 +1721,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       closeNews()
       if (action === 'spaces') setSpacesOpen(true)
       else if (action === 'team') setWelcome(true)
-      else if (action === 'approvals') setPage('approvals')
+      else if (action === 'approvals' || action === 'today') setPage(action)
       else setPage('workspace')
     }} />}
     {deleteTarget && <DeleteBotDialog key={deleteTarget.id} bot={deleteTarget}
@@ -1856,5 +1866,5 @@ export function App() {
   if (showPicker && companies) return <CompanyPicker user={user} companies={companies} error={pickerError}
     onPick={company => void pickCompany(company)}
     onDismiss={() => { localStorage.setItem(PICKED_COMPANY, user.company_id ?? ''); setShowPicker(false) }} />
-  return <Workspace key={user.id} user={user} onLogout={logout} onUser={setUser} initialPage={newWorkspace ? 'workspace' : null} />
+  return <Workspace key={user.id} user={user} onLogout={logout} onUser={setUser} initialPage={newWorkspace ? 'workspace' : user.has_team && !pushDestination(location.search).bot ? 'today' : null} />
 }

@@ -3,7 +3,7 @@ import type { JsonRecord } from './readable'
 
 export interface ApprovalItem {
   id: string
-  kind: 'draft_reply' | 'followup' | 'action' | 'access'
+  kind: 'draft_reply' | 'followup' | 'action' | 'access' | 'routine'
   action: string
   bot: { id: string | null; name: string }
   space: string | null
@@ -18,6 +18,7 @@ export interface ApprovalItem {
   need: 'permission' | 'confirm' | 'login' | null
   service: string | null
   customer: string | null
+  run_at: string | null
   urgency: 'high' | 'normal'
   created_at: string
 }
@@ -28,6 +29,6 @@ export const approvalsApi = {
   list: (cursor?: string, signal?: AbortSignal) =>
     request<ApprovalPage>(`/approvals/inbox${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { signal }),
   decide: (id: string, decision: ApprovalDecision, editedBody?: string) =>
-    request<{ id: string; status: string; connect?: Parameters<typeof import('./pluginApps').loginUrl>[0] }>(
+    request<{ id: string; status: string; note?: string | null; connect?: Parameters<typeof import('./pluginApps').loginUrl>[0] }>(
       `/approvals/inbox/${id}/decision`, { method: 'POST', body: { decision, ...(editedBody ? { edited_body: editedBody } : {}) } }),
 }
