@@ -1,4 +1,22 @@
-# Prévia e criação de arquivos
+# Arquivos
+
+## Ler, editar e gerar
+
+No chat dá para anexar PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), LibreOffice
+(`.odt`, `.ods`, `.odp`), CSV e arquivos de texto, até 10 MB. O texto entra no contexto do bot:
+documentos como markdown, planilhas como CSV com uma seção por aba e apresentações com uma seção
+por slide. Formatos antigos (`.doc`, `.xls`, `.ppt`) são recusados com o pedido de salvar no
+formato novo.
+
+Peça para o bot gerar ou editar um arquivo ("monta uma planilha com esses clientes", "converte em
+PDF") e ele entrega um `.docx`, `.xlsx`, `.csv`, `.pdf`, `.pptx`, `.md` ou `.txt` no chat, pronto
+para baixar. O bot também vê os três últimos arquivos da conversa, inclusive os que ele mesmo gerou,
+então dá para pedir ajustes sem anexar de novo. Editar quer dizer entregar uma versão nova: o
+arquivo original não muda. O conteúdo é escrito numa segunda chamada à IA, com até 8 mil tokens de
+resposta e 3 minutos de prazo. Fórmulas do Excel que chamam programas externos e textos de CSV que
+começam com `=`, `+`, `-` ou `@` entram como texto, para não virar fórmula ao abrir o arquivo.
+
+## Prévia
 
 Clique no anexo enviado, recebido ou já carregado no campo de mensagem. A prévia abre à direita e ocupa a tela toda no celular. Use Expandir, Baixar ou Esc para fechar. No computador, feche a prévia para voltar a digitar no chat.
 

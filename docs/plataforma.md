@@ -1,0 +1,27 @@
+# Plataforma (super admin)
+
+O painel de quem administra a instalação.
+
+Quem administra o ZaiZai vê a página **Plataforma** no menu, com estas abas:
+
+- **Visão geral:** empresas, pessoas ativas (dia, semana e mês), mensagens, chamadas de IA com taxa de erro e latência, créditos, receita e cadastros pendentes; gráficos dos últimos 30 dias (com tabela), empresas que mais usam, modelos de IA, por onde as pessoas conhecem o ZaiZai e a saúde do sistema (navegador dos bots, fila de tarefas, rotinas e provedores de IA).
+- **Cadastros:** pedidos de acesso do site para aprovar ou recusar.
+- **Empresas:** filtro, nova empresa com convite de admin, franquia mensal, créditos de cortesia (valem 90 dias e não contam como receita), suspensão e a **ficha** de cada empresa: consumo do mês e dos últimos 6 meses, por bot, por pessoa e por nível; pessoas com última atividade, convites, bots, pacotes, anotações internas e histórico. Na ficha também dá para convidar alguém, desconectar todo mundo e abrir os erros da empresa.
+- **Usuários:** busca, última atividade, papel, super admin, desativar, desconectar e **Entrar como**.
+- **Erros:** erros de IA agrupados por empresa, modelo e motivo, falhas inesperadas da API e do worker (com o detalhe técnico) e rotinas que falharam, por período e por empresa.
+- **Avisos:** faixa no topo do app para todo mundo ou uma empresa, informativa ou de alerta, com prazo.
+- **Registro:** tudo que foi feito na Plataforma, com busca e filtro por tipo.
+- **Configurações:** modelos padrão, e-mail, voz e limites. Veja [Padrões da plataforma](modelos-de-ia.md#padrões-da-plataforma).
+
+Empresas, usuários, cadastros, registro e erros de IA podem ser exportados em CSV.
+
+**Entrar como** abre o ZaiZai como a pessoa, por até 1 hora, para dar suporte. Uma faixa roxa avisa o tempo todo e o botão **Voltar para minha conta** devolve a sua sessão. Não funciona com outros super admins nem com contas desativadas ou suspensas, e cada entrada fica no registro.
+
+Na demonstração, `ana@demo.local` já é super admin. Em produção, ponha os e-mails em `DOT_PLATFORM_ADMINS` (separados por vírgula) e reinicie a API, ou rode:
+
+```sh
+docker compose exec api python -m app.platform promote voce@empresa.com
+docker compose exec api python -m app.platform demote voce@empresa.com
+```
+
+A pessoa precisa ter conta antes. Ninguém consegue suspender a própria empresa, se desativar ou tirar o próprio acesso de super admin, e toda empresa fica com pelo menos um admin.
