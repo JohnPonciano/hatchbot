@@ -154,6 +154,42 @@ try {
         }
     }
 
+    # Os logins de cada bot ficam em volumes próprios, criados pelo supervisor fora do compose.yaml.
+    $botVolumes = @(Invoke-Checked $docker @('volume', 'ls', '--quiet', '--filter', 'name=zaizai-profiles-') 'Não foi possível listar os logins dos bots.' |
+        Where-Object { $_ -like 'zaizai-profiles-*' })
+    if ($botVolumes.Count -gt 0) {
+        $supervisor = $null
+        # Sem supervisor (desligado na instalação), o serviço browser tem a mesma imagem.
+        foreach ($service in @('browser-supervisor', 'browser')) {
+            $supervisor = Invoke-Checked $docker @('ps', '--all', '--quiet', '--filter', "label=com.docker.compose.service=$service",
+                '--filter', "label=com.docker.compose.project=$projectName") 'Não foi possível localizar o serviço do navegador.' | Select-Object -First 1
+            if ($supervisor) { break }
+        }
+        if (-not $supervisor) { throw 'Não encontrei os contêineres do navegador para copiar os logins dos bots.' }
+        $image = Invoke-Checked $docker @('inspect', '--format', '{{.Image}}', $supervisor) 'Não foi possível ler a imagem do navegador.'
+        $supervisorRunning = (Invoke-Checked $docker @('inspect', '--format', '{{.State.Running}}', $supervisor) 'Não foi possível ler o serviço do navegador.') -eq 'true'
+        $loginsContainer = "$projectName-logins-backup-$id"
+        try {
+            # O supervisor para primeiro: ligado, ele acordaria um navegador no meio da cópia.
+            if ($supervisorRunning) { Invoke-Checked $docker @('stop', $supervisor) 'Não foi possível pausar o serviço do navegador.' | Out-Null }
+            $machines = @(Invoke-Checked $docker @('ps', '--quiet', '--filter', 'label=zaizai.bot') 'Não foi possível listar os navegadores dos bots.')
+            if ($machines.Count -gt 0) {
+                Invoke-Checked $docker (@('stop', '-t', '30') + $machines) 'Não foi possível pausar os navegadores dos bots.' | Out-Null
+            }
+            $mounts = @()
+            foreach ($volume in $botVolumes) { $mounts += @('--volume', "${volume}:/bots/${volume}:ro") }
+            Invoke-Checked $docker (@('run', '--name', $loginsContainer, '--network', 'none', '--user', '0', '--entrypoint', 'tar') +
+                $mounts + @($image, '-C', '/bots', '-cf', '/tmp/logins.tar', '.')) 'O backup dos logins dos bots falhou.'
+            $logins = Join-Path $backupDir 'logins-dos-bots.tar'
+            Invoke-Checked $docker @('cp', "${loginsContainer}:/tmp/logins.tar", $logins) 'Não foi possível copiar os logins dos bots.'
+            if ((Get-Item -LiteralPath $logins -ErrorAction Stop).Length -eq 0) { throw 'O backup dos logins dos bots ficou vazio.' }
+            Write-Host "Logins de $($botVolumes.Count) bot(s) salvos."
+        } finally {
+            & $docker rm -f $loginsContainer 2>$null | Out-Null
+            if ($supervisorRunning) { Invoke-Checked $docker @('start', $supervisor) 'Não foi possível religar o serviço do navegador.' | Out-Null }
+        }
+    }
+
     if ($upstream) {
         Invoke-Checked $git @('merge', '--ff-only', '--no-overwrite-ignore', $upstream) 'O Git não conseguiu aplicar a atualização.'
         $newConfig = Read-ComposeConfig

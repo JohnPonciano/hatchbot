@@ -105,8 +105,8 @@ robôs), o bot para e indica o app do computador, que usa o navegador da própri
   que a sessão está aberta. As rotinas existentes aparecem em **Tarefas**.
 - Cada bot tem um perfil Chromium próprio: no volume `zaizai-profiles-<id do bot>` com o supervisor, ou numa pasta de
   `browser-profiles` no serviço único. Cookies e logins sobrevivem a reinícios e atualizações.
-- **Backup incompleto.** `update.sh` e `update.ps1` copiam só o volume antigo, `browser-profiles`. Copie à parte os
-  volumes `zaizai-profiles-*` se quiser guardar os logins.
+- **Backup.** `update.sh` e `update.ps1` copiam os logins de cada bot. Em outras instalações, use o
+  [script de backup](instalacao.md#backup-dos-logins-dos-bots).
 - Ao parar, o serviço tem 30 segundos (`stop_grace_period`) para fechar cada
   navegador e gravar o perfil.
 - Se o contêiner cair sem fechar o Chromium, as travas antigas (`Singleton*`) são

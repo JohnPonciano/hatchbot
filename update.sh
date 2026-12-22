@@ -21,6 +21,7 @@ fail() {
 }
 
 install_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+backup_logins="$install_dir/deploy/backup-logins.sh"
 project_option=
 external_backup=
 use_git=true
@@ -195,6 +196,10 @@ if [[ -n "$browser_container" ]]; then
         restart_browser=false
     fi
 fi
+
+# Os logins de cada bot ficam em volumes próprios, criados pelo supervisor fora do compose.yaml.
+bash "$backup_logins" --project "$project" "$backup_dir/logins-dos-bots.tar" ||
+    fail 'O backup dos logins dos bots falhou.'
 
 if [[ -n "$revision" ]]; then
     git merge --ff-only --no-overwrite-ignore "$revision" || fail 'O Git não conseguiu aplicar a atualização.'
