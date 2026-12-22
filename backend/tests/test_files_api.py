@@ -3,7 +3,9 @@
 import io
 from uuid import uuid4
 
+import pytest
 from docx import Document
+from fastapi import HTTPException
 from openpyxl import load_workbook
 from pypdf import PdfReader
 
@@ -38,6 +40,18 @@ def test_markdown_leaves_no_syntax_behind():
     text = "\n".join(paragraph.text for paragraph in document.paragraphs)
     assert "```" not in text and "](" not in text and "    return a + b" in text
     assert "```" not in PdfReader(io.BytesIO(office.build("pdf", TEXT, [])[0])).pages[0].extract_text()
+
+
+def test_table_keeps_every_column_or_refuses():
+    # Depois da API: as rotas são registradas no fim dela.
+    from app import files_api
+
+    assert files_api.table('"Descrição, com, vírgulas";Valor\nPlano;10\n') == [
+        ["Descrição, com, vírgulas", "Valor"], ["Plano", "10"]]
+    wide = ",".join(["x"] * (office.MAX_COLUMNS + 1))
+    with pytest.raises(HTTPException) as refused:
+        files_api.table(wide)
+    assert refused.value.status_code == 422
 
 
 @needs_database

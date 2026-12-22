@@ -2,6 +2,7 @@
 
 import csv
 import logging
+import re
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -29,10 +30,11 @@ def decode(data: bytes) -> str:
 
 
 def table(text: str) -> list[list[str]]:
-    head = text.split("\n", 1)[0]
+    # Vírgula dentro de aspas faz parte do nome da coluna, não separa.
+    head = re.sub(r'"[^"]*"', "", text.split("\n", 1)[0])
     delimiter = max((",", ";", "\t"), key=head.count)
     rows = list(csv.reader(text.splitlines(keepends=True), delimiter=delimiter))
-    if len(rows) > office.MAX_ROWS:
+    if len(rows) > office.MAX_ROWS or max(map(len, rows), default=0) > office.MAX_COLUMNS:
         raise HTTPException(422, "A tabela é grande demais para virar Excel. Baixe o arquivo original.")
     return rows
 

@@ -128,12 +128,14 @@ export function rowOf(item: JsonRecord): Row | undefined {
   }
 }
 
+const PAGING = /^(has_?more(items)?|(next|prev|previous|start|end)?_?(page|cursor|page_?token|url)|page_?size|per_?page|total(_?\w+)?|\w*_?count|limit|offset|object|kind|type|etag|request_?id|incomplete_results|success|ok)$/i
+
 /** A lista principal de uma resposta como {"results": […], "has_more": false}. */
 export function mainList(data: JsonRecord | Json[]): JsonRecord[] | undefined {
   const lists = Array.isArray(data) ? [data] : Object.values(data).filter(value => Array.isArray(value))
   const [list, ...others] = lists as Json[][]
-  if (!list || others.some(other => other.length)) return undefined
+  if (!list || others.length) return undefined
   // Só vira lista quando o resto do objeto é detalhe de paginação, não conteúdo.
-  if (!Array.isArray(data) && Object.values(data).some(value => isRecord(value) || typeof value === 'string' && value.length > 60 && !isLink(value))) return undefined
+  if (!Array.isArray(data) && Object.entries(data).some(([key, value]) => value !== list && !PAGING.test(key))) return undefined
   return list.every(isRecord) ? list as JsonRecord[] : undefined
 }

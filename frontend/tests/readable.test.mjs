@@ -25,6 +25,9 @@ test('compromisso e e-mail viram linhas com título, data e link seguro', () => 
 test('acha a lista principal sem esconder o resto do conteúdo', () => {
   assert.equal(mainList({ results: [{ a: 1 }], has_more: false }).length, 1)
   assert.equal(mainList({ results: [{ a: 1 }], author: { name: 'Ana' } }), undefined)
+  assert.equal(mainList({ taskLists: [], hasMoreItems: false, next_cursor: null, total: 0 }).length, 0)
+  // E-mail curto sem anexo: a lista vazia não pode esconder a mensagem.
+  assert.equal(mainList({ id: '1', subject: 'Oi', from: 'a@b.c', attachments: [], body: 'Tudo bem?' }), undefined)
   assert.equal(mainList(['a', 'b']), undefined)
 })
 
