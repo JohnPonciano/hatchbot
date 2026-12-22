@@ -13,6 +13,8 @@ import zipfile
 from collections.abc import Iterator, Sequence
 from typing import Any
 
+from .markdown_blocks import BOLD, blocks, plain
+
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -265,68 +267,8 @@ def read_text(mime: str, data: bytes, limit: int) -> str:
 # ---------------------------------------------------------------- geração
 
 Cell = str | int | float | bool | None
-TABLE_ROW = re.compile(r"^\s*\|(.*)\|\s*$")
-TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
-HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
-BULLET = re.compile(r"^(\s*)[-*•]\s+(.*)$")
-NUMBERED = re.compile(r"^(\s*)\d{1,3}[.)]\s+(.*)$")
-BOLD = re.compile(r"\*\*(.+?)\*\*")
 # Fórmulas que chamam programas ou buscam dados de fora não entram como fórmula, só como texto.
 RISKY_FORMULA = re.compile(r"(?i)\||\b(cmd|powershell|mshta|dde|webservice|call|register|exec)\b")
-
-
-def blocks(text: str) -> Iterator[tuple[str, Any]]:
-    """O markdown do bot em blocos: ("heading", (nível, texto)), ("bullet", (nível, texto)),
-    ("number", (nível, texto)), ("table", linhas), ("text", parágrafo) e ("break", None)."""
-    lines = text.replace("\r\n", "\n").split("\n")
-    index = 0
-    paragraph: list[str] = []
-
-    def flush() -> Iterator[tuple[str, Any]]:
-        if paragraph:
-            yield "text", " ".join(part.strip() for part in paragraph)
-            paragraph.clear()
-
-    while index < len(lines):
-        line = lines[index]
-        if TABLE_ROW.match(line):
-            yield from flush()
-            rows: list[list[str]] = []
-            while index < len(lines) and TABLE_ROW.match(lines[index]):
-                if not TABLE_RULE.match(lines[index]):
-                    inner = TABLE_ROW.match(lines[index])
-                    assert inner is not None
-                    rows.append([cell.strip() for cell in inner.group(1).split("|")])
-                index += 1
-            if rows:
-                yield "table", rows
-            continue
-        stripped = line.strip()
-        heading = HEADING.match(stripped)
-        bullet = BULLET.match(line)
-        numbered = NUMBERED.match(line)
-        if not stripped:
-            yield from flush()
-        elif stripped in ("---", "***", "___"):
-            yield from flush()
-            yield "break", None
-        elif heading:
-            yield from flush()
-            yield "heading", (len(heading.group(1)), heading.group(2).strip())
-        elif bullet:
-            yield from flush()
-            yield "bullet", (min(len(bullet.group(1)) // 2, 3), bullet.group(2).strip())
-        elif numbered:
-            yield from flush()
-            yield "number", (min(len(numbered.group(1)) // 2, 3), numbered.group(2).strip())
-        else:
-            paragraph.append(line)
-        index += 1
-    yield from flush()
-
-
-def plain(text: str) -> str:
-    return BOLD.sub(r"\1", text)
 
 
 def sheet_cell(value: Cell) -> Cell:
@@ -458,6 +400,11 @@ def build_docx(text: str, sheets: Sequence[dict[str, Any]]) -> bytes:
             docx_table(document, value)
         elif kind == "break":
             document.add_page_break()
+        elif kind == "code":
+            run = document.add_paragraph(style="No Spacing").add_run(value + "\n")
+            run.font.name, run.font.size = "Consolas", Pt(9)
+        elif kind == "quote":
+            add_runs(document.add_paragraph(style="Quote"), value)
         else:
             add_runs(document.add_paragraph(), value)
     for sheet in sheets:
@@ -511,11 +458,11 @@ def build_pdf(text: str, sheets: Sequence[dict[str, Any]]) -> bytes:
         # Sem a fonte DejaVu, só cabe latin-1: o resto vira "?" em vez de quebrar o arquivo.
         return value if unicode_font else value.encode("latin-1", "replace").decode("latin-1")
 
-    def write(content: str, size: float = 11, indent: float = 0, prefix: str = "") -> None:
+    def write(content: str, size: float = 11, indent: float = 0, prefix: str = "", raw: bool = False) -> None:
         pdf.set_text_color(30, 45, 50)
         pdf.set_font(family, "", size)
         pdf.set_x(pdf.l_margin + indent)
-        pdf.multi_cell(0, size * 0.55, fit(prefix + content.replace("__", "_")), markdown=True,
+        pdf.multi_cell(0, size * 0.55, fit(prefix + (content if raw else content.replace("__", "_"))), markdown=not raw,
                        new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     def table(rows: Sequence[Sequence[Cell]]) -> None:
@@ -555,7 +502,7 @@ def build_pdf(text: str, sheets: Sequence[dict[str, Any]]) -> bytes:
         elif kind == "break":
             pdf.add_page()
         else:
-            write(value)
+            write(value, 9 if kind == "code" else 11, indent=6 if kind in ("code", "quote") else 0, raw=kind == "code")
             pdf.ln(2)
             counter = 0
     for sheet in sheets:
@@ -587,7 +534,9 @@ def build_pptx(text: str) -> bytes:
             slides[-1][1].append((value[0], plain(value[1])))
         elif kind == "table":
             slides[-1][1].extend((0, table_line(row)) for row in value)
-        elif kind == "text":
+        elif kind == "code":
+            slides[-1][1].extend((0, line) for line in value.split("\n") if line.strip())
+        elif kind in ("text", "quote"):
             slides[-1][1].append((0, plain(value)))
     deck.slide_width, deck.slide_height = Inches(40 / 3), Inches(7.5)
     ink, paper, teal, mint = "102B35", "F6F5EF", "00796D", "9CF2CD"

@@ -7,9 +7,12 @@ import {
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
 import { Markdown } from './Markdown'
+import { ReplyText } from './ToolData'
+import { FilePreview } from './FilePreview'
+import { conversationFiles } from './FileView'
 import { ClearContextDialog, ContextMeter } from './ChatContext'
 import type { ChatContextUsage, ChatState } from './api'
-import type { AlertPayload, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, MemoryProposalPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, ShowCardPayload, Task, User, WatchProposal } from './api'
+import type { AlertPayload, Attachment, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, MemoryProposalPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, ShowCardPayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { RoutineCard, RoutineDialog, RoutineForm, scheduleLabel } from './Routines'
 import { AccessCard, BrowsePermissionCard } from './Access'
@@ -455,6 +458,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [plusOpen, setPlusOpen] = useState(false)
   const [delegating, setDelegating] = useState(false)
   const [plugins, setPlugins] = useState<string[]>(() => bot.default_plugins ?? [])
+  const [openFile, setOpenFile] = useState<Attachment>()
   // Modo agente fica ligado por padrão em cada bot; desligar fica lembrado só para aquele bot.
   const agentKey = `zz-agent-off:${bot.id}`
   const [agentMode, setAgentModeState] = useState(() => bot.id !== HANNI.id && localStorage.getItem(agentKey) !== '1')
@@ -767,6 +771,8 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const suggestedReplies = suggestionsOf(latestReply)
 
   return <section className="chat" aria-label={`Conversa com ${bot.name}`}>
+    {openFile && <FilePreview file={openFile} files={conversationFiles(messages, openFile)} open={setOpenFile} close={() => setOpenFile(undefined)}
+      ask={file => { setDraft(`Mude o arquivo ${file.name}: `); input.current?.focus() }} />}
     <div className="chat-scroll" ref={scroll}>
       <div className="chat-inner">
         {!ready ? <p className="loading">Carregando conversa…</p> : messages.length === 0
@@ -828,7 +834,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                         report={report} onChanged={() => { void refresh(); onSent() }} />
                     : isUserExtras(message.payload) && (message.role === 'user' || Boolean(message.payload.attachments?.length))
                       ? <div className="bubble-stack">
-                        <MessageExtras extras={message.payload} />
+                        <MessageExtras extras={message.payload} openFile={setOpenFile} />
                         {message.content && <div className="bubble">
                           {message.payload.source === 'voice' && <Mic size={14} className="voice-mark" aria-label="Mensagem de voz" />}
                           {withMentions(message.content, names)}
@@ -922,19 +928,19 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                           }} />
                         : isBuiltin(message.payload)
                           ? <div className="bubble-stack builtin-stack">
-                            <div className="bubble"><Markdown text={message.content} /></div>
+                            <div className="bubble"><ReplyText text={message.content} /></div>
                             <BuiltinOutput payload={message.payload} />
                           </div>
                         : message.payload && 'econ' in message.payload
                           ? <div className="bubble-stack econ-stack">
-                            <div className="bubble"><Markdown text={message.content} /></div>
+                            <div className="bubble"><ReplyText text={message.content} /></div>
                             <span className="econ-badge" title={message.payload.reason ? `Modo econômico: ${message.payload.reason}` : 'Modo econômico'}>
                               <Leaf size={12} /> Modo econômico
                             </span>
                           </div>
                           : <div className="bubble">
                             {message.payload && 'source' in message.payload && message.payload.source === 'voice' && <Mic size={14} className="voice-mark" aria-label="Fala da ligação" />}
-                            {message.role === 'assistant' ? <Markdown text={message.content} /> : withMentions(message.content, names)}
+                            {message.role === 'assistant' ? <ReplyText text={message.content} /> : withMentions(message.content, names)}
                           </div>}
                   {message.proposal_id && message.run_at && <div className="proposal">
                     <div className="proposal-heading"><CalendarClock size={18} /><strong>Rechecar leads do CRM</strong></div>
@@ -1033,7 +1039,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
         onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true) } }}
         onDragLeave={() => setDragging(false)}
         onDrop={event => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) uploads.add(event.dataTransfer.files) }}>
-        <ComposerExtras files={uploads.files} plugins={plugins} appName={appName} agent={agentMode}
+        <ComposerExtras openFile={setOpenFile} files={uploads.files} plugins={plugins} appName={appName} agent={agentMode}
           onRemoveFile={uploads.remove} onRemovePlugin={togglePlugin} onAgentOff={() => setAgentMode(false)} />
         <button type="button" className={`composer-plus ${plusOpen ? 'open' : ''}`} title="Adicionar fotos, arquivos e plugins" aria-label="Adicionar fotos, arquivos e plugins"
           aria-haspopup="menu" aria-expanded={plusOpen} onClick={() => setPlusOpen(value => !value)}><Plus size={18} /></button>
