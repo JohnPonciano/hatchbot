@@ -97,3 +97,12 @@ export function checkTargetLabel(target: string) {
     return target
   }
 }
+
+export const skillLabels: Record<string, string> = {
+  'verificacao-e-parada': 'Verificação e parada segura',
+  'navegador-eficiente': 'Navegador eficiente',
+  'triagem-caixa-de-entrada': 'Triagem de caixa de entrada',
+  'briefing-diario': 'Briefing diário',
+  'pesquisa-confiavel': 'Pesquisa confiável',
+  'escrita-google-segura': 'Escrita no Google segura',
+}

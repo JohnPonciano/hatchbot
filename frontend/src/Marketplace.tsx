@@ -4,21 +4,13 @@ import type { FormEvent, ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import type { Bot, BotInput, SkillInfo, TemplateCatalog, TemplateListing, TemplatePackage } from './api'
 import { Creature } from './Egg'
-import { focuses, modelTiers, tones } from './catalog'
+import { focuses, modelTiers, tones, skillLabels } from './catalog'
 import { starterBots } from './starterBots'
 import { SkillPicker } from './Bots'
 
 type Tool = TemplateCatalog['tools'][number]
 type Shelf = 'agentes' | 'skills'
 
-const SKILL_LABELS: Record<string, string> = {
-  'verificacao-e-parada': 'Verificação e parada segura',
-  'navegador-eficiente': 'Navegador eficiente',
-  'triagem-caixa-de-entrada': 'Triagem de caixa de entrada',
-  'briefing-diario': 'Briefing diário',
-  'pesquisa-confiavel': 'Pesquisa confiável',
-  'escrita-google-segura': 'Escrita no Google segura',
-}
 
 type TemplateSelection = { template: TemplatePackage; listing?: TemplateListing }
 const maxTemplateBytes = 24 * 1024
@@ -164,7 +156,7 @@ function SkillInstallDialog({ skill, bots, onClose, onDone, onError }: {
     }
   }
 
-  return <TemplateDialog title={`Skill: ${SKILL_LABELS[skill.id] ?? skill.id}`} close={onClose}>
+  return <TemplateDialog title={`Skill: ${skillLabels[skill.id] ?? skill.id}`} close={onClose}>
     <form className="login-form template-form skill-install-dialog" onSubmit={submit}>
       <p className="template-help">{skill.description}</p>
       <fieldset className="template-tool-picker"><legend>O que você quer fazer?</legend>
@@ -417,7 +409,7 @@ export function Marketplace({ bots, openBot, onExpired }: {
           {skillCatalog.map(skill => <li className="template-card" key={skill.id}>
             <div className="template-card-heading">
               <span className="plugin-icon"><Sparkles size={20} /></span>
-              <div><h3>{SKILL_LABELS[skill.id] ?? skill.id}</h3>
+              <div><h3>{skillLabels[skill.id] ?? skill.id}</h3>
                 <p className="template-help">{skill.universal ? 'sempre ligada' : skill.id}</p></div>
             </div>
             <p className="template-card-description">{skill.description}</p>

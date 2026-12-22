@@ -9,7 +9,7 @@ import type { Category, Tool } from './pluginApps'
 import { labelOf } from './readable'
 import './tools.css'
 
-function Logo({ tool }: { tool: Tool }) {
+export function Logo({ tool }: { tool: Tool }) {
   return tool.logo ? <span className="tool-logo"><img src={tool.logo} alt="" width={24} height={24} /></span>
     : <span className="tool-logo letter" style={{ background: tool.color }} aria-hidden="true">{tool.name[0].toUpperCase()}</span>
 }
