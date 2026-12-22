@@ -54,6 +54,7 @@ export const actions: Record<string, string> = {
   'settings.workstation_job_timeout': 'Mudou o timeout do agente de código',
   'settings.llm_timeout': 'Mudou o timeout da IA',
   'settings.credit_unit_usd': 'Mudou o custo por crédito',
+  'settings.daily_cost_alert_usd': 'Mudou o aviso de custo diário',
 }
 
 /** "há 5 min", "há 3 dias"... para a última atividade. */

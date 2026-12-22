@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, signupSources } from './api'
 import type { DayPoint, PlatformCosts, PlatformMetrics } from './api'
+import './platformCost.css'
 
 const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
 const compact = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 })
@@ -155,6 +156,14 @@ export function PlatformOverviewView({ data, openCompany, openSignups }: {
   const [table, setTable] = useState(false)
 
   return <div className="platform-overview">
+    {data.cost.items.length > 0 && <section className="platform-section platform-cost" role="status">
+      <h2><AlertTriangle size={16} aria-hidden /> Custo de IA acima do limite</h2>
+      <ul>{data.cost.items.map(item => <li key={`${item.company_id}${item.day}`}>
+        <button type="button" className="link-button" onClick={() => openCompany(item.company_id)}>{item.name}</button>
+        <span>{longDay.format(new Date(item.day))}</span><strong>{usd.format(item.usd)}</strong>
+      </li>)}</ul>
+      <p className="muted">Estimativa dos últimos 7 dias. O limite é {usd.format(data.cost.limit_usd)} por empresa e por dia, e nada foi bloqueado.</p>
+    </section>}
     <div className="usage-stats platform-kpis">
       <Kpi icon={<Sparkles size={15} />} label="IA principal"
         value={data.primary_ai.model ?? data.primary_ai.provider}
@@ -237,6 +246,10 @@ export function PlatformOverviewView({ data, openCompany, openSignups }: {
             detail={`${health.routines.active} ativas · ${health.routines.failing} com erro · ${health.routines.late} atrasadas`} />
           <Health ok={errorRate < 0.05} warn={errorRate < 0.2} label="Provedores de IA"
             detail={`${percent.format(errorRate)} das chamadas com erro em 30 dias`} />
+          <Health ok={data.reserve.configured && !data.reserve.answered && !data.reserve.failed} warn label="IA reserva"
+            detail={!data.reserve.configured ? 'não configurada: se a principal cair, os bots param'
+              : data.reserve.answered || data.reserve.failed ? `${number.format(data.reserve.answered)} respostas e ${number.format(data.reserve.failed)} falhas nas últimas 24h: a principal está instável`
+                : 'pronta, sem uso nas últimas 24h'} />
         </ul>
       </section>
 

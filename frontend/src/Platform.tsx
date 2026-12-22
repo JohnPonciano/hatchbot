@@ -233,7 +233,7 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
     signup_requests: '', registration: '', voice_enabled: '', workstation_enabled: '',
     email_provider: '', mail_from: '', public_url: '',
     voice_max_seconds: '', voice_call_max_minutes: '', workstation_job_timeout: '',
-    llm_timeout: '', credit_unit_usd: '',
+    llm_timeout: '', credit_unit_usd: '', daily_cost_alert_usd: '',
   })
 
   useEffect(() => {
@@ -276,6 +276,7 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
           workstation_job_timeout: settingsView.limits.workstation_job_timeout.configured?.toString() ?? '',
           llm_timeout: settingsView.limits.llm_timeout.configured?.toString() ?? '',
           credit_unit_usd: settingsView.limits.credit_unit_usd.configured ?? '',
+          daily_cost_alert_usd: settingsView.limits.daily_cost_alert_usd.configured ?? '',
         })
       }
     }).catch(failure => { if (!controller.signal.aborted) fail(failure) })
@@ -320,6 +321,7 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
         voice_call_max_minutes: num(controls.voice_call_max_minutes),
         workstation_job_timeout: num(controls.workstation_job_timeout),
         llm_timeout: num(controls.llm_timeout), credit_unit_usd: num(controls.credit_unit_usd),
+        daily_cost_alert_usd: num(controls.daily_cost_alert_usd),
       })
       setSettings(updated)
     }, 'Configurações da plataforma atualizadas.')
@@ -431,6 +433,7 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
           {numberField('Timeout do agente de código (seg)', 'workstation_job_timeout', `Agora: ${settings.limits.workstation_job_timeout.value}`)}
           {numberField('Timeout da IA do servidor (seg)', 'llm_timeout', `Agora: ${settings.limits.llm_timeout.value}`, '0.1')}
           {numberField('Custo por crédito (US$)', 'credit_unit_usd', `Agora: ${settings.limits.credit_unit_usd.value}`, '0.0001')}
+          {numberField('Avisar quando uma empresa passar de (US$ por dia)', 'daily_cost_alert_usd', `Agora: ${settings.limits.daily_cost_alert_usd.value}. 0 desliga o aviso`, '0.1')}
           <button className="secondary">Salvar configurações para todas as empresas</button>
         </form>
       </>}

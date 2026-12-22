@@ -1,0 +1,9 @@
+/* Aviso de custo diário na Plataforma. */
+.platform-cost { padding: 16px; border: 1px solid #fbbf2466; border-radius: 16px; }
+.platform-cost h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.platform-cost h2 svg { color: #fcd34d; }
+.platform-cost ul { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
+.platform-cost li { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .9rem; }
+.platform-cost li span { color: var(--muted); }
+.platform-cost li strong { margin-left: auto; }
+.platform-cost p { margin: 0; font-size: .8rem; }

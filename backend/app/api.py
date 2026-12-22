@@ -41,7 +41,7 @@ from starlette.requests import Request
 
 from . import (
     access,
-    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, desktop, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
+    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, cost_guard, credits, desktop, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
     signups, spaces,
     password_recovery,
     templates, usage, voice, watch, workstation,
@@ -2612,6 +2612,7 @@ def platform_costs(conn: DB, user: PlatformAdmin) -> dict:
 def platform_metrics(conn: DB, user: PlatformAdmin) -> dict:
     with conn.transaction():
         data = platform_tools.metrics(conn, usage.TIMEZONE)
+        data |= {"cost": cost_guard.alerts(conn, usage.TIMEZONE), "reserve": cost_guard.reserve_status(conn)}
         own_credits = credits.public_status(
             conn, user.company_id, user.id, uses_own_ai(conn, user)
         )
@@ -2980,6 +2981,8 @@ def _settings_view(conn: Connection) -> dict:
                 "configured": platform.get_setting(conn, "credit_unit_usd"),
                 "environment": os.getenv("CREDIT_UNIT_USD", "").strip() or None,
             },
+            "daily_cost_alert_usd": {
+                "value": cost_guard.daily_limit(), "configured": platform.get_setting(conn, "daily_cost_alert_usd")},
         },
     }
 
@@ -2999,6 +3002,7 @@ class PlatformSettingsInput(Payload):
     workstation_job_timeout: Annotated[int | None, Field(ge=60, le=3600)] = None
     llm_timeout: Annotated[float | None, Field(ge=5, le=300)] = None
     credit_unit_usd: Annotated[float | None, Field(gt=0, le=1)] = None
+    daily_cost_alert_usd: Annotated[float | None, Field(ge=0, le=10_000)] = None
 
 
 @router.get("/platform/settings")
@@ -3024,6 +3028,7 @@ def platform_settings_put(
         "workstation_job_timeout": str(payload.workstation_job_timeout) if payload.workstation_job_timeout is not None else None,
         "llm_timeout": str(payload.llm_timeout) if payload.llm_timeout is not None else None,
         "credit_unit_usd": str(payload.credit_unit_usd) if payload.credit_unit_usd is not None else None,
+        "daily_cost_alert_usd": None if payload.daily_cost_alert_usd is None else str(payload.daily_cost_alert_usd),
     }
     with conn.transaction():
         for key, value in values.items():

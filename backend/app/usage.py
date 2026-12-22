@@ -14,9 +14,12 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
+from . import events as product
 from .db import Connection
 
 TIMEZONE = os.getenv("CREDIT_TIMEZONE", "America/Sao_Paulo")
+# Rótulo da IA reserva no registro de uso (fallback.py).
+RESERVE = "reserva"
 LIMIT_KEYS = ("requests_limit", "requests_remaining", "tokens_limit", "tokens_remaining", "reset")
 
 # Cabeçalhos de rate limit de cada provedor, já normalizados para LIMIT_KEYS.
@@ -187,6 +190,8 @@ def save(
                 event.tokens_cache_write,
             ),
         )
+    if switched := sum(event.provider == RESERVE and event.status < 400 for event in events):
+        product.emit(conn, company_id, user_id, "provider_fallback", bot_id, calls=switched)
 
 
 def summary(conn: Connection, company_id: UUID, user_id: UUID | None) -> dict[str, Any]:

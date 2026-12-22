@@ -5,6 +5,7 @@ O painel de quem administra a instalação.
 Quem administra o ZaiZai vê a página **Plataforma** no menu, com estas abas:
 
 - **Visão geral:** empresas, pessoas ativas (dia, semana e mês), mensagens, chamadas de IA com taxa de erro e latência, créditos, receita e cadastros pendentes; gráficos dos últimos 30 dias (com tabela), empresas que mais usam, modelos de IA, por onde as pessoas conhecem o ZaiZai e a saúde do sistema (navegador dos bots, fila de tarefas, rotinas e provedores de IA).
+  Um aviso no topo lista as empresas que passaram do gasto diário estimado de IA nos últimos 7 dias. O limite vem de **Configurações** ou de `DAILY_COST_ALERT_USD` (padrão US$ 3, 0 desliga). Conta conversas e voz pagas pelo servidor, sem imagens e vídeos, e nada é bloqueado.
 - **Cadastros:** pedidos de acesso do site para aprovar ou recusar.
 - **Empresas:** filtro, nova empresa com convite de admin, franquia mensal, créditos de cortesia (valem 90 dias e não contam como receita), suspensão e a **ficha** de cada empresa: consumo do mês e dos últimos 6 meses, por bot, por pessoa e por nível; pessoas com última atividade, convites, bots, pacotes, anotações internas e histórico. Na ficha também dá para convidar alguém, desconectar todo mundo e abrir os erros da empresa.
 - **Usuários:** busca, última atividade, papel, super admin, desativar, desconectar e **Entrar como**.

@@ -835,7 +835,7 @@ export interface PlatformCosts {
 }
 
 export interface PlatformMetrics {
-  mail?: { provider: string | null; issue: string | null }
+  cost: { limit_usd: number; items: { company_id: string; name: string; day: string; usd: number }[] }; reserve: { configured: boolean; answered: number; failed: number }; mail?: { provider: string | null; issue: string | null }
   primary_ai: { provider: string; model: string | null; host: string | null }
   own_credits: { mode: CreditMode; month: CreditWindow; packs_left: number }
   kpis: {
@@ -1069,7 +1069,7 @@ export interface PlatformSettingsView {
     voice_call_max_minutes: { value: number; configured: number | null; environment: number | null }
     workstation_job_timeout: { value: number; configured: number | null; environment: number | null }
     llm_timeout: { value: number; configured: number | null; environment: number | null }
-    credit_unit_usd: { value: number; configured: string | null; environment: string | null }
+    credit_unit_usd: { value: number; configured: string | null; environment: string | null }; daily_cost_alert_usd: { value: number; configured: string | null }
   }
 }
 
@@ -1079,7 +1079,7 @@ export interface PlatformSettingsInput {
   email_provider: 'auto' | 'sendgrid' | 'smtp' | 'off' | null
   mail_from: string | null; public_url: string | null
   voice_max_seconds: number | null; voice_call_max_minutes: number | null
-  workstation_job_timeout: number | null; llm_timeout: number | null; credit_unit_usd: number | null
+  workstation_job_timeout: number | null; llm_timeout: number | null; credit_unit_usd: number | null; daily_cost_alert_usd: number | null
 }
 
 export const api = {

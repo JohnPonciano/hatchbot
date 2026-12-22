@@ -60,3 +60,15 @@ def delay_for(
         return min(retry_after + jitter, policy.max_delay + 5)
     exponential = policy.base_delay * (2 ** max(0, attempt - 1))
     return min(exponential + jitter, policy.max_delay)
+
+
+class RetryableFailure(Exception):
+    """Falha transitória de uma tentativa: o wrapper decide se repete e traduz no fim."""
+
+    def __init__(self, status: int | None, retry_after: str | None, cause: BaseException,
+                 *, unreachable: bool = False) -> None:
+        super().__init__(status)
+        self.status = status
+        self.retry_after = retry_after
+        self.cause = cause
+        self.unreachable = unreachable
