@@ -74,7 +74,10 @@ export function DataView({ data, depth = 0 }: { data: JsonRecord | Json[]; depth
 
 export function ToolArguments({ value }: { value: JsonRecord }) {
   // Cartões antigos podem vir sem arguments: nunca derrubar o chat por isso.
-  return Object.keys(value ?? {}).length ? <DataView data={{ ...value }} /> : null
+  const { inicio, ...others } = value ?? {}
+  // O banco reordena as chaves pelo tamanho: sem isto, "Até" vinha antes de "De".
+  const data = inicio === undefined ? others : { inicio, ...others }
+  return Object.keys(data).length ? <DataView data={data} /> : null
 }
 
 export function ToolResult({ text, failed }: { text: string; failed: boolean }) {
