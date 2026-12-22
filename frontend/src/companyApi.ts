@@ -1,0 +1,25 @@
+import { request } from './api'
+import type { Bot, BotInput } from './api'
+
+/** Ficha da empresa: o que todos os bots, de todas as pessoas, sabem do negócio. */
+export interface CompanyProfile {
+  segment: string; about: string; hours: string; contact: string; services: string; faq: string; tone: string
+}
+export interface CompanyCard { profile: CompanyProfile; filled: boolean; can_edit: boolean }
+export interface TeamSuggestion { role: string; why: string; picked: boolean; bot: BotInput }
+
+export const companyApi = {
+  card: () => request<CompanyCard>('/company/profile'),
+  saveCard: (body: CompanyProfile) => request<void>('/company/profile', { method: 'PUT', body }),
+  draftCard: (site: string, notes: string) =>
+    request<CompanyProfile>('/company/profile/draft', { method: 'POST', body: { site, notes } }),
+  team: () => request<TeamSuggestion[]>('/company/team'),
+  createTeam: (bots: BotInput[]) => request<Bot[]>('/company/team', { method: 'POST', body: { bots } }),
+  firstReply: (botId: string, message: string, note: string) =>
+    request<{ summary: string; draft: string }>('/company/first-reply', { method: 'POST', body: { bot_id: botId, message, note } }),
+  keepReply: (botId: string, message: string, draft: string) =>
+    request<void>('/company/first-reply/keep', { method: 'POST', body: { bot_id: botId, message, draft } }),
+  dailyRoutine: (botId: string, goal: string) => request<void>('/routines', {
+    method: 'POST', body: { bot_id: botId, action: 'run_goal', goal, interval_minutes: 1440, at: '08:00' },
+  }),
+}

@@ -51,7 +51,12 @@ async function session(context, name) {
       await page.getByRole('textbox', { name: 'E-mail' }).fill(email)
       await page.getByRole('textbox', { name: 'Senha' }).fill(password)
       await button('Entrar no ZaiZai').click()
-      await page.getByRole('complementary', { name: 'Bots e atalhos' }).waitFor()
+      // Quem ainda não tem bots cai no primeiro acesso.
+      const rail = page.getByRole('complementary', { name: 'Bots e atalhos' })
+      await rail.or(button('Pular por agora')).waitFor()
+      await page.waitForTimeout(400)
+      if (await button('Pular por agora').isVisible()) await button('Pular por agora').click()
+      await rail.waitFor()
     },
     async send(text) {
       await page.getByRole('textbox', { name: 'Mensagem' }).fill(text)
@@ -64,7 +69,10 @@ async function session(context, name) {
     },
     async hatch(name) {
       await button('Chocar novo bot').click()
+      const alone = button('Criar um bot do zero')
       const field = page.getByRole('textbox', { name: 'Nome do bot' })
+      await field.or(alone).waitFor()
+      if (await alone.isVisible()) await alone.click()
       await field.or(button('Começar')).waitFor()
       if (!await field.isVisible()) await button('Começar').click()
       await field.fill(name)
@@ -114,6 +122,49 @@ const journeys = {
     await dot.page.reload()
     await dot.log.getByRole('table', { name: 'Leads fora do CRM' }).last().waitFor()
     await dot.shot('persistiu')
+  },
+
+  async welcome(dot) {
+    // Empresa nova, com uma administradora que ainda não tem nada.
+    const email = `${unique('nova').toLowerCase()}@demo.local`
+    dot.sql(`WITH c AS (INSERT INTO companies (id, name, allow_external_ai, is_demo)
+               VALUES (gen_random_uuid(), 'Clínica Nova', true, true) RETURNING id)
+             INSERT INTO users (id, company_id, email, name, password_hash, role)
+             SELECT gen_random_uuid(), c.id, '${email}', 'Rosa', u.password_hash, 'admin' FROM c, users u WHERE u.email = 'ana@demo.local' LIMIT 1`)
+    await dot.page.goto(dot.base)
+    await dot.page.getByRole('textbox', { name: 'E-mail' }).fill(email)
+    await dot.page.getByRole('textbox', { name: 'Senha' }).fill('dot-demo-local')
+    await dot.button('Entrar no ZaiZai').click()
+    await dot.button('Começar').waitFor()
+    await dot.shot('chegada')
+    await dot.button('Começar').click()
+    await dot.page.getByRole('textbox', { name: /Com as suas palavras/ })
+      .fill('Somos uma clínica de estética no centro.\nLimpeza de pele R$ 180\nPeeling R$ 250\nSeg a sex, 9h às 18h')
+    await dot.shot('empresa')
+    await dot.button('Preencher ficha').click()
+    const services = dot.page.getByRole('textbox', { name: /Serviços ou produtos/ })
+    await services.waitFor()
+    dot.check((await services.inputValue()).includes('R$ 180'), 'a ficha não trouxe os preços')
+    await dot.shot('ficha')
+    await dot.button('Está certo').click()
+    await dot.page.getByRole('group', { name: 'Bots da equipe' }).waitFor()
+    await dot.shot('equipe')
+    await dot.button('Criar 3 bots').click()
+    await dot.page.getByRole('textbox', { name: 'Mensagem do cliente' }).fill('Oi! Quanto custa o peeling?')
+    await dot.button('Ver resposta').click()
+    const draft = dot.page.getByRole('textbox', { name: /Resposta de Lia/ })
+    await draft.waitFor()
+    dot.check((await draft.inputValue()).includes('R$ 250'), 'a resposta não usou o preço da ficha')
+    await dot.shot('resposta')
+    await dot.button('Aprovar').click()
+    await dot.button('Conversar com Lia').waitFor()
+    await dot.shot('conectar')
+    await dot.button('Conversar com Lia').click()
+    await dot.log.getByText('R$ 250').waitFor()
+    await dot.page.reload()
+    await dot.button('Chocar novo bot').waitFor()
+    dot.check(dot.sql(`SELECT count(*) FROM bots b JOIN users u ON u.id = b.user_id WHERE u.email = '${email}'`) === '3', 'a equipe não foi salva')
+    await dot.shot('pronto')
   },
 
   async tasks(dot) {

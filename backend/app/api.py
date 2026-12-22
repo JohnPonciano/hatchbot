@@ -2284,8 +2284,8 @@ def voice_call_setup(
         notes.append("Resumo do trecho antigo desta conversa:\n" + conversation["context_summary"][:1500])
     if docs.get("agents"):
         notes.append("Instruções gerais da pessoa (AGENTS.md):\n" + docs["agents"][:1500])
-    if docs.get("memory"):
-        notes.append("Memória curada pela pessoa (MEMORY.md):\n" + docs["memory"][:1500])
+    if curated := memory.curated(docs):
+        notes.append("Memória curada (ficha da empresa e MEMORY.md):\n" + curated[:6000])
     if mems:
         notes.append("Fatos guardados:\n" + "\n".join(f"- {item.text}" for item in mems[:20]))
     return VoiceCallSetup(
@@ -2542,7 +2542,7 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
         if row is None:
             raise HTTPException(404, "Bot não encontrado.")
         owner = IntegrationOwner(user.company_id, user.id)
-        integration = load_integration(conn, owner)
+        integration, card = load_integration(conn, owner), memory.company_text(conn, user.company_id)
     profile = BotProfile(**{k: v for k, v in row.items() if k != "id"}).with_skills()
     try:
         page = browser.page_snapshot(bot_id)
@@ -2558,7 +2558,7 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
         title=str(page.get("title", ""))[:300],
         # O fim da página costuma ser a conversa mais recente.
         text=str(page.get("text", ""))[-8000:],
-        note=payload.note,
+        note=payload.note, company=card,
     )
     with usage.recording() as calls:
         try:
@@ -3607,7 +3607,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     context = ChatContext(
         history=chat_history.messages(history, hist_limit, hist_chars),
         agent_doc=docs.get("agents", ""),
-        memory_doc=docs.get("memory", ""),
+        memory_doc=memory.curated(docs),
         context_summary=context_summary,
         related_chats=related_chats,
         recent_checks=[saved_check(**row) for row in checks],
@@ -3782,7 +3782,7 @@ def agui_run(
     context = ChatContext(
         history=chat_history.messages(history, hist_limit, hist_chars),
         agent_doc=docs.get("agents", ""),
-        memory_doc=docs.get("memory", ""),
+        memory_doc=memory.curated(docs),
         context_summary=conversation["context_summary"] or "",
         related_chats=related_chats,
         recent_checks=[saved_check(**row) for row in checks],
@@ -5038,9 +5038,11 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
 
 
 # Depois das dependências acima, que estas rotas importam.
+from .company_api import router as company_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
 from .plugins_api import router as plugins_router  # noqa: E402
 
 app.include_router(router)
 app.include_router(plugins_router)
 app.include_router(files_router)
+app.include_router(company_router)

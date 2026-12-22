@@ -25,7 +25,7 @@ from typing import Any
 from uuid import UUID
 
 
-from . import credits, usage
+from . import credits, memory, usage
 from .actions import campaign_failures, post
 from .db import Connection
 from .integrations import IntegrationOwner, load_integration, workspace_provider
@@ -591,6 +591,7 @@ def triage_one(conn: Connection, demo: bool) -> bool:
                 body=event["body"],
                 received_at=event["received_at"].isoformat(),
             ),
+            company=memory.company_text(conn, event["company_id"]),
             not_urgent_examples=examples,
         )
         build, byok = builder(

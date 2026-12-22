@@ -19,7 +19,7 @@ from pydantic import ValidationError
 import re
 from decimal import Decimal
 
-from . import access, attachments, autonomy, browser, credits, site_blocks, usage
+from . import access, attachments, autonomy, browser, credits, memory, site_blocks, usage
 from .actions import post
 from .autonomy import FINAL_WORDS
 from .db import Connection
@@ -420,6 +420,8 @@ class Run:
         elif self.wait_while_paused() == "stopped":
             return "stopped", ""
         provider = job.provider_factory()
+        with self.conn.transaction():
+            card = memory.company_text(self.conn, job.company_id)
         if opening and job.start_url and self.act(
             {"do": "navigate", "url": job.start_url}, f"Abrindo {host_of(job.start_url)}"
         ) == "stopped":
@@ -528,6 +530,7 @@ class Run:
                                 unavailable_scroll=unavailable,
                                 capture_page=job.capture_page,
                                 external_autonomy=free,
+                                company=card,
                             )
                         )
                         misses = 0

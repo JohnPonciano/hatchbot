@@ -2,12 +2,13 @@ import { Copy, KeyRound, Link2, ShieldCheck, UserPlus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
+import { CompanyCardEditor } from './CompanyCard'
 import type { InviteDetails, User, WorkspaceInfo, WorkspaceRole } from './api'
 
 const roles: Record<WorkspaceRole, string> = { admin: 'Administrador', member: 'Membro' }
 const inviteStatus = { pending: 'Pendente', accepted: 'Aceito', revoked: 'Cancelado', expired: 'Expirado' }
 const actions: Record<string, string> = {
-  workspace_created: 'Criou o workspace', invite_created: 'Gerou convite', invite_revoked: 'Cancelou convite',
+  workspace_created: 'Criou o workspace', 'company.profile': 'Editou a ficha', invite_created: 'Gerou convite', invite_revoked: 'Cancelou convite',
   invite_accepted: 'Aceitou convite', member_disabled: 'Suspendeu acesso', member_enabled: 'Reativou acesso',
   external_ai_enabled: 'Liberou IA externa', external_ai_disabled: 'Bloqueou IA externa',
   member_temporary_password: 'Gerou senha temporária',
@@ -137,6 +138,7 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
     </div>}
     {message && <p className="integration-success" role="status">{message}</p>}
     {!workspace ? !error && <p className="loading" role="status">Carregando workspace…</p> : <>
+      <CompanyCardEditor />
       <div className="admin-top">
         <form className="bot-editor login-form" onSubmit={invite}>
           <h2>Convidar pessoa</h2>

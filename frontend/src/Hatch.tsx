@@ -35,7 +35,7 @@ export function LookPicker({ value, onChange }: {
   </div>
 }
 
-function ConnectApps({ bot }: { bot: Bot }) {
+export function ConnectApps({ bot }: { bot: Bot }) {
   const { status } = useBrowserStatus(bot.id)
   const [open, setOpen] = useState<string | null>(null)
   return <>

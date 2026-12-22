@@ -1,0 +1,24 @@
+/* Primeiro acesso e ficha da empresa. */
+.welcome-body { flex: 1; width: min(100%, 640px); margin: 0 auto; padding: 4vh 24px 56px; }
+.welcome-body > .feedback { margin-bottom: 18px; }
+.company-fields { display: grid; gap: 14px; }
+:is(.company-fields, .welcome-body) .hatch-label :is(input, textarea) { width: 100%; margin: 0; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised); color: var(--text); font: inherit; font-size: .95rem; line-height: 1.5; }
+:is(.company-fields, .welcome-body) .hatch-label textarea { resize: vertical; }
+:is(.company-fields, .welcome-body) .hatch-label :is(input, textarea):focus { border-color: #777; outline: none; }
+.welcome-body .hatch-label small { color: var(--muted); }
+.welcome-body .hatch-label .welcome-draft { background: #1d2a24; border-color: #2f5a47; }
+.welcome-team { display: grid; gap: 8px; }
+.welcome-team .hatch-option { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; }
+.welcome-team .hatch-option[aria-pressed="false"] { opacity: .6; }
+.welcome-member { display: grid; gap: 2px; }
+.welcome-member strong { color: var(--text); font-size: .98rem; }
+.welcome-member small { margin-left: 4px; color: var(--muted); font-weight: 500; }
+.welcome-check { display: grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--line-strong); border-radius: 50%; }
+[aria-pressed="true"] > .welcome-check { border-color: #fff; background: #fff; color: #000; }
+.welcome-routine { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: 16px; cursor: pointer; }
+.welcome-routine input { width: 18px; height: 18px; margin-top: 2px; accent-color: #fff; }
+.welcome-routine span { display: grid; gap: 3px; }
+.welcome-routine strong { font-size: .92rem; font-weight: 600; }
+.welcome-routine strong svg { vertical-align: -2px; }
+.welcome-routine small { color: var(--muted); font-size: .82rem; line-height: 1.45; }
+.company-card { margin-bottom: 18px; }

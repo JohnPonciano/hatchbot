@@ -940,7 +940,7 @@ def run_background_task(
             message=routines.run_message(goal) if routine else goal,
             bot=bot, routine=routine, delegated=not routine, agent_mode=True,
             last_result=last, memories=memories, think=routine,
-            agent_doc=docs.get("agents", ""), memory_doc=docs.get("memory", ""),
+            agent_doc=docs.get("agents", ""), memory_doc=memory.curated(docs),
             context_summary=context_summary or "",
         )
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
