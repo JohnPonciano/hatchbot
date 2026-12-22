@@ -27,6 +27,8 @@ MAX_MACHINES = int(os.getenv("MACHINES_MAX", "12"))
 IDLE_SECONDS = int(os.getenv("MACHINE_IDLE_SECONDS", "300"))
 EGRESS_PROXY = os.getenv("MACHINE_EGRESS_PROXY", "http://browser-egress:9001")
 MACHINE_PORT = 9000
+# Abaixo dos 60 s que a API espera pelo supervisor.
+READY_SECONDS = float(os.getenv("MACHINE_READY_SECONDS", "40"))
 
 
 class UnixConnection(http.client.HTTPConnection):
@@ -171,9 +173,59 @@ def _legacy_volume() -> str | None:
     return None
 
 
+def _wait_ready(name: str) -> None:
+    """Só devolve a máquina quando o serviço dela responde. O Docker avisa "ligado" segundos antes
+    disso, e o primeiro pedido do bot batia numa porta fechada: "navegador indisponível"."""
+    deadline = time.monotonic() + READY_SECONDS
+    while True:
+        conn = http.client.HTTPConnection(name, MACHINE_PORT, timeout=3)
+        try:
+            conn.request("GET", "/health")
+            if conn.getresponse().status == 200:
+                return
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            conn.close()
+        if time.monotonic() > deadline:
+            raise HTTPException(504, "A máquina do bot ligou, mas o navegador não respondeu a tempo.")
+        time.sleep(0.3)
+
+
+def _discard(info: dict) -> None:
+    """Apaga o contêiner parado. Os logins ficam no volume do bot, que a próxima máquina reaproveita."""
+    client.request("DELETE", f"/containers/{info['Id']}?force=true")
+
+
 def ensure_machine(bot_id: str) -> dict:
-    name = machine_name(bot_id)
     info = _find(bot_id)
+    if info is not None and not (info.get("State") or {}).get("Running"):
+        # Máquina criada por uma versão anterior: sobe de novo com a imagem atual.
+        image, current = str(info.get("Image") or ""), _machine_image()
+        if image and current.startswith("sha256:") and image != current:
+            logger.info("máquina recriada com a imagem atual bot=%s", bot_id)
+            _discard(info)
+            info = None
+    try:
+        return _start_machine(bot_id, info)
+    except _StartFailed as exc:
+        # Contêiner preso a uma rede ou volume que o deploy trocou: recria uma vez.
+        logger.warning("máquina não ligou (%s); recriando bot=%s", exc, bot_id)
+        stuck = _find(bot_id)
+        if stuck is not None:
+            _discard(stuck)
+        try:
+            return _start_machine(bot_id, None)
+        except _StartFailed as again:
+            raise HTTPException(502, str(again)) from again
+
+
+class _StartFailed(Exception):
+    pass
+
+
+def _start_machine(bot_id: str, info: dict | None) -> dict:
+    name = machine_name(bot_id)
     if info is None:
         if len(_running()) >= MAX_MACHINES and not _evict_oldest_idle():
             raise HTTPException(503, "Limite de máquinas simultâneas atingido.")
@@ -212,8 +264,10 @@ def ensure_machine(bot_id: str) -> dict:
     if not state.get("Running"):
         status, _ = client.request("POST", f"/containers/{info['Id']}/start")  # type: ignore[index]
         if status not in (204, 304):
-            raise HTTPException(502, f"Não consegui ligar a máquina do bot (HTTP {status}).")
+            raise _StartFailed(f"Não consegui ligar a máquina do bot (HTTP {status}).")
     _touch(bot_id)
+    # Também quando já constava ligada: outro pedido pode tê-la ligado agora mesmo.
+    _wait_ready(name)
     return {"bot_id": bot_id, "url": f"http://{name}:{MACHINE_PORT}", "running": True}
 
 
