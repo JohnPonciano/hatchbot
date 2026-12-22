@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Check, Globe, Plug, ShieldCheck, X } from 'lucide-react'
 import { ToolResult } from './ToolData'
 import { api } from './api'
+import { loginUrl } from './pluginApps'
 import type { AccessPayload, BrowsePermissionPayload } from './api'
 
 type CardProps<T> = {
@@ -17,8 +18,8 @@ function useDecision({ approvalId, onChanged, report }: Omit<CardProps<unknown>,
     try {
       const result = await api.decide(approvalId, choice === 'reject' ? 'reject' : 'approve', undefined, choice === 'bot' ? 'bot' : 'once')
       if (result.connect) {
-        // Falta o login: vai ao Google e, na volta, a tarefa deste cartão continua.
-        const { url } = await api.connectGoogle(result.connect, approvalId)
+        // Falta o login: vai ao serviço e, na volta, a tarefa deste cartão continua.
+        const url = await loginUrl(result.connect, approvalId)
         window.location.assign(url)
         return
       }

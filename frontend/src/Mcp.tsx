@@ -252,7 +252,7 @@ export function McpSection() {
   const [adding, setAdding] = useState(false)
 
   const load = useCallback((signal?: AbortSignal) => api.mcpServers(signal)
-    .then(list => { if (!signal?.aborted) setServers(list) })
+    .then(list => { if (!signal?.aborted) setServers(list.filter(server => !server.app)) })
     .catch(failure => { if (!signal?.aborted) setError(errorMessage(failure)) }), [])
 
   useEffect(() => {
@@ -265,7 +265,7 @@ export function McpSection() {
     <header className="mcp-section-head">
       <div>
         <h2>Servidores MCP</h2>
-        <p className="page-intro">Dê ferramentas aos seus bots: conecte servidores MCP (Streamable HTTP). Ferramentas de leitura rodam direto; as que alteram algo pedem sua aprovação no chat. Depois, ligue o servidor nas configurações de cada bot.</p>
+        <p className="page-intro">Conecte uma ferramenta que não está no catálogo, pelo endereço do servidor MCP dela. Leitura roda direto; o que altera algo pede sua aprovação no chat. Depois, ligue o servidor nas configurações de cada bot.</p>
       </div>
       {!adding && <button className="secondary small" onClick={() => setAdding(true)}><Plug size={15} /> Adicionar servidor</button>}
     </header>

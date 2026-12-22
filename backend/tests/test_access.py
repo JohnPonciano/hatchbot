@@ -169,16 +169,24 @@ def test_mcp_server_is_linked_to_this_bot_only(database, monkeypatch):  # noqa: 
     bot_id, other = new_bot(ana), new_bot(ana, "Outro")
     company, user = owner_of(ana)
     owner = IntegrationOwner(company, user)
+
+    def servers(conn, bot):
+        return {key: name for key, name in access.missing(conn, owner, UUID(bot)).items()
+                if not key.startswith("app:")}
+
     with database() as conn:
+        # Sem nada conectado, o bot já pode oferecer o catálogo; o que exige cadastro prévio fica de fora.
+        offered = access.missing(conn, owner, UUID(bot_id))
+        assert offered["app:notion"] == "Notion" and "app:slack" not in offered and "app:github" not in offered
         server = conn.execute(
             """INSERT INTO mcp_servers (company_id, user_id, name, url, tools)
                VALUES (%s, %s, 'Loja', 'https://loja.example/mcp', '[]') RETURNING id""", (company, user),
         ).fetchone()["id"]
-        assert access.missing(conn, owner, UUID(bot_id)) == {f"mcp:{server}": "Loja"}
+        assert servers(conn, bot_id) == {f"mcp:{server}": "Loja"}
         with conn.transaction():
             access._link(conn, owner, UUID(bot_id), f"mcp:{server}")
-        assert access.missing(conn, owner, UUID(bot_id)) == {}
-        assert access.missing(conn, owner, UUID(other)) != {}
+        assert servers(conn, bot_id) == {}
+        assert servers(conn, other) == {f"mcp:{server}": "Loja"}
         with pytest.raises(access.AccessError):
             access._link(conn, IntegrationOwner(uuid4(), uuid4()), UUID(bot_id), f"mcp:{server}")
 

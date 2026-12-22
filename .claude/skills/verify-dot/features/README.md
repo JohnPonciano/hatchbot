@@ -23,8 +23,10 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 | Criação de bot | `Chocar novo bot`, o `+` da lateral | [Criar um bot](bot.md) |
 | Subagentes | conversa de um bot | [Dividir uma pesquisa](subagents.md) |
 | Pedido de acesso | conversa de um bot | [Conectar e autorizar no chat](access.md) |
+| Arquivos | arquivo da conversa ou da Biblioteca | [Painel lateral](files.md) |
+| Integrações | menu da conta | [Conectar ferramentas](integrations.md) |
 | Navegador do bot | conversa do bot → `Abrir navegador` | [Modo agente](agent.md) |
-| Perfil, Marketplace, Biblioteca, Notificações, Vigias, Integrações, Uso e limites | menu da conta | sem mapa |
+| Perfil, Marketplace, Biblioteca, Notificações, Vigias, Uso e limites | menu da conta | sem mapa |
 | Workspace | menu da conta, só administrador | sem mapa |
 | Plataforma | menu da conta, só superadministrador | sem mapa |
 

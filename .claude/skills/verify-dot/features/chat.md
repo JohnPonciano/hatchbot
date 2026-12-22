@@ -24,6 +24,7 @@ Sem jornada: anexos, voz, `Pensar`, `Buscar na web`, `Pesquisa profunda`, `Compa
 
 ## Armadilhas
 
+- Resultado de ferramenta e resposta só com dados aparecem em lista, tabela ou ficha, nunca em JSON.
 - O `mock` reconhece poucas frases. Uma pergunta diferente recebe uma resposta genérica, e
   isso não é bug.
 - `Enviar mensagem` fica desativado com o campo vazio ou enquanto o bot responde.

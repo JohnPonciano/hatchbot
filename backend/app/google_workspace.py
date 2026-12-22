@@ -316,7 +316,7 @@ def call(access_token: str, name: str, arguments: dict[str, Any]) -> str:
         if "recusou o acesso" in lowered or "exige login oauth" in lowered:
             raise WorkspaceError(
                 f"O Google recusou o acesso ao {product.label}. "
-                "A conexão expirou ou falta permissão: reconecte a conta em Plugins.") from exc
+                "A conexão expirou ou falta permissão: reconecte a conta em Integrações.") from exc
         raise WorkspaceError(f"{product.label}: {detail}") from exc
     raw = _raw_text(result)
     if result.get("isError"):
