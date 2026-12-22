@@ -52,11 +52,9 @@ async function session(context, name) {
       await page.getByRole('textbox', { name: 'Senha' }).fill(password)
       await button('Entrar no ZaiZai').click()
       // Quem ainda não tem bots cai no primeiro acesso.
-      const rail = page.getByRole('complementary', { name: 'Bots e atalhos' })
-      await rail.or(button('Pular por agora')).waitFor()
-      await page.waitForTimeout(400)
-      if (await button('Pular por agora').isVisible()) await button('Pular por agora').click()
-      await rail.waitFor()
+      // Quem já tem vê as novidades, uma vez em cada navegador novo.
+      await button('Pular por agora').or(button('Entendi')).click()
+      await page.getByRole('complementary', { name: 'Bots e atalhos' }).waitFor()
     },
     async send(text) {
       await page.getByRole('textbox', { name: 'Mensagem' }).fill(text)
@@ -165,6 +163,72 @@ const journeys = {
     await dot.button('Chocar novo bot').waitFor()
     dot.check(dot.sql(`SELECT count(*) FROM bots b JOIN users u ON u.id = b.user_id WHERE u.email = '${email}'`) === '3', 'a equipe não foi salva')
     await dot.shot('pronto')
+  },
+
+  async spaces(dot) {
+    // Duas pessoas da mesma empresa: Rosa cria o espaço, Caio entra em outro navegador.
+    const tag = unique('esp').toLowerCase()
+    dot.sql(`WITH c AS (INSERT INTO companies (id, name, allow_external_ai, is_demo)
+               VALUES (gen_random_uuid(), 'Loja ${tag}', true, true) RETURNING id)
+             INSERT INTO users (id, company_id, email, name, password_hash, role)
+             SELECT gen_random_uuid(), c.id, p.login || '-${tag}@demo.local', p.name, u.password_hash, p.role FROM c, users u,
+               (VALUES ('rosa', 'Rosa', 'admin'), ('caio', 'Caio', 'member')) p (login, name, role) WHERE u.email = 'ana@demo.local'`)
+    await dot.login(`rosa-${tag}@demo.local`)
+    await dot.hatch('Lia')
+    await dot.send('Oi, só eu leio isto')
+    await dot.log.getByText('Aqui é Lia').or(dot.log.locator('.message.assistant')).first().waitFor()
+    await dot.menu('Novidades')
+    await dot.page.waitForTimeout(400)
+    await dot.shot('novidades')
+    await dot.button('Criar um espaço').click()
+    await dot.button('Novo espaço').click()
+    await dot.page.getByRole('textbox', { name: 'Nome' }).fill('Atendimento')
+    await dot.page.getByRole('checkbox', { name: /Caio/ }).check()
+    await dot.shot('novo-espaco')
+    await dot.button('Criar e abrir').click()
+    await dot.button('Atendimento').waitFor()
+    dot.check(!(await dot.page.getByRole('list').getByRole('button', { name: /^Lia/ }).isVisible()), 'o bot pessoal apareceu no espaço')
+    await dot.button('Atendimento').click()
+    await dot.page.getByRole('dialog').getByRole('button', { name: /Meus bots/ }).click()
+    const lia = dot.page.getByRole('list').getByRole('button', { name: /Lia/ })
+    await lia.click({ button: 'right' })
+    await dot.page.getByRole('menuitem', { name: 'Levar para um espaço' }).click()
+    await dot.page.getByRole('radio', { name: /Mover/ }).check()
+    await dot.page.waitForTimeout(400)
+    await dot.shot('mover')
+    await dot.button('Mover bot').click()
+    await dot.button('Abrir Atendimento').click()
+    await dot.page.getByRole('list').getByRole('button', { name: /Lia/ }).waitFor()
+
+    const other = await dot.page.context().browser().newContext({ viewport: { width: 390, height: 844 } })
+    const phone = await other.newPage()
+    await phone.goto(dot.base)
+    await phone.getByRole('textbox', { name: 'E-mail' }).fill(`caio-${tag}@demo.local`)
+    await phone.getByRole('textbox', { name: 'Senha' }).fill('dot-demo-local')
+    await phone.getByRole('button', { name: 'Entrar no ZaiZai' }).click()
+    await phone.getByRole('button', { name: 'Pular por agora' }).click()
+    await phone.getByRole('button', { name: 'Abrir bots e atalhos' }).click()
+    await phone.getByRole('button', { name: 'Meus bots' }).click()
+    await phone.waitForTimeout(500)
+    await phone.screenshot({ path: `${dot.folder}/celular-espacos.png` })
+    await phone.getByRole('dialog').getByRole('button', { name: /Atendimento/ }).click()
+    await phone.getByRole('button', { name: 'Atendimento' }).waitFor({ state: 'attached' })
+    if (!(await phone.getByRole('list').getByRole('button', { name: /Lia/ }).isVisible())) {
+      await phone.getByRole('button', { name: 'Abrir bots e atalhos' }).click()
+    }
+    await phone.getByRole('list').getByRole('button', { name: /Lia/ }).click()
+    await phone.getByText('Oi, só eu leio isto').first().waitFor()
+    await phone.getByRole('textbox', { name: 'Mensagem' }).fill('Caio aqui, cheguei')
+    await phone.getByRole('button', { name: 'Enviar mensagem' }).click()
+    await phone.waitForTimeout(1200)
+    await phone.screenshot({ path: `${dot.folder}/celular-conversa.png` })
+    await other.close()
+
+    await dot.page.getByRole('list').getByRole('button', { name: /Lia/ }).click()
+    await dot.log.getByText('Caio aqui, cheguei').first().waitFor()
+    await dot.page.locator('.message-author', { hasText: 'Caio' }).waitFor()
+    await dot.shot('conversa-da-equipe')
+    dot.check(dot.sql(`SELECT count(*) FROM bots b JOIN team_spaces t ON t.owner_id = b.user_id JOIN companies c ON c.id = t.company_id WHERE c.name = 'Loja ${tag}'`) === '1', 'o bot não foi para o espaço')
   },
 
   async tasks(dot) {

@@ -22,3 +22,6 @@
 .welcome-routine strong svg { vertical-align: -2px; }
 .welcome-routine small { color: var(--muted); font-size: .82rem; line-height: 1.45; }
 .company-card { margin-bottom: 18px; }
+
+.company-missing { margin: 0; padding: 10px 12px; border-radius: 12px; background: #fbbf2414; color: #fcd34d; font-size: .84rem; line-height: 1.45; }
+.hatch-top .text-button, .welcome-skip { white-space: nowrap; }

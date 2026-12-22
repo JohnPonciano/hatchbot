@@ -142,10 +142,10 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
         {step === 'source' && <form onSubmit={event => { event.preventDefault(); void read() }}>
           <h1>O que a sua empresa faz?</h1>
           <p>Cole o site e a ZaiZai preenche a ficha. Não tem site? Escreva do seu jeito, ou cole a tabela de preços.</p>
-          <label className="hatch-label">Site <small>opcional</small>
+          <label className="hatch-label"><span>Site <small>opcional</small></span>
             <input className="hatch-input" inputMode="url" autoCapitalize="none" placeholder="suaempresa.com.br" maxLength={2000} autoFocus
               value={site} onChange={event => setSite(event.target.value)} /></label>
-          <label className="hatch-label">Com as suas palavras <small>opcional, se colou o site</small>
+          <label className="hatch-label"><span>Com as suas palavras <small>opcional, se colou o site</small></span>
             <textarea rows={5} maxLength={8000} value={notes} onChange={event => setNotes(event.target.value)}
               placeholder={'Somos uma clínica de estética no centro.\nLimpeza de pele R$ 180\nSeg a sex, 9h às 18h'} /></label>
           <div className="hatch-actions">
@@ -187,10 +187,10 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
             <textarea rows={3} maxLength={2000} autoFocus required value={message} placeholder="Oi! Quanto custa e tem horário amanhã?"
               onChange={event => { setMessage(event.target.value); setDraft('') }} /></label>
           {draft && <>
-            <label className="hatch-label">Resposta de {lead.name} <small>pode editar</small>
+            <label className="hatch-label"><span>Resposta de {lead.name} <small>pode editar</small></span>
               <textarea className="welcome-draft" rows={5} maxLength={2000} value={draft} onChange={event => { setDraft(event.target.value); setCopied(false) }} /></label>
-            <label className="hatch-label">Quer mudar algo? <small>opcional</small>
-              <input value={note} maxLength={500} placeholder="Ex.: mais curta, e ofereça quinta às 15h" onChange={event => setNote(event.target.value)} /></label>
+            <label className="hatch-label"><span>Quer mudar algo? <small>opcional</small></span>
+              <input value={note} maxLength={500} placeholder="Ex.: mais curta e direta" onChange={event => setNote(event.target.value)} /></label>
           </>}
           <div className="hatch-actions">
             {draft ? <>

@@ -39,9 +39,9 @@ def metrics(conn: Connection, timezone: str) -> dict[str, Any]:
                (SELECT count(*) FROM companies WHERE NOT is_demo) AS companies,
                (SELECT count(*) FROM companies
                 WHERE NOT is_demo AND created_at >= now() - interval '30 days') AS companies_new,
-               (SELECT count(*) FROM users WHERE disabled_at IS NULL) AS users,
+               (SELECT count(*) FROM users WHERE disabled_at IS NULL AND NOT is_space) AS users,
                (SELECT count(*) FROM users
-                WHERE created_at >= now() - interval '30 days') AS users_new,
+                WHERE NOT is_space AND created_at >= now() - interval '30 days') AS users_new,
                (SELECT count(*) FROM users
                 WHERE last_seen_at >= now() - interval '1 day') AS dau,
                (SELECT count(*) FROM users
@@ -78,7 +78,7 @@ def metrics(conn: Connection, timezone: str) -> dict[str, Any]:
            SELECT d.day,
                   (SELECT count(*) FROM companies c
                    WHERE NOT c.is_demo AND {day('c.created_at')} = d.day) AS companies,
-                  (SELECT count(*) FROM users u WHERE {day('u.created_at')} = d.day) AS users,
+                  (SELECT count(*) FROM users u WHERE NOT u.is_space AND {day('u.created_at')} = d.day) AS users,
                   (SELECT count(*) FROM messages m
                    WHERE m.role = 'user' AND m.created_at >= d.day::timestamp AT TIME ZONE %(tz)s
                      AND m.created_at < (d.day + 1)::timestamp AT TIME ZONE %(tz)s) AS messages,
@@ -177,7 +177,7 @@ def company(conn: Connection, company_id: UUID, timezone: str) -> dict[str, Any]
                   u.last_seen_at,
                   EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id
                           AND s.expires_at > now() AND s.impersonator_id IS NULL) AS online
-           FROM users u WHERE u.company_id = %s
+           FROM users u WHERE u.company_id = %s AND NOT u.is_space
            ORDER BY u.disabled_at IS NOT NULL, u.role, lower(u.name)""",
         (company_id,),
     ).fetchall()
@@ -756,7 +756,7 @@ def impersonate(conn: Connection, actor_id: UUID, user_id: UUID, token_hash: str
         raise PlatformError(409, "Você já está na sua conta.")
     target = conn.execute(
         """SELECT u.email, u.company_id, u.platform_admin, u.disabled_at, c.suspended_at
-           FROM users u JOIN companies c ON c.id = u.company_id WHERE u.id = %s""",
+           FROM users u JOIN companies c ON c.id = u.company_id WHERE u.id = %s AND NOT u.is_space""",
         (user_id,),
     ).fetchone()
     if target is None:

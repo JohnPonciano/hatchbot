@@ -110,6 +110,7 @@ As regras do projeto estão no [CLAUDE.md](CLAUDE.md). **Push na `main` publica 
 |---|---|
 | Instalar, atualizar, cadastro, avisos no celular e deploy | [Instalação e operação](docs/instalacao.md) |
 | Provedores, níveis de modelo, créditos e avaliação | [Modelos de IA e créditos](docs/modelos-de-ia.md) |
+| Primeiro acesso, ficha da empresa e espaços | [Empresa, equipe e espaços](docs/empresa-e-equipe.md) |
 | Capacidades, autonomia, navegador, rotinas e vigias | [Bots](docs/bots.md) |
 | Google, catálogo de serviços e MCP | [Integrações](docs/integracoes.md) |
 | Ler, gerar e pré-visualizar | [Arquivos](docs/arquivos.md) |

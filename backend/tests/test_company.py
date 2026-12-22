@@ -6,7 +6,7 @@ from tests.test_flow import client, login, pytestmark  # noqa: F401
 
 CLINIC = {
     "segment": "Clínica de estética", "about": "Tratamentos faciais.", "hours": "Seg a sex, 9h às 18h",
-    "contact": "", "services": "Limpeza de pele — R$ 180\nPeeling — R$ 250", "faq": "", "tone": "Acolhedor",
+    "contact": "", "services": "Limpeza de pele — R$ 180\nPeeling — R$ 250", "delivery": "", "faq": "", "tone": "Acolhedor",
 }
 
 
@@ -86,10 +86,14 @@ def test_team_follows_the_segment():
         return [item.role for item in company.suggest_team(company.CompanyProfile(**card), set()) if item.picked]
 
     assert roles(segment="Clínica de estética") == ["Atendimento", "Agenda", "Financeiro"]
-    assert roles(segment="Loja de roupas") == ["Atendimento", "Vendas", "Financeiro"]
+    assert roles(segment="Loja de roupas") == ["Atendimento", "Vendas", "Pedidos e pós-venda"]
+    assert roles(segment="Pet shop com banho e tosa") == ["Atendimento", "Agenda", "Financeiro"]
+    assert roles(segment="Contabilidade") == ["Atendimento", "Vendas", "Financeiro"]
+    store = company.suggest_team(company.CompanyProfile(segment="Loja de roupas"), set())
+    assert [item.bot.name for item in store] == ["Lia", "Téo", "Bia", "Nina"]
     clinic = company.suggest_team(company.CompanyProfile(segment="Odontologia"), {"nina"})
     assert "Não dê diagnóstico" in clinic[0].bot.instructions
-    assert [item.bot.name for item in clinic] == ["Lia", "Bia", "Tito"]
+    assert [item.bot.name for item in clinic] == ["Lia", "Bia", "Téo"]
 
 
 def test_team_is_created_whole_or_not_at_all(database):

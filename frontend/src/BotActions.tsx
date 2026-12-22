@@ -1,12 +1,12 @@
-import { MoveRight, Settings2, Trash2 } from 'lucide-react'
+import { MoveRight, Settings2, Trash2, UsersRound } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { api, errorMessage } from './api'
 import type { Bot, BrowserStatus } from './api'
 
 export type BotMenuAnchor = { bot: Bot; x: number; y: number; trigger: HTMLButtonElement }
 
-export function BotActionsMenu({ anchor, dismiss, settings, remove, moveTargets, onMove }: {
-  anchor: BotMenuAnchor; dismiss: () => void; settings: () => void; remove: () => void;
+export function BotActionsMenu({ anchor, dismiss, settings, remove, moveTargets, onMove, onTransfer }: {
+  anchor: BotMenuAnchor; dismiss: () => void; settings: () => void; remove?: () => void; onTransfer?: () => void;
   moveTargets?: Bot[]; onMove?: (target: Bot) => void;
 }) {
   const menu = useRef<HTMLDivElement>(null)
@@ -38,12 +38,13 @@ export function BotActionsMenu({ anchor, dismiss, settings, remove, moveTargets,
       }
     }}>
     <button type="button" role="menuitem" onClick={settings}><Settings2 size={17} /> Configurações</button>
+    {onTransfer && <button type="button" role="menuitem" onClick={onTransfer}><UsersRound size={17} /> Levar para um espaço</button>}
     {moveTargets && onMove && moveTargets.length > 0 && <>
       <div className="bot-menu-label">Mover conversa para</div>
       {moveTargets.map(target => <button key={target.id} type="button" role="menuitem"
         onClick={() => onMove(target)}><MoveRight size={17} /> {target.name}</button>)}
     </>}
-    <button type="button" role="menuitem" className="danger-action" onClick={remove}><Trash2 size={17} /> Excluir bot</button>
+    {remove && <button type="button" role="menuitem" className="danger-action" onClick={remove}><Trash2 size={17} /> Excluir bot</button>}
   </div>
 }
 

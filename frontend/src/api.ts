@@ -1,3 +1,4 @@
+import { openSpace, rememberSpace } from './openSpace'
 export interface User {
   id: string
   company_id?: string
@@ -14,6 +15,7 @@ export interface User {
   company_access?: boolean
   /** Entrou com senha temporária do administrador: precisa criar a própria. */
   must_change_password?: boolean
+  person_id?: string | null; space?: { id: string; name: string; can_manage: boolean } | null // espaço aberto: id é o do espaço
 }
 
 export type WorkspaceRole = 'admin' | 'member'
@@ -98,7 +100,7 @@ export interface UserExtras {
   plugins?: string[]
   agent?: boolean
   source?: 'voice'
-  edited?: boolean
+  edited?: boolean; author?: string
 }
 
 export type BrowseStatus = 'queued' | 'running' | 'paused' | 'done' | 'partial' | 'ask' | 'stopped' | 'limit' | 'error'
@@ -1028,6 +1030,7 @@ export async function request<T>(
 ): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' })
   headers.set('X-Dot-Request', '1')
+  if (openSpace.id !== null) headers.set('X-Dot-Space', openSpace.id)
   if (options.body) headers.set('Content-Type', 'application/json')
   const response = await fetch('/api' + route, {
     method: options.method,
@@ -1080,7 +1083,7 @@ export interface PlatformSettingsInput {
 }
 
 export const api = {
-  me: (signal: AbortSignal) => request<User>('/me', { signal }),
+  me: (signal?: AbortSignal) => request<User>('/me', { signal }).then(rememberSpace),
   publicConfig: (signal: AbortSignal) => request<{ demo: boolean; registration: boolean; local_registration: boolean; signup_requests?: boolean }>('/auth/config', { signal }),
   requestAccess: (payload: AccessRequest) => request<void>('/auth/registration/access', { method: 'POST', body: payload }),
   requestPasswordReset: (email: string) =>

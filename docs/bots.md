@@ -8,7 +8,8 @@ A **ZaiZai** é a assistente principal, e cada pessoa tem a própria conversa co
 os leads** e ela sugere um especialista, que você revisa antes de criar. Cada bot tem uma conversa própria. Escreva `@Nome`
 para chamar outro bot na mesma conversa; até quatro respondem por mensagem.
 
-Os bots, as instruções, as conversas e os logins são **da pessoa que criou**. Colegas da mesma empresa não os veem.
+Os bots, as instruções, as conversas e os logins são **da pessoa que criou**. Colegas da mesma empresa não os veem,
+a não ser em um [espaço de trabalho](empresa-e-equipe.md#espaços-de-trabalho).
 
 Para delegar uma entrega, abra **+ → Delegar tarefa**, escolha o responsável e descreva o que precisa. O cartão mostra a tarefa
 antes de **Aprovar**. O `agent-worker` processa a fila e devolve a resposta, as fontes e os arquivos na conversa de origem.

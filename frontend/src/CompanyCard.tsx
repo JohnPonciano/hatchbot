@@ -5,20 +5,25 @@ import { errorMessage } from './api'
 import { companyApi } from './companyApi'
 import type { CompanyProfile } from './companyApi'
 
-export const emptyCompany: CompanyProfile = { segment: '', about: '', hours: '', contact: '', services: '', faq: '', tone: '' }
+export const emptyCompany: CompanyProfile = { segment: '', about: '', hours: '', contact: '', services: '', delivery: '', faq: '', tone: '' }
 
 const fields: { key: keyof CompanyProfile; label: string; example: string; max: number; rows?: number }[] = [
-  { key: 'segment', label: 'Ramo', example: 'Ex.: clínica de estética', max: 80 },
+  { key: 'segment', label: 'Ramo', example: 'Ex.: loja de roupas femininas', max: 80 },
   { key: 'about', label: 'O que a empresa faz', example: 'Em uma ou duas frases', max: 600, rows: 2 },
-  { key: 'services', label: 'Serviços ou produtos, com preço', example: 'Um por linha. Ex.: Limpeza de pele — R$ 180', max: 3000, rows: 5 },
+  { key: 'services', label: 'Serviços ou produtos, com preço', example: 'Um por linha. Ex.: Vestido midi — R$ 189, do P ao GG', max: 3000, rows: 5 },
   { key: 'hours', label: 'Horário de atendimento', example: 'Ex.: seg. a sex., 9h às 18h; sáb., 9h às 13h', max: 300, rows: 2 },
   { key: 'contact', label: 'Endereço e contato', example: 'Rua, bairro, telefone, Instagram', max: 400, rows: 2 },
-  { key: 'faq', label: 'Dúvidas que sempre aparecem', example: 'Ex.: Aceita convênio? Não. Tem estacionamento? Sim.', max: 3000, rows: 4 },
+  { key: 'delivery', label: 'Entrega, pagamento e trocas', example: 'Ex.: entrega no mesmo dia no centro, R$ 10. Pix, cartão em 3x. Troca em 7 dias.', max: 800, rows: 3 },
+  { key: 'faq', label: 'Dúvidas que sempre aparecem', example: 'Ex.: Pode provar na loja? Sim. Vende no atacado? Não.', max: 3000, rows: 4 },
   { key: 'tone', label: 'Jeito de falar com o cliente', example: 'Ex.: acolhedor, sem gírias', max: 300 },
 ]
 
+/** O que um cliente pergunta primeiro. Sem isso o bot não consegue rascunhar a resposta sozinho. */
+const essential: (keyof CompanyProfile)[] = ['services', 'hours', 'delivery']
+
 /** Campos da ficha. Usados no primeiro acesso e na página do workspace. */
 export function CompanyFields({ value, onChange }: { value: CompanyProfile; onChange: (value: CompanyProfile) => void }) {
+  const missing = fields.filter(field => essential.includes(field.key) && !value[field.key].trim())
   return <div className="company-fields">
     {fields.map(field => <label key={field.key} className="hatch-label">{field.label}
       {field.rows
@@ -27,6 +32,9 @@ export function CompanyFields({ value, onChange }: { value: CompanyProfile; onCh
         : <input maxLength={field.max} placeholder={field.example} value={value[field.key]}
           onChange={event => onChange({ ...value, [field.key]: event.target.value })} />}
     </label>)}
+    {missing.length > 0 && <p className="company-missing" role="status">
+      Ainda falta: {missing.map(field => field.label.toLowerCase()).join('; ')}. Sem isso, os bots param e perguntam para você.
+    </p>}
   </div>
 }
 

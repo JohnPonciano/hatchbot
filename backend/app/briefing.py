@@ -143,7 +143,7 @@ def send_due(conn: Connection, now: datetime | None = None) -> bool:
         users = conn.execute(
             """SELECT u.id, u.company_id, u.last_briefing_on FROM users u
                JOIN companies c ON c.id = u.company_id
-               WHERE u.briefing_enabled AND u.disabled_at IS NULL
+               WHERE u.briefing_enabled AND NOT u.is_space AND u.disabled_at IS NULL
                  AND (u.last_briefing_on IS DISTINCT FROM %s::date)
                  AND NOT c.is_demo AND c.suspended_at IS NULL""",
             (today,),

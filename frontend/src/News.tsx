@@ -1,0 +1,45 @@
+import { Building2, MessageCircle, Sparkles, UsersRound, X } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
+import type { User } from './api'
+import { Modal } from './Spaces'
+
+export type NewsAction = 'spaces' | 'team' | 'card'
+interface Item { icon: LucideIcon; title: string; text: string; action?: NewsAction; label?: string; adminOnly?: boolean }
+interface Edition { id: string; date: string; items: Item[] }
+
+/**
+ * Novidades, da mais nova para a mais antiga. Lançou algo que a pessoa vai notar? Ponha uma edição
+ * no topo com um id novo: a janela abre sozinha uma vez para cada pessoa. Escreva o que ela ganha.
+ */
+export const editions: Edition[] = [
+  {
+    id: '2026-12-equipe', date: 'Dezembro de 2026',
+    items: [
+      { icon: UsersRound, title: 'Espaços de trabalho', text: 'Copie ou mova um bot para um espaço, chame colegas e atendam juntos, na mesma conversa.', action: 'spaces', label: 'Criar um espaço' },
+      { icon: Sparkles, title: 'Equipe pronta', text: 'Três bots prontos para o seu ramo, criados de uma vez.', action: 'team', label: 'Montar equipe' },
+      { icon: Building2, title: 'Ficha da empresa', text: 'Preços, horários, entrega e pagamento em um lugar só. Mudou ali, todos os bots já respondem certo.', action: 'card', label: 'Preencher ficha', adminOnly: true },
+      { icon: MessageCircle, title: 'Teste com um cliente de verdade', text: 'Cole uma mensagem que você recebeu e veja a resposta antes de conectar o WhatsApp. Nada é enviado.' },
+    ],
+  },
+]
+
+const key = (user: User) => `zaizai-novidades:${user.person_id ?? user.id}`
+export const hasNews = (user: User) => localStorage.getItem(key(user)) !== editions[0].id
+export const markNewsSeen = (user: User) => localStorage.setItem(key(user), editions[0].id)
+
+export function NewsDialog({ user, onClose, onAction }: { user: User; onClose: () => void; onAction: (action: NewsAction) => void }) {
+  return <Modal label="Novidades" className="news-dialog" onClose={onClose}>
+    <header><h2>Novidades</h2><button type="button" className="icon-button" aria-label="Fechar novidades" onClick={onClose}><X size={18} /></button></header>
+    {editions.map(edition => <section key={edition.id} aria-label={edition.date}>
+      <p className="news-date">{edition.date}</p>
+      <ul>{edition.items.map(({ icon: Icon, ...item }) => {
+        // Criar equipe é para os bots da própria pessoa; a ficha, só para quem administra a empresa.
+        const allowed = item.action && !(item.adminOnly && user.role !== 'admin') && !(item.action === 'team' && user.space)
+        return <li key={item.title}><span className="news-icon"><Icon size={19} /></span>
+          <div><h3>{item.title}</h3><p>{item.text}</p>
+            {allowed && <button type="button" className="text-button" onClick={() => onAction(item.action!)}>{item.label}</button>}</div></li>
+      })}</ul>
+    </section>)}
+    <div className="bot-delete-actions"><button type="button" className="primary" autoFocus onClick={onClose}>Entendi</button></div>
+  </Modal>
+}

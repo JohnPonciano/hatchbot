@@ -38,7 +38,7 @@ def request(conn: Connection, payload: ResetRequest, client_ip: str) -> str | No
             return None
         row = conn.execute(
             """SELECT u.id FROM users u JOIN companies c ON c.id = u.company_id
-               WHERE u.email = %s AND u.disabled_at IS NULL
+               WHERE u.email = %s AND u.disabled_at IS NULL AND NOT u.is_space
                  AND c.suspended_at IS NULL AND (NOT c.is_demo OR %s)""",
             (payload.email, demo_mode()),
         ).fetchone()

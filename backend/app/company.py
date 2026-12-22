@@ -16,11 +16,13 @@ LABELS = {
     "hours": "Horário de atendimento",
     "contact": "Endereço e contato",
     "services": "Serviços ou produtos, com preços",
+    "delivery": "Entrega, pagamento e trocas",
     "faq": "Perguntas frequentes",
     "tone": "Jeito de falar com o cliente",
 }
 LIMITS = {
-    "segment": 80, "about": 600, "hours": 300, "contact": 400, "services": 3000, "faq": 3000, "tone": 300,
+    "segment": 80, "about": 600, "hours": 300, "contact": 400, "services": 3000,
+    "delivery": 800, "faq": 3000, "tone": 300,
 }
 COLUMNS = ", ".join(LABELS)
 SOURCE_LIMIT = 8000
@@ -33,6 +35,7 @@ class CompanyProfile(BaseModel):
     hours: Annotated[str, Field(max_length=LIMITS["hours"])] = ""
     contact: Annotated[str, Field(max_length=LIMITS["contact"])] = ""
     services: Annotated[str, Field(max_length=LIMITS["services"])] = ""
+    delivery: Annotated[str, Field(max_length=LIMITS["delivery"])] = ""
     faq: Annotated[str, Field(max_length=LIMITS["faq"])] = ""
     tone: Annotated[str, Field(max_length=LIMITS["tone"])] = ""
 
@@ -73,10 +76,11 @@ def text(profile: CompanyProfile) -> str:
 EXTRACT_PROMPT = f"""Você preenche a ficha de uma pequena ou média empresa brasileira a partir do
 site dela e do que a pessoa escreveu. Os bots da empresa vão atender clientes com esta ficha.
 Responda somente com um objeto JSON com estes campos, todos texto, em português brasileiro:
-{{"segment":"","about":"","hours":"","contact":"","services":"","faq":"","tone":""}}
+{{"segment":"","about":"","hours":"","contact":"","services":"","delivery":"","faq":"","tone":""}}
 segment: o ramo em até 6 palavras. about: o que a empresa faz, em até 3 frases.
 hours: dias e horários. contact: endereço, telefone e outros canais.
 services: um serviço ou produto por linha, com o preço depois de um travessão quando ele aparecer.
+delivery: áreas, prazo e preço de entrega, formas de pagamento e regra de troca.
 faq: perguntas e respostas que estejam no texto, uma por linha. tone: como a empresa fala.
 Use só o que está escrito. Deixe vazio o que não aparecer: preço, horário ou regra inventada
 chega ao cliente. Se o site e a pessoa discordarem, vale o que a pessoa escreveu.
@@ -112,7 +116,7 @@ def sample_answer(card: str, message: str) -> str:
     for line in card.splitlines():
         fact = line.split(": ", 1)[-1]
         if "R$" in fact and words & set(re.findall(r"[a-z]{4,}", normalize(fact))):
-            return f"Sobre o que você perguntou: {fact}. Quer que eu veja um horário para você?"
+            return f"Sobre o que você perguntou: {fact}. Posso te ajudar com mais alguma coisa?"
     return (
         "Vi sua mensagem e já vou te ajudar com isso. Me conta só mais um detalhe "
         "para eu te responder certinho?"
@@ -165,9 +169,19 @@ TEAM = {
     "sales": Suggestion(
         role="Vendas", why="Acompanha orçamentos e prepara o retorno para quem sumiu.", picked=True,
         bot=BotInput(
-            name="Tito", focus="sales", tone="direct", color="gold", shape="star",
+            name="Téo", focus="sales", tone="direct", color="gold", shape="star",
             instructions="Acompanhe orçamentos e clientes interessados. Avise quem está sem resposta há mais de 3 dias "
             f"e prepare o retorno para eu revisar. {NEVER_INVENT} Não ofereça desconto sem eu autorizar.",
+        ),
+    ),
+    "orders": Suggestion(
+        role="Pedidos e pós-venda", why="Acompanha pedidos, entregas e trocas até o cliente receber.", picked=True,
+        bot=BotInput(
+            name="Bia", focus="followup", tone="friendly", color="violet", shape="flower",
+            default_plugins=["whatsapp"],
+            instructions="Acompanhe os pedidos fechados até a entrega. Aponte pedido parado, entrega atrasada e troca "
+            "sem resposta, e rascunhe a mensagem para o cliente. Depois da entrega, prepare um pós-venda curto. "
+            f"{NEVER_INVENT} Não prometa prazo, troca ou devolução fora da ficha. Só envie depois que eu aprovar.",
         ),
     ),
     "finance": Suggestion(
@@ -187,6 +201,10 @@ BOOKED = re.compile(
     r"salao|barbe|cabel|manicure|beleza|spa\b|massag|\bpet|veterin|academia|studio|estudio|pilates|aula|"
     r"escola|consult|advoca|advog|oficina|agend|tatu|foto|hote|pousada"
 )
+STORE = re.compile(
+    r"\bloja|varejo|atacad|\bmoda\b|roupa|calcad|sapat|acessorio|bijuter|\bjoia|cosmetic|perfum|papelaria|presente|"
+    r"eletronic|celular|\bmoveis|decorac|brinquedo|otica|armarinho|suplement|floricultura|material de construc"
+)
 HEALTH_RULE = (
     " Não dê diagnóstico nem orientação de tratamento: dúvida clínica ou urgência vai para um profissional da equipe."
 )
@@ -197,7 +215,12 @@ def suggest_team(profile: CompanyProfile, taken: set[str]) -> list[Suggestion]:
     words = normalize(f"{profile.segment} {profile.about}")
     health = HEALTH.search(words) is not None
     booked = health or BOOKED.search(words) is not None
-    order = ["service", "schedule", "finance", "sales"] if booked else ["service", "sales", "finance", "schedule"]
+    if STORE.search(normalize(profile.segment)):
+        order = ["service", "sales", "orders", "finance"]
+    elif booked:
+        order = ["service", "schedule", "finance", "sales"]
+    else:
+        order = ["service", "sales", "finance", "schedule"]
     team = []
     for position, key in enumerate(order):
         item = TEAM[key].model_copy(deep=True)

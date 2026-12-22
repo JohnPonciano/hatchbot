@@ -6,6 +6,7 @@ CREATE TABLE company_profiles (
     hours text NOT NULL DEFAULT '',
     contact text NOT NULL DEFAULT '',
     services text NOT NULL DEFAULT '',
+    delivery text NOT NULL DEFAULT '',
     faq text NOT NULL DEFAULT '',
     tone text NOT NULL DEFAULT '',
     updated_by uuid REFERENCES users ON DELETE SET NULL,
