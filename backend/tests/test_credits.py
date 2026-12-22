@@ -292,7 +292,9 @@ def test_agent_never_sends_in_messaging_apps(database, monkeypatch):  # noqa: F8
         assert jobs.process_one(conn)
     assert all(step["do"] != "type" for step in sent)
     messages = ana.get("/api/chat", params={"bot_id": bot_id}).json()
-    assert "Oi Maria!" in messages[-1]["content"]
+    # O rascunho espera a pessoa no cartão, sem enviar nada.
+    assert messages[-1]["payload"]["action"] == "browse_permission"
+    assert messages[-1]["payload"]["draft"] == "Oi Maria!"
 
 
 @needs_database

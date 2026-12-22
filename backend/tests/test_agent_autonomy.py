@@ -96,7 +96,7 @@ def test_autonomy_is_scoped_to_bot_and_can_be_revoked():
     conn = Connection()
     run = agent.Run.__new__(agent.Run)
     run.conn = conn
-    run.job = SimpleNamespace(read_only=False, bot_id=bot_id, company_id=owner, user_id=user)
+    run.job = SimpleNamespace(read_only=False, allowed=False, bot_id=bot_id, company_id=owner, user_id=user)
     assert not run.autonomous()
     conn.enabled = True
     assert run.autonomous()
@@ -104,6 +104,11 @@ def test_autonomy_is_scoped_to_bot_and_can_be_revoked():
     assert not run.autonomous()
     run.job.read_only = False
     conn.enabled = False
+    assert not run.autonomous()
+    # Liberada no cartão, só esta navegação; uma leitura continua sem poder agir.
+    run.job.allowed = True
+    assert run.autonomous()
+    run.job.read_only = True
     assert not run.autonomous()
 
 
@@ -120,26 +125,16 @@ def test_external_actions_require_approval_by_default_but_not_after_opt_in():
                                       page(el(4, "a", "link", "Ler")), False)
 
 
-def test_autonomy_handoff_explains_setting_and_manual_alternative():
-    snapshot = page(el(1, "button", "button", "Pesquisar"))
-    for step in (Click(do="click", index=1), ClickAt(do="click_xy", x=0.5, y=0.5),
-                 Press(do="key", key="Enter"), TypeText(do="type", index=1, text="SS novembro")):
-        assert agent.requires_handoff(step, snapshot, False)
-        message = agent.autonomy_handoff(step, snapshot)
-        assert "Não executei esta ação:" in message
-        assert "autonomia para ações externas está desativada" in message
-        assert "Modo agente ligado não ativa essa permissão" in message
-        assert "Configurações do bot → Ações externas" in message
-        assert "assumir o controle" in message
-        assert "também permite alterações e envios" in message
-        assert "tentar novamente" in message
-        assert not agent.requires_handoff(step, snapshot, True)
-
-
-def test_autonomy_handoff_keeps_draft_and_identifies_blocked_action():
-    snapshot = page(el(1, "button", "button", "Pesquisar"))
-    assert "Clicando em “Pesquisar”" in agent.autonomy_handoff(Click(do="click", index=1), snapshot)
-    draft = agent.autonomy_handoff(TypeText(do="type", index=1, text="SS novembro"), snapshot)
-    assert "Digitar no campo da página" in draft
-    assert "Preparei este rascunho." in draft
-    assert draft.endswith("SS novembro")
+def test_task_permission_still_confirms_paying_and_deleting():
+    pay = page(el(1, "button", "button", "Pagar agora"), el(2, "button", "button", "Enviar"))
+    assert agent.irreversible(Click(do="click", index=1), pay) == "web.whatsapp.com: Pagar agora"
+    assert agent.irreversible(Click(do="click", index=2), pay) is None
+    # Enter e coordenada não dizem o que acionam: com o botão de pagar na tela, pergunta.
+    for step in (Press(do="key", key="Enter"), ClickAt(do="click_xy", x=0.5, y=0.5),
+                 TypeText(do="type", index=2, text="123", submit=True)):
+        assert agent.irreversible(step, pay)
+    assert agent.irreversible(Press(do="key", key="ArrowDown"), pay) is None
+    assert agent.irreversible(TypeText(do="type", index=2, text="oi"), pay) is None
+    chat = page(el(1, "button", "button", "Apagar conversa"), el(2, "textarea", "textbox", "Mensagem"))
+    assert agent.irreversible(Click(do="click", index=1), chat)
+    assert agent.irreversible(TypeText(do="type", index=2, text="oi", submit=True), chat) is None

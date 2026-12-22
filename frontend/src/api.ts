@@ -74,7 +74,7 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | MemoryProposalPayload | ShowCardPayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | MemoryProposalPayload | ShowCardPayload | AccessPayload | BrowsePermissionPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
@@ -391,6 +391,29 @@ export interface ShowCardPayload {
     rows?: string[][]
     items?: { label: string; value: string; delta?: string }[]
   }
+}
+
+interface AccessCardBase {
+  bot_id: string
+  bot_name: string
+  // stopped/error: a tarefa retomada pelo cartão foi parada ou falhou depois de liberada.
+  status: 'review' | 'approved' | 'rejected' | 'stopped' | 'error'
+}
+
+export interface AccessPayload extends AccessCardBase {
+  action: 'access_request'
+  service_name: string
+  why: string
+}
+
+export interface BrowsePermissionPayload extends AccessCardBase {
+  action: 'browse_permission'
+  need: 'permission' | 'confirm' | 'login'
+  goal: string
+  site: string
+  step: string | null
+  draft: string | null
+  scope?: 'bot'
 }
 
 export interface McpCallPayload {
@@ -1204,8 +1227,8 @@ export const api = {
   setBriefing: (enabled: boolean) =>
     request<{ enabled: boolean }>('/me/briefing', { method: 'PUT', body: { enabled } }),
   googlePlugin: (signal?: AbortSignal) => request<GooglePluginStatus>('/plugins/google', { signal }),
-  connectGoogle: (product?: GoogleProduct) =>
-    request<{ url: string }>('/plugins/google/connect', { method: 'POST', body: product ? { product } : {} }),
+  connectGoogle: (product?: GoogleProduct, approvalId?: string) =>
+    request<{ url: string }>('/plugins/google/connect', { method: 'POST', body: { product, approval_id: approvalId } }),
   disconnectGoogle: () => request<void>('/plugins/google', { method: 'DELETE' }),
   googleBotAccess: (id: string, enabled: boolean, product?: GoogleProduct) =>
     request<void>(`/plugins/google/bots/${id}`, { method: 'POST', body: product ? { enabled, product } : { enabled } }),
@@ -1260,7 +1283,7 @@ export const api = {
   resetBrowser: (id: string) => request<void>(`/bots/${id}/browser/reset`, { method: 'POST' }),
   markRead: (botId?: string) => request<void>('/chat/read', { method: 'POST', body: { bot_id: botId } }),
   decide: (id: string, decision: 'approve' | 'reject', option?: 'base' | 'branch', scope?: 'once' | 'conversation' | 'bot') =>
-    request<{ id: string; status: ApprovalStatus }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision, option: option ?? 'base', scope: scope ?? 'once' } }),
+    request<{ id: string; status: ApprovalStatus; connect?: GoogleProduct }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision, option: option ?? 'base', scope: scope ?? 'once' } }),
   approvalRules: (signal?: AbortSignal) => request<ApprovalRule[]>('/approval-rules', { signal }),
   deleteApprovalRule: (id: string) => request<void>(`/approval-rules/${id}`, { method: 'DELETE' }),
   reviewMemory: (memoryId: string, approve: boolean) =>

@@ -9,7 +9,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import attachments, cards, context_room, memory as bot_memory, public_pages, python_sandbox, subagents
+from . import access, attachments, cards, context_room, memory as bot_memory, public_pages, python_sandbox, subagents
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
@@ -227,6 +227,8 @@ class ToolHooks:
     # Máquina de desenvolvimento: o repositório do bot e o que fazer com um pedido de código.
     dev_repo: Callable[[BotProfile | None], str | None] = lambda _bot: None
     develop: Callable[[BotProfile | None, Develop, str], str] | None = None
+    # Pede no chat um serviço que falta e guarda o turno. True quando postou o cartão.
+    access: Callable[[BotProfile, UseTool, str, ChatContext, int], bool] | None = None
 
 
 class BrowserFallback(Browse):
@@ -721,7 +723,9 @@ def run_turn(
                 with publish():
                     post(conn, conversation_id, text, bot_name)
                 continue
-            result = tools.run(bot, decision, bot_name)
+            asked = (tools.access is not None and bot is not None and decision.tool == access.TOOL
+                     and tools.access(bot, decision, bot_name, context, steps))
+            result = None if asked else tools.run(bot, decision, bot_name)
             tool_calls += 1
             if result is None:
                 context.teammate_replies.append(ChatMessage(

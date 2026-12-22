@@ -703,7 +703,7 @@ h1, h2, p { margin: 0; }
 .approval-items li::marker { color: #777; }
 .approval-items strong { display: block; font-weight: 600; }
 .approval-items small { color: #9a9a9a; font-size: .74rem; }
-.card-actions { display: flex; gap: 8px; }
+.card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .decision { display: inline-flex; align-items: center; gap: 6px; font-size: .82rem; font-weight: 600; }
 .decision.approved { color: #4ade80; }
 .decision.rejected { color: #a3a3a3; }
@@ -1468,6 +1468,7 @@ h1, h2, p { margin: 0; }
 .mcp-result { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; padding: 10px 12px; border-radius: 10px; background: rgba(127, 127, 127, 0.1); }
 .mcp-result.failed { color: var(--danger, #d64545); }
 .mcp-warning { display: flex; gap: 6px; align-items: center; margin: 0; font-size: 13px; color: var(--muted); }
+.mcp-warning svg { flex-shrink: 0; }
 .mcp-status { color: var(--muted); }
 .mcp-status.done { color: var(--success, #3c9a5f); }
 .mcp-status.error, .mcp-status.rejected { color: var(--danger, #d64545); }

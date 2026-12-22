@@ -577,6 +577,25 @@ Persistência e isolamento:
 - Testes: `cd workstation && sudo python -m pytest tests`. Eles precisam de root para
   trocar de usuário.
 
+### Pedir acesso no chat
+
+Quando um pedido depende de algo que o bot ainda não tem, ele mostra um cartão na conversa e
+continua sozinho depois do toque, sem a pessoa repetir o pedido (`app/access.py`):
+
+- **Serviço que falta.** Gmail, Agenda, Drive e os outros do Google, ou um servidor MCP já
+  cadastrado. Se a conta já está conectada, um toque libera só aquele bot. Se não está, o toque
+  abre o login do Google e a volta cai na conversa, com a tarefa andando. Reconectar a mesma
+  conta mantém os acessos que os outros bots já tinham; trocar de conta tira todos.
+- **Navegador parado.** Antes de escrever, enviar ou publicar, o bot pergunta **Permitir nesta
+  tarefa**, **Sempre permitir** ou **Parar**. No login de um site, o botão é **Já entrei,
+  continuar**. A navegação volta da mesma página, com o que já leu e os créditos já gastos.
+- **Pagar e apagar.** A permissão de uma tarefa não cobre essas ações: cada uma pede a própria
+  confirmação. **Sempre permitir** liga a autonomia do bot (Configurações do bot → Ações
+  externas), que não pergunta mais, e a tela avisa isso antes de ligar.
+
+O bot só pede. Quem libera é a pessoa dona da conversa, e cada liberação fica na auditoria do
+workspace. Rotinas e tarefas em segundo plano ainda não usam estes cartões.
+
 ### Ferramentas MCP
 
 Em **Integrações → Servidores MCP**, conecte servidores
