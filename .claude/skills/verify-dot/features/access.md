@@ -4,8 +4,8 @@ O bot pede o que falta em um cartão, e a tarefa continua sozinha depois do toqu
 
 ## Partes
 
-- `acesso-servico`: falta um serviço do Google ou um servidor MCP. `Conectar e continuar` libera
-  só aquele bot, ou abre o login do Google quando a conta ainda não está conectada.
+- `acesso-servico`: falta um serviço do Google, uma ferramenta do catálogo ou um servidor MCP. `Conectar e continuar` libera
+  só aquele bot, ou abre o login do serviço quando a conta ainda não está conectada.
 - `acesso-navegador`: o navegador parou antes de uma ação externa (`Permitir nesta tarefa`,
   `Sempre permitir`), de pagar ou apagar (`Confirmar e continuar`) ou num login (`Já entrei, continuar`).
 - `acesso-recusa`: `Agora não` e `Parar` encerram sem liberar nada.

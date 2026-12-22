@@ -2,6 +2,9 @@ import { Check, Eye, PencilLine, Plug, RefreshCw, ShieldCheck, Sparkles, Trash2,
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
+import { ToolArguments, ToolResult } from './ToolData'
+import { labelOf } from './readable'
+import type { JsonRecord } from './readable'
 import type { InstallMcpPayload, McpCallPayload, McpServer } from './api'
 
 const callStatus: Record<McpCallPayload['status'], string> = {
@@ -11,15 +14,6 @@ const callStatus: Record<McpCallPayload['status'], string> = {
   done: 'Concluído',
   rejected: 'Recusado',
   error: 'Deu erro',
-}
-
-function Arguments({ value }: { value: Record<string, unknown> }) {
-  // Cartões antigos podem vir sem arguments: nunca derrubar o chat por isso.
-  const entries = Object.entries(value ?? {})
-  if (!entries.length) return <small className="muted">Sem argumentos</small>
-  return <dl className="mcp-args">{entries.map(([key, item]) => <div key={key}>
-    <dt>{key}</dt><dd>{typeof item === 'string' ? item : JSON.stringify(item)}</dd>
-  </div>)}</dl>
 }
 
 /** Cartão de uma chamada de ferramenta MCP: leitura que já rodou ou ação esperando aprovação. */
@@ -51,12 +45,12 @@ export function McpCallCard({ payload, approvalId, onChanged, report }: {
   return <div className={`card mcp-card ${payload.status}`}>
     <div className="card-heading">
       {payload.read_only ? <Eye size={16} /> : <Wrench size={16} />}
-      <strong>{payload.tool}</strong>
+      <strong title={payload.tool}>{labelOf(payload.tool, payload.server)}</strong>
       <span className="mcp-server"><Plug size={12} /> {payload.server}</span>
     </div>
     {payload.why && <p className="card-summary">{payload.why}</p>}
-    <Arguments value={payload.arguments} />
-    {payload.result && <pre className={`mcp-result${payload.status === 'error' ? ' failed' : ''}`}>{payload.result}</pre>}
+    <ToolArguments value={payload.arguments as JsonRecord} />
+    {payload.result && <ToolResult text={payload.result} failed={payload.status === 'error'} />}
     {asking ? <>
       <p className="mcp-warning"><ShieldCheck size={14} /> Esta ferramenta pode alterar dados em {payload.server}. Ela só roda se você aprovar.</p>
       <div className="card-actions">
@@ -103,7 +97,7 @@ export function InstallMcpCard({ payload, approvalId, onChanged, report }: {
       <div><dt>URL</dt><dd>{payload.url}</dd></div>
       <div><dt>Cabeçalho</dt><dd>{payload.token_header || 'Authorization'}</dd></div>
     </dl>
-    {payload.result && <pre className={`mcp-result${payload.status === 'error' ? ' failed' : ''}`}>{payload.result}</pre>}
+    {payload.result && <ToolResult text={payload.result} failed={payload.status === 'error'} />}
     {asking ? <>
       <p className="mcp-warning"><ShieldCheck size={14} /> Instalar conecta o servidor à sua conta. As ferramentas dele de leitura rodam direto; as que alteram algo pedem aprovação a cada uso.</p>
       <div className="card-actions">
@@ -258,7 +252,7 @@ export function McpSection() {
   const [adding, setAdding] = useState(false)
 
   const load = useCallback((signal?: AbortSignal) => api.mcpServers(signal)
-    .then(list => { if (!signal?.aborted) setServers(list) })
+    .then(list => { if (!signal?.aborted) setServers(list.filter(server => !server.app)) })
     .catch(failure => { if (!signal?.aborted) setError(errorMessage(failure)) }), [])
 
   useEffect(() => {
@@ -271,7 +265,7 @@ export function McpSection() {
     <header className="mcp-section-head">
       <div>
         <h2>Servidores MCP</h2>
-        <p className="page-intro">Dê ferramentas aos seus bots: conecte servidores MCP (Streamable HTTP). Ferramentas de leitura rodam direto; as que alteram algo pedem sua aprovação no chat. Depois, ligue o servidor nas configurações de cada bot.</p>
+        <p className="page-intro">Conecte uma ferramenta que não está no catálogo, pelo endereço do servidor MCP dela. Leitura roda direto; o que altera algo pede sua aprovação no chat. Depois, ligue o servidor nas configurações de cada bot.</p>
       </div>
       {!adding && <button className="secondary small" onClick={() => setAdding(true)}><Plug size={15} /> Adicionar servidor</button>}
     </header>

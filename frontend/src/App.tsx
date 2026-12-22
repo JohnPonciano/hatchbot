@@ -7,9 +7,12 @@ import {
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
 import { Markdown } from './Markdown'
+import { ReplyText } from './ToolData'
+import { FilePreview } from './FilePreview'
+import { conversationFiles } from './FileView'
 import { ClearContextDialog, ContextMeter } from './ChatContext'
 import type { ChatContextUsage, ChatState } from './api'
-import type { AlertPayload, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, MemoryProposalPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, ShowCardPayload, Task, User, WatchProposal } from './api'
+import type { AlertPayload, Attachment, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, MemoryProposalPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, ShowCardPayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { RoutineCard, RoutineDialog, RoutineForm, scheduleLabel } from './Routines'
 import { AccessCard, BrowsePermissionCard } from './Access'
@@ -222,7 +225,7 @@ function LoginView({ onLogin, onSignup, onForgot }: {
   }, [])
 
   function finish(user: User) {
-    sessionStorage.setItem('zz-company-picked', '1')
+    localStorage.setItem(PICKED_COMPANY, user.company_id ?? '')
     onLogin(user)
   }
 
@@ -309,6 +312,9 @@ function LoginView({ onLogin, onSignup, onForgot }: {
 }
 
 /** Seletor de empresa logo após o login: suas empresas e, para super admin, todas as demais. */
+/** Última empresa escolhida neste aparelho: abrir o app de novo não repete a pergunta. */
+const PICKED_COMPANY = 'zz-company-picked'
+
 function CompanyPicker({ user, companies, error, onPick, onDismiss }: {
   user: User; companies: MyCompany[]; error: string;
   onPick: (company: MyCompany) => void; onDismiss: () => void;
@@ -452,6 +458,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const [plusOpen, setPlusOpen] = useState(false)
   const [delegating, setDelegating] = useState(false)
   const [plugins, setPlugins] = useState<string[]>(() => bot.default_plugins ?? [])
+  const [openFile, setOpenFile] = useState<Attachment>()
   // Modo agente fica ligado por padrão em cada bot; desligar fica lembrado só para aquele bot.
   const agentKey = `zz-agent-off:${bot.id}`
   const [agentMode, setAgentModeState] = useState(() => bot.id !== HANNI.id && localStorage.getItem(agentKey) !== '1')
@@ -764,6 +771,8 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
   const suggestedReplies = suggestionsOf(latestReply)
 
   return <section className="chat" aria-label={`Conversa com ${bot.name}`}>
+    {openFile && <FilePreview file={openFile} files={conversationFiles(messages, openFile)} open={setOpenFile} close={() => setOpenFile(undefined)}
+      ask={file => { setDraft(`Mude o arquivo ${file.name}: `); input.current?.focus() }} />}
     <div className="chat-scroll" ref={scroll}>
       <div className="chat-inner">
         {!ready ? <p className="loading">Carregando conversa…</p> : messages.length === 0
@@ -825,7 +834,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                         report={report} onChanged={() => { void refresh(); onSent() }} />
                     : isUserExtras(message.payload) && (message.role === 'user' || Boolean(message.payload.attachments?.length))
                       ? <div className="bubble-stack">
-                        <MessageExtras extras={message.payload} />
+                        <MessageExtras extras={message.payload} openFile={setOpenFile} />
                         {message.content && <div className="bubble">
                           {message.payload.source === 'voice' && <Mic size={14} className="voice-mark" aria-label="Mensagem de voz" />}
                           {withMentions(message.content, names)}
@@ -919,19 +928,19 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                           }} />
                         : isBuiltin(message.payload)
                           ? <div className="bubble-stack builtin-stack">
-                            <div className="bubble"><Markdown text={message.content} /></div>
+                            <div className="bubble"><ReplyText text={message.content} /></div>
                             <BuiltinOutput payload={message.payload} />
                           </div>
                         : message.payload && 'econ' in message.payload
                           ? <div className="bubble-stack econ-stack">
-                            <div className="bubble"><Markdown text={message.content} /></div>
+                            <div className="bubble"><ReplyText text={message.content} /></div>
                             <span className="econ-badge" title={message.payload.reason ? `Modo econômico: ${message.payload.reason}` : 'Modo econômico'}>
                               <Leaf size={12} /> Modo econômico
                             </span>
                           </div>
                           : <div className="bubble">
                             {message.payload && 'source' in message.payload && message.payload.source === 'voice' && <Mic size={14} className="voice-mark" aria-label="Fala da ligação" />}
-                            {message.role === 'assistant' ? <Markdown text={message.content} /> : withMentions(message.content, names)}
+                            {message.role === 'assistant' ? <ReplyText text={message.content} /> : withMentions(message.content, names)}
                           </div>}
                   {message.proposal_id && message.run_at && <div className="proposal">
                     <div className="proposal-heading"><CalendarClock size={18} /><strong>Rechecar leads do CRM</strong></div>
@@ -1030,7 +1039,7 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
         onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true) } }}
         onDragLeave={() => setDragging(false)}
         onDrop={event => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) uploads.add(event.dataTransfer.files) }}>
-        <ComposerExtras files={uploads.files} plugins={plugins} appName={appName} agent={agentMode}
+        <ComposerExtras openFile={setOpenFile} files={uploads.files} plugins={plugins} appName={appName} agent={agentMode}
           onRemoveFile={uploads.remove} onRemovePlugin={togglePlugin} onAgentOff={() => setAgentMode(false)} />
         <button type="button" className={`composer-plus ${plusOpen ? 'open' : ''}`} title="Adicionar fotos, arquivos e plugins" aria-label="Adicionar fotos, arquivos e plugins"
           aria-haspopup="menu" aria-expanded={plusOpen} onClick={() => setPlusOpen(value => !value)}><Plus size={18} /></button>
@@ -1252,7 +1261,7 @@ function RailMenu({ page, unread, alerts, user, busy, openPage, logout }: {
       {user.platform_admin && <button role="menuitem" className={`rail-link ${page === 'platform' ? 'active' : ''}`}
         onClick={() => go('platform')}><Crown size={16} /><span>Plataforma</span></button>}
       {user.platform_admin && <button role="menuitem" className="rail-link"
-        onClick={() => { setMenuOpen(false); sessionStorage.removeItem('zz-company-picked'); window.location.assign('/') }}>
+        onClick={() => { setMenuOpen(false); localStorage.removeItem(PICKED_COMPANY); window.location.assign('/') }}>
         <Building2 size={16} /><span>Trocar de empresa</span></button>}
       <hr />
       <button role="menuitem" className="rail-link" disabled={busy} onClick={() => { setMenuOpen(false); logout() }}>
@@ -1824,7 +1833,9 @@ export function App() {
   const [companies, setCompanies] = useState<MyCompany[] | null>(null)
   const [showPicker, setShowPicker] = useState(false)
   const [pickerError, setPickerError] = useState('')
-  const logout = useCallback(() => { setUser(null); setNewWorkspace(false) }, [])
+  // Um 401 pode ser só o acesso de 1 h a outra empresa que venceu: pergunta de novo quem é a
+  // pessoa e só mostra a tela de senha se o login dela também acabou.
+  const logout = useCallback(() => { setUser(undefined); setNewWorkspace(false); setAttempt(value => value + 1) }, [])
 
   useEffect(() => {
     if (invite || confirmation || resetToken) return
@@ -1838,7 +1849,7 @@ export function App() {
   }, [attempt, invite, confirmation, resetToken])
 
   useEffect(() => {
-    if (!user || sessionStorage.getItem('zz-company-picked')) return
+    if (!user || localStorage.getItem(PICKED_COMPANY) === user.company_id) return
     const controller = new AbortController()
     void api.myCompanies(controller.signal).then(({ companies: all }) => {
       if (controller.signal.aborted) return
@@ -1853,13 +1864,13 @@ export function App() {
     setPickerError('')
     try {
       if (company.company_id === user.company_id && company.user_id === user.id) {
-        sessionStorage.setItem('zz-company-picked', '1')
+        localStorage.setItem(PICKED_COMPANY, user.company_id ?? '')
         setShowPicker(false)
         return
       }
       if (company.user_id) await api.switchCompany(company.company_id)
       else await api.platformCompanyAccess(company.company_id)
-      sessionStorage.setItem('zz-company-picked', '1')
+      localStorage.setItem(PICKED_COMPANY, company.company_id)
       window.location.assign('/')
     } catch (error) {
       setPickerError(errorMessage(error))
@@ -1918,6 +1929,6 @@ export function App() {
   }} />
   if (showPicker && companies) return <CompanyPicker user={user} companies={companies} error={pickerError}
     onPick={company => void pickCompany(company)}
-    onDismiss={() => { sessionStorage.setItem('zz-company-picked', '1'); setShowPicker(false) }} />
+    onDismiss={() => { localStorage.setItem(PICKED_COMPANY, user.company_id ?? ''); setShowPicker(false) }} />
   return <Workspace key={user.id} user={user} onLogout={logout} onUser={setUser} initialPage={newWorkspace ? 'workspace' : null} />
 }

@@ -1,4 +1,4 @@
-import { Cable, Check, Cpu, KeyRound, List, ShieldCheck } from 'lucide-react'
+import { Blocks, Cable, Check, Cpu, KeyRound, List, Monitor, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
@@ -249,18 +249,28 @@ function IntegrationForm({ initial, onExpired, allowExternal }: {
   </div>
 }
 
-const GOOGLE_FAILURES: Record<string, string> = {
-  denied: 'Você cancelou a conexão na tela do Google. Abra Plugins e tente conectar de novo quando quiser.',
-  session: 'Sua sessão expirou no meio da conexão. Entre de novo no ZaiZai e inicie a conexão outra vez.',
-  expired: 'A autorização expirou antes de concluir. Abra Plugins e inicie a conexão novamente.',
+const FAILURES: Record<string, string> = {
+  denied: 'Você cancelou a conexão na tela do Google. Tente de novo quando quiser.',
+  session: 'Sua sessão expirou no meio da conexão. Entre de novo no ZaiZai e conecte outra vez.',
+  expired: 'A autorização expirou antes de concluir. Toque em Conectar para começar de novo.',
   scopes: 'O Google não concedeu as permissões pedidas. Na tela do Google, aceite as permissões dos serviços que você quer usar e tente de novo.',
   disabled: 'As integrações externas estão desligadas neste workspace. Um administrador precisa ligá-las.',
   exchange: 'O Google recusou a troca do código de autorização. Tente conectar novamente; se persistir, peça ao administrador para conferir o GOOGLE_REDIRECT_URI no Google Cloud.',
+  'app-denied': 'Você cancelou a conexão na tela do serviço. Tente de novo quando quiser.',
+  app: 'O serviço não concluiu a conexão. Tente de novo em alguns minutos.',
 }
 
+const tabs = [
+  { id: 'tools', label: 'Ferramentas', icon: Blocks },
+  { id: 'model', label: 'Modelo de IA', icon: Cpu },
+  { id: 'machines', label: 'Computadores', icon: Monitor },
+  { id: 'advanced', label: 'Avançado', icon: Cable },
+] as const
+
 export function IntegrationsView({ onExpired, googleReturn, googleReason }: { onExpired: () => void; googleReturn: string | null; googleReason?: string | null }) {
+  const [tab, setTab] = useState<typeof tabs[number]['id']>('tools')
   const [active, setActive] = useState<IntegrationStatus | null>(null)
-  const [allowExternal, setAllowExternal] = useState(false)
+  const [allowExternal, setAllowExternal] = useState<boolean | null>(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
 
@@ -281,21 +291,28 @@ export function IntegrationsView({ onExpired, googleReturn, googleReason }: { on
     return () => controller.abort()
   }, [retry, onExpired])
 
-  return <section className="list-page">
-    <h1>Integrações</h1>
-    <p className="page-intro">Escolha qual API de IA responde no chat e nos seus bots.</p>
-    {error ? <div className="feedback" role="alert">{error}<button className="text-button" onClick={() => {
+  return <section className="list-page marketplace integrations">
+    <div className="marketplace-heading"><div>
+      <h1>Integrações</h1>
+      <p className="page-intro">Conecte suas ferramentas com um toque e escolha quais bots podem usar cada uma.</p>
+    </div></div>
+    <div className="marketplace-tabs marketplace-shelves" role="group" aria-label="Seções de Integrações">
+      {tabs.map(({ id, label, icon: Icon }) => <button key={id} type="button" className="secondary" aria-pressed={tab === id} onClick={() => setTab(id)}><Icon size={15} /> {label}</button>)}
+    </div>
+    {error && <div className="feedback" role="alert">{error}<button className="text-button" onClick={() => {
       setError('')
       setRetry(value => value + 1)
-    }}>Tentar novamente</button></div> : active ? <IntegrationForm initial={active} onExpired={onExpired} allowExternal={allowExternal} />
-      : <p className="loading" role="status">Carregando integração…</p>}
-    <McpSection />
-    {googleReturn === 'connected' && <p className="feedback" role="status">Conta Google conectada.</p>}
-    {googleReturn === 'failed' && <p className="feedback" role="alert">
-      {(googleReason && GOOGLE_FAILURES[googleReason]) ||
-        'Não foi possível conectar a conta Google. Abra Plugins e inicie a conexão novamente.'}
-    </p>}
-    <PluginsSection allowExternal={allowExternal} />
-    <DesktopMachinesSection />
+    }}>Tentar novamente</button></div>}
+    {tab === 'tools' && <>
+      {googleReturn === 'failed' && <p className="feedback" role="alert">{(googleReason && FAILURES[googleReason]) || 'Não foi possível concluir a conexão. Tente de novo.'}</p>}
+      <PluginsSection allowExternal={allowExternal !== false} returned={googleReturn === 'connected'} />
+    </>}
+    {tab === 'model' && <>
+      <p className="page-intro">Escolha qual API de IA responde no chat e nos seus bots.</p>
+      {active ? <IntegrationForm initial={active} onExpired={onExpired} allowExternal={!!allowExternal} />
+        : !error && <p className="loading" role="status">Carregando modelo…</p>}
+    </>}
+    {tab === 'machines' && <DesktopMachinesSection />}
+    {tab === 'advanced' && <McpSection />}
   </section>
 }

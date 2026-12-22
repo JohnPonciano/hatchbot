@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import access, agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, memory, python_sandbox, routines, shutdown, usage, workstation
+from . import access, agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, mcp_catalog, memory, python_sandbox, routines, shutdown, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -31,6 +31,7 @@ BOT_JOB_LOCK = 27183
 
 CONTEXT_LIMIT = 4000
 CONTEXT_MESSAGES = 8
+RESULT_LIMIT = 7000  # cabe a resposta inteira das ferramentas: a tela a mostra em lista ou tabela
 
 
 def conversation_context(conn: Connection, conversation_id: UUID) -> list[dict[str, Any]]:
@@ -327,7 +328,7 @@ def chat_tools(
                         if chat_turn is not None:
                             chat_turn.ensure(conn, lock=lock_turn)
                         update_card(conn, card_id, "error" if result.error else "done",
-                                    result=result.result[:1500])
+                                    result=result.result[:RESULT_LIMIT])
                     return result
                 # Alteração no Google: só roda depois que a pessoa aprovar no cartão.
                 with conn.transaction():
@@ -363,7 +364,7 @@ def chat_tools(
                 result = google_plugins.run(conn, owner.company_id, owner.user_id, bot_id,
                                             decision.tool, decision.arguments)
                 update_card(conn, card_id, "error" if result.error else "done",
-                            result=result.result[:1500])
+                            result=result.result[:RESULT_LIMIT])
             return result
         if decision.server == desktop.SERVER:
             # Ferramentas do computador da pessoa (app desktop pareado): leitura
@@ -447,7 +448,7 @@ def chat_tools(
                     if chat_turn is not None:
                         chat_turn.ensure(conn, lock=lock_turn)
                     update_card(conn, card_id, "error" if result.error else "done",
-                                result=result.result[:1500])
+                                result=result.result[:RESULT_LIMIT])
                     enterprise.audit(conn, owner.company_id, owner.user_id,
                                      "computer.executed",
                                      f"{desktop.SERVER} · {decision.tool}")
@@ -465,7 +466,7 @@ def chat_tools(
                 if chat_turn is not None:
                     chat_turn.ensure(conn, lock=lock_turn)
                 update_card(conn, card_id, "error" if result.error else "done",
-                            result=result.result[:1500])
+                            result=result.result[:RESULT_LIMIT])
             return result
         tools = of(bot)
         found = tools.find(decision.server, decision.tool) if tools else None
@@ -490,14 +491,14 @@ def chat_tools(
                 if chat_turn is not None:
                     chat_turn.ensure(conn, lock=lock_turn)
                 update_card(conn, card_id, "error" if result.error else "done",
-                                 result=result.result[:1500])
+                                 result=result.result[:RESULT_LIMIT])
             return result
         assert bot is not None
         # Direto sem cartão quando o agente tem autonomia externa ligada ou quando uma
         # regra salva pela pessoa permite esta ferramenta (nesta conversa/sempre).
         # A permissão é relida no momento da ação; não é inferida do prompt/modelo.
         note: dict[str, Any] = {}
-        if allow_external_ai and autonomous(bot_ids[id(bot)]):
+        if allow_external_ai and autonomous(bot_ids[id(bot)]) and not mcp_catalog.protected(row["app"]):
             note = {"autonomous": True}
         else:
             scope = approval_rules.allowed(
@@ -515,7 +516,7 @@ def chat_tools(
             result = mcp.run(owner, row, spec.name, decision.arguments, allow_external_ai)
             with conn.transaction():
                 update_card(conn, card_id, "error" if result.error else "done",
-                            result=result.result[:1500])
+                            result=result.result[:RESULT_LIMIT])
             return result
         with conn.transaction():
             if chat_turn is not None:
@@ -1071,7 +1072,7 @@ def run_tool(
     with conn.transaction():
         conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
         row = conn.execute(
-            """SELECT s.id, s.name, s.url, s.token_header, s.encrypted_token
+            """SELECT s.id, s.name, s.url, s.token_header, s.encrypted_token, s.encrypted_oauth
                FROM mcp_servers s JOIN bot_mcp_servers b ON b.server_id = s.id
                WHERE s.id = %s AND b.bot_id = %s AND s.company_id = %s AND s.user_id = %s""",
             (data.get("server_id"), job["bot_id"], owner.company_id, owner.user_id),
@@ -1083,7 +1084,7 @@ def run_tool(
                      job["allow_external_ai"])
     status = "error" if result.error else "done"
     with conn.transaction():
-        update_card(conn, job["card_id"], status, result=result.result[:1500])
+        update_card(conn, job["card_id"], status, result=result.result[:RESULT_LIMIT])
         enterprise.audit(conn, owner.company_id, owner.user_id, "tool.executed",
                          f"{data.get('server')} · {data.get('tool')}")
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
@@ -1133,7 +1134,7 @@ def run_google_tool(
                                 str(data.get("tool")), data.get("arguments") or {})
     status = "error" if result.error else "done"
     with conn.transaction():
-        update_card(conn, job["card_id"], status, result=result.result[:1500])
+        update_card(conn, job["card_id"], status, result=result.result[:RESULT_LIMIT])
         enterprise.audit(conn, owner.company_id, owner.user_id, "google.executed",
                          f"{data.get('server')} · {data.get('tool')}")
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
@@ -1208,7 +1209,7 @@ def run_computer_tool(
         desktop.activity_target(data.get("arguments") or {}),
         "erro" if result.error else "ok", machine_id)
     with conn.transaction():
-        update_card(conn, job["card_id"], status, result=result.result[:1500])
+        update_card(conn, job["card_id"], status, result=result.result[:RESULT_LIMIT])
         enterprise.audit(conn, owner.company_id, owner.user_id, "computer.executed",
                          f"{data.get('server')} · {data.get('tool')}")
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)

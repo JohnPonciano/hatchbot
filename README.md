@@ -213,9 +213,9 @@ O Google Gemini usa a chave da API do Google AI Studio. Para detalhes dos format
 
 ### Google pessoal (Gmail, Agenda, Drive, Docs, Sheets, Slides e Tarefas)
 
-Cada pessoa conecta a própria conta Google em **Plugins → Conta Google → Conectar Google**. Cada serviço (Gmail, Agenda, Drive, Docs, Sheets, Slides e Tarefas) aparece como um plugin separado, e a pessoa escolhe em cada um quais Zaibots podem usá-lo; liberações feitas antes valem para todos os serviços. O OAuth usa um **Web application** do Google Cloud, com a URI de redirecionamento `https://SEU-DOMINIO/api/plugins/google/callback` registrada também em `GOOGLE_REDIRECT_URI`. No servidor, configure `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` apenas nos secrets da implantação e ative as APIs Gmail, Google Calendar e Google Drive no mesmo projeto.
+Cada pessoa conecta a própria conta Google em **Integrações → Ferramentas**. Cada serviço (Gmail, Agenda, Drive, Docs, Sheets, Slides e Tarefas) aparece como uma ferramenta separada, e a pessoa escolhe em cada uma quais bots podem usá-la. O OAuth usa um **Web application** do Google Cloud, com a URI de redirecionamento `https://SEU-DOMINIO/api/plugins/google/callback` registrada também em `GOOGLE_REDIRECT_URI`. No servidor, configure `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` apenas nos secrets da implantação e ative as APIs Gmail, Google Calendar e Google Drive no mesmo projeto.
 
-Os escopos solicitados são `openid`, `email`, `gmail.modify`, `gmail.compose`, `calendar.events` e `drive`. A leitura roda imediatamente; toda alteração — criar rascunho, organizar um e-mail, criar evento, editar ou enviar um arquivo de texto — aparece primeiro como cartão de aprovação. O Gmail **nunca envia** mensagens, a Agenda não convida participantes e o Drive não compartilha, apaga nem move arquivos. Conexões feitas com os escopos antigos de leitura precisam ser refeitas para conceder as novas permissões.
+Os escopos solicitados são `openid`, `email`, `gmail.modify`, `gmail.compose`, `calendar.events` e `drive`. A leitura roda imediatamente; toda alteração — criar rascunho, organizar um e-mail, criar evento, editar ou enviar um arquivo de texto — aparece primeiro como cartão de aprovação. O Gmail **nunca envia** mensagens, a Agenda não convida participantes e o Drive não compartilha, apaga nem move arquivos. Os bots buscam e-mails com a sintaxe do Gmail, leem o texto completo e consultam a agenda em qualquer período de até um ano. Com a tela de consentimento em modo **Testing**, o Google encerra cada login depois de 7 dias; publique o aplicativo para o login durar. Conexões feitas com os escopos antigos de leitura precisam ser refeitas para conceder as novas permissões.
 
 Docs, Sheets, Slides e Tarefas usam os [servidores MCP oficiais do Google Workspace](https://developers.google.com/workspace/guides/configure-mcp-servers) (`docsmcp`, `sheetsmcp`, `slidesmcp` e `tasksmcp` em `googleapis.com/mcp/v1`) com o mesmo login: o token de acesso da pessoa vai no cabeçalho `Authorization` de cada chamada `tools/call` e nunca entra no contexto do modelo. Para habilitar, ative no mesmo projeto do Google Cloud as APIs **Google Docs**, **Google Sheets**, **Google Slides** e **Google Tasks** e também os serviços MCP correspondentes (`docsmcp.googleapis.com`, `sheetsmcp.googleapis.com`, `slidesmcp.googleapis.com` e `tasksmcp.googleapis.com`). Docs, Sheets e Slides aceitam o escopo `drive` já concedido; Tarefas pede o escopo `tasks`, então quem conectou antes precisa reconectar uma vez. As ferramentas são fixas e estreitas (ler documento, trocar ou acrescentar texto, ler e escrever intervalos de planilha, ler e trocar texto em slides, listar, criar e concluir tarefas); ficam atrás de `search_tools` para não lotar o prompt, e toda alteração passa pelo cartão de aprovação.
 
@@ -596,9 +596,23 @@ continua sozinho depois do toque, sem a pessoa repetir o pedido (`app/access.py`
 O bot só pede. Quem libera é a pessoa dona da conversa, e cada liberação fica na auditoria do
 workspace. Rotinas e tarefas em segundo plano ainda não usam estes cartões.
 
+### Catálogo de ferramentas
+
+Em **Integrações → Ferramentas**, a pessoa conecta 26 serviços além do Google, como Notion, Linear, Jira,
+Todoist, Canva, Stripe e Mercado Pago. O login usa o MCP oficial de cada serviço com OAuth 2.1 e PKCE: o ZaiZai
+se registra sozinho, guarda o token criptografado e o renova. Depois, a pessoa escolhe os bots.
+
+- **GitHub** usa um token de acesso colado na tela.
+- **Slack, HubSpot, Asana e Zoom** exigem um aplicativo cadastrado antes. Crie o aplicativo no painel do serviço, com
+  o retorno `https://SEU-DOMINIO/api/plugins/apps/callback`, e preencha `MCP_OAUTH_<SERVIÇO>_CLIENT_ID` e
+  `MCP_OAUTH_<SERVIÇO>_CLIENT_SECRET`.
+- Em **Mercado Pago, Stripe, PayPal e Supabase**, alterar algo sempre pede aprovação, mesmo com autonomia ligada.
+
+Os serviços ficam em `backend/app/mcp_catalog.py`.
+
 ### Ferramentas MCP
 
-Em **Integrações → Servidores MCP**, conecte servidores
+Em **Integrações → Avançado**, conecte servidores
 [MCP](https://modelcontextprotocol.io) com transporte Streamable HTTP. Informe o
 nome, a URL e, se o servidor pedir, um token. O token fica cifrado com a chave de
 `integration-secrets` e nunca volta para o navegador. Ao salvar, o ZaiZai lê as

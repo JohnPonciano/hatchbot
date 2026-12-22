@@ -115,7 +115,7 @@ function BotPluginsPanel({ bot }: { bot: Bot }) {
   return <fieldset className="drawer-section bot-plugins"><legend>Plugins Google deste bot</legend>
     <p className="tier-hint">O que {bot.name} pode ler e alterar, serviço por serviço. Alterações pedem aprovação no chat (ou seguem a regra salva dela).</p>
     {!google && <p className="muted">Carregando…</p>}
-    {google && !google.connected && <p className="tier-hint">Conecte sua Conta Google em Integrações › Plugins para liberar estes serviços.</p>}
+    {google && !google.connected && <p className="tier-hint">Conecte sua Conta Google em Integrações para liberar estes serviços.</p>}
     {google?.connected && BOT_GOOGLE_SERVICES.map(service => {
       const ready = google.products?.[service.id] ?? false
       const enabled = google.bot_products[bot.id]?.includes(service.id) ?? false

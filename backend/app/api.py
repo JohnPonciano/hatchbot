@@ -41,7 +41,7 @@ from starlette.requests import Request
 
 from . import (
     access,
-    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, desktop, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines,
+    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, desktop, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
     signups,
     password_recovery,
     templates, usage, voice, watch, workstation,
@@ -103,6 +103,7 @@ from .providers import (
     server_ai_is_local,
     tier_model,
 )
+from .sessions import ADMIN_SESSION_COOKIE, SESSION_COOKIE, SESSION_SECONDS
 from .templates import BotInput
 from .turns import ChatTurn, TurnCancelled
 from .registration import (
@@ -123,10 +124,6 @@ from .registration import (
 logger = logging.getLogger(__name__)
 app = FastAPI(title="Dot", docs_url=None, redoc_url=None, openapi_url=None)
 router = APIRouter(prefix="/api")
-SESSION_COOKIE = "dot_session"
-# Sessão do super admin guardada enquanto ele usa "entrar como"; volta a valer ao sair.
-ADMIN_SESSION_COOKIE = "dot_admin_session"
-SESSION_SECONDS = 12 * 60 * 60
 
 
 @app.exception_handler(RequestValidationError)
@@ -393,6 +390,7 @@ def db_session() -> Iterator[Connection]:
 
 DB = Annotated[Connection, Depends(db_session)]
 SessionToken = Annotated[str | None, Cookie(alias=SESSION_COOKIE)]
+AdminSessionToken = Annotated[str | None, Cookie(alias=ADMIN_SESSION_COOKIE)]
 
 
 def session_user(conn: Connection, dot_session: str | None) -> User:
@@ -1177,19 +1175,29 @@ def login(
         (token_hash(token), row["id"], SESSION_SECONDS),
     )
     conn.commit()
-    response.set_cookie(
-        SESSION_COOKIE,
-        token,
-        max_age=SESSION_SECONDS,
-        httponly=True,
-        samesite="strict",
-        secure=os.getenv("COOKIE_SECURE") == "1",
-    )
+    sessions.set_cookie(response, token)
+    # Sobra de um "entrar como" anterior neste navegador não pode voltar por cima deste login.
+    response.delete_cookie(ADMIN_SESSION_COOKIE)
     return User(**row)
 
 
 @router.get("/me")
-def me(user: CurrentUser) -> User:
+def me(response: Response, conn: DB, dot_session: SessionToken = None,
+       dot_admin_session: AdminSessionToken = None) -> User:
+    """Quem está usando. É a primeira chamada do app, então também renova a sessão."""
+    token = dot_session
+    try:
+        user = session_user(conn, token)
+    except HTTPException:
+        # O acesso de 1 h a outra empresa venceu: volta para o login do super admin,
+        # que continua valendo, em vez de pedir a senha de novo.
+        if not dot_admin_session:
+            raise
+        token = dot_admin_session
+        user = session_user(conn, token)
+        response.delete_cookie(ADMIN_SESSION_COOKIE)
+    if token and sessions.renew(conn, token_hash(token)):
+        sessions.set_cookie(response, token)
     return user
 
 
@@ -1286,7 +1294,8 @@ def update_password(
 
 
 @router.post("/logout", status_code=204)
-def logout(conn: DB, dot_session: SessionToken = None, device: push.Device | None = None) -> Response:
+def logout(conn: DB, dot_session: SessionToken = None, device: push.Device | None = None,
+           dot_admin_session: AdminSessionToken = None) -> Response:
     if dot_session:
         if device and device.endpoint:
             conn.execute(
@@ -1294,8 +1303,10 @@ def logout(conn: DB, dot_session: SessionToken = None, device: push.Device | Non
                    WHERE p.endpoint = %s AND s.token_hash = %s AND p.user_id = s.user_id""",
                 (device.endpoint, token_hash(dot_session)),
             )
-        conn.execute("DELETE FROM sessions WHERE token_hash = %s", (token_hash(dot_session),))
-        conn.commit()
+    # Sair encerra as duas: a do super admin guardada não pode sobrar valendo no servidor.
+    conn.execute("DELETE FROM sessions WHERE token_hash = ANY(%s)",
+                 ([token_hash(token) for token in (dot_session, dot_admin_session) if token],))
+    conn.commit()
     response = Response(status_code=204)
     response.delete_cookie(SESSION_COOKIE)
     response.delete_cookie(ADMIN_SESSION_COOKIE)
@@ -1982,10 +1993,7 @@ def exchange_desktop_session(conn: DB, code: str = "") -> Response:
             conn, exchanged["company_id"], exchanged["user_id"], "desktop.session",
             f"App desktop · {exchanged['machine_name']}")
     response = RedirectResponse(url="/", status_code=302)
-    response.set_cookie(
-        SESSION_COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
-        samesite="strict", secure=os.getenv("COOKIE_SECURE") == "1",
-    )
+    sessions.set_cookie(response, token)
     return response
 
 
@@ -2745,22 +2753,15 @@ def platform_impersonate(
             platform_tools.impersonate(conn, user.id, user_id, token_hash(token))
     except platform.PlatformError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
-    secure = os.getenv("COOKIE_SECURE") == "1"
-    response.set_cookie(
-        ADMIN_SESSION_COOKIE, dot_session or "", max_age=SESSION_SECONDS,
-        httponly=True, samesite="strict", secure=secure,
-    )
-    response.set_cookie(
-        SESSION_COOKIE, token, max_age=platform_tools.IMPERSONATION_SECONDS,
-        httponly=True, samesite="strict", secure=secure,
-    )
+    sessions.set_cookie(response, dot_session or "", name=ADMIN_SESSION_COOKIE)
+    sessions.set_cookie(response, token, seconds=platform_tools.IMPERSONATION_SECONDS)
     return {"ok": True}
 
 
 def _restore_admin_session(
     conn: DB,
     dot_session: SessionToken = None,
-    dot_admin_session: Annotated[str | None, Cookie(alias=ADMIN_SESSION_COOKIE)] = None,
+    dot_admin_session: AdminSessionToken = None,
 ) -> Response:
     """Encerra a sessão temporária (entrar como / acessar empresa) e volta a sessão do super admin."""
     if dot_session:
@@ -2772,10 +2773,7 @@ def _restore_admin_session(
     response = Response(status_code=204)
     response.delete_cookie(ADMIN_SESSION_COOKIE)
     if dot_admin_session:
-        response.set_cookie(
-            SESSION_COOKIE, dot_admin_session, max_age=SESSION_SECONDS,
-            httponly=True, samesite="strict", secure=os.getenv("COOKIE_SECURE") == "1",
-        )
+        sessions.set_cookie(response, dot_admin_session)
     else:
         response.delete_cookie(SESSION_COOKIE)
     return response
@@ -2785,7 +2783,7 @@ def _restore_admin_session(
 def end_impersonation(
     conn: DB,
     dot_session: SessionToken = None,
-    dot_admin_session: Annotated[str | None, Cookie(alias=ADMIN_SESSION_COOKIE)] = None,
+    dot_admin_session: AdminSessionToken = None,
 ) -> Response:
     return _restore_admin_session(conn, dot_session, dot_admin_session)
 
@@ -2803,15 +2801,8 @@ def platform_company_access(
             platform_tools.access_company(conn, user.id, company_id, token_hash(token))
     except platform.PlatformError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
-    secure = os.getenv("COOKIE_SECURE") == "1"
-    response.set_cookie(
-        ADMIN_SESSION_COOKIE, dot_session or "", max_age=SESSION_SECONDS,
-        httponly=True, samesite="strict", secure=secure,
-    )
-    response.set_cookie(
-        SESSION_COOKIE, token, max_age=platform_tools.ACCESS_SECONDS,
-        httponly=True, samesite="strict", secure=secure,
-    )
+    sessions.set_cookie(response, dot_session or "", name=ADMIN_SESSION_COOKIE)
+    sessions.set_cookie(response, token, seconds=platform_tools.ACCESS_SECONDS)
     return {"ok": True}
 
 
@@ -2819,7 +2810,7 @@ def platform_company_access(
 def end_company_access(
     conn: DB,
     dot_session: SessionToken = None,
-    dot_admin_session: Annotated[str | None, Cookie(alias=ADMIN_SESSION_COOKIE)] = None,
+    dot_admin_session: AdminSessionToken = None,
 ) -> Response:
     return _restore_admin_session(conn, dot_session, dot_admin_session)
 
@@ -5045,4 +5036,10 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
     return Response(status_code=204)
 
 
+# Depois das dependências acima, que estas rotas importam.
+from .files_api import router as files_router  # noqa: E402
+from .plugins_api import router as plugins_router  # noqa: E402
+
 app.include_router(router)
+app.include_router(plugins_router)
+app.include_router(files_router)

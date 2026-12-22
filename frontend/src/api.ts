@@ -335,6 +335,8 @@ export interface McpServer {
   synced_at: string | null
   last_error: string | null
   bot_ids: string[]
+  /** Id no catálogo de ferramentas; vazio nos servidores adicionados à mão. */
+  app?: string | null
 }
 
 export interface McpServerInput {
@@ -1020,7 +1022,7 @@ export interface MyCompany {
   via_platform: boolean
 }
 
-async function request<T>(
+export async function request<T>(
   route: string,
   options: { method?: 'POST' | 'PUT' | 'DELETE'; body?: object; signal?: AbortSignal } = {},
 ): Promise<T> {
@@ -1283,7 +1285,7 @@ export const api = {
   resetBrowser: (id: string) => request<void>(`/bots/${id}/browser/reset`, { method: 'POST' }),
   markRead: (botId?: string) => request<void>('/chat/read', { method: 'POST', body: { bot_id: botId } }),
   decide: (id: string, decision: 'approve' | 'reject', option?: 'base' | 'branch', scope?: 'once' | 'conversation' | 'bot') =>
-    request<{ id: string; status: ApprovalStatus; connect?: GoogleProduct }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision, option: option ?? 'base', scope: scope ?? 'once' } }),
+    request<{ id: string; status: ApprovalStatus; connect?: GoogleProduct | `app:${string}` }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision, option: option ?? 'base', scope: scope ?? 'once' } }),
   approvalRules: (signal?: AbortSignal) => request<ApprovalRule[]>('/approval-rules', { signal }),
   deleteApprovalRule: (id: string) => request<void>(`/approval-rules/${id}`, { method: 'DELETE' }),
   reviewMemory: (memoryId: string, approve: boolean) =>

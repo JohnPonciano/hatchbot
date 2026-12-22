@@ -1,8 +1,6 @@
-import { FilePreview } from './FilePreview'
+import { FileIcon, fileSize } from './FileIcon'
 import { useEffect, useRef, useState } from 'react'
-import {
-  CheckCircle2, Code2, ExternalLink, FileSpreadsheet, FileText, Globe, Hand, ImagePlus, Loader2, MousePointerClick, Paperclip, Plug, Presentation, Send, Square, WandSparkles, X,
-} from 'lucide-react'
+import { CheckCircle2, Code2, ExternalLink, Globe, Hand, ImagePlus, Loader2, MousePointerClick, Paperclip, Plug, Send, Square, WandSparkles, X } from 'lucide-react'
 import { api, attachmentUrl, browserStreamUrl } from './api'
 import type { Attachment, Bot, BrowsePayload, BrowserStatus, BuiltinPayload, UserExtras } from './api'
 import { Creature } from './Egg'
@@ -29,19 +27,6 @@ export function isImage(mime: string) {
 }
 
 /** Ícone do arquivo: planilha, apresentação ou documento. */
-export function FileIcon({ name, mime }: { name: string; mime: string }) {
-  const lower = name.toLowerCase()
-  if (mime.includes('spreadsheet') || mime === 'text/csv' || /\.(xlsx|xlsm|ods|csv|tsv)$/.test(lower)) return <FileSpreadsheet size={18} />
-  if (mime.includes('presentation') || /\.(pptx|odp)$/.test(lower)) return <Presentation size={18} />
-  return <FileText size={18} />
-}
-
-export function fileSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB`
-}
-
 /** Sobe cada arquivo assim que entra no compositor, como no ChatGPT e no Claude. */
 export function useUploads(report: (error: unknown) => void) {
   const [files, setFiles] = useState<Pending[]>([])
@@ -125,21 +110,19 @@ export function PlusMenu({ bot, isPrimary, status, agent, plugins, onImages, onF
   </div>
 }
 
-export function ComposerExtras({ files, plugins, appName, agent, onRemoveFile, onRemovePlugin, onAgentOff }: {
-  files: Pending[]; plugins: string[]; appName: (id: string) => string; agent: boolean;
+export function ComposerExtras({ openFile, files, plugins, appName, agent, onRemoveFile, onRemovePlugin, onAgentOff }: {
+  openFile: (file: Attachment) => void; files: Pending[]; plugins: string[]; appName: (id: string) => string; agent: boolean;
   onRemoveFile: (key: string) => void; onRemovePlugin: (id: string) => void; onAgentOff: () => void;
 }) {
-  const [preview, setPreview] = useState<Attachment>()
   if (!files.length && !plugins.length && !agent) return null
   return <div className="composer-extras">
-    {preview && <FilePreview file={preview} close={() => setPreview(undefined)} />}
     {files.map(item => <div key={item.key} className={`attach-chip ${item.status}`} title={item.error ?? item.file.name}>
       {item.preview ? <img src={item.preview} alt="" /> : <span className="attach-icon"><FileIcon name={item.file.name} mime={item.file.type} /></span>}
       {!item.preview && <span className="attach-text"><strong>{item.file.name}</strong><small>{item.error ?? fileSize(item.file.size)}</small></span>}
       {item.status === 'uploading' && <span className="attach-spinner"><Loader2 size={16} /></span>}
       {item.status === 'error' && item.preview && <span className="attach-failed">!</span>}
       {item.attachment && <button type="button" className="preview-trigger" aria-label={`Visualizar ${item.file.name}`}
-        onClick={() => setPreview(item.attachment)} />}
+        onClick={() => openFile(item.attachment!)} />}
       <button type="button" className="attach-remove" aria-label={`Remover ${item.file.name}`} onClick={() => onRemoveFile(item.key)}><X size={12} /></button>
     </div>)}
     {agent && <span className="tool-chip agent"><MousePointerClick size={14} /> Modo agente
@@ -154,18 +137,16 @@ export function isUserExtras(payload: unknown): payload is UserExtras {
     && ('attachments' in payload || 'plugins' in payload || 'agent' in payload || 'source' in payload)
 }
 
-export function MessageExtras({ extras }: { extras: UserExtras }) {
-  const [preview, setPreview] = useState<Attachment>()
+export function MessageExtras({ extras, openFile }: { extras: UserExtras; openFile: (file: Attachment) => void }) {
   const images = extras.attachments?.filter(item => isImage(item.mime)) ?? []
   const others = extras.attachments?.filter(item => !isImage(item.mime)) ?? []
   return <div className="message-extras">
-    {preview && <FilePreview file={preview} close={() => setPreview(undefined)} />}
     {images.length > 0 && <div className={`sent-images count-${Math.min(images.length, 3)}`}>
-      {images.map(item => <a key={item.id} href={attachmentUrl(item.id)} onClick={event => { event.preventDefault(); setPreview(item) }} title={item.name}>
+      {images.map(item => <a key={item.id} href={attachmentUrl(item.id)} onClick={event => { event.preventDefault(); openFile(item) }} title={item.name}>
         <img src={attachmentUrl(item.id)} alt={item.name} loading="lazy" />
       </a>)}
     </div>}
-    {others.map(item => <a key={item.id} className="sent-file" href={attachmentUrl(item.id)} onClick={event => { event.preventDefault(); setPreview(item) }}>
+    {others.map(item => <a key={item.id} className="sent-file" href={attachmentUrl(item.id)} onClick={event => { event.preventDefault(); openFile(item) }}>
       <span className="attach-icon"><FileIcon name={item.name} mime={item.mime} /></span>
       <span className="attach-text"><strong>{item.name}</strong><small>{fileSize(item.size)}</small></span>
     </a>)}

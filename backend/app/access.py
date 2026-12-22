@@ -2,7 +2,7 @@
 
 Dois pedidos usam o mesmo cartão:
 
-- `access_request`: falta uma conta Google ou um servidor MCP que a pessoa já tem. O turno fica
+- `access_request`: falta uma conta Google, uma ferramenta do catálogo ou um servidor MCP. O turno fica
   guardado na aprovação e volta para a fila com o resultado pronto, sem passar pelo navegador.
 - `browse_permission`: o navegador parou antes de uma ação externa ou num login. A navegação volta
   com as páginas, anotações e créditos já gastos.
@@ -17,7 +17,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import google_plugins
+from . import google_plugins, mcp_catalog
 from .actions import post
 from .db import Connection
 from .enterprise import audit
@@ -36,7 +36,7 @@ PRODUCT_NAMES = {
 
 
 class NeedsConnection(Exception):
-    """O serviço ainda não foi conectado: a tela abre o login do Google e volta para o cartão."""
+    """O serviço ainda não foi conectado: a tela abre o login dele e volta para o cartão."""
 
     def __init__(self, product: str) -> None:
         super().__init__(product)
@@ -79,7 +79,8 @@ def missing(conn: Connection, owner: IntegrationOwner, bot_id: UUID) -> dict[str
                ORDER BY lower(s.name)""",
             (owner.company_id, owner.user_id, bot_id),
         ).fetchall()
-    return found | {f"{MCP_PREFIX}{row['id']}": row["name"] for row in servers}
+        apps = mcp_catalog.suggestions(conn, owner)
+    return found | {f"{MCP_PREFIX}{row['id']}": row["name"] for row in servers} | apps
 
 
 def specs(conn: Connection, owner: IntegrationOwner, bot_id: UUID | None) -> list[ToolSpec]:
@@ -196,6 +197,10 @@ def _link(conn: Connection, owner: IntegrationOwner, bot_id: UUID, service: str)
         if linked is None:
             raise AccessError("Este servidor MCP foi removido.")
         return
+    if service.startswith(mcp_catalog.PREFIX):
+        if not mcp_catalog.link(conn, owner, service.removeprefix(mcp_catalog.PREFIX), bot_id, True):
+            raise NeedsConnection(service)
+        return
     if not google_plugins.status(conn, owner.company_id, owner.user_id)["products"].get(service):
         raise NeedsConnection(service)
     google_plugins.allow(conn, owner.company_id, owner.user_id, bot_id, service)
@@ -310,7 +315,7 @@ def connected(conn: Connection, owner: IntegrationOwner, approval_id: UUID) -> s
         except NeedsConnection:
             name = approval["payload"]["service_name"]
             post(conn, approval["conversation_id"],
-                 f"O Google não liberou o {name}. Toque em Conectar de novo e marque a permissão dele.",
+                 f"Não consegui acesso ao {name}. Toque em Conectar de novo e aceite as permissões.",
                  approval["payload"]["bot_name"])
         except AccessError as exc:
             post(conn, approval["conversation_id"], str(exc), approval["payload"]["bot_name"])

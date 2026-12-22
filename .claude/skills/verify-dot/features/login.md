@@ -18,6 +18,7 @@ A pessoa entra com e-mail e senha e volta para a tela de entrada ao sair.
 
 `drive.cjs login` cobre as três partes com o Bruno.
 
+- A sessão vale 30 dias a partir da última vez que o app abriu.
 - Entrou: existe a região `Bots e atalhos` e o nome da empresa certa no rodapé.
 - Recusou: alerta dentro do formulário.
 - Saiu: título `Entre no seu espaço`, inclusive depois de recarregar.

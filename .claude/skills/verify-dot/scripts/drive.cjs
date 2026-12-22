@@ -93,6 +93,8 @@ const journeys = {
     await dot.shot('recusado')
     await dot.login('bruno@demo.local')
     await dot.shot('entrou')
+    const session = (await dot.page.context().cookies()).find(cookie => cookie.name === 'dot_session')
+    dot.check(session.expires - Date.now() / 1000 > 29 * 86_400, 'a sessão dura menos de 30 dias')
     await dot.menu('Sair')
     await dot.page.getByRole('heading', { name: 'Entre no seu espaço' }).waitFor()
     await dot.page.reload()
@@ -164,6 +166,51 @@ const journeys = {
     await dot.page.getByRole('list').getByRole('button', { name: new RegExp(`^${name}`) }).click()
     await answer.waitFor()
     await dot.shot('partes')
+  },
+
+  async files(dot) {
+    await dot.login()
+    await dot.page.locator('input[type=file]').last().setInputFiles({
+      name: 'plano.md', mimeType: 'text/markdown', buffer: Buffer.from('# Plano\n\n- [x] Primeiro passo\n') })
+    await dot.button('Visualizar plano.md').waitFor()
+    await dot.send('Olha o plano')
+    await dot.log.getByText('plano.md', { exact: true }).last().click()
+    const panel = dot.page.getByRole('complementary', { name: 'Arquivo plano.md' })
+    await panel.getByRole('heading', { name: 'Plano' }).waitFor()
+    await dot.shot('visual')
+    await panel.getByRole('button', { name: 'Código', exact: true }).click()
+    await panel.getByText('# Plano').waitFor()
+    await panel.getByRole('button', { name: 'Baixar arquivo' }).click()
+    const [file] = await Promise.all([dot.page.waitForEvent('download'), dot.page.getByRole('menuitem', { name: /PDF/ }).click()])
+    dot.check(file.suggestedFilename() === 'plano.pdf' && !(await file.failure()), 'não baixou em PDF')
+    await dot.shot('codigo')
+    await dot.page.keyboard.press('Escape')
+    await panel.waitFor({ state: 'detached' })
+  },
+
+  async integrations(dot) {
+    const name = unique('Int')
+    const owner = "FROM users WHERE email = 'bruno@demo.local'"
+    const linked = () => dot.sql(`SELECT count(*) FROM bot_mcp_servers b JOIN mcp_servers m ON m.id = b.server_id JOIN bots ON bots.id = b.bot_id WHERE m.app = 'notion' AND bots.name = '${name}'`)
+    await dot.login('bruno@demo.local')
+    await dot.hatch(name)
+    dot.sql(`DELETE FROM mcp_servers WHERE app = 'notion' AND user_id IN (SELECT id ${owner})`)
+    dot.sql(`INSERT INTO mcp_servers (company_id, user_id, name, url, app, tools)
+      SELECT company_id, id, 'Notion', 'https://mcp.example.test/mcp', 'notion', '[]' ${owner}`)
+    await dot.menu('Integrações')
+    await dot.button('Conectar Slack').click()
+    await dot.page.getByRole('dialog').getByText('MCP_OAUTH_SLACK_CLIENT_ID').waitFor()
+    await dot.page.goto(`${dot.base}/?plugins=connected&app=notion`)
+    const access = dot.page.getByRole('checkbox', { name: `Permitir Notion para ${name}` })
+    await access.check()
+    for (let i = 0; i < 20 && linked() !== '1'; i++) await dot.page.waitForTimeout(100)
+    dot.check(linked() === '1', 'o bot não recebeu a ferramenta')
+    await dot.shot('liberado')
+    dot.page.once('dialog', dialog => dialog.accept())
+    await dot.button('Desconectar').click()
+    await dot.button('Conectar Notion').waitFor()
+    dot.check(linked() === '0', 'a ferramenta continuou ligada')
+    await dot.shot('desconectado')
   },
 
   async access(dot) {

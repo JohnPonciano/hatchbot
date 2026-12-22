@@ -14,7 +14,8 @@ from uuid import UUID
 import httpx
 
 from .db import Connection
-from . import google_workspace, office
+from . import google_reads, google_workspace, office
+from .google_reads import CALENDAR_URL, GMAIL_URL
 from .providers import ToolResult, ToolSpec
 from .secret_store import decrypt_key, encrypt_key
 
@@ -22,8 +23,6 @@ OAUTH_STATE_SECONDS = 10 * 60
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
-GMAIL_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
-CALENDAR_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 DRIVE_URL = "https://www.googleapis.com/drive/v3/files"
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
 MAX_DRIVE_BYTES = 6 * 1024 * 1024
@@ -98,10 +97,10 @@ def _availability(row) -> dict[str, bool]:
     products["tasks"] = bool(row.get("tasks_enabled"))
     return products
 TOOL_PRODUCTS = {
-    "email_consultar": "gmail", "email_rascunho": "gmail", "email_organizar": "gmail",
-    "agenda_consultar": "agenda", "agenda_criar": "agenda",
+    "email_rascunho": "gmail", "email_organizar": "gmail", "agenda_criar": "agenda",
     "drive_buscar": "drive", "drive_ler": "drive", "drive_editar": "drive", "drive_upload": "drive",
     **{name: tool.product for name, tool in google_workspace.TOOLS.items()},
+    **{name: tool[0] for name, tool in google_reads.TOOLS.items()},
 }
 GMAIL_DRAFTS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
 GMAIL_LABELS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/labels"
@@ -356,12 +355,9 @@ def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> li
 
 def _all_specs(conn: Connection, company_id: UUID, user_id: UUID) -> list[ToolSpec]:
     available = [
-        ToolSpec(server=SERVER, name="agenda_consultar", read_only=True,
-                 description="Leia até 10 compromissos da Agenda Google dos próximos 7 dias. Nunca crie eventos.",
-                 input_schema={"type": "object", "properties": {}}),
-        ToolSpec(server=SERVER, name="email_consultar", read_only=True,
-                 description="Leia id, assunto, remetente, data e resumo de até 10 e-mails recentes da caixa de entrada. Use o id em email_organizar.",
-                 input_schema={"type": "object", "properties": {}}),
+        ToolSpec(server=SERVER, name=name, read_only=True, description=description,
+                 input_schema=google_reads.schema(name))
+        for name, (_, description, _) in google_reads.TOOLS.items()
     ]
     drive = conn.execute(
         """SELECT drive_enabled, write_enabled, tasks_enabled, scopes FROM google_connections
@@ -471,6 +467,8 @@ def _iso_instant(value: object) -> datetime | None:
 def drive_arguments(name: str, arguments: dict) -> bool:
     if name in google_workspace.TOOLS:
         return google_workspace.arguments_ok(name, arguments)
+    if name in google_reads.TOOLS:
+        return google_reads.arguments_ok(name, arguments)
     if name == "drive_buscar":
         return (set(arguments) == {"query"} and isinstance(arguments["query"], str)
                 and 1 <= len(arguments["query"].strip()) <= 100)
@@ -758,39 +756,7 @@ def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
             if name == "drive_upload":
                 return result.model_copy(update={"result": _drive_upload(
                     client, headers, arguments["name"], arguments["content"])})
-            if name == "agenda_consultar":
-                now = datetime.now(timezone.utc)
-                response = client.get(CALENDAR_URL, headers=headers, params={
-                    "timeMin": now.isoformat(), "timeMax": (now + timedelta(days=7)).isoformat(),
-                    "singleEvents": "true", "orderBy": "startTime", "maxResults": 10,
-                    "fields": "items(id,summary,start,end,htmlLink),timeZone",
-                })
-                response.raise_for_status()
-                events = response.json().get("items", [])
-                data = [{"title": item.get("summary", "(sem título)"),
-                         "start": item.get("start", {}), "end": item.get("end", {}),
-                         "url": item.get("htmlLink", "")} for item in events[:10]]
-            else:
-                response = client.get(GMAIL_URL, headers=headers, params={
-                    "q": "in:inbox newer_than:14d", "maxResults": 10,
-                })
-                response.raise_for_status()
-                data = []
-                for item in response.json().get("messages", [])[:10]:
-                    message_id = item.get("id", "")
-                    if not isinstance(message_id, str) or not message_id.isalnum():
-                        continue
-                    message = client.get(f"{GMAIL_URL}/{message_id}", headers=headers,
-                                         params={"format": "metadata",
-                                                 "metadataHeaders": ["Subject", "From", "Date"]})
-                    message.raise_for_status()
-                    meta = message.json()
-                    fields = {h["name"].lower(): h["value"] for h in meta.get("payload", {}).get("headers", [])
-                              if h.get("name", "").lower() in {"subject", "from", "date"}}
-                    data.append({"id": message_id, "subject": fields.get("subject", ""),
-                                 "from": fields.get("from", ""),
-                                 "date": fields.get("date", ""), "snippet": meta.get("snippet", "")[:300]})
-        return result.model_copy(update={"result": json.dumps(data, ensure_ascii=False)[:6000]})
+            return result.model_copy(update={"result": google_reads.read(client, headers, name, arguments)})
     except (httpx.HTTPError, ValueError, KeyError, GooglePluginError, office.OfficeError,
             google_workspace.WorkspaceError) as exc:
         return result.model_copy(update={"error": True,

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Check, Globe, Plug, ShieldCheck, X } from 'lucide-react'
+import { ToolResult } from './ToolData'
 import { api } from './api'
+import { loginUrl } from './pluginApps'
 import type { AccessPayload, BrowsePermissionPayload } from './api'
 
 type CardProps<T> = {
@@ -16,8 +18,8 @@ function useDecision({ approvalId, onChanged, report }: Omit<CardProps<unknown>,
     try {
       const result = await api.decide(approvalId, choice === 'reject' ? 'reject' : 'approve', undefined, choice === 'bot' ? 'bot' : 'once')
       if (result.connect) {
-        // Falta o login: vai ao Google e, na volta, a tarefa deste cartão continua.
-        const { url } = await api.connectGoogle(result.connect, approvalId)
+        // Falta o login: vai ao serviço e, na volta, a tarefa deste cartão continua.
+        const url = await loginUrl(result.connect, approvalId)
         window.location.assign(url)
         return
       }
@@ -69,7 +71,7 @@ export function BrowsePermissionCard({ payload, onOpen, ...props }: CardProps<Br
     <p className="card-summary">{payload.need === 'login'
       ? `Abra o navegador de ${payload.bot_name}, entre na conta e volte aqui.`
       : `Próximo passo: ${payload.step ?? payload.goal}`}</p>
-    {payload.draft && <pre className="mcp-result">{payload.draft}</pre>}
+    {payload.draft && <ToolResult text={payload.draft} failed={false} />}
     {payload.status === 'review' ? <>
       {payload.need === 'permission' && <p className="mcp-warning"><ShieldCheck size={14} /> {payload.bot_name} vai poder escrever, clicar e enviar até terminar este pedido. Botões de pagar ou apagar pedem outra confirmação.</p>}
       <div className="card-actions">
