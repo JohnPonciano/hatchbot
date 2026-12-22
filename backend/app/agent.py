@@ -175,12 +175,9 @@ def requires_handoff(step: BrowseStep, page: PageSnapshot, autonomy: bool) -> bo
 
 
 # Sem volta: mesmo com "pode continuar nesta tarefa", pergunta de novo antes.
-PAY_WORDS = re.compile(
-    r"\b(pagar|pay|pagamento|checkout|finalizar|concluir compra|place order|transferir|transfer|"
-    r"assinar|subscribe)\b", re.IGNORECASE
-)
 FINAL_WORDS = re.compile(
-    PAY_WORDS.pattern + r"|\b(comprar|buy|excluir|apagar|deletar|delete|remover|remove)\b", re.IGNORECASE
+    r"\b(pagar|pay|pagamento|checkout|finalizar|concluir compra|place order|transferir|transfer|"
+    r"assinar|subscribe|comprar|buy|excluir|apagar|deletar|delete|remover|remove)\b", re.IGNORECASE
 )
 
 
@@ -190,10 +187,11 @@ def irreversible(step: BrowseStep, page: PageSnapshot) -> str | None:
     if isinstance(step, Click):
         label = next((e.label for e in page.elements if e.index == step.index), "")
         return f"{host}: {label[:120]}" if FINAL_WORDS.search(label) else None
-    # Coordenada e Enter não dizem o que acionam: valem os botões que estão na tela.
-    words = (FINAL_WORDS if isinstance(step, ClickAt) or isinstance(step, Press) and step.key not in NAV_KEYS
-             else PAY_WORDS if isinstance(step, TypeText) and step.submit else None)
-    label = next((e.label for e in page.elements if words and words.search(e.label)), None)
+    # Coordenada e Enter, em tecla ou no fim de um texto, não dizem o que acionam: valem os botões
+    # que estão na tela.
+    blind = (isinstance(step, ClickAt) or isinstance(step, Press) and step.key not in NAV_KEYS
+             or isinstance(step, TypeText) and step.submit)
+    label = next((e.label for e in page.elements if blind and FINAL_WORDS.search(e.label)), None)
     return f"{host}: tela com {label[:120]}" if label is not None else None
 
 

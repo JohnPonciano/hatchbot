@@ -137,4 +137,6 @@ def test_task_permission_still_confirms_paying_and_deleting():
     assert agent.irreversible(TypeText(do="type", index=2, text="oi"), pay) is None
     chat = page(el(1, "button", "button", "Apagar conversa"), el(2, "textarea", "textbox", "Mensagem"))
     assert agent.irreversible(Click(do="click", index=1), chat)
-    assert agent.irreversible(TypeText(do="type", index=2, text="oi", submit=True), chat) is None
+    # Digitar DELETE e teclar Enter apaga tanto quanto clicar no botão.
+    assert agent.irreversible(TypeText(do="type", index=2, text="DELETE", submit=True), chat)
+    assert agent.irreversible(TypeText(do="type", index=2, text="oi"), chat) is None
