@@ -222,7 +222,7 @@ function LoginView({ onLogin, onSignup, onForgot }: {
   }, [])
 
   function finish(user: User) {
-    sessionStorage.setItem('zz-company-picked', '1')
+    localStorage.setItem(PICKED_COMPANY, user.company_id ?? '')
     onLogin(user)
   }
 
@@ -309,6 +309,9 @@ function LoginView({ onLogin, onSignup, onForgot }: {
 }
 
 /** Seletor de empresa logo após o login: suas empresas e, para super admin, todas as demais. */
+/** Última empresa escolhida neste aparelho: abrir o app de novo não repete a pergunta. */
+const PICKED_COMPANY = 'zz-company-picked'
+
 function CompanyPicker({ user, companies, error, onPick, onDismiss }: {
   user: User; companies: MyCompany[]; error: string;
   onPick: (company: MyCompany) => void; onDismiss: () => void;
@@ -1252,7 +1255,7 @@ function RailMenu({ page, unread, alerts, user, busy, openPage, logout }: {
       {user.platform_admin && <button role="menuitem" className={`rail-link ${page === 'platform' ? 'active' : ''}`}
         onClick={() => go('platform')}><Crown size={16} /><span>Plataforma</span></button>}
       {user.platform_admin && <button role="menuitem" className="rail-link"
-        onClick={() => { setMenuOpen(false); sessionStorage.removeItem('zz-company-picked'); window.location.assign('/') }}>
+        onClick={() => { setMenuOpen(false); localStorage.removeItem(PICKED_COMPANY); window.location.assign('/') }}>
         <Building2 size={16} /><span>Trocar de empresa</span></button>}
       <hr />
       <button role="menuitem" className="rail-link" disabled={busy} onClick={() => { setMenuOpen(false); logout() }}>
@@ -1824,7 +1827,9 @@ export function App() {
   const [companies, setCompanies] = useState<MyCompany[] | null>(null)
   const [showPicker, setShowPicker] = useState(false)
   const [pickerError, setPickerError] = useState('')
-  const logout = useCallback(() => { setUser(null); setNewWorkspace(false) }, [])
+  // Um 401 pode ser só o acesso de 1 h a outra empresa que venceu: pergunta de novo quem é a
+  // pessoa e só mostra a tela de senha se o login dela também acabou.
+  const logout = useCallback(() => { setUser(undefined); setNewWorkspace(false); setAttempt(value => value + 1) }, [])
 
   useEffect(() => {
     if (invite || confirmation || resetToken) return
@@ -1838,7 +1843,7 @@ export function App() {
   }, [attempt, invite, confirmation, resetToken])
 
   useEffect(() => {
-    if (!user || sessionStorage.getItem('zz-company-picked')) return
+    if (!user || localStorage.getItem(PICKED_COMPANY) === user.company_id) return
     const controller = new AbortController()
     void api.myCompanies(controller.signal).then(({ companies: all }) => {
       if (controller.signal.aborted) return
@@ -1853,13 +1858,13 @@ export function App() {
     setPickerError('')
     try {
       if (company.company_id === user.company_id && company.user_id === user.id) {
-        sessionStorage.setItem('zz-company-picked', '1')
+        localStorage.setItem(PICKED_COMPANY, user.company_id ?? '')
         setShowPicker(false)
         return
       }
       if (company.user_id) await api.switchCompany(company.company_id)
       else await api.platformCompanyAccess(company.company_id)
-      sessionStorage.setItem('zz-company-picked', '1')
+      localStorage.setItem(PICKED_COMPANY, company.company_id)
       window.location.assign('/')
     } catch (error) {
       setPickerError(errorMessage(error))
@@ -1918,6 +1923,6 @@ export function App() {
   }} />
   if (showPicker && companies) return <CompanyPicker user={user} companies={companies} error={pickerError}
     onPick={company => void pickCompany(company)}
-    onDismiss={() => { sessionStorage.setItem('zz-company-picked', '1'); setShowPicker(false) }} />
+    onDismiss={() => { localStorage.setItem(PICKED_COMPANY, user.company_id ?? ''); setShowPicker(false) }} />
   return <Workspace key={user.id} user={user} onLogout={logout} onUser={setUser} initialPage={newWorkspace ? 'workspace' : null} />
 }
