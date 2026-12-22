@@ -21,6 +21,7 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 | Conversa com a ZaiZai | tela inicial depois de entrar | [Perguntar no chat](chat.md) |
 | Tarefas | menu da conta → `Tarefas` | [Agendar uma checagem](tasks.md) |
 | Criação de bot | `Chocar novo bot`, o `+` da lateral | [Criar um bot](bot.md) |
+| Configurações do bot | nome do bot, no topo da conversa | [Configurar um bot](settings.md) |
 | Subagentes | conversa de um bot | [Dividir uma pesquisa](subagents.md) |
 | Pedido de acesso | conversa de um bot | [Conectar e autorizar no chat](access.md) |
 | Arquivos | arquivo da conversa ou da Biblioteca | [Painel lateral](files.md) |

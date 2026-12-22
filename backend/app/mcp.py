@@ -609,6 +609,8 @@ def delete(conn: Connection, owner: IntegrationOwner, server_id: UUID) -> None:
 def set_bot_servers(
     conn: Connection, owner: IntegrationOwner, bot_id: UUID, server_ids: list[UUID]
 ) -> list[str]:
+    """Troca a lista de servidores adicionados à mão. As ferramentas do catálogo têm chave própria
+    (`mcp_catalog.link`) e ficam como estão: uma lista antiga da tela não pode religar um acesso retirado."""
     with conn.transaction():
         bot = conn.execute(
             "SELECT 1 FROM bots WHERE id = %s AND company_id = %s AND user_id = %s FOR UPDATE",
@@ -617,18 +619,23 @@ def set_bot_servers(
         if bot is None:
             raise LookupError("Bot não encontrado.")
         found = conn.execute(
-            """SELECT id FROM mcp_servers WHERE id = ANY(%s) AND company_id = %s AND user_id = %s""",
+            """SELECT id, app FROM mcp_servers WHERE id = ANY(%s) AND company_id = %s AND user_id = %s""",
             (server_ids, owner.company_id, owner.user_id),
         ).fetchall()
         if len(found) != len(set(server_ids)):
             raise LookupError("Servidor MCP não encontrado.")
-        conn.execute("DELETE FROM bot_mcp_servers WHERE bot_id = %s", (bot_id,))
-        for server_id in set(server_ids):
+        manual = [row["id"] for row in found if row["app"] is None]
+        conn.execute(
+            """DELETE FROM bot_mcp_servers b USING mcp_servers s
+               WHERE b.bot_id = %s AND s.id = b.server_id AND s.app IS NULL""",
+            (bot_id,),
+        )
+        for server_id in manual:
             conn.execute(
                 "INSERT INTO bot_mcp_servers (bot_id, server_id) VALUES (%s, %s)",
                 (bot_id, server_id),
             )
-        return sorted(str(server_id) for server_id in set(server_ids))
+        return sorted(str(server_id) for server_id in manual)
 
 
 @dataclass(frozen=True)

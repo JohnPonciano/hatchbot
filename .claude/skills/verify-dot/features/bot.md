@@ -18,7 +18,8 @@ A pessoa cria um bot da equipe com nome, trabalho, tom e aparência, e conversa 
 `drive.cjs bot` cria um bot de nome único, conversa, recarrega e reabre a conversa. Nos
 roteiros, use `await dot.hatch('Nome')`.
 
-Sem jornada: editar, fixar, apagar, instalar do Marketplace e trocar o nível do modelo.
+Editar tem mapa próprio: [Configurar um bot](settings.md).
+Sem jornada: fixar, apagar, instalar do Marketplace e trocar o nível do modelo.
 
 ## Armadilhas
 

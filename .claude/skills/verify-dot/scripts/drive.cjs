@@ -151,6 +151,43 @@ const journeys = {
     await dot.shot('persistiu')
   },
 
+  async settings(dot) {
+    const name = unique('Cfg')
+    const bot = field => dot.sql(`SELECT ${field} FROM bots WHERE name LIKE '${name}%'`)
+    const saved = async (field, value) => {
+      for (let i = 0; i < 30 && bot(field) !== value; i++) await dot.page.waitForTimeout(100)
+      dot.check(bot(field) === value, `${field} ficou ${bot(field)}, esperava ${value}`)
+    }
+    const owner = "FROM users WHERE email = 'bruno@demo.local'"
+    await dot.login('bruno@demo.local')
+    await dot.hatch(name)
+    dot.sql(`DELETE FROM mcp_servers WHERE app = 'notion' AND user_id IN (SELECT id ${owner})`)
+    dot.sql(`INSERT INTO mcp_servers (company_id, user_id, name, url, app, tools)
+      SELECT company_id, id, 'Notion', 'https://mcp.example.test/mcp', 'notion', '[]' ${owner}`)
+    const panel = dot.page.getByRole('dialog', { name: `Configurações de ${name}` })
+    const tab = label => panel.getByRole('button', { name: label, exact: true }).click()
+    await dot.page.getByTitle('Configurações do bot').click()
+    await panel.getByLabel('Nome', { exact: true }).fill(`${name} novo`)
+    await tab('Instruções')
+    await panel.getByText('Formal', { exact: true }).click()
+    await dot.shot('mudancas')
+    // Fechar com mudança pendente pergunta antes, e recusar mantém o que foi escrito.
+    dot.page.once('dialog', dialog => dialog.dismiss())
+    await panel.getByRole('button', { name: 'Fechar' }).click()
+    await tab('Ferramentas')
+    await panel.getByRole('checkbox', { name: `Permitir Notion para ${name}` }).check()
+    await saved('(SELECT count(*) FROM bot_mcp_servers WHERE bot_id = bots.id)', '1')
+    await dot.shot('ferramentas')
+    await tab('Permissões')
+    await panel.getByRole('checkbox', { name: /Usar o meu computador/ }).uncheck()
+    await saved('computer_enabled', 'f')
+    dot.check(bot('name') === name, 'o nome mudou antes de salvar')
+    await panel.getByRole('button', { name: 'Salvar' }).click()
+    await panel.waitFor({ state: 'hidden' })
+    await saved('name', `${name} novo`)
+    await saved('tone', 'formal')
+  },
+
   async subagents(dot) {
     const name = unique('Sub')
     await dot.login()

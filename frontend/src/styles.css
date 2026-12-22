@@ -611,17 +611,12 @@ h1, h2, p { margin: 0; }
 @keyframes slide-in { from { transform: translateX(24px); opacity: 0; } }
 .drawer-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid #262626; }
 .drawer-body { flex: 1; overflow-y: auto; padding: 18px; gap: 16px !important; }
-.drawer-hero { display: grid; justify-items: center; gap: 10px; padding: 6px 0 4px; }
-.drawer-hero strong { font-size: 1.1rem; }
 .drawer-section { display: grid; gap: 8px; border: 0; margin: 0; padding: 0; }
 .drawer-section legend, .drawer-label { font-size: .84rem; font-weight: 500; color: #bdbdbd; padding: 0; margin-bottom: 8px; }
-.drawer-section .look-shape { width: 50px; height: 50px; }
-.drawer-section .look-shape .creature { width: 32px; height: 32px; }
 .drawer-body select, .drawer-body textarea {
   width: 100%; padding: 11px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised); color: inherit; font: inherit;
 }
 .drawer-body textarea { resize: vertical; }
-.drawer-actions { display: flex; gap: 8px; position: sticky; bottom: -18px; padding: 12px 0; background: #1a1a1a; }
 
 .stage-start { display: flex; align-items: center; }
 .messenger .mobile-rail-toggle { display: none; }
@@ -1520,10 +1515,6 @@ h1, h2, p { margin: 0; }
 .mcp-tools li { display: inline-flex; gap: 6px; align-items: center; }
 .mcp-tools .tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: rgba(127, 127, 127, 0.14); }
 .mcp-tools .tag.warn { background: rgba(230, 160, 40, 0.18); }
-.mcp-pick { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.mcp-pick label { display: flex; gap: 10px; align-items: center; cursor: pointer; }
-.mcp-pick span { display: grid; }
-.mcp-pick small { color: var(--muted); }
 .mcp-hint { font-size: 12.5px; }
 /* Hub de integrações: selos de estado e caixa de instalação pelo agente */
 .status-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: .72rem; font-weight: 600; vertical-align: middle; white-space: nowrap; }
@@ -1549,8 +1540,6 @@ h1, h2, p { margin: 0; }
 .plugin-switch:checked { background: #2ea36f; }
 .plugin-switch:checked::after { left: 22px; }
 .plugin-switch:disabled { opacity: .45; cursor: not-allowed; }
-.bot-plugins .plugin-service-name { display: inline-flex; align-items: center; gap: 9px; }
-.bot-plugins .plugin-service-name small { color: var(--muted); font-weight: 400; }
 .plugin-switch-row.off { opacity: .55; cursor: default; }
 .plugin-tile.small { width: 32px; height: 32px; border-radius: 9px; }
 .plugin-tile.small img { width: 18px; height: 18px; }
@@ -1579,8 +1568,6 @@ h1, h2, p { margin: 0; }
 .dev-intro, .dev-hint, .dev-disk { margin: 0; font-size: 12.5px; display: flex; gap: 6px; align-items: flex-start; }
 .dev-saved { margin: 0; font-size: 13px; color: #3c9a5f; display: flex; gap: 6px; align-items: center; }
 .text-button.danger { color: #d64545; display: inline-flex; gap: 6px; align-items: center; }
-.drawer .mcp-pick label { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; }
-.drawer .mcp-pick input[type=checkbox] { width: 18px; height: 18px; flex: none; margin: 0; }
 .dev-intro svg { flex: none; margin-top: 2px; }
 
 /* ===================================================================== */
@@ -1705,7 +1692,6 @@ button, a, summary, select { touch-action: manipulation; }
   .drawer::before { content: ''; align-self: center; flex: 0 0 auto; width: 38px; height: 5px; margin: 2px 0 4px; border-radius: 99px; background: #444; }
   .drawer-header { padding: 6px 16px 12px; }
   .drawer-body { padding: 14px 16px; }
-  .drawer-actions { bottom: -14px; padding-bottom: calc(12px + var(--safe-bottom)); }
 
   /* Diálogo de excluir e menu do bot como folha de ações. */
   .bot-delete-dialog { margin: auto 0 0; width: 100%; max-width: none; border-radius: 24px 24px 0 0; padding-bottom: calc(20px + var(--safe-bottom)); }
@@ -2006,10 +1992,6 @@ button.primary.voice-button.holding, .messenger .composer .voice-button.holding 
 .library-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-meta small { color: var(--muted); font-size: .78rem; }
 .library-empty { margin-top: 28px; }
-.skill-picker label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; margin-bottom: 8px; }
-.skill-picker label span { display: grid; gap: 1px; }
-.skill-picker label small { color: var(--muted); font-size: .78rem; line-height: 1.4; }
-.skill-picker input[type=checkbox] { width: 18px; height: 18px; flex: none; margin-top: 2px; }
 .memory-list { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 8px; }
 .memory-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px;
   padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 10px; }

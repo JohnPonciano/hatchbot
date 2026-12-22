@@ -306,8 +306,8 @@ export function BotMcpPicker({ botId, botName }: { botId: string; botName: strin
     setBusy(true)
     setError('')
     try {
-      const saved = await api.setBotMcp(botId, next.filter(item => item.bot_ids.includes(botId)).map(item => item.id))
-      setServers(current => current?.map(item => linked(item, saved.server_ids.includes(item.id))) ?? null)
+      const saved = await api.setBotMcp(botId, next.filter(item => !item.app && item.bot_ids.includes(botId)).map(item => item.id))
+      setServers(current => current?.map(item => item.app ? item : linked(item, saved.server_ids.includes(item.id))) ?? null)
     } catch (failure) {
       setServers(before)
       setError(errorMessage(failure))
@@ -316,16 +316,15 @@ export function BotMcpPicker({ botId, botName }: { botId: string; botName: strin
     }
   }
 
-  return <div className="drawer-section">
-    <span className="drawer-label">Ferramentas MCP</span>
-    {servers === null ? <p className="muted">{error || 'Carregando…'}</p>
-      : servers.length === 0 ? <p className="muted">Nenhum servidor conectado. Adicione em Integrações.</p>
-      : <ul className="mcp-pick">{servers.map(server => <li key={server.id}>
-        <label><input type="checkbox" disabled={busy} checked={server.bot_ids.includes(botId)}
-          onChange={event => void toggle(server, event.target.checked)} />
-          <span><strong>{server.name}</strong><small>{server.tools.length} ferramentas</small></span></label>
-      </li>)}</ul>}
-    {error && servers !== null && <p className="form-error" role="alert">{error}</p>}
-    {servers !== null && servers.some(server => server.bot_ids.includes(botId)) && <p className="muted mcp-hint">Peça pelo nome da ferramenta, por exemplo: "{botName}, usa {servers.find(server => server.bot_ids.includes(botId))?.tools[0]?.name ?? 'a ferramenta'}".</p>}
-  </div>
+  // As ferramentas do catálogo aparecem na lista de cima; aqui ficam só os servidores adicionados à mão.
+  const manual = servers?.filter(server => !server.app) ?? []
+  if (!manual.length) return error ? <p className="form-error" role="alert">{error}</p> : null
+  return <section className="settings-block"><h3>Servidores MCP</h3>
+    <ul className="settings-list">{manual.map(server => <li key={server.id}><label className="plugin-switch-row">
+      <span className="settings-row-text"><strong>{server.name}</strong><small>{server.tools.length} ferramentas</small></span>
+      <input type="checkbox" className="plugin-switch" disabled={busy} checked={server.bot_ids.includes(botId)} aria-label={`Permitir ${server.name} para ${botName}`}
+        onChange={event => void toggle(server, event.target.checked)} />
+    </label></li>)}</ul>
+    {error && <p className="form-error" role="alert">{error}</p>}
+  </section>
 }
