@@ -428,9 +428,8 @@ export interface McpCallPayload {
   bot_name: string
   bot_id?: string
   read_only?: boolean
-  autonomous?: boolean
   /** Rodou sem cartão porque a pessoa já permitiu nesta conversa/neste agente. */
-  allowed_by?: 'conversation' | 'bot'
+  allowed_by?: 'conversation' | 'bot' | 'notify' | 'full'
   /** Escopo escolhido ao aprovar este cartão. */
   scope?: 'conversation' | 'bot'
   result?: string
@@ -935,9 +934,10 @@ export interface PlatformAnnouncement extends Announcement {
   live: boolean
 }
 
+export type AutonomyLevel = 'ask' | 'notify' | 'full'
 export interface Bot extends BotInput {
   id: string
-  external_autonomy: boolean
+  autonomy: AutonomyLevel
   computer_enabled: boolean
   pinned?: boolean
   last_message?: string | null
@@ -1257,8 +1257,8 @@ export const api = {
   guideTier: () => request<{ tier: ModelTier }>('/guide/tier'),
   setGuideTier: (tier: ModelTier) => request<{ tier: ModelTier }>('/guide/tier', { method: 'POST', body: { tier } }),
   setBotTier: (id: string, tier: ModelTier) => request<Bot>(`/bots/${id}/tier`, { method: 'POST', body: { tier } }),
-  setBotAutonomy: (id: string, enabled: boolean) =>
-    request<Bot>(`/bots/${id}/autonomy`, { method: 'POST', body: { enabled } }),
+  setBotAutonomy: (id: string, level: AutonomyLevel) =>
+    request<Bot>(`/bots/${id}/autonomy`, { method: 'POST', body: { level } }),
   setBotComputerAccess: (id: string, enabled: boolean) =>
     request<Bot>(`/bots/${id}/computer-access`, { method: 'POST', body: { enabled } }),
   botSystems: (botId: string, signal?: AbortSignal) =>

@@ -162,6 +162,11 @@ def _desktop_machine(bot_id: UUID) -> str | None:
     return machine
 
 
+def on_computer(bot_id: UUID) -> bool:
+    """O navegador deste bot é o do computador da pessoa, e não o da nuvem."""
+    return _desktop_machine(bot_id) is not None
+
+
 def _rpc(machine_id: str, method_name: str, params: dict, timeout: float = 65) -> object:
     try:
         return desktop_hub.call_sync(machine_id, method_name, params, timeout)

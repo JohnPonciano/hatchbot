@@ -87,11 +87,11 @@ def test_autonomy_is_scoped_to_bot_and_can_be_revoked():
             return nullcontext()
 
         def execute(self, sql, args):
-            assert "external_autonomy" in sql and args == (bot_id, owner, user)
+            assert "autonomy" in sql and args == (bot_id, owner, user)
             return self
 
         def fetchone(self):
-            return {"external_autonomy": self.enabled}
+            return {"autonomy": "full" if self.enabled else "ask"}
 
     conn = Connection()
     run = agent.Run.__new__(agent.Run)

@@ -1,4 +1,4 @@
-import type { BotColor, BotFocus, BotInput, BotShape, BotTone, ModelTier } from './api'
+import type { BotColor, BotFocus, BotInput, BotShape, BotTone, AutonomyLevel, ModelTier } from './api'
 
 export const focuses: Record<BotFocus, { label: string; description: string; template: string }> = {
   messages: {
@@ -106,3 +106,11 @@ export const skillLabels: Record<string, string> = {
   'pesquisa-confiavel': 'Pesquisa confiável',
   'escrita-google-segura': 'Escrita no Google segura',
 }
+
+/** O que cada nível de autonomia faz sozinho. Pagar e apagar pedem confirmação em todos. */
+export const autonomyLevels: Record<AutonomyLevel, { label: string; hint: string }> = {
+  ask: { label: 'Pergunta antes', hint: 'Lê e pesquisa sozinho. Para enviar, alterar ou publicar, mostra um cartão e espera o seu toque.' },
+  notify: { label: 'Faz e me avisa', hint: 'Envia e altera sozinho e conta no chat o que fez. Só pergunta antes de publicar código.' },
+  full: { label: 'Faz tudo', hint: 'Envia, altera e publica sozinho, sem aviso a cada ação.' },
+}
+export const autonomyOptions: AutonomyLevel[] = ['ask', 'notify', 'full']

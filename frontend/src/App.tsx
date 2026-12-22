@@ -69,7 +69,7 @@ function pushDestination(search: string) {
 }
 const HANNI: Bot = {
   id: 'principal', name: 'ZaiZai', focus: 'custom', tone: 'friendly', color: 'pearl', shape: 'flower', pinned: true,
-  external_autonomy: false,
+  autonomy: 'ask',
   computer_enabled: true,
   instructions: 'Oi! Eu sou a ZaiZai. Te ajudo a usar o app, dou dicas e sugiro bots para cada trabalho da sua rotina.',
 }
@@ -1792,7 +1792,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     {deleteTarget && <DeleteBotDialog key={deleteTarget.id} bot={deleteTarget}
       close={() => setDeleteTarget(null)} deleted={() => removeBotFromWorkspace(deleteTarget.id)} />}
     {settings && !isPrimary && <BotSettings key={bot.id} bot={bot} saving={busy === 'bot'} save={async (input, id) => (await storeBot(input, id)) !== null}
-      onAutonomyChange={enabled => setBots(items => items?.map(item => item.id === bot.id ? { ...item, external_autonomy: enabled } : item) ?? null)}
+      onAutonomyChange={autonomy => setBots(items => items?.map(item => item.id === bot.id ? { ...item, autonomy } : item) ?? null)}
       onComputerAccessChange={enabled => setBots(items => items?.map(item => item.id === bot.id ? { ...item, computer_enabled: enabled } : item) ?? null)}
       openIntegrations={() => { setSettings(false); setPage('integrations') }} close={() => setSettings(false)} />}
     {browsers.length > 1 && <div className="browser-tabbar" role="tablist" aria-label="Navegadores abertos">

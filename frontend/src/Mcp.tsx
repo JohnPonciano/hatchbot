@@ -36,9 +36,9 @@ export function McpCallCard({ payload, approvalId, onChanged, report }: {
   }
 
   const asking = payload.status === 'review' && !!approvalId
-  const statusText = payload.allowed_by
-    ? payload.allowed_by === 'bot' ? 'Rodou pela permissão salva: sempre para este agente'
-      : 'Rodou pela permissão salva: nesta conversa'
+  const statusText = payload.allowed_by && payload.status === 'done'
+    ? { bot: 'Feito pela permissão salva: sempre para este agente', conversation: 'Feito pela permissão salva: nesta conversa',
+      notify: 'Feito sem perguntar: nível “Faz e me avisa”', full: 'Feito sem perguntar: nível “Faz tudo”' }[payload.allowed_by]
     : payload.scope && payload.status !== 'review'
       ? payload.scope === 'bot' ? 'Aprovado: sempre para este agente' : 'Aprovado: nesta conversa'
       : callStatus[payload.status]

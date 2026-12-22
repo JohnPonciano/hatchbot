@@ -78,8 +78,8 @@ export function BrowsePermissionCard({ payload, onOpen, ...props }: CardProps<Br
         {payload.need === 'login' && <button className="secondary small" onClick={onOpen}><Globe size={15} /> Abrir navegador</button>}
         <button className="primary small" disabled={!!busy} onClick={() => void decide('once')}><Check size={15} /> {busy === 'once' ? 'Continuando…' : approve}</button>
         {payload.need === 'permission' && <button className="secondary small" disabled={!!busy}
-          title="Liga a autonomia deste bot: ele passa a enviar, alterar e publicar sem pedir, também com pagar e apagar. Você desliga nas configurações dele."
-          onClick={() => { if (window.confirm(`Ligar a autonomia de ${payload.bot_name}? Ele passa a enviar, alterar, publicar, pagar e apagar sem pedir em nenhuma tarefa. Você pode desligar nas configurações dele.`)) void decide('bot') }}>{busy === 'bot' ? 'Ligando…' : 'Sempre permitir'}</button>}
+          title={`Muda ${payload.bot_name} para “Faz e me avisa”. Pagar e apagar continuam pedindo confirmação.`}
+          onClick={() => { if (window.confirm(`Deixar ${payload.bot_name} enviar e alterar sem perguntar em todas as tarefas? Ele conta no chat o que fez, e pagar ou apagar continua pedindo sua confirmação. Você pode mudar nas configurações dele.`)) void decide('bot') }}>{busy === 'bot' ? 'Ligando…' : 'Sempre permitir'}</button>}
         <button className="secondary small" disabled={!!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Parando…' : 'Parar'}</button>
       </div>
     </> : <Outcome approved={payload.status !== 'rejected'} text={payload.status === 'rejected' ? 'Recusado'
