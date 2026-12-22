@@ -90,6 +90,8 @@ class AgentJob:
     allowed: bool = False
     # Ação sem volta (pagar, apagar) que ela acabou de confirmar. Vale uma vez.
     confirmed: str | None = None
+    # Texto que ela aprovou (ou editou) e o campo dele: {"text", "field"}. Vale uma vez.
+    approved_text: dict[str, Any] | None = None
 
 
 def card_payload(job: AgentJob) -> dict[str, Any]:
@@ -238,6 +240,11 @@ def describe(step: BrowseStep, page: PageSnapshot) -> str:
     return "Esperando a página carregar"
 
 
+def field_of(step: TypeText, page: PageSnapshot) -> str | None:
+    """Nome do campo em que o bot escreve: separa a mensagem da busca de contatos."""
+    return next((element.label for element in page.elements if element.index == step.index), None)
+
+
 def collected_excerpt(reason: str, url: str, excerpt: str, notes: Sequence[str] = ()) -> str:
     """As anotações vêm antes: são o que o bot achou, de todas as páginas, e não só da última."""
     noted = "Anotações do que encontrei\n\n" + "\n".join(f"- {note}" for note in notes) if notes else ""
@@ -263,6 +270,7 @@ class Run:
         self.calls: list[usage.UsageEvent] = []
         self.spent = Decimal(0)
         self.confirmed = job.confirmed
+        self.approved_text = job.approved_text
         # Pedido à pessoa que encerra este trecho, com o ponto de retomada.
         self.request: dict[str, Any] | None = None
         self.waiting: dict[str, Any] = {}
@@ -282,6 +290,8 @@ class Run:
             self.acted = list(self.checkpoint.get("acted") or [])
             self.spent = Decimal(self.checkpoint["spent"])
             self.card["steps"] = list(self.checkpoint.get("steps") or [])
+            if self.approved_text:
+                self.notes.append(f"Texto aprovado pela pessoa, para usar sem mudar nada: {self.approved_text['text']}")
 
     def snapshot(self, thought: int) -> dict[str, Any]:
         return {
@@ -566,14 +576,20 @@ class Run:
                 return "ask", "Esta leitura precisa de interação. Abra o navegador para continuar."
             # O banco, não o modelo, decide. Releia para captar revogação durante o passo.
             external = requires_handoff(step, page, False)
+            if self.approved_text and isinstance(step, TypeText) and field_of(step, page) == self.approved_text["field"]:
+                step = step.model_copy(update={"text": self.approved_text["text"]})
+                self.approved_text = None
             if external and not self.autonomous():
                 return self.ask_person("permission", page, thought, "Preciso da sua permissão para continuar.",
-                                       step=describe(step, page), draft=getattr(step, "text", None))
+                                       step=describe(step, page), draft=getattr(step, "text", None),
+                                       field=field_of(step, page) if isinstance(step, TypeText) else None)
             # Pagar e apagar pedem confirmação em qualquer nível de autonomia.
             risky = irreversible(step, page)
             if risky is not None and risky != self.confirmed:
                 return self.ask_person("confirm", page, thought, "Preciso que você confirme esta ação.",
-                                       step=describe(step, page), confirm=risky)
+                                       step=describe(step, page), confirm=risky,
+                                       draft=getattr(step, "text", None),
+                                       field=field_of(step, page) if isinstance(step, TypeText) else None)
             if risky is not None:
                 self.confirmed = None
             if isinstance(step, Scroll) and step.direction in unavailable:

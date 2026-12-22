@@ -19,9 +19,13 @@ from pywebpush import WebPushException, webpush
 
 from .auth import demo_mode
 from .db import Connection
+from .providers import HANNI_NAME
 
 logger = logging.getLogger(__name__)
 TTL = 3600
+APPROVALS_EVERY = 30 * 60
+# O bot parou no meio de um pedido e só volta depois do toque.
+URGENT_APPROVALS = ("browse_permission", "access_request")
 PUSH_HOSTS = {
     "fcm.googleapis.com": "/fcm/send/",
     "updates.push.services.mozilla.com": "/wpush/",
@@ -155,6 +159,45 @@ def deliver(subscription: dict, payload: dict, config: Settings) -> int:
         return response.status_code
 
 
+def approval_payload(conn: Connection, job: dict) -> dict | None:
+    """Aviso que abre direto no pedido. None: já decidido, ou junta com os próximos.
+
+    O bot parado no meio do trabalho avisa na hora. O resto sai no máximo a cada 30 minutos por
+    aparelho, com a contagem do que espera."""
+    row = conn.execute(
+        """SELECT a.action, a.status, m.content, coalesce(b.name, %s) AS bot_name,
+                  s.approvals_sent_at + %s * interval '1 second' AS free_at,
+                  coalesce(s.approvals_sent_at + %s * interval '1 second' > clock_timestamp(), false) AS wait
+           FROM approvals a JOIN messages m ON m.id = a.message_id
+           JOIN conversations c ON c.id = a.conversation_id LEFT JOIN bots b ON b.id = c.bot_id
+           JOIN push_subscriptions s ON s.endpoint = %s
+           WHERE a.id = %s""",
+        (HANNI_NAME, APPROVALS_EVERY, APPROVALS_EVERY, job["endpoint"], job["approval_id"]),
+    ).fetchone()
+    if row is None or row["status"] != "pending":
+        conn.execute("DELETE FROM push_deliveries WHERE id = %s", (job["id"],))
+        return None
+    payload = {"kind": "approval", "bot": str(job["bot_id"]) if job["bot_id"] else None,
+               "item": str(job["approval_id"]), "title": f"{row['bot_name']} precisa do seu OK",
+               "body": preview_text(str(row["content"]))}
+    if row["action"] in URGENT_APPROVALS:
+        return payload
+    if row["wait"]:
+        conn.execute("UPDATE push_deliveries SET next_attempt = %s WHERE id = %s", (row["free_at"], job["id"]))
+        return None
+    grouped = conn.execute(
+        """DELETE FROM push_deliveries d USING approvals a
+           WHERE a.id = d.approval_id AND d.endpoint = %s AND d.id <> %s
+               AND a.status = 'pending' AND NOT a.action = ANY(%s) RETURNING d.id""",
+        (job["endpoint"], job["id"], list(URGENT_APPROVALS)),
+    ).fetchall()
+    conn.execute("UPDATE push_subscriptions SET approvals_sent_at = clock_timestamp() WHERE endpoint = %s",
+                 (job["endpoint"],))
+    if grouped:
+        payload |= {"item": None, "title": "ZaiZai", "body": f"{len(grouped) + 1} pedidos esperando o seu OK."}
+    return payload
+
+
 def process_delivery(conn: Connection) -> bool:
     config = settings()
     if config is None:
@@ -180,7 +223,12 @@ def process_delivery(conn: Connection) -> bool:
             return True
 
         try:
-            payload = {"kind": job["kind"], "bot": str(job["bot_id"]) if job["bot_id"] else None}
+            if job["approval_id"] is not None:
+                payload = approval_payload(conn, job)
+                if payload is None:
+                    return True
+            else:
+                payload = {"kind": job["kind"], "bot": str(job["bot_id"]) if job["bot_id"] else None}
             if job["alert_message_id"] is not None:
                 payload["event"] = str(job["alert_message_id"])
             # Prévia da resposta e nome/ícone do agente: o payload vai cifrado com as chaves
@@ -195,7 +243,7 @@ def process_delivery(conn: Connection) -> bool:
                 preview_row = conn.execute(
                     """SELECT m.content, m.bot_name FROM messages m
                        JOIN conversations c ON c.id = m.conversation_id
-                       WHERE c.user_id = %s AND c.bot_id IS NOT DISTINCT FROM %s::uuid
+                       WHERE (c.user_id = %s OR c.bot_id IS NOT NULL) AND c.bot_id IS NOT DISTINCT FROM %s::uuid
                          AND m.role = 'assistant'
                        ORDER BY m.id DESC LIMIT 1""",
                     (job["owner_id"], job["bot_id"]),

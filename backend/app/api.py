@@ -4228,6 +4228,7 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
         if approval["status"] != "pending":
             return {"id": approval_id, "status": approval["status"]}
         approved = payload.decision == "approve"
+        conn.execute("UPDATE approvals SET decided_by = %s WHERE id = %s", (user.person_id or user.id, approval_id))
         if approval["action"] in access.ACTIONS:
             try:
                 return {"id": approval_id, "status": access.decide(
@@ -5009,6 +5010,7 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
 # Depois das dependências acima, que estas rotas importam.
 from .company_api import router as company_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
+from .inbox_api import router as inbox_router  # noqa: E402
 from .plugins_api import router as plugins_router  # noqa: E402
 from .push_api import router as push_router  # noqa: E402
 from .spaces_api import router as spaces_router  # noqa: E402
@@ -5018,4 +5020,5 @@ app.include_router(plugins_router)
 app.include_router(files_router)
 app.include_router(company_router)
 app.include_router(push_router)
+app.include_router(inbox_router)
 app.include_router(spaces_router)

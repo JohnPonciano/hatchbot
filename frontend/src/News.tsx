@@ -1,9 +1,9 @@
-import { Building2, MessageCircle, Sparkles, UsersRound, X } from 'lucide-react'
+import { BellRing, Building2, InboxIcon, MessageCircle, Sparkles, UsersRound, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { User } from './api'
 import { Modal } from './Spaces'
 
-export type NewsAction = 'spaces' | 'team' | 'card'
+export type NewsAction = 'spaces' | 'team' | 'card' | 'approvals'
 interface Item { icon: LucideIcon; title: string; text: string; action?: NewsAction; label?: string; adminOnly?: boolean }
 interface Edition { id: string; date: string; items: Item[] }
 
@@ -13,7 +13,14 @@ interface Edition { id: string; date: string; items: Item[] }
  */
 export const editions: Edition[] = [
   {
-    id: '2026-12-equipe', date: 'Dezembro de 2026',
+    id: '2026-12-aprovacoes', date: 'Dezembro de 2026',
+    items: [
+      { icon: InboxIcon, title: 'Aprovações em um lugar só', text: 'Tudo que seus bots prepararam e espera o seu OK, dos seus bots e dos espaços. Aprove, edite ou recuse sem abrir cada conversa.', action: 'approvals', label: 'Ver aprovações' },
+      { icon: BellRing, title: 'Aviso que abre no pedido certo', text: 'Bot parado avisa na hora. O que pode esperar chega junto, no máximo a cada 30 minutos.' },
+    ],
+  },
+  {
+    id: '2026-12-equipe', date: 'Também em dezembro',
     items: [
       { icon: UsersRound, title: 'Espaços de trabalho', text: 'Copie ou mova um bot para um espaço, chame colegas e atendam juntos, na mesma conversa.', action: 'spaces', label: 'Criar um espaço' },
       { icon: Sparkles, title: 'Equipe pronta', text: 'Três bots prontos para o seu ramo, criados de uma vez.', action: 'team', label: 'Montar equipe' },
