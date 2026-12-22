@@ -257,17 +257,17 @@ def test_drive_rejects_unlisted_ids_and_old_oauth_scopes(monkeypatch):
     tools = google_plugins.specs(
         Connection({"drive_enabled": True, "write_enabled": False}), uuid4(), uuid4(), uuid4())
     assert core(tools) == {
-        "agenda_consultar", "email_consultar", "drive_buscar", "drive_ler",
+        "agenda_consultar", "email_consultar", "email_ler", "drive_buscar", "drive_ler",
     }
     # Conexão nova, com escopos completos: escrita aparece marcada como não somente leitura.
     tools = google_plugins.specs(
         Connection({"drive_enabled": True, "write_enabled": True}), uuid4(), uuid4(), uuid4())
     assert core(tools) == {
-        "agenda_consultar", "email_consultar", "drive_buscar", "drive_ler",
+        "agenda_consultar", "email_consultar", "email_ler", "drive_buscar", "drive_ler",
         "email_rascunho", "email_organizar", "agenda_criar", "drive_editar", "drive_upload",
     }
     assert all(tool.read_only for tool in tools if tool.name in {
-        "agenda_consultar", "email_consultar", "drive_buscar", "drive_ler"})
+        "agenda_consultar", "email_consultar", "email_ler", "drive_buscar", "drive_ler"})
     assert all(not tool.read_only for tool in tools if tool.name in google_plugins.WRITE_TOOLS)
 
 

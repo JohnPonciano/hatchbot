@@ -6,6 +6,7 @@ das fontes, postada como mensagem do assistente principal.
 """
 
 import logging
+from collections.abc import Callable
 from datetime import date, datetime
 from types import SimpleNamespace
 from uuid import UUID
@@ -13,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import google_plugins, initiator
+from . import google_plugins, google_reads, initiator
 from .actions import post
 from .db import Connection
 
@@ -54,19 +55,22 @@ def _first_bot_with(conn: Connection, user, product: str) -> UUID | None:
     return row["bot_id"] if row else None
 
 
-def _google_lines(conn: Connection, user, product: str, tool_name: str, limit: int = 8) -> str:
+def _google_lines(conn: Connection, user, product: str, tool_name: str, arguments: dict,
+                  lines_of: Callable[[str], list[str]], limit: int = 8) -> str:
     bot_id = _first_bot_with(conn, user, product)
     if bot_id is None:
         return ""
     try:
-        result = google_plugins.run(conn, user["company_id"], user["id"], bot_id, tool_name, {})
+        result = google_plugins.run(conn, user["company_id"], user["id"], bot_id, tool_name, arguments)
     except Exception:  # noqa: BLE001 - seção que falhar não derruba o briefing
         logger.warning("briefing: %s indisponível para %s", tool_name, user["id"], exc_info=True)
         return ""
     if result.error:
         return ""
-    lines = [line.strip() for line in result.result.splitlines() if line.strip()]
-    return "\n".join(lines[:limit])
+    # O Google responde em JSON: vira uma lista legível, porque aqui nenhum modelo reescreve.
+    lines = lines_of(result.result)
+    more = [f"- e mais {len(lines) - limit}"] if len(lines) > limit else []
+    return "\n".join(lines[:limit] + more)
 
 
 def _unread_email_count(conn: Connection, user) -> int | None:
@@ -113,10 +117,12 @@ def compose(conn: Connection, user) -> str:
     except Exception:  # noqa: BLE001 - seção quebrada não derruba o briefing inteiro
         logger.warning("briefing: atividade da noite indisponível", exc_info=True)
         overnight = ""
+    today = datetime.now(TIMEZONE).date().isoformat()
     return format_briefing(
-        agenda=_google_lines(conn, user, "agenda", "agenda_consultar"),
+        agenda=_google_lines(conn, user, "agenda", "agenda_consultar", {"inicio": today, "fim": today},
+                             google_reads.agenda_lines),
         unread=_unread_email_count(conn, user),
-        tasks=_google_lines(conn, user, "tasks", "tarefas_listar"),
+        tasks=_google_lines(conn, user, "tasks", "tarefas_listar", {}, google_reads.task_lines),
         overnight=overnight,
     )
 
