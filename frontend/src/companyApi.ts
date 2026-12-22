@@ -14,7 +14,9 @@ export const companyApi = {
   draftCard: (site: string, notes: string) =>
     request<CompanyProfile>('/company/profile/draft', { method: 'POST', body: { site, notes } }),
   team: () => request<TeamSuggestion[]>('/company/team'),
-  createTeam: (bots: BotInput[]) => request<Bot[]>('/company/team', { method: 'POST', body: { bots } }),
+  /** A mesma `key` devolve a equipe já criada: clique duplo ou conexão que caiu não duplica. */
+  createTeam: (bots: BotInput[], key: string) =>
+    request<Bot[]>('/company/team', { method: 'POST', body: { bots, idempotency_key: key } }),
   firstReply: (botId: string, message: string, note: string) =>
     request<{ summary: string; draft: string }>('/company/first-reply', { method: 'POST', body: { bot_id: botId, message, note } }),
   keepReply: (botId: string, message: string, draft: string) =>

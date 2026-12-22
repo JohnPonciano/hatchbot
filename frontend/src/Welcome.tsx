@@ -40,6 +40,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
+  const [visit] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`)
 
   const steps: Step[] = canEdit ? ['source', 'card', 'team', 'reply', 'connect'] : ['team', 'reply', 'connect']
   const index = step ? steps.indexOf(step) : -1
@@ -92,7 +93,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
   })
 
   const createTeam = () => run('team', async () => {
-    const created = await companyApi.createTeam(chosen.map(item => item.bot))
+    const created = await companyApi.createTeam(chosen.map(item => item.bot), [visit, ...chosen.map(item => item.bot.name)].join(':'))
     setBots(created)
     onTeam(created)
     go('reply')

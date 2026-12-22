@@ -117,4 +117,4 @@ As regras do projeto estão no [CLAUDE.md](CLAUDE.md). **Push na `main` publica 
 | Navegador e arquivos do computador da pessoa | [App desktop](docs/app-desktop.md) |
 | Bots que escrevem código | [Máquina de desenvolvimento](docs/maquina-de-desenvolvimento.md) |
 | Painel do super admin | [Plataforma](docs/plataforma.md) |
-| Planos em andamento | [Evolução dos bots](docs/plano-bots.md) e [tarefas longas](docs/plano-tarefas-longas.md) |
+| Planos em andamento | [Evolução dos bots](docs/plano-bots.md), [tarefas longas](docs/plano-tarefas-longas.md) e [equipe para lojas](docs/plano-equipe-lojas.md) |

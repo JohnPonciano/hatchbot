@@ -110,6 +110,33 @@ def test_team_is_created_whole_or_not_at_all(database):
         assert {bot["autonomy"] for bot in browser.get("/api/bots").json()} == {"ask"}
 
 
+def test_repeated_team_request_returns_the_same_team(database):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with client() as browser, client() as other:
+        login(browser)
+        login(other, "bruno@demo.local")
+        bots = [item["bot"] for item in browser.get("/api/company/team").json() if item["picked"]]
+        team = {"bots": bots, "idempotency_key": "clique-duplo-1"}
+        # Dois cliques ao mesmo tempo, e outro depois.
+        with ThreadPoolExecutor(2) as pool:
+            answers = list(pool.map(lambda _: browser.post("/api/company/team", json=team), range(2)))
+        answers.append(browser.post("/api/company/team", json=team))
+        assert sorted(answer.status_code for answer in answers) == [200, 200, 201]
+        assert len({frozenset(bot["id"] for bot in answer.json()) for answer in answers}) == 1
+        assert len(browser.get("/api/bots").json()) == len(bots)
+        with database() as conn:
+            assert conn.execute(
+                "SELECT count(*) AS n FROM product_events WHERE type = 'team_hatched'").fetchone()["n"] == 1
+        # A chave é de cada pessoa: a de outra empresa não devolve a equipe desta.
+        assert other.post("/api/company/team", json=team).status_code == 201
+        # Uma tentativa que falhou não gasta a chave.
+        again = {"bots": [bots[0]], "idempotency_key": "tentativa-2"}
+        assert browser.post("/api/company/team", json=again).status_code == 409
+        again["bots"] = [{**bots[0], "name": "Ana"}]
+        assert browser.post("/api/company/team", json=again).status_code == 201
+
+
 def test_first_reply_uses_the_card_and_is_private(database):
     with client() as browser:
         login(browser)
