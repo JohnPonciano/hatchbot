@@ -1,0 +1,202 @@
+# Bots: o que fazem e como trabalham
+
+Capacidades, autonomia, navegador, rotinas e vigias.
+
+## Conversar e montar a equipe
+
+A **ZaiZai** é a assistente principal, e cada pessoa tem a própria conversa com ela. Peça **Preciso de um bot para acompanhar
+os leads** e ela sugere um especialista, que você revisa antes de criar. Cada bot tem uma conversa própria. Escreva `@Nome`
+para chamar outro bot na mesma conversa; até quatro respondem por mensagem.
+
+Os bots, as instruções, as conversas e os logins são **da pessoa que criou**. Colegas da mesma empresa não os veem.
+
+Para delegar uma entrega, abra **+ → Delegar tarefa**, escolha o responsável e descreva o que precisa. O cartão mostra a tarefa
+antes de **Aprovar**. O `agent-worker` processa a fila e devolve a resposta, as fontes e os arquivos na conversa de origem.
+Tarefas de bots diferentes rodam em paralelo (`AGENT_JOB_WORKERS`, padrão 2).
+
+## O que um bot consegue fazer
+
+- **Sandbox Python.** O agente executa Python, lê Excel e PDF com as bibliotecas incluídas
+  e entrega arquivos no chat. Pode reutilizar anexos e resultados recentes da própria
+  conversa. O processo WASI é novo a cada execução e recebe os arquivos em modo de leitura,
+  sem rede, com limites de memória, tempo e tamanho. A imagem Docker inclui o runtime.
+- **Pesquisa profunda.** Selecione essa opção na caixa de mensagem ou peça um relatório
+  aprofundado. O agente faz até três buscas com recortes distintos, resume o que encontrou
+  e entrega um Markdown com as fontes. A busca web do Qwen também pode procurar posts públicos
+  indexados no X. [Busca web do Model Studio](https://www.alibabacloud.com/help/en/model-studio/web-search)
+- **Imagem e vídeo.** Quando a pessoa pede a criação de mídia, a instalação com Model Studio
+  usa Qwen Image para gerar uma imagem anexada à conversa e Wan para gerar um vídeo curto.
+  O vídeo é entregue como link temporário. [Qwen Image](https://www.alibabacloud.com/help/en/model-studio/qwen-image-api) · [Wan](https://www.alibabacloud.com/help/en/model-studio/video-generation)
+- **Function calling nativo.** No Model Studio (e em OpenAI/xAI), o modelo escolhe funções separadas para pesquisar, ler páginas, buscar imagens e calcular. Cada ferramenta MCP disponível tem uma função com seus próprios parâmetros. Só as ações que fazem sentido no momento são oferecidas (por exemplo, `forget` só quando há memória). Se o provedor recusar `tools` (HTTP 400), a chamada volta para o formato JSON. `LLM_NATIVE_TOOLS=1` liga em outros endpoints compatíveis e `LLM_NATIVE_TOOLS=0` desliga.
+- **Loop de agente.** Numa mesma mensagem o bot encadeia até 12 etapas (20 em rotinas e tarefas delegadas): roda código, busca imagens, consulta uma ferramenta MCP de leitura, guarda na memória e só então responde. Cada etapa aparece no chat (o card com o código ou a galeria) e o que o bot está fazendo aparece ao vivo ao lado dos pontinhos ("Pensando…", "Rodando código…"). Na última etapa ele tem que responder. Uma escolha inválida do modelo volta para ele corrigir, até duas vezes, em vez de encerrar o pedido. Se uma rotina parar no meio, ela entrega o que já levantou, marcada como parcial.
+- **Subagentes.** Para comparar itens ou cobrir vários assuntos, o bot divide a pesquisa em 2 ou 3 partes que rodam ao mesmo tempo, no chat, em rotinas e em tarefas delegadas. Cada subagente só pesquisa, lê páginas públicas e calcula, por isso não pede aprovação. Não envia, não grava, não usa o navegador e não chama outros subagentes. O gasto sai dos créditos do próprio bot. Ficam desligados no modo econômico, quando a pessoa pede para não usar a internet e na resposta que continua um pedido depois do navegador.
+- **Navegação longa.** O navegador do bot trabalha em trechos de 15 passos e ganha outro trecho, até 45 passos, só se tiver chegado a páginas novas ou anotado dados novos. As anotações acompanham a tarefa e entram no resultado parcial. O teto de créditos por tarefa continua valendo.
+- **Pensar e Buscar na web.** Os dois botões ficam na caixa de mensagem e valem para o próximo envio. Podem ser usados juntos. **Pensar** pede raciocínio ao Qwen no modelo do nível do bot. **Buscar na web** começa com uma consulta textual, usando as fontes para responder ou continuar a tarefa.
+- **Roteador por mensagem.** Mensagens triviais usam o nível **Rápido**. `LLM_THINKING=manual`, padrão do Compose, habilita o botão **Pensar**. Com `auto`, pedidos difíceis e rotinas também pedem raciocínio automaticamente. `0` desliga o raciocínio no chat. Com `1`, o provedor decide por padrão e o botão continua pedindo raciocínio explicitamente. O nível do bot é o teto do roteador. A resposta com raciocínio no Qwen usa streaming.
+- **Respostas maiores.** Até 4.000 caracteres por resposta.
+- **Próximos passos.** O bot pode terminar com até três sugestões curtas; elas aparecem como botões embaixo da última resposta e mandam o texto ao tocar.
+- **Memória longa.** Quando você conta algo que vale para as próximas conversas ("lembra que a loja abre às 9h"), o bot guarda. No chat e nas rotinas, o bot consulta até 40 itens. Até oito vagas podem recuperar informações antigas por palavras em comum com o pedido, ignorando maiúsculas e acentos. As demais priorizam as informações mais recentes. **Perfil → O que os bots lembram** lista tudo e deixa apagar um item ou tudo; no chat, "esquece…" também funciona. Até 200 itens por pessoa; senhas, documentos e dados de cartão ou saúde nunca são guardados.
+- **Rotina quieta.** Cada execução vê o que entregou na anterior; se não houver nada novo, o card da rotina registra um resumo e nenhuma mensagem nova te incomoda.
+
+A busca textual `web_pesquisar` consulta fatos recentes e devolve fontes clicáveis.
+Pedidos avulsos como “traz as notícias do dia” usam esse caminho direto no Qwen,
+com as manchetes, o resumo e os links na própria resposta. Se a Responses API
+não devolver fontes, o app tenta a busca textual de Chat Completions nos modelos
+que a oferecem. Sem fontes confirmadas, o bot informa a limitação.
+`web_ler_pagina` lê o endereço público enviado no chat. No Qwen, tenta o extrator
+da Responses API com busca e raciocínio habilitados. A leitura direta do servidor é usada quando
+o extrator não está disponível. No YouTube, o bot indica se recebeu legenda pública
+ou apenas os metadados disponíveis. Páginas que exigem login devem ser abertas no
+navegador com a participação da pessoa.
+
+Nos agentes criados pelo usuário ou pela ZaiZai, o modo agente vem ligado por padrão.
+Se a busca falhar ou a leitura direta for bloqueada e o pedido indicar um único link
+público, o agente pode abrir esse endereço no navegador para leitura.
+Vale a preferência de modo agente da conversa.
+
+## Autonomia
+
+Cada bot tem um nível, em **Configurações do bot → Permissões** (`app/autonomy.py`):
+
+| Nível | Enviar e alterar | Publicar código | Aviso |
+|---|---|---|---|
+| **Pergunta antes** (padrão) | pergunta | pergunta | — |
+| **Faz e me avisa** | sozinho | pergunta | conta no chat o que fez |
+| **Faz tudo** | sozinho | sozinho | só o cartão de cada ferramenta |
+
+Em todos, pagar, apagar e mexer em arquivos ou programas do computador da pessoa pedem confirmação.
+
+Colocar um e-mail na lixeira ou no spam conta como apagar. Baixar o nível vale até para uma tarefa em andamento.
+
+## Pedir acesso no chat
+
+Quando um pedido depende de algo que o bot ainda não tem, ele mostra um cartão na conversa e
+continua sozinho depois do toque, sem a pessoa repetir o pedido (`app/access.py`):
+
+- **Serviço que falta.** Gmail, Agenda, Drive e os outros do Google, ou um servidor MCP já
+  cadastrado. Se a conta já está conectada, um toque libera só aquele bot. Se não está, o toque
+  abre o login do Google e a volta cai na conversa, com a tarefa andando. Reconectar a mesma
+  conta mantém os acessos que os outros bots já tinham; trocar de conta tira todos.
+- **Navegador parado.** Antes de escrever, enviar ou publicar, o bot pergunta **Permitir nesta
+  tarefa**, **Sempre permitir** ou **Parar**. No login de um site, o botão é **Já entrei,
+  continuar**. A navegação volta da mesma página, com o que já leu e os créditos já gastos.
+- **Pagar e apagar.** Nenhuma permissão cobre essas ações: cada uma pede a própria confirmação.
+  **Sempre permitir** muda o bot para o nível **Faz e me avisa**.
+
+O bot só pede. Quem libera é a pessoa dona da conversa, e cada liberação fica na auditoria do
+workspace. Rotinas e tarefas em segundo plano ainda não usam estes cartões.
+
+## Navegador
+
+O bot navega sozinho com o **Modo agente** ligado, que é o padrão. Antes de escrever, enviar ou clicar em algo que altera, vale o
+nível de autonomia. No painel do navegador, **Assumir controle** passa a direção para você, e **Como respondo?** lê a
+conversa aberta e sugere uma resposta para você enviar.
+
+Quando um site recusa o navegador da nuvem ("Access Denied", comum em portais com proteção contra
+robôs), o bot para e indica o app do computador, que usa o navegador da própria pessoa
+(`app/site_blocks.py`). O ZaiZai não disfarça o navegador para passar pela proteção.
+
+### Como funciona
+
+- **Máquina própria.** Cada bot roda num contêiner separado, ligado pelo `browser-supervisor`. Ele dorme
+  depois de 5 minutos parado (`MACHINE_IDLE_SECONDS`) e só é entregue ao bot quando o Chromium responde.
+- O navegador inicia quando o agente precisa abrir uma página ou quando você abre
+  a tela pelo ícone de globo no chat. O ponto verde indica
+  que a sessão está aberta. As rotinas existentes aparecem em **Tarefas**.
+- Cada bot tem um perfil Chromium próprio: no volume `zaizai-profiles-<id do bot>` com o supervisor, ou numa pasta de
+  `browser-profiles` no serviço único. Cookies e logins sobrevivem a reinícios e atualizações.
+- **Backup incompleto.** `update.sh` e `update.ps1` copiam só o volume antigo, `browser-profiles`. Copie à parte os
+  volumes `zaizai-profiles-*` se quiser guardar os logins.
+- Ao parar, o serviço tem 30 segundos (`stop_grace_period`) para fechar cada
+  navegador e gravar o perfil.
+- Se o contêiner cair sem fechar o Chromium, as travas antigas (`Singleton*`) são
+  removidas antes de reabrir. Sem isso, o perfil não abria e parecia que os
+  logins tinham sumido.
+- Downloads ficam desligados. Para entregar arquivos, use os anexos do chat, que
+  ficam no banco, separados por empresa e usuário.
+- A API só fala com o navegador de um bot depois de conferir a empresa e o dono.
+  O serviço de navegador só aceita IDs no formato UUID, nunca caminhos, e só abre
+  endereços web públicos. `file://`, `chrome://` e a rede interna ficam
+  bloqueados.
+- Ao excluir um bot, o perfil é retirado do lugar de uma vez e então apagado. O
+  bot fica marcado como encerrado, então o perfil nunca é recriado. Se a exclusão
+  for interrompida no meio, o que sobrou é limpo quando o serviço reinicia.
+- Testes: `cd browser && python -m pytest tests`.
+
+### Conferência periódica
+
+> **Sem tela hoje.** O worker faz a conferência, mas o app não tem mais onde ligá-la. Só dá para criar pela API:
+> `POST /api/routines` com `action: "check_computer"`, `bot_id`, `target` e `interval_minutes`.
+
+O bot confere um item de tempos em tempos (até 5 itens por bot, mínimo de 5 minutos):
+
+- **um app do computador**: WhatsApp, Instagram, LinkedIn, X, Facebook, TikTok ou Gmail;
+- **qualquer site** público com HTTPS (a página de pedidos da loja, um painel, uma lista).
+
+A cada intervalo o worker:
+
+1. liga o navegador do bot (`POST /sessions/{bot_id}/check` no serviço de navegador, com
+   `{"app": "gmail"}` ou `{"url": "https://..."}`). Se o perfil nem tem o cookie de login
+   do app, ele nem liga o navegador;
+2. confere **sem IA**:
+   - num app, o número de não lidas vem do título da aba ("(3) WhatsApp", "Caixa de
+     entrada (12)"). No WhatsApp também vem a lista de conversas não lidas;
+   - num site, as linhas de texto da página são comparadas com as da conferência anterior.
+     A primeira conferência só registra como a página está.
+
+   Nenhuma conversa é aberta, então tudo continua não lido para você;
+3. se nada mudou, não faz mais nada. Se chegou coisa nova, faz uma triagem curta no nível
+   Rápido e, se for urgente, escreve o porquê e, nos apps, um rascunho de resposta no nível
+   do bot. Os tokens ficam em `llm_usage` e os créditos aparecem no extrato como vigia.
+   Depois avisa no chat, o que também manda push. O bot nunca responde nem envia nada;
+4. desliga o navegador se ele não estava aberto antes. O perfil fica no volume, então os
+   logins continuam lá.
+
+O navegador de um bot confere um item por vez. Se o app pedir login, o bot avisa uma vez no
+chat e a rotina mostra o erro até você entrar de novo pelo navegador do bot. Se alguém
+estiver usando o navegador, ou se o limite de navegadores abertos for atingido, a
+conferência é refeita em 2 minutos. A chamada ao navegador roda fora de transação, com até
+`WORKER_COMPUTER_CHECKS` conferências em paralelo (padrão 2), para não atrasar push e
+tarefas. O tempo para o app carregar é `BROWSER_CHECK_TIMEOUT` (padrão 45 s). O worker
+fica também na rede `browser`.
+
+## Rotinas
+
+Peça para um bot algo que se repete, por exemplo: *"Me manda as principais notícias de IA todo dia às 8h."* O bot mostra um card com o que vai fazer e quando, e a rotina só é criada depois de **Criar rotina**. Na hora marcada, mesmo com o app fechado, o worker põe o trabalho na fila do bot; ele pesquisa na internet (ou usa o navegador, se precisar entrar num site) e manda o resultado na conversa dele, com aviso no celular.
+
+A tela **Tarefas** lista as rotinas de todos os bots e tem **Nova rotina** para criar sem passar pelo chat (bot, o que fazer, frequência e horário). Cada rotina tem **Rodar agora**, **Pausar** e apagar. Rotinas diárias seguem o relógio local (`CREDIT_TIMEZONE`, padrão `America/Sao_Paulo`). O intervalo mínimo é 15 minutos, cada bot tem até 10 rotinas ativas e uma execução que ainda não terminou não é repetida. Cada execução gasta créditos como uma resposta do bot.
+
+## Vigias
+
+Peça para um bot "ficar de olho" em algo, por exemplo: *"Fica de olho nos leads do CRM e me chama se aparecer pedido de demonstração."* O bot mostra um card com o que vai vigiar, o que conta como urgente e a frequência, e o vigia só começa depois de **Ligar vigia**. A partir daí:
+
+- o worker lê a fonte o tempo todo, mesmo com o app fechado;
+- cada coisa nova passa por uma triagem curta no nível Rápido (gasta poucos créditos; o extrato mostra como `watch`);
+- se for urgente, o bot posta um alerta no chat com o que aconteceu, por que importa e um rascunho de resposta, e manda um push de alerta para o celular;
+- o que não é urgente entra no resumo do dia, às 18h;
+- **Não era urgente** ensina o vigia a não chamar de novo para coisas parecidas.
+
+O bot nunca responde nem envia nada sozinho. Quando você pede algo que ele ainda não consegue ler (e-mail, WhatsApp, Instagram, agenda), ele diz isso em vez de prometer.
+
+A página **Vigias** lista os alertas abertos e os vigias, onde dá para criar um vigia direto (**Novo vigia**), pausar, mudar a frequência e o critério de urgência, testar o alerta e apagar. Notícias, preços e sites não são fontes de vigia: um pedido como *"fica de olho nas notícias do Banco Central"* vira uma proposta de rotina.
+
+Fontes de hoje:
+
+- `inbox`: um endereço de entrada para qualquer sistema mandar avisos. É a única ligada a dados reais.
+- `leads` (formulários x CRM) e `campaign` (disparos que falharam): leem as tabelas da demonstração. Falta ligá-las a um CRM.
+
+ Gere a chave em Vigias e envie:
+
+```sh
+curl -X POST "$DOT_PUBLIC_URL/api/hooks/watches/<id-do-vigia>/events" \
+  -H "X-Watch-Key: <chave>" -H "Content-Type: application/json" \
+  -d '{"id":"pedido-123","from":"Loja","subject":"Pedido parado","text":"O pedido 123 está parado."}'
+```
+
+`id` é opcional e evita duplicados. O limite é de 120 avisos por hora por vigia. Uma integração nova (o e-mail nativo, por exemplo) entra como uma função em `SOURCES`, em `backend/app/watch.py`, ou entregando os eventos nesse mesmo endereço.
+
+## Marketplace
+
+No **Marketplace**, escolha **Criar template**, selecione um bot e revise o nome, a descrição, as instruções e as ferramentas. **Publicar template** torna essa configuração visível às contas da mesma instalação. **Baixar JSON** permite compartilhar o arquivo para uso em outra instalação. A pessoa que recebe pode usar **Importar JSON** ou abrir um template do catálogo e escolher **Criar minha cópia**.
+
+Um template leva as configurações do bot e os identificadores dos plugins selecionados. Chats, arquivos, perfis de navegador, logins e chaves ficam na conta de origem. Revise o texto antes de compartilhar, pois as instruções escritas manualmente podem conter dados pessoais. Em **Meus templates**, você pode retirar uma publicação. Cópias já criadas continuam disponíveis aos respectivos donos.

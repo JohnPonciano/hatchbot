@@ -6,6 +6,7 @@ Código, commits e interface em português.
 - `backend/app`: FastAPI (`api.py`), `worker.py` (tarefas agendadas), `jobs.py` (fila dos
   bots), `agent.py` (modo agente), `providers.py` (modelos de IA), `migrations/`.
 - `frontend/src`: React e Vite. `browser/`: Chromium dos bots. `workstation/`: máquina de dev.
+- `docs/`: detalhes por assunto. O índice está no `README.md`. Mudou um comportamento descrito lá? Atualize junto.
 - Push na `main` faz deploy em produção se o CI passar.
 
 ## Antes de dizer que está pronto
