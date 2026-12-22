@@ -212,7 +212,10 @@ WITH bounds AS (
 SELECT c.monthly_credits, c.daily_pct, c.weekly_pct, c.person_factor, c.agent_task_cap,
        c.econ_daily_credits, c.agent_tasks_daily,
        (SELECT count(*) FROM users u
-        WHERE u.company_id = c.id AND u.disabled_at IS NULL) AS users,
+        WHERE u.company_id = c.id AND u.disabled_at IS NULL AND NOT u.is_space) AS users,
+       -- Um espaço de trabalho soma a parte de cada membro.
+       (SELECT count(*) FROM team_space_members m JOIN team_spaces t ON t.id = m.space_id
+        WHERE t.owner_id = %(user)s) AS seats,
        coalesce(sum(l.credits) FILTER (WHERE l.source = 'pool' AND l.created_at >= b.month0), 0)
            AS month_used,
        coalesce(sum(l.credits) FILTER (WHERE l.source = 'pool' AND l.created_at >= b.week0), 0)
@@ -248,7 +251,7 @@ def snapshot(conn: Connection, company_id: UUID, user_id: UUID) -> Snapshot:
     users = max(int(row["users"]), 1)
     daily = monthly * row["daily_pct"] / 100
     weekly = monthly * row["weekly_pct"] / 100
-    person_daily = min(daily, math.ceil(daily / users * float(row["person_factor"])))
+    person_daily = min(daily, math.ceil(daily / users * max(int(row["seats"]), 1) * float(row["person_factor"])))
     return Snapshot(
         month=Window(float(row["month_used"]), monthly),
         week=Window(float(row["week_used"]), weekly),

@@ -1,0 +1,232 @@
+import { ArrowLeft, ArrowRight, Check, Clock, Copy, Egg as EggIcon, MessageCircle, RefreshCw, Sparkles } from 'lucide-react'
+import { useState } from 'react'
+import type { ReactNode } from 'react'
+import { errorMessage } from './api'
+import type { Bot, User } from './api'
+import { useBrowserStatus } from './BrowserPanel'
+import { companyApi } from './companyApi'
+import type { CompanyProfile, TeamSuggestion } from './companyApi'
+import { CompanyFields, emptyCompany } from './CompanyCard'
+import { Creature } from './Egg'
+import { ConnectApps } from './Hatch'
+
+type Step = 'source' | 'card' | 'team' | 'reply' | 'connect'
+const titles: Record<Step, string> = {
+  source: 'Empresa', card: 'Ficha', team: 'Equipe', reply: 'Primeira resposta', connect: 'Conectar',
+}
+const MORNING = 'Abra o WhatsApp e me diga quem está esperando resposta e o que cada pessoa quer. '
+  + 'Rascunhe as respostas com a ficha da empresa. Não envie nada.'
+
+const skippedKey = (user: User) => `zaizai-boas-vindas:${user.id}`
+export const welcomeSkipped = (user: User) => localStorage.getItem(skippedKey(user)) !== null
+
+/** Primeiro acesso: a empresa se apresenta, a equipe nasce pronta e responde a um cliente de verdade. */
+export function Welcome({ user, onTeam, onFinish, onSingle }: {
+  user: User
+  onTeam: (bots: Bot[]) => void
+  onFinish: (bot: Bot | null) => void
+  onSingle: () => void
+}) {
+  const [step, setStep] = useState<Step | null>(null)
+  const [canEdit, setCanEdit] = useState(false)
+  const [site, setSite] = useState('')
+  const [notes, setNotes] = useState('')
+  const [card, setCard] = useState<CompanyProfile>(emptyCompany)
+  const [team, setTeam] = useState<TeamSuggestion[]>([])
+  const [bots, setBots] = useState<Bot[]>([])
+  const [message, setMessage] = useState('')
+  const [note, setNote] = useState('')
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [copied, setCopied] = useState(false)
+
+  const steps: Step[] = canEdit ? ['source', 'card', 'team', 'reply', 'connect'] : ['team', 'reply', 'connect']
+  const index = step ? steps.indexOf(step) : -1
+  const chosen = team.filter(item => item.picked)
+  const lead = bots.find(bot => bot.focus === 'messages') ?? bots[0]
+
+  function go(next: Step) {
+    setError('')
+    setStep(next)
+  }
+
+  async function run(label: string, action: () => Promise<void>) {
+    setBusy(label)
+    setError('')
+    try {
+      await action()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  function skip() {
+    localStorage.setItem(skippedKey(user), '1')
+    onFinish(null)
+  }
+
+  async function openTeam() {
+    setTeam(await companyApi.team())
+    go('team')
+  }
+
+  const start = () => run('start', async () => {
+    const found = await companyApi.card()
+    setCard(found.profile)
+    setCanEdit(found.can_edit)
+    if (!found.can_edit) await openTeam()
+    else go(found.filled ? 'card' : 'source')
+  })
+
+  const read = () => run('read', async () => {
+    setCard(await companyApi.draftCard(site.trim(), notes.trim()))
+    go('card')
+  })
+
+  const saveCard = () => run('card', async () => {
+    await companyApi.saveCard(card)
+    await openTeam()
+  })
+
+  const createTeam = () => run('team', async () => {
+    const created = await companyApi.createTeam(chosen.map(item => item.bot))
+    setBots(created)
+    onTeam(created)
+    go('reply')
+  })
+
+  const answer = () => run('reply', async () => {
+    setDraft((await companyApi.firstReply(lead.id, message.trim(), note.trim())).draft)
+    setCopied(false)
+  })
+
+  const keep = () => run('keep', async () => {
+    await companyApi.keepReply(lead.id, message.trim(), draft.trim())
+    go('connect')
+  })
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(draft)
+      setCopied(true)
+    } catch {
+      setError('Selecione o texto e copie manualmente.')
+    }
+  }
+
+  const previous = step === 'card' ? 'source' : step === 'team' && canEdit ? 'card' : null
+  return <div className="hatch-shell">
+    <header className="hatch-top">
+      {previous ? <button className="icon-button" onClick={() => go(previous)} disabled={!!busy} aria-label="Voltar"><ArrowLeft size={18} /></button> : <span />}
+      {step ? <ol className="hatch-progress" aria-label={`Etapa ${index + 1} de ${steps.length}: ${titles[step]}`}>
+        {steps.map((item, position) => <li key={item} className={position <= index ? 'done' : ''} />)}
+      </ol> : <span />}
+      {bots.length === 0 ? <button className="text-button" onClick={skip} disabled={!!busy}>Pular por agora</button> : <span />}
+    </header>
+    <div className="welcome-body">
+      {error && <p className="feedback" role="alert">{error}</p>}
+      <div className="hatch-panel" key={step ?? 'intro'}>
+        {step === null && <>
+          <span className="hatch-kicker"><Sparkles size={14} /> Bem-vindo</span>
+          <h1>{user.name}, vamos montar a sua equipe.</h1>
+          <p>Conte o que a empresa faz, receba os bots certos para ela e veja um deles responder a um cliente. Leva poucos minutos.</p>
+          <div className="hatch-actions">
+            <button className="primary" disabled={!!busy} onClick={() => void start()}>{busy ? 'Abrindo…' : 'Começar'} <ArrowRight size={16} /></button>
+            <button className="text-button" disabled={!!busy} onClick={onSingle}><EggIcon size={15} /> Criar um bot do zero</button>
+          </div>
+        </>}
+
+        {step === 'source' && <form onSubmit={event => { event.preventDefault(); void read() }}>
+          <h1>O que a sua empresa faz?</h1>
+          <p>Cole o site e a ZaiZai preenche a ficha. Não tem site? Escreva do seu jeito, ou cole a tabela de preços.</p>
+          <label className="hatch-label"><span>Site <small>opcional</small></span>
+            <input className="hatch-input" inputMode="url" autoCapitalize="none" placeholder="suaempresa.com.br" maxLength={2000} autoFocus
+              value={site} onChange={event => setSite(event.target.value)} /></label>
+          <label className="hatch-label"><span>Com as suas palavras <small>opcional, se colou o site</small></span>
+            <textarea rows={5} maxLength={8000} value={notes} onChange={event => setNotes(event.target.value)}
+              placeholder={'Somos uma clínica de estética no centro.\nLimpeza de pele R$ 180\nSeg a sex, 9h às 18h'} /></label>
+          <div className="hatch-actions">
+            <button className="primary" disabled={!!busy || !(site.trim() || notes.trim())}>{busy ? 'Lendo…' : 'Preencher ficha'} <ArrowRight size={16} /></button>
+            <button type="button" className="text-button" disabled={!!busy} onClick={() => go('card')}>Preencher à mão</button>
+          </div>
+        </form>}
+
+        {step === 'card' && <form onSubmit={event => { event.preventDefault(); void saveCard() }}>
+          <h1>Confira a ficha da empresa.</h1>
+          <p>Os bots respondem aos clientes com isto. Corrija o que estiver errado e complete o que souber: o resto pode ficar para depois.</p>
+          <CompanyFields value={card} onChange={setCard} />
+          <div className="hatch-actions">
+            <button className="primary" disabled={!!busy}>{busy ? 'Salvando…' : 'Está certo'} <ArrowRight size={16} /></button>
+          </div>
+        </form>}
+
+        {step === 'team' && <>
+          <h1>Esta é a sua equipe.</h1>
+          <p>Eles já conhecem a empresa e pedem o seu OK antes de enviar qualquer coisa. Dá para mudar tudo depois.</p>
+          <div className="welcome-team" role="group" aria-label="Bots da equipe">
+            {team.map(item => <button key={item.bot.name} type="button" className="hatch-option" aria-pressed={item.picked}
+              onClick={() => setTeam(team.map(other => other === item ? { ...item, picked: !item.picked } : other))}>
+              <Creature shape={item.bot.shape} color={item.bot.color} size={46} />
+              <span className="welcome-member"><strong>{item.bot.name} <small>{item.role}</small></strong><span>{item.why}</span></span>
+              <span className="welcome-check" aria-hidden="true">{item.picked && <Check size={14} />}</span>
+            </button>)}
+          </div>
+          <div className="hatch-actions">
+            <button className="primary" disabled={!!busy || chosen.length === 0} onClick={() => void createTeam()}>
+              {busy ? 'Criando…' : chosen.length === 1 ? 'Criar 1 bot' : `Criar ${chosen.length} bots`} <ArrowRight size={16} /></button>
+          </div>
+        </>}
+
+        {step === 'reply' && lead && <form onSubmit={event => { event.preventDefault(); void answer() }}>
+          <h1>Mostre uma mensagem de cliente para {lead.name}.</h1>
+          <p>Cole uma que você recebeu de verdade. {lead.name} escreve a resposta aqui, e nada é enviado.</p>
+          <label className="hatch-label">Mensagem do cliente
+            <textarea rows={3} maxLength={2000} autoFocus required value={message} placeholder="Oi! Quanto custa e tem horário amanhã?"
+              onChange={event => { setMessage(event.target.value); setDraft('') }} /></label>
+          {draft && <>
+            <label className="hatch-label"><span>Resposta de {lead.name} <small>pode editar</small></span>
+              <textarea className="welcome-draft" rows={5} maxLength={2000} value={draft} onChange={event => { setDraft(event.target.value); setCopied(false) }} /></label>
+            <label className="hatch-label"><span>Quer mudar algo? <small>opcional</small></span>
+              <input value={note} maxLength={500} placeholder="Ex.: mais curta e direta" onChange={event => setNote(event.target.value)} /></label>
+          </>}
+          <div className="hatch-actions">
+            {draft ? <>
+              <button type="button" className="primary" disabled={!!busy || !draft.trim()} onClick={() => void keep()}><Check size={16} /> Aprovar</button>
+              <button type="button" className="secondary" disabled={!!busy} onClick={() => void copy()}><Copy size={15} /> {copied ? 'Copiado' : 'Copiar'}</button>
+              <button className="secondary" disabled={!!busy}><RefreshCw size={15} /> {busy === 'reply' ? 'Escrevendo…' : 'Refazer'}</button>
+            </> : <button className="primary" disabled={!!busy || !message.trim()}>{busy ? 'Escrevendo…' : 'Ver resposta'} <ArrowRight size={16} /></button>}
+            {!draft && <button type="button" className="text-button" disabled={!!busy} onClick={() => go('connect')}>Pular</button>}
+          </div>
+        </form>}
+
+        {step === 'connect' && lead && <Connect bot={lead} busy={!!busy} run={run} finish={() => onFinish(lead)} />}
+      </div>
+    </div>
+  </div>
+}
+
+function Connect({ bot, busy, run, finish }: {
+  bot: Bot; busy: boolean; run: (label: string, action: () => Promise<void>) => Promise<void>; finish: () => void
+}): ReactNode {
+  const { status } = useBrowserStatus(bot.id)
+  const [daily, setDaily] = useState(false)
+  return <>
+    <h1>Agora ligue {bot.name} ao trabalho de verdade.</h1>
+    <p>{bot.name} tem um navegador só dele. Entre uma vez no WhatsApp e ele passa a ler as mensagens que chegam.</p>
+    <ConnectApps bot={bot} />
+    {status?.available && <label className="welcome-routine">
+      <input type="checkbox" checked={daily} onChange={event => setDaily(event.target.checked)} />
+      <span><strong><Clock size={14} /> Todo dia às 8h, me diga quem espera resposta</strong>
+        <small>Precisa do WhatsApp conectado. {bot.name} lê e rascunha, mas não envia.</small></span>
+    </label>}
+    <div className="hatch-actions">
+      <button className="primary" disabled={busy} onClick={() => void run('finish', async () => {
+        if (daily) await companyApi.dailyRoutine(bot.id, MORNING)
+        finish()
+      })}><MessageCircle size={16} /> Conversar com {bot.name}</button>
+    </div>
+  </>
+}

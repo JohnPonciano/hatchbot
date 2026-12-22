@@ -23,6 +23,7 @@ Sem jornada: fixar, apagar, instalar do Marketplace e trocar o nível do modelo.
 
 ## Armadilhas
 
-- A tela com `Começar` só aparece para quem ainda não tem bot. `hatch` trata os dois casos.
+- Quem ainda não tem bot cai no [primeiro acesso](welcome.md) e escolhe `Criar um bot do zero`.
+  `hatch` trata os dois casos.
 - `Continuar` fica desativado até haver nome e instruções. `Do meu jeito` começa sem texto.
 - `Conversar com <nome>` também é o rótulo da região da conversa. Procure pelo papel `button`.

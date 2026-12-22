@@ -8,7 +8,8 @@ A **ZaiZai** é a assistente principal, e cada pessoa tem a própria conversa co
 os leads** e ela sugere um especialista, que você revisa antes de criar. Cada bot tem uma conversa própria. Escreva `@Nome`
 para chamar outro bot na mesma conversa; até quatro respondem por mensagem.
 
-Os bots, as instruções, as conversas e os logins são **da pessoa que criou**. Colegas da mesma empresa não os veem.
+Os bots, as instruções, as conversas e os logins são **da pessoa que criou**. Colegas da mesma empresa não os veem,
+a não ser em um [espaço de trabalho](empresa-e-equipe.md#espaços-de-trabalho).
 
 Para delegar uma entrega, abra **+ → Delegar tarefa**, escolha o responsável e descreva o que precisa. O cartão mostra a tarefa
 antes de **Aprovar**. O `agent-worker` processa a fila e devolve a resposta, as fontes e os arquivos na conversa de origem.
@@ -105,8 +106,8 @@ robôs), o bot para e indica o app do computador, que usa o navegador da própri
   que a sessão está aberta. As rotinas existentes aparecem em **Tarefas**.
 - Cada bot tem um perfil Chromium próprio: no volume `zaizai-profiles-<id do bot>` com o supervisor, ou numa pasta de
   `browser-profiles` no serviço único. Cookies e logins sobrevivem a reinícios e atualizações.
-- **Backup incompleto.** `update.sh` e `update.ps1` copiam só o volume antigo, `browser-profiles`. Copie à parte os
-  volumes `zaizai-profiles-*` se quiser guardar os logins.
+- **Backup.** `update.sh` e `update.ps1` copiam os logins de cada bot. Em outras instalações, use o
+  [script de backup](instalacao.md#backup-dos-logins-dos-bots).
 - Ao parar, o serviço tem 30 segundos (`stop_grace_period`) para fechar cada
   navegador e gravar o perfil.
 - Se o contêiner cair sem fechar o Chromium, as travas antigas (`Singleton*`) são

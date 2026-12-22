@@ -126,7 +126,7 @@ def assert_seat_available(conn: Connection, company_id: UUID) -> None:
     if limits["users"] is None:
         return
     active = conn.execute(
-        "SELECT count(*) AS n FROM users WHERE company_id = %s AND disabled_at IS NULL",
+        "SELECT count(*) AS n FROM users WHERE company_id = %s AND disabled_at IS NULL AND NOT is_space",
         (company_id,),
     ).fetchone()["n"]
     if active >= limits["users"]:
@@ -249,7 +249,7 @@ def change_access(
         if actor_id == user_id:
             raise WorkspaceError(409, "Peça a outro administrador para alterar seu acesso.")
         target = conn.execute(
-            "SELECT email, disabled_at FROM users WHERE id = %s AND company_id = %s",
+            "SELECT email, disabled_at FROM users WHERE id = %s AND company_id = %s AND NOT is_space",
             (user_id, company_id),
         ).fetchone()
         if not target:
@@ -291,7 +291,7 @@ def workspace_overview(conn: Connection, company_id: UUID) -> dict:
     assert company is not None
     members = conn.execute(
         """SELECT id, name, email, role, disabled_at IS NULL AS enabled
-           FROM users WHERE company_id = %s ORDER BY lower(name), id""",
+           FROM users WHERE company_id = %s AND NOT is_space ORDER BY lower(name), id""",
         (company_id,),
     ).fetchall()
     invitations = conn.execute(

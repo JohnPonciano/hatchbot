@@ -22,8 +22,32 @@ Os serviços opcionais são ativados por `COMPOSE_PROFILES` no `.env`: `ollama` 
 Rode `./update.sh` no Linux ou macOS, ou `powershell -File .\update.ps1` no Windows,
 na pasta da instalação. O script mantém os volumes e salva o banco, o `.env`, a
 chave das integrações e, quando houver um contêiner de navegador, os perfis em
-`browser-profiles.tar`. Os logins do navegador de cada bot ficam em volumes `zaizai-profiles-*`, que esse
-backup ainda não inclui. O navegador é pausado durante a cópia dos perfis.
+`browser-profiles.tar`. Os logins de cada bot, que ficam em volumes `zaizai-profiles-*`, vão para
+`logins-dos-bots.tar`. O navegador é pausado durante a cópia dos perfis.
+
+### Backup dos logins dos bots
+
+O deploy pelo Coolify não roda o `update.sh`, então não faz backup. No servidor, na pasta com uma cópia do repositório, rode:
+
+```sh
+./deploy/backup-logins.sh logins-$(date +%F).tar
+```
+
+Os navegadores dos bots param durante a cópia e voltam sozinhos. Rode quando nenhum bot estiver navegando, porque a tarefa em
+andamento é interrompida. Se houver mais de uma instalação no servidor, escolha com `--project`. O arquivo guarda sessões
+abertas: **trate como senha** e leve uma cópia para fora do servidor.
+
+O script salva os bots que já abriram o navegador próprio. Logins de versões antigas, que ainda estão só no volume
+`browser-profiles`, não entram nele.
+
+Para devolver os logins de um bot, com o navegador dele parado, troque `ID` pelo identificador do bot:
+
+```sh
+imagem=$(docker inspect -f '{{.Image}}' $(docker ps -q --filter label=com.docker.compose.service=browser-supervisor))
+docker volume create zaizai-profiles-ID
+docker run --rm -i --network none --user 0 --entrypoint tar -v zaizai-profiles-ID:/bots/zaizai-profiles-ID \
+  "$imagem" -C /bots -xf - ./zaizai-profiles-ID < logins.tar
+```
 
 ### Servidor em casa com Cloudflare Tunnel e Supabase
 

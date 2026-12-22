@@ -50,7 +50,22 @@ def load_docs(conn: Connection, company_id: UUID, user_id: UUID) -> dict[str, st
         "SELECT kind, content FROM agent_docs WHERE company_id = %s AND user_id = %s",
         (company_id, user_id),
     ).fetchall()
-    return {row["kind"]: row["content"] for row in rows}
+    return {row["kind"]: row["content"] for row in rows} | {"company": company_text(conn, company_id)}
+
+
+def company_text(conn: Connection, company_id: UUID) -> str:
+    from . import company
+
+    return company.text(company.load(conn, company_id))
+
+
+def curated(docs: dict[str, str]) -> str:
+    """O que o bot recebe como memória confiável: a ficha da empresa e a memória escrita pela pessoa."""
+    card = docs.get("company", "")
+    own = docs.get("memory", "")
+    if not card:
+        return own
+    return f"Ficha da empresa (escrita pelo administrador):\n{card}" + (f"\n\nMemória da pessoa:\n{own}" if own else "")
 
 
 def save_doc(conn: Connection, company_id: UUID, user_id: UUID, kind: str, content: str) -> None:

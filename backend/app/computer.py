@@ -23,7 +23,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import browser, credits, usage
+from . import browser, credits, memory, usage
 from .actions import post
 from .db import Connection, connect
 from .providers import Alert, BotProfile, ProviderError, Triage, TriageContext, WatchEvent
@@ -167,6 +167,7 @@ def think(
         what=f"as novidades de {name}",
         urgent_when=SITE_URGENT_WHEN if is_site(routine["target"]) else URGENT_WHEN,
         event=WatchEvent(source=name, sender=sender[:200], subject=subject, body=body[:4000]),
+        company=memory.company_text(conn, routine["company_id"]),
     )
     build, byok = builder(
         conn, routine["company_id"], routine["user_id"], routine["allow_external_ai"]

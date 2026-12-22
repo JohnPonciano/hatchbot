@@ -1,0 +1,128 @@
+"""Primeiro acesso: ficha da empresa, equipe pronta e primeira resposta."""
+
+from app import company, memory, public_pages
+from app.db import connect
+from tests.test_flow import client, login, pytestmark  # noqa: F401
+
+CLINIC = {
+    "segment": "Clínica de estética", "about": "Tratamentos faciais.", "hours": "Seg a sex, 9h às 18h",
+    "contact": "", "services": "Limpeza de pele — R$ 180\nPeeling — R$ 250", "delivery": "", "faq": "", "tone": "Acolhedor",
+}
+
+
+def member():
+    """Uma colega da Ana, sem papel de administradora."""
+    with connect() as conn:
+        conn.execute("""INSERT INTO users (id, company_id, email, name, password_hash, role)
+           SELECT gen_random_uuid(), company_id, 'colega@demo.local', 'Colega', password_hash, 'member'
+           FROM users WHERE email = 'ana@demo.local'""")
+
+
+def test_admin_fills_the_card_for_everyone_and_nobody_else(database):
+    member()
+    with client() as admin:
+        login(admin)
+        assert admin.get("/api/company/profile").json()["filled"] is False
+        assert admin.put("/api/company/profile", json=CLINIC).status_code == 204
+    with client() as colleague:
+        login(colleague, "colega@demo.local")
+        seen = colleague.get("/api/company/profile").json()
+        assert (seen["profile"], seen["can_edit"]) == (CLINIC, False)
+        assert colleague.put("/api/company/profile", json={**CLINIC, "hours": "24h"}).status_code == 403
+        assert colleague.post("/api/company/profile/draft", json={"notes": "oi"}).status_code == 403
+    with client() as other:
+        login(other, "bruno@demo.local")
+        assert other.get("/api/company/profile").json()["filled"] is False
+
+
+def test_card_reaches_every_bot_as_trusted_memory(database):
+    with client() as browser:
+        login(browser)
+        browser.put("/api/company/profile", json=CLINIC)
+        browser.put("/api/me/agent-docs", json={"memory": "Prefiro Pix."})
+        assert browser.get("/api/me/agent-docs").json()["memory"] == "Prefiro Pix."
+    with connect() as conn:
+        owner = conn.execute("SELECT id, company_id FROM users WHERE email = 'ana@demo.local'").fetchone()
+        text = memory.curated(memory.load_docs(conn, owner["company_id"], owner["id"]))
+    assert "Peeling — R$ 250" in text and "Prefiro Pix." in text
+
+
+def test_draft_reads_the_site_and_saves_nothing(database, monkeypatch):
+    page = public_pages.Page("https://clinica.test/", "Clínica", "Cuidamos da sua pele\nLimpeza de pele R$ 180\nSeg a sex 9h às 18h")
+    asked = []
+    monkeypatch.setattr(public_pages, "read_public_page", lambda url: asked.append(url) or page)
+    with client() as browser:
+        login(browser)
+        draft = browser.post("/api/company/profile/draft", json={"site": "clinica.test"}).json()
+        assert asked == ["https://clinica.test"]
+        assert "R$ 180" in draft["services"] and "9h" in draft["hours"]
+        assert browser.get("/api/company/profile").json()["filled"] is False
+        assert browser.post("/api/company/profile/draft", json={}).status_code == 422
+
+
+def test_unreadable_site_falls_back_to_what_the_person_wrote(database, monkeypatch):
+    def refuse(_url):
+        raise public_pages.PageNeedsBrowser("vazio")
+
+    monkeypatch.setattr(public_pages, "read_public_page", refuse)
+    with client() as browser:
+        login(browser)
+        assert browser.post("/api/company/profile/draft", json={"site": "x.test"}).status_code == 422
+        kept = browser.post("/api/company/profile/draft", json={"site": "x.test", "notes": "Corte R$ 50"})
+        assert kept.json()["services"] == "Corte R$ 50"
+
+
+def test_ai_answer_becomes_text_within_the_limits():
+    class Fake:
+        def complete(self, *_args, **_kwargs):
+            return '```json\n{"segment":"Salão","services":[{"nome":"Corte","preco":"R$ 50"},"Escova"],"faq":null}\n```'
+
+    card = company.draft(Fake(), "x")  # type: ignore[arg-type]
+    assert (card.segment, card.services, card.faq) == ("Salão", "Corte — R$ 50\nEscova", "")
+
+
+def test_team_follows_the_segment():
+    def roles(**card):
+        return [item.role for item in company.suggest_team(company.CompanyProfile(**card), set()) if item.picked]
+
+    assert roles(segment="Clínica de estética") == ["Atendimento", "Agenda", "Financeiro"]
+    assert roles(segment="Loja de roupas") == ["Atendimento", "Vendas", "Pedidos e pós-venda"]
+    assert roles(segment="Pet shop com banho e tosa") == ["Atendimento", "Agenda", "Financeiro"]
+    assert roles(segment="Contabilidade") == ["Atendimento", "Vendas", "Financeiro"]
+    store = company.suggest_team(company.CompanyProfile(segment="Loja de roupas"), set())
+    assert [item.bot.name for item in store] == ["Lia", "Téo", "Bia", "Nina"]
+    clinic = company.suggest_team(company.CompanyProfile(segment="Odontologia"), {"nina"})
+    assert "Não dê diagnóstico" in clinic[0].bot.instructions
+    assert [item.bot.name for item in clinic] == ["Lia", "Bia", "Téo"]
+
+
+def test_team_is_created_whole_or_not_at_all(database):
+    with client() as browser:
+        login(browser)
+        bots = [item["bot"] for item in browser.get("/api/company/team").json() if item["picked"]]
+        repeated = browser.post("/api/company/team", json={"bots": [*bots, bots[0]]})
+        assert repeated.status_code == 409
+        assert browser.get("/api/bots").json() == []
+        assert browser.post("/api/company/team", json={"bots": bots}).status_code == 201
+        assert {bot["name"] for bot in browser.get("/api/bots").json()} == {bot["name"] for bot in bots}
+        assert {bot["autonomy"] for bot in browser.get("/api/bots").json()} == {"ask"}
+
+
+def test_first_reply_uses_the_card_and_is_private(database):
+    with client() as browser:
+        login(browser)
+        browser.put("/api/company/profile", json=CLINIC)
+        [bot] = browser.post("/api/company/team", json={"bots": [
+            browser.get("/api/company/team").json()[0]["bot"]]}).json()
+        body = {"bot_id": bot["id"], "message": "Quanto custa o peeling?"}
+        reply = browser.post("/api/company/first-reply", json=body)
+        assert reply.status_code == 200, reply.text
+        assert "R$ 250" in reply.json()["draft"]
+        assert browser.get(f"/api/chat?bot_id={bot['id']}").json() == []
+        keep = {**body, "draft": reply.json()["draft"]}
+        assert browser.post("/api/company/first-reply/keep", json=keep).status_code == 204
+        assert [item["role"] for item in browser.get(f"/api/chat?bot_id={bot['id']}").json()] == ["user", "assistant"]
+    with client() as other:
+        login(other, "bruno@demo.local")
+        assert other.post("/api/company/first-reply", json=body).status_code == 404
+        assert other.post("/api/company/first-reply/keep", json=keep).status_code == 404

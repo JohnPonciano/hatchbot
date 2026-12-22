@@ -4,6 +4,7 @@ import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -219,3 +220,15 @@ def test_machine_that_does_not_start_is_recreated_once(fake):
     with pytest.raises(HTTPException) as failed:
         supervisor.ensure_machine(BOT_A)
     assert failed.value.status_code == 502
+
+
+def test_backup_scripts_follow_the_supervisor_names(fake):
+    """O backup acha volumes e máquinas pelo nome: mudar aqui sem mudar lá deixaria os logins de fora."""
+    supervisor.ensure_machine(BOT_A)
+    machine = fake.containers[supervisor.machine_name(BOT_A)]
+    prefix = machine["Binds"][0].split(":")[0].removesuffix(BOT_A)
+    root = Path(__file__).resolve().parents[2]
+    for script in ("deploy/backup-logins.sh", "update.ps1"):
+        text = (root / script).read_text(encoding="utf-8-sig")
+        assert f"name={prefix}" in text and "label=zaizai.bot" in text, script
+    assert "deploy/backup-logins.sh" in (root / "update.sh").read_text()

@@ -42,7 +42,7 @@ from starlette.requests import Request
 from . import (
     access,
     agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, desktop, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
-    signups,
+    signups, spaces,
     password_recovery,
     templates, usage, voice, watch, workstation,
 )
@@ -382,6 +382,9 @@ class User:
     home_company_id: UUID | None = None
     active_company_id: UUID | None = None
     company_access: bool = False
+    # Com um espaço de trabalho aberto, id é o dono do espaço e person_id é a pessoa (spaces.py).
+    person_id: UUID | None = None
+    space: dict | None = None
 
 
 def db_session() -> Iterator[Connection]:
@@ -430,10 +433,11 @@ def session_user(conn: Connection, dot_session: str | None) -> User:
     ).fetchone()
     if row and row.pop("stale") and not row["impersonated_by"]:
         conn.execute("UPDATE users SET last_seen_at = now() WHERE id = %s", (row["id"],))
+    user = spaces.enter(conn, User(**row), token_hash(dot_session)) if row else None
     conn.commit()
-    if not row:
+    if user is None:
         raise HTTPException(401, "Entre para acessar o Dot.")
-    return User(**row)
+    return user
 
 
 # Com senha temporária, só dá para ver o próprio perfil e trocar a senha.
@@ -452,8 +456,8 @@ def require_user(conn: Connection, dot_session: str | None) -> User:
 
 def require_ready_user(request: Request, conn: DB, dot_session: SessionToken = None) -> User:
     if request.url.path in PASSWORD_CHANGE_PATHS:
-        return session_user(conn, dot_session)
-    return require_user(conn, dot_session)
+        return spaces.scoped(session_user(conn, dot_session), request)
+    return spaces.scoped(require_user(conn, dot_session), request)
 
 
 CurrentUser = Annotated[User, Depends(require_ready_user)]
@@ -1258,9 +1262,9 @@ def switch_company(
         if target is None:
             raise HTTPException(404, "Empresa não encontrada para este usuário.")
         changed = conn.execute(
-            """UPDATE sessions SET user_id = %s, active_company_id = NULL
+            """UPDATE sessions SET user_id = %s, active_company_id = NULL, active_space_id = NULL
                WHERE token_hash = %s AND user_id = %s RETURNING token_hash""",
-            (target["id"], token_hash(dot_session), user.id),
+            (target["id"], token_hash(dot_session), user.person_id or user.id),
         ).fetchone()
         if changed is None:
             raise HTTPException(409, "Sessão atual não permite trocar de empresa.")
@@ -1277,7 +1281,7 @@ def not_impersonating(user: User) -> None:
 def update_profile(payload: profile.ProfileInput, conn: DB, user: CurrentUser) -> User:
     not_impersonating(user)
     with conn.transaction():
-        profile.change_name(conn, user.id, payload.name)
+        profile.change_name(conn, user.person_id or user.id, payload.name)
     return replace(user, name=payload.name)
 
 
@@ -1312,44 +1316,6 @@ def logout(conn: DB, dot_session: SessionToken = None, device: push.Device | Non
     response.delete_cookie(SESSION_COOKIE)
     response.delete_cookie(ADMIN_SESSION_COOKIE)
     return response
-
-
-@router.post("/push/status")
-def push_status(device: push.Device, conn: DB, user: CurrentUser) -> dict:
-    config = push.settings()
-    active = False
-    if config and device.endpoint:
-        active = conn.execute(
-            """SELECT 1 FROM push_subscriptions
-               WHERE endpoint = %s AND user_id = %s AND public_key = %s""",
-            (device.endpoint, user.id, config.public_key),
-        ).fetchone() is not None
-    return {"public_key": config.public_key if config else None, "active": active}
-
-
-@router.post("/push/subscribe", status_code=204)
-def push_subscribe(subscription: push.Subscription, conn: DB, user: CurrentUser) -> Response:
-    config = push.settings()
-    if config is None:
-        raise HTTPException(503, "Notificações push indisponíveis neste servidor.")
-    conn.execute(
-        """INSERT INTO push_subscriptions (endpoint, user_id, public_key, p256dh, auth)
-           VALUES (%s, %s, %s, %s, %s)
-           ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id,
-               public_key = EXCLUDED.public_key, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth""",
-        (subscription.endpoint, user.id, config.public_key, subscription.keys.p256dh,
-         subscription.keys.auth),
-    )
-    return Response(status_code=204)
-
-
-@router.post("/push/unsubscribe", status_code=204)
-def push_unsubscribe(device: push.Device, conn: DB, user: CurrentUser) -> Response:
-    conn.execute(
-        "DELETE FROM push_subscriptions WHERE endpoint = %s AND user_id = %s",
-        (device.endpoint, user.id),
-    )
-    return Response(status_code=204)
 
 
 def conversation_for(conn: Connection, user: User, bot_id: UUID | None = None) -> UUID:
@@ -2284,8 +2250,8 @@ def voice_call_setup(
         notes.append("Resumo do trecho antigo desta conversa:\n" + conversation["context_summary"][:1500])
     if docs.get("agents"):
         notes.append("Instruções gerais da pessoa (AGENTS.md):\n" + docs["agents"][:1500])
-    if docs.get("memory"):
-        notes.append("Memória curada pela pessoa (MEMORY.md):\n" + docs["memory"][:1500])
+    if curated := memory.curated(docs):
+        notes.append("Memória curada (ficha da empresa e MEMORY.md):\n" + curated[:6000])
     if mems:
         notes.append("Fatos guardados:\n" + "\n".join(f"- {item.text}" for item in mems[:20]))
     return VoiceCallSetup(
@@ -2542,7 +2508,7 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
         if row is None:
             raise HTTPException(404, "Bot não encontrado.")
         owner = IntegrationOwner(user.company_id, user.id)
-        integration = load_integration(conn, owner)
+        integration, card = load_integration(conn, owner), memory.company_text(conn, user.company_id)
     profile = BotProfile(**{k: v for k, v in row.items() if k != "id"}).with_skills()
     try:
         page = browser.page_snapshot(bot_id)
@@ -2558,7 +2524,7 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
         title=str(page.get("title", ""))[:300],
         # O fim da página costuma ser a conversa mais recente.
         text=str(page.get("text", ""))[-8000:],
-        note=payload.note,
+        note=payload.note, company=card,
     )
     with usage.recording() as calls:
         try:
@@ -3584,6 +3550,8 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             extras["source"] = "voice"
         if payload.bot_id is None and payload.bot_ids:
             extras["bot_ids"] = [str(bot_id) for bot_id in payload.bot_ids]
+        if user.space:
+            extras["author"] = user.name
         if payload.edit_id is not None:
             stopped_browsers = cancel_chat_work(conn, user, conversation_id, payload.bot_id)
             extras["edited"] = True
@@ -3607,7 +3575,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     context = ChatContext(
         history=chat_history.messages(history, hist_limit, hist_chars),
         agent_doc=docs.get("agents", ""),
-        memory_doc=docs.get("memory", ""),
+        memory_doc=memory.curated(docs),
         context_summary=context_summary,
         related_chats=related_chats,
         recent_checks=[saved_check(**row) for row in checks],
@@ -3782,7 +3750,7 @@ def agui_run(
     context = ChatContext(
         history=chat_history.messages(history, hist_limit, hist_chars),
         agent_doc=docs.get("agents", ""),
-        memory_doc=docs.get("memory", ""),
+        memory_doc=memory.curated(docs),
         context_summary=conversation["context_summary"] or "",
         related_chats=related_chats,
         recent_checks=[saved_check(**row) for row in checks],
@@ -4915,8 +4883,9 @@ async def events(dot_session: SessionToken = None) -> StreamingResponse:
             await listener.execute("LISTEN dot_events")
             yield "retry: 3000\n\n"
             while True:
-                if await asyncio.to_thread(user_from_token, dot_session) is None:
-                    return
+                current = await asyncio.to_thread(user_from_token, dot_session)
+                if current is None or str(current.id) != me:
+                    return  # Saiu, trocou de espaço ou perdeu o acesso: o app reconecta com a identidade atual.
                 async for note in listener.notifies(timeout=15):
                     try:
                         event = json.loads(note.payload)
@@ -5038,9 +5007,15 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
 
 
 # Depois das dependências acima, que estas rotas importam.
+from .company_api import router as company_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
 from .plugins_api import router as plugins_router  # noqa: E402
+from .push_api import router as push_router  # noqa: E402
+from .spaces_api import router as spaces_router  # noqa: E402
 
 app.include_router(router)
 app.include_router(plugins_router)
 app.include_router(files_router)
+app.include_router(company_router)
+app.include_router(push_router)
+app.include_router(spaces_router)

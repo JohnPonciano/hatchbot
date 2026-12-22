@@ -142,7 +142,7 @@ def overview(conn: Connection, timezone: str) -> dict[str, Any]:
         f"""SELECT
                (SELECT count(*) FROM companies) AS companies,
                (SELECT count(*) FROM companies WHERE suspended_at IS NOT NULL) AS suspended,
-               (SELECT count(*) FROM users WHERE disabled_at IS NULL) AS users,
+               (SELECT count(*) FROM users WHERE disabled_at IS NULL AND NOT is_space) AS users,
                (SELECT count(*) FROM bots) AS bots,
                (SELECT coalesce(sum(credits), 0)::float FROM credit_ledger
                 WHERE source = 'pool' AND created_at >= {MONTH_START}) AS credits_month,
@@ -156,7 +156,7 @@ def overview(conn: Connection, timezone: str) -> dict[str, Any]:
         f"""SELECT c.id, c.name, c.is_demo, c.created_at, c.suspended_at, c.monthly_credits,
                   c.allow_external_ai, c.plan, c.extra_bots, c.extra_seats, c.extra_machines,
                   (SELECT count(*) FROM users u
-                   WHERE u.company_id = c.id AND u.disabled_at IS NULL) AS users,
+                   WHERE u.company_id = c.id AND u.disabled_at IS NULL AND NOT u.is_space) AS users,
                   (SELECT count(*) FROM bots b WHERE b.company_id = c.id) AS bots,
                   (SELECT coalesce(sum(l.credits), 0)::float FROM credit_ledger l
                    WHERE l.company_id = c.id AND l.source = 'pool'
@@ -183,7 +183,7 @@ def users(conn: Connection, query: str) -> list[dict[str, Any]]:
                   c.id AS company_id, c.name AS company, c.suspended_at, c.is_demo,
                   (SELECT max(s.expires_at) FROM sessions s WHERE s.user_id = u.id) AS session_until
            FROM users u JOIN companies c ON c.id = u.company_id
-           WHERE %s = '' OR u.email ILIKE %s OR u.name ILIKE %s OR c.name ILIKE %s
+           WHERE NOT u.is_space AND (%s = '' OR u.email ILIKE %s OR u.name ILIKE %s OR c.name ILIKE %s)
            ORDER BY u.platform_admin DESC, c.name, u.name
            LIMIT 200""",
         (query, pattern, pattern, pattern),
@@ -316,7 +316,7 @@ def update_user(
 ) -> None:
     with conn.transaction():
         target = conn.execute(
-            "SELECT email, company_id FROM users WHERE id = %s FOR UPDATE", (user_id,)
+            "SELECT email, company_id FROM users WHERE id = %s AND NOT is_space FOR UPDATE", (user_id,)
         ).fetchone()
         if target is None:
             raise PlatformError(404, "Usuário não encontrado.")
