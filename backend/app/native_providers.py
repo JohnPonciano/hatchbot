@@ -10,7 +10,6 @@ from pydantic import ValidationError
 
 from . import python_sandbox
 from .providers import (
-    _RetryableFailure,
     ALERT_PROMPT,
     prompt_json,
     BROWSE_PROMPT,
@@ -48,7 +47,7 @@ from .providers import (
     parse_triage,
     visible_builtins,
 )
-from .retry import delay_for, retry_after_seconds, should_retry
+from .retry import RetryableFailure, delay_for, retry_after_seconds, should_retry
 from .usage import Timer, UsageEvent, rate_limits, read_tokens, record
 
 logger = logging.getLogger(__name__)
@@ -85,7 +84,7 @@ def native_request(
         attempt += 1
         try:
             return _native_request_once(provider, api_key, path, body, model, timeout)
-        except _RetryableFailure as exc:
+        except RetryableFailure as exc:
             if not should_retry(exc.status, attempt, emitted=False):
                 if exc.unreachable:
                     raise ProviderError(
@@ -155,12 +154,12 @@ def _native_request_once(
                     limits=rate_limits(provider, exc.response.headers),
                 )
             )
-        raise _RetryableFailure(
+        raise RetryableFailure(
             status, exc.response.headers.get("retry-after"), exc) from exc
     except (httpx.RequestError, httpx.InvalidURL) as exc:
         if model is not None:
             record(UsageEvent(provider, model, 599, timer.ms()))
-        raise _RetryableFailure(None, None, exc, unreachable=True) from exc
+        raise RetryableFailure(None, None, exc, unreachable=True) from exc
     except ValueError as exc:
         raise ProviderError(
             "O provedor de IA retornou uma resposta fora do formato esperado."

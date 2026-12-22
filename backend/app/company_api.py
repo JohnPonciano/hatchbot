@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field, StringConstraints
 
 from . import company, credits, events, public_pages, usage
-from .api import DB, Bot, BotId, CurrentUser, Payload, User, WorkspaceAdmin, conversation_for, insert_bot, post
+from .api import BOT_COLUMNS, DB, Bot, BotId, CurrentUser, Payload, User, WorkspaceAdmin, conversation_for, insert_bot, post
 from .db import Connection
 from .enterprise import audit
 from .integrations import IntegrationOwner, load_integration, workspace_provider
@@ -102,13 +102,33 @@ def suggested_team(conn: DB, user: CurrentUser) -> list[company.Suggestion]:
 
 class TeamInput(Payload):
     bots: Annotated[list[BotInput], Field(min_length=1, max_length=TEAM_MAX)]
+    # A mesma chave devolve a equipe já criada, em vez de criar outra.
+    idempotency_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=300)] | None = None
 
 
 @router.post("/team", status_code=201)
-def create_team(payload: TeamInput, conn: DB, user: CurrentUser) -> list[Bot]:
+def create_team(payload: TeamInput, conn: DB, user: CurrentUser, response: Response) -> list[Bot]:
     """Todos ou nenhum: se um nome repete ou o plano não comporta, nenhum bot é criado."""
+    install = (user.company_id, user.id, payload.idempotency_key)
     with conn.transaction():
+        if payload.idempotency_key:
+            # O segundo pedido igual espera aqui o primeiro terminar.
+            created = conn.execute(
+                """INSERT INTO team_installs (company_id, user_id, idempotency_key) VALUES (%s, %s, %s)
+                   ON CONFLICT DO NOTHING RETURNING 1""", install).fetchone()
+            if created is None:
+                response.status_code = 200
+                return [Bot(**row) for row in conn.execute(
+                    f"""SELECT {BOT_COLUMNS} FROM bots WHERE company_id = %s AND user_id = %s AND id = ANY(
+                            SELECT unnest(bots) FROM team_installs
+                            WHERE company_id = %s AND user_id = %s AND idempotency_key = %s)
+                        ORDER BY created_at, name""", (user.company_id, user.id, *install)).fetchall()]
         bots = [insert_bot(item, conn, user) for item in payload.bots]
+        if payload.idempotency_key:
+            conn.execute(
+                """UPDATE team_installs SET bots = %s
+                   WHERE company_id = %s AND user_id = %s AND idempotency_key = %s""",
+                ([bot.id for bot in bots], *install))
         events.emit(conn, user.company_id, user.person_id or user.id, "team_hatched", bots=len(bots))
         return bots
 

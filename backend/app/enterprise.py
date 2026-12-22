@@ -90,11 +90,16 @@ PLANS = {
         "label": "Escala", "monthly_credits": 200_000, "bots": 500, "users": 0, "machines": 15,
     },
 }
+TRIAL_PLAN = "profissional"
 
 
 def plan_limits(row: dict) -> dict:
     """Limites efetivos da empresa: plano + extras liberados. users=0 no plano = sem teto (None)."""
     base = PLANS.get(str(row.get("plan") or "essencial"), PLANS["essencial"])
+    if row.get("plan_status") == "trial":
+        # O teste mostra o plano maior, mas a franquia de créditos continua a da empresa.
+        base = {**PLANS[TRIAL_PLAN], "label": f"{PLANS[TRIAL_PLAN]['label']} (teste)",
+                "monthly_credits": int(row.get("monthly_credits") or 0)}
     users = base["users"]
     return {
         "plan": str(row.get("plan") or "essencial"),
@@ -111,7 +116,7 @@ def plan_limits(row: dict) -> dict:
 
 def company_limits(conn: Connection, company_id: UUID) -> dict:
     row = conn.execute(
-        """SELECT plan, extra_bots, extra_seats, extra_machines, monthly_credits
+        """SELECT plan, plan_status, extra_bots, extra_seats, extra_machines, monthly_credits
            FROM companies WHERE id = %s""",
         (company_id,),
     ).fetchone()
@@ -283,7 +288,7 @@ def change_access(
 
 def workspace_overview(conn: Connection, company_id: UUID) -> dict:
     company = conn.execute(
-        """SELECT name, allow_external_ai, plan, extra_bots, extra_seats, extra_machines,
+        """SELECT name, allow_external_ai, plan, plan_status, extra_bots, extra_seats, extra_machines,
                   monthly_credits
            FROM companies WHERE id = %s""",
         (company_id,),

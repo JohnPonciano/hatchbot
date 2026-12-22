@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import access, agent, approval_rules, attachments, autonomy, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, mcp_catalog, memory, python_sandbox, routines, shutdown, usage, workstation
+from . import access, agent, approval_rules, attachments, autonomy, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, mcp_catalog, memory, python_sandbox, routines, shutdown, trial, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -1410,7 +1410,8 @@ def process_one(conn: Connection) -> bool:
             with conn.transaction():
                 job = conn.execute(
                     """SELECT j.*, c.company_id, c.user_id, c.bot_id AS conversation_bot_id,
-                              c.context_cleared_at, company.allow_external_ai, u.disabled_at, company.suspended_at
+                              c.context_cleared_at, company.allow_external_ai, u.disabled_at, company.suspended_at,
+                              company_closed(company.plan_status, company.trial_ends_at) AS closed
                        FROM agent_jobs j JOIN conversations c ON c.id = j.conversation_id
                        JOIN users u ON u.company_id = c.company_id AND u.id = c.user_id
                        JOIN companies company ON company.id = c.company_id
@@ -1423,6 +1424,8 @@ def process_one(conn: Connection) -> bool:
                 conclude(conn, job, "error", "A conta responsável pela tarefa está suspensa.")
             elif job["suspended_at"] is not None:
                 conclude(conn, job, "error", "O acesso desta empresa está suspenso.")
+            elif job["closed"]:
+                conclude(conn, job, "error", trial.CLOSED)
             else:
                 execute(conn, job)
             return True

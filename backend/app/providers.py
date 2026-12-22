@@ -20,10 +20,10 @@ from zoneinfo import ZoneInfo
 import httpx
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
 
-from . import alibaba_tools, bot_skills, public_pages, public_search, python_sandbox, tool_catalog
+from . import alibaba_tools, bot_skills, fallback, public_pages, public_search, python_sandbox, tool_catalog
 from .browse_prompt import BROWSE_PROMPT as BROWSE_PROMPT
 from .db import Connection
-from .retry import delay_for, retry_after_seconds, should_retry
+from .retry import RetryableFailure, delay_for, retry_after_seconds, should_retry
 from .usage import TIMEZONE, Timer, UsageEvent, rate_limits, read_tokens, record
 
 logger = logging.getLogger(__name__)
@@ -2673,18 +2673,6 @@ def read_stream(
     }
 
 
-class _RetryableFailure(Exception):
-    """Falha transitória de uma tentativa: o wrapper decide se repete e traduz no fim."""
-
-    def __init__(self, status: int | None, retry_after: str | None, cause: BaseException,
-                 *, unreachable: bool = False) -> None:
-        super().__init__(status)
-        self.status = status
-        self.retry_after = retry_after
-        self.cause = cause
-        self.unreachable = unreachable
-
-
 @dataclass(frozen=True)
 class ChatCompletionsProvider:
     base_url: str
@@ -2701,6 +2689,8 @@ class ChatCompletionsProvider:
     native_tools: bool = False
     # Cabeçalhos extras por instância (UA próprio + sessão, exigidos pelo OpenCode Go).
     extra_headers: dict[str, str] = field(default_factory=dict)
+    # Outro provedor para quando este cai (fallback.py).
+    backup: "ChatCompletionsProvider | None" = None
 
     def request(
         self, path: str, body: dict[str, Any], timeout: float, *, method: str = "POST",
@@ -2727,7 +2717,11 @@ class ChatCompletionsProvider:
                     path, body, timeout, method=method, dashscope=dashscope,
                     async_job=async_job, emit=tracking if emit is not None else None,
                 )
-            except _RetryableFailure as exc:
+            except RetryableFailure as exc:
+                if attempt == 1 and not emitted and (switched := fallback.answer(
+                    self.backup, exc, path, body, timeout, tracking if emit is not None else None,
+                )) is not None:
+                    return switched
                 if not should_retry(exc.status, attempt, emitted):
                     if exc.unreachable:
                         raise ProviderError(self.unreachable) from exc.cause
@@ -2813,11 +2807,11 @@ class ChatCompletionsProvider:
                     limits=rate_limits(self.label, exc.response.headers),
                 )
             )
-            raise _RetryableFailure(
+            raise RetryableFailure(
                 status, exc.response.headers.get("retry-after"), exc) from exc
         except (httpx.RequestError, httpx.InvalidURL) as exc:
             record(UsageEvent(self.label, str(body.get("model") or self.model), 599, timer.ms()))
-            raise _RetryableFailure(None, None, exc, unreachable=True) from exc
+            raise RetryableFailure(None, None, exc, unreachable=True) from exc
         except (ValueError, TypeError) as exc:
             raise ProviderError(
                 "O provedor de IA retornou uma resposta fora do formato esperado."
@@ -3453,6 +3447,7 @@ def opencode_chat_provider(tier: str, conn: Connection | None = None) -> LLMProv
     return ChatCompletionsProvider(
         base_url, tier_model(tier, conn), key, timeout=timeout, native_tools=False,
         extra_headers={"User-Agent": "zaizai/1.0", "x-opencode-session": uuid4().hex},
+        backup=fallback.reserve(tier),
     )
 
 
@@ -3496,4 +3491,5 @@ def configured_provider(tier: str = "equilibrado", conn: Connection | None = Non
         base_url, model, os.getenv("LLM_API_KEY", ""), timeout=timeout,
         # Function calling nativo: no Alibaba por padrão; LLM_NATIVE_TOOLS=1/0 força ligado/desligado.
         native_tools=native in {"1", "true", "on"} or (native == "" and alibaba(base_url)),
+        backup=fallback.reserve(tier),
     )

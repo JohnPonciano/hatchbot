@@ -12,6 +12,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, Request
 
+from . import trial
 from .db import Connection
 
 if TYPE_CHECKING:
@@ -52,6 +53,7 @@ def enter(conn: Connection, user: "User", session_hash: str) -> "User":
 
 def scoped(user: "User", request: Request) -> "User":
     """Identidade certa para a rota pedida."""
+    trial.guard(user, request)
     path = request.url.path
     if any(path == item or path.startswith(item + "/") for item in PERSONAL):
         return replace(user, id=user.person_id, person_id=None, space=None) if user.person_id else user

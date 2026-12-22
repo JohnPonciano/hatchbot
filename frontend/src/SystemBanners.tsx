@@ -2,6 +2,8 @@ import { AlertTriangle, Info, LogOut, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from './api'
 import type { Announcement, User } from './api'
+import { TrialBanner } from './Trial'
+import { trialNotice } from './trialNotice'
 
 const DISMISSED = 'zaizai-dismissed-announcements'
 
@@ -15,7 +17,7 @@ function dismissed(): string[] {
 }
 
 /** Faixas no topo: "entrando como" do suporte e avisos publicados pela Plataforma. */
-export function SystemBanners({ user }: { user: User }) {
+export function SystemBanners({ user, openPlan }: { user: User; openPlan: () => void }) {
   const [items, setItems] = useState<Announcement[]>([])
   const [hidden, setHidden] = useState(dismissed)
   const [leaving, setLeaving] = useState(false)
@@ -29,7 +31,8 @@ export function SystemBanners({ user }: { user: User }) {
   }, [])
 
   const shown = items.filter(item => !hidden.includes(item.id))
-  if (!user.impersonated_by && !user.company_access && shown.length === 0) return null
+  const notice = trialNotice(user)
+  if (!notice && !user.impersonated_by && !user.company_access && shown.length === 0) return null
 
   return <div className="system-banners">
     {user.impersonated_by && <div className="system-banner impersonating" role="status">
@@ -46,6 +49,7 @@ export function SystemBanners({ user }: { user: User }) {
         void api.endCompanyAccess().finally(() => window.location.assign('/'))
       }}><LogOut size={15} /> Voltar para minha empresa</button>
     </div>}
+    {notice && <TrialBanner notice={notice} openPlan={openPlan} />}
     {shown.map(item => <div key={item.id} className={`system-banner ${item.level}`} role={item.level === 'warning' ? 'alert' : 'status'}>
       {item.level === 'warning' ? <AlertTriangle size={16} aria-hidden /> : <Info size={16} aria-hidden />}
       <span>{item.message}</span>

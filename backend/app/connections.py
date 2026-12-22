@@ -133,7 +133,7 @@ def due(conn: Connection, demo: bool, busy_bots: list[UUID], now: datetime | Non
                      JOIN users u ON u.id = b.user_id JOIN companies c ON c.id = b.company_id
                      WHERE (x.next_check_at <= clock_timestamp() AND %s OR x.asked)
                          AND NOT x.bot_id = ANY(%s::uuid[])
-                         AND u.disabled_at IS NULL AND c.suspended_at IS NULL AND (NOT c.is_demo OR %s)
+                         AND u.disabled_at IS NULL AND c.suspended_at IS NULL AND NOT company_closed(c.plan_status, c.trial_ends_at) AND (NOT c.is_demo OR %s)
                      ORDER BY x.asked DESC, x.next_check_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED) next
                WHERE k.bot_id = next.bot_id AND k.app = next.app RETURNING k.bot_id, k.app""",
             (CHECK_MINUTES, business_hours(now), busy_bots, demo),
@@ -151,7 +151,7 @@ def alert_one(conn: Connection, now: datetime | None = None) -> bool:
         row = conn.execute(
             """SELECT k.bot_id, k.app, b.name, b.user_id AS id, b.company_id
                FROM bot_connections k JOIN bots b ON b.id = k.bot_id JOIN companies c ON c.id = b.company_id
-               WHERE k.status = 'needs_login' AND k.alerted_for IS DISTINCT FROM k.since AND c.suspended_at IS NULL
+               WHERE k.status = 'needs_login' AND k.alerted_for IS DISTINCT FROM k.since AND c.suspended_at IS NULL AND NOT company_closed(c.plan_status, c.trial_ends_at)
                    AND (k.alerted_at IS NULL OR k.alerted_at < clock_timestamp() - %s * interval '1 hour')
                ORDER BY k.since LIMIT 1 FOR UPDATE OF k SKIP LOCKED""", (ALERT_HOURS,),
         ).fetchone()

@@ -1,0 +1,17 @@
+/* Fim do teste e pagamento. */
+.plan-screen { display: grid; align-content: center; gap: 16px; width: min(100%, 560px); min-height: 100dvh; margin: 0 auto; padding: 32px 24px; }
+.plan-screen h1 { margin: 0; font-size: 2rem; }
+.plan-screen > p { margin: 0; color: var(--muted); line-height: 1.55; }
+.plan-screen > .plan-note { font-size: .9rem; }
+.plan-pay { justify-self: start; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+.plan-code { display: grid; justify-items: start; gap: 10px; }
+.plan-code .hatch-label { width: 100%; }
+.plan-code textarea { width: 100%; font-family: ui-monospace, monospace; font-size: .8rem; word-break: break-all; }
+.plan-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.platform-billing { display: grid; gap: 12px; }
+.platform-billing label { display: grid; gap: 6px; font-size: .84rem; }
+.platform-billing .platform-billing-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 760px) {
+  .plan-actions > *, .plan-pay, .plan-code .primary { flex: 1 1 100%; justify-content: center; width: 100%; min-height: 44px; }
+  .platform-billing .platform-billing-row { grid-template-columns: 1fr; }
+}

@@ -6,7 +6,7 @@ Quem entra sem nenhum bot passa por cinco etapas, e pode pular a qualquer moment
 
 1. **Empresa**: cola o site ou descreve o negócio. A IA preenche só o que está escrito.
 2. **Ficha**: confere e corrige.
-3. **Equipe**: três bots escolhidos pelo ramo, criados todos de uma vez ou nenhum.
+3. **Equipe**: três bots escolhidos pelo ramo, criados todos de uma vez ou nenhum. Clique duplo ou conexão que cai no meio não cria a equipe duas vezes.
 4. **Primeira resposta**: cola a mensagem de um cliente e vê o rascunho. Nada é enviado.
 5. **Conectar**: WhatsApp e, se quiser, um resumo diário às 8h.
 

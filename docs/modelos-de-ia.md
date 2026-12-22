@@ -46,6 +46,27 @@ LLM_API_KEY=chave-do-model-studio
 LLM_TIMEOUT=60
 ```
 
+### IA reserva
+
+Um segundo provedor compatível com OpenAI responde quando o principal cai:
+
+```dotenv
+LLM_FALLBACK_BASE_URL=https://outro-provedor.example/v1
+LLM_FALLBACK_API_KEY=chave-do-outro-provedor
+LLM_FALLBACK_MODEL_EQUILIBRADO=modelo-do-outro-provedor
+LLM_FALLBACK_MODEL_RAPIDO=
+LLM_FALLBACK_MODEL_AVANCADO=
+```
+
+Entra em falha de rede, prazo estourado ou erro 5xx, uma vez por chamada, e nunca depois que a resposta já
+começou a aparecer. Erro 4xx (chave, cota, pedido inválido) não troca de provedor. Se a reserva também falhar,
+as tentativas no principal continuam. Nível sem modelo próprio usa o Equilibrado. A pesquisa na internet, as
+imagens e a voz continuam só no provedor principal.
+
+As conversas passam a ir também para esse segundo provedor quando ele entra. Quem usa a própria chave ou uma IA
+local não passa por ele. Cada uso fica em `product_events` (`provider_fallback`) e em **Plataforma > Visão
+geral > Saúde do sistema**.
+
 **A resposta continua mesmo com a janela fechada.** O turno do bot roda em segundo plano no servidor (`CHAT_WORKERS`, padrão 8 turnos ao mesmo tempo): a requisição do chat volta na hora e a tela acompanha pelo `/api/events`. Ao voltar para a janela, ela confere em `/api/chat/state` se o bot ainda trabalha. `CHAT_BACKGROUND=0` volta a responder dentro da requisição.
 
 Use a chave da API do Model Studio por consumo e a URL da região ou do workspace

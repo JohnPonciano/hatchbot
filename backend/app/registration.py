@@ -10,10 +10,12 @@ from email.headerregistry import Address
 from email.message import EmailMessage
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import httpx
 from pydantic import StringConstraints, field_validator
 
+from . import trial
 from .auth import demo_mode, hash_password, token_hash
 from .db import Connection
 from .enterprise import (
@@ -349,7 +351,7 @@ def local_registration_available(conn: Connection, hostname: str | None) -> bool
     return conn.execute("SELECT 1 FROM companies WHERE NOT is_demo LIMIT 1").fetchone() is None
 
 
-def create_workspace_owner(conn: Connection, payload: WorkspaceSignup, email: str) -> None:
+def create_workspace_owner(conn: Connection, payload: WorkspaceSignup, email: str) -> UUID:
     # Unicidade global do cadastro público preservada por lock + checagem: o índice é
     # por empresa (para a linha-sombra do super admin), então não dá para mirar nele.
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (email,))
@@ -365,6 +367,7 @@ def create_workspace_owner(conn: Connection, payload: WorkspaceSignup, email: st
     if not user:
         raise WorkspaceError(409, "Este cadastro não pôde ser concluído. Tente entrar com seu e-mail.")
     audit(conn, company_id, user["id"], "workspace_created", payload.company)
+    return company_id
 
 
 def complete_local_registration(
@@ -389,7 +392,7 @@ def complete_registration(conn: Connection, payload: RegistrationAcceptance) -> 
                 404, "O link de cadastro expirou ou já foi usado. Solicite um novo."
             )
         email = registration["email"]
-        create_workspace_owner(conn, payload, email)
+        trial.start(conn, create_workspace_owner(conn, payload, email))
         conn.execute(
             "DELETE FROM company_registrations WHERE token_hash = %s", (token_hash(payload.token),)
         )

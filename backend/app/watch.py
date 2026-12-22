@@ -400,7 +400,8 @@ def resolve(
 def ingest(conn: Connection, watch_id: UUID, key: str, item: Item) -> bool:
     """Recebe um evento pelo endpoint de entrada. Devolve False se já tinha chegado."""
     row = conn.execute(
-        """SELECT w.token_hash, w.active, w.source, u.disabled_at, co.suspended_at
+        """SELECT w.token_hash, w.active, w.source, u.disabled_at, co.suspended_at,
+                  company_closed(co.plan_status, co.trial_ends_at) AS closed
            FROM watches w JOIN conversations c ON c.id = w.conversation_id
            JOIN users u ON u.id = c.user_id JOIN companies co ON co.id = c.company_id
            WHERE w.id = %s FOR UPDATE OF w""",
@@ -411,7 +412,7 @@ def ingest(conn: Connection, watch_id: UUID, key: str, item: Item) -> bool:
         raise WatchError(401, "Chave do vigia inválida.")
     if row["source"] != "inbox":
         raise WatchError(409, "Este vigia não recebe eventos de fora.")
-    if not row["active"] or row["disabled_at"] or row["suspended_at"]:
+    if not row["active"] or row["disabled_at"] or row["suspended_at"] or row["closed"]:
         raise WatchError(409, "Este vigia está pausado.")
     recent = conn.execute(
         """SELECT count(*) AS n FROM watch_events
@@ -459,6 +460,7 @@ DUE = """SELECT w.id, w.source, w.what, w.last_run_at, w.digest_on, w.conversati
          LEFT JOIN bots b ON b.id = c.bot_id
          WHERE w.active AND w.next_run_at <= clock_timestamp()
              AND u.disabled_at IS NULL AND co.suspended_at IS NULL
+             AND NOT company_closed(co.plan_status, co.trial_ends_at)
              AND (NOT co.is_demo OR %(demo)s)
          ORDER BY w.next_run_at LIMIT 1 FOR UPDATE OF w SKIP LOCKED"""
 
@@ -534,6 +536,7 @@ PENDING = """SELECT e.id, e.watch_id, e.sender, e.subject, e.body, e.received_at
              WHERE e.status = 'new' AND w.active
                  AND (w.hold_until IS NULL OR w.hold_until <= clock_timestamp())
                  AND u.disabled_at IS NULL AND co.suspended_at IS NULL
+             AND NOT company_closed(co.plan_status, co.trial_ends_at)
                  AND (NOT co.is_demo OR %s)
              ORDER BY e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED"""
 
