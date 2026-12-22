@@ -5036,4 +5036,10 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
     return Response(status_code=204)
 
 
+# Depois das dependências acima, que estas rotas importam.
+from .files_api import router as files_router  # noqa: E402
+from .plugins_api import router as plugins_router  # noqa: E402
+
 app.include_router(router)
+app.include_router(plugins_router)
+app.include_router(files_router)

@@ -15,8 +15,9 @@ import logging
 import os
 import re
 import socket
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
@@ -30,10 +31,11 @@ from .providers import ToolResult, ToolSpec
 from .secret_store import decrypt_key, encrypt_key
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 PROTOCOL_VERSION = "2025-06-18"
 CLIENT_INFO = {"name": "ZaiZai", "version": "1.0"}
-MAX_SERVERS = 10
+MAX_SERVERS = 40
 MAX_TOOLS = 64
 MAX_RESPONSE = 1_000_000
 RESULT_LIMIT = 6000
@@ -49,6 +51,10 @@ RESERVED_HEADERS = {
 
 class McpError(Exception):
     pass
+
+
+class McpAuthError(McpError):
+    """O servidor recusou a credencial (401), antes de executar qualquer coisa."""
 
 
 class ServerInput(BaseModel):
@@ -294,14 +300,15 @@ class Client:
             reply, request_id = self._send_request(method, params)
         status = reply.status
         if status in (401, 403):
+            refused = McpAuthError if status == 401 else McpError
             metadata = _resource_metadata(reply.www_authenticate)
             if metadata:
-                raise McpError(
+                raise refused(
                     f"O servidor MCP exige login OAuth (HTTP {status}). Descoberta: {metadata}. "
-                    "Conecte pelo provedor em Plugins ou cole um token de acesso válido.")
+                    "Procure o serviço em Integrações ou cole um token de acesso válido.")
             detail = _error_detail(reply)
             suffix = f" {detail}" if detail else ""
-            raise McpError(f"O servidor MCP recusou o acesso (HTTP {status}). Confira o token.{suffix}")
+            raise refused(f"O servidor MCP recusou o acesso (HTTP {status}). Confira o token.{suffix}")
         if status == 404 and self.session_id:
             raise McpError("A sessão com o servidor MCP expirou. Tente de novo.")
         if 300 <= status < 400:
@@ -442,12 +449,13 @@ def public(row: dict[str, Any]) -> dict[str, Any]:
         ],
         "synced_at": row["synced_at"].isoformat() if row["synced_at"] else None,
         "last_error": row["last_error"],
+        "app": row["app"],
         "bot_ids": [str(bot_id) for bot_id in row.get("bot_ids") or []],
     }
 
 
 COLUMNS = """s.id, s.name, s.url, s.token_header, s.encrypted_token, s.tools, s.synced_at,
-             s.last_error, COALESCE((SELECT array_agg(b.bot_id ORDER BY b.bot_id)
+             s.last_error, s.app, s.encrypted_oauth, COALESCE((SELECT array_agg(b.bot_id ORDER BY b.bot_id)
                  FROM bot_mcp_servers b WHERE b.server_id = s.id), '{}') AS bot_ids"""
 
 
@@ -483,6 +491,21 @@ def headers_for(owner: IntegrationOwner, row: dict[str, Any], token: str | None 
     return {header: token}
 
 
+def connected(
+    owner: IntegrationOwner, row: dict[str, Any], target: Target, use: Callable[[Client], T],
+) -> T:
+    """Abre a sessão com a credencial da linha: token colado ou login renovável do serviço."""
+    def session(headers: dict[str, str]) -> T:
+        with Client(target, headers) as client:
+            return use(client)
+
+    if row.get("encrypted_oauth"):
+        from . import mcp_oauth
+
+        return mcp_oauth.with_access(owner, row["id"], session)
+    return session(headers_for(owner, row))
+
+
 def usable(target: Target, allow_external_ai: bool) -> bool:
     return target.internal or allow_external_ai
 
@@ -502,6 +525,8 @@ def save(
         raise McpError("O administrador desligou as APIs externas. Só servidores internos liberados.")
     with conn.transaction():
         existing = owned(conn, owner, server_id, lock=True) if server_id else None
+        if existing and existing["app"]:
+            raise McpError(f"{existing['name']} veio do catálogo. Desconecte e conecte de novo por lá.")
         if existing is None:
             counted = conn.execute(
                 "SELECT count(*) AS n FROM mcp_servers WHERE company_id = %s AND user_id = %s",
@@ -559,7 +584,7 @@ def sync(conn: Connection, owner: IntegrationOwner, server_id: UUID, allow_exter
     if not usable(target, allow_external_ai):
         raise McpError("O administrador desligou as APIs externas. Só servidores internos liberados.")
     try:
-        tools = fetch_tools(target, headers_for(owner, row))
+        tools = connected(owner, row, target, Client.list_tools)
     except McpError as exc:
         with conn.transaction():
             conn.execute(
@@ -624,7 +649,7 @@ def tools_for_bot(
     conn: Connection, owner: IntegrationOwner, bot_id: UUID, allow_external_ai: bool
 ) -> BotTools:
     rows = conn.execute(
-        """SELECT s.id, s.name, s.url, s.token_header, s.encrypted_token, s.tools
+        """SELECT s.id, s.name, s.url, s.token_header, s.encrypted_token, s.encrypted_oauth, s.app, s.tools
            FROM mcp_servers s JOIN bot_mcp_servers b ON b.server_id = s.id
            JOIN bots bot ON bot.id = b.bot_id
            WHERE b.bot_id = %s AND s.company_id = %s AND s.user_id = %s
@@ -666,8 +691,8 @@ def run(
         target = check_url(row["url"])
         if not usable(target, allow_external_ai):
             raise McpError("O administrador desligou as APIs externas.")
-        with Client(target, headers_for(owner, row)) as client:
-            text, failed = client.call(tool, clean_arguments(arguments))
+        clean = clean_arguments(arguments)
+        text, failed = connected(owner, row, target, lambda client: client.call(tool, clean))
     except McpError as exc:
         text, failed = str(exc), True
     return ToolResult(server=row["name"], tool=tool, arguments=arguments, result=text, error=failed)
