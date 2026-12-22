@@ -552,7 +552,7 @@ export type BotTone = 'direct' | 'friendly' | 'formal' | 'playful'
 export type BotColor = 'pearl' | 'ember' | 'moss' | 'sky' | 'violet' | 'gold' | 'teal' | 'pink'
 export type BotShape = 'round' | 'square' | 'flower' | 'star' | 'clover' | 'bean'
 
-export type ModelTier = 'rapido' | 'equilibrado' | 'avancado'
+export type ModelTier = 'auto' | 'rapido' | 'equilibrado' | 'avancado'
 
 export interface BotInput {
   name: string
@@ -665,7 +665,7 @@ export interface CreditSettings {
   person_factor: number
   agent_task_cap: number
   econ_daily_credits: number
-  agent_tasks_daily: number
+  agent_tasks_daily: number; auto_advanced_pct: number
 }
 
 /** normal: franquia; pack: excedente pré-pago; econ: modo econômico; byok: chave própria. */
@@ -680,7 +680,7 @@ export interface CreditStatus {
   day: CreditWindow
   person_day: CreditWindow
   econ_day: CreditWindow
-  agent_tasks: CreditWindow
+  agent_tasks: CreditWindow; auto_advanced: CreditWindow // o que o Automático gastou no Avançado
   agent_task_cap: number
   packs_left: number
   packs: CreditPack[]

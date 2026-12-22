@@ -50,7 +50,7 @@ from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
 from .autonomy import Level
 from .chat import BrowserFallback, append_message, memory_hooks, mentioned, run_turn
-from .router import route
+from .router import route_turn
 from .db import Connection, connect
 from .enterprise import (
     AccessInput,
@@ -274,7 +274,7 @@ class Bot(BotProfile):
     autonomy: Level = "ask"
     computer_enabled: bool = True
     # No perfil o nível fica fora do prompt; na API ele aparece.
-    model_tier: ModelTier = "equilibrado"
+    model_tier: ModelTier = "auto"
     color: BotColor = "pearl"
     shape: BotShape = "round"
     pinned: bool = False
@@ -2463,6 +2463,7 @@ class CreditSettings(Payload):
     agent_task_cap: Annotated[int, Field(ge=10, le=5000)]
     econ_daily_credits: Annotated[int, Field(ge=0, le=10000)]
     agent_tasks_daily: Annotated[int, Field(ge=0, le=10000)]
+    auto_advanced_pct: Annotated[int, Field(ge=0, le=100)] | None = None
 
 
 @router.post("/credits/settings", status_code=204)
@@ -2472,8 +2473,8 @@ def save_credit_settings(payload: CreditSettings, conn: DB, user: WorkspaceAdmin
     with conn.transaction():
         conn.execute(
             """UPDATE companies SET daily_pct = %s, weekly_pct = %s, person_factor = %s,
-                   agent_task_cap = %s, econ_daily_credits = %s, agent_tasks_daily = %s
-               WHERE id = %s""",
+                   agent_task_cap = %s, econ_daily_credits = %s, agent_tasks_daily = %s,
+                   auto_advanced_pct = COALESCE(%s, auto_advanced_pct) WHERE id = %s""",
             (
                 payload.daily_pct,
                 payload.weekly_pct,
@@ -2481,6 +2482,7 @@ def save_credit_settings(payload: CreditSettings, conn: DB, user: WorkspaceAdmin
                 payload.agent_task_cap,
                 payload.econ_daily_credits,
                 payload.agent_tasks_daily,
+                payload.auto_advanced_pct,
                 user.company_id,
             ),
         )
@@ -3587,8 +3589,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
     for bot_id, run_id in stopped_browsers:
         browser.stop_run(bot_id, run_id)
     file_texts, images = attachments.for_context(files)
-    # Roteador: mensagem trivial vai no nível rápido; pedido difícil liga o raciocínio.
-    plan_route = route(payload.content, len(file_texts), len(images))
+    plan_route = route_turn(payload.content, history, len(file_texts), len(images))
 
     context = ChatContext(
         history=chat_history.messages(history, hist_limit, hist_chars),

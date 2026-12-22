@@ -20,7 +20,7 @@ def test_model_is_chosen_in_the_chat_for_bots_and_zaizai(database, monkeypatch):
     monkeypatch.setattr(credits.Meter, "reserve", spy)
     with client() as browser:
         login(browser)
-        assert browser.get("/api/guide/tier").json() == {"tier": "equilibrado"}
+        assert browser.get("/api/guide/tier").json() == {"tier": "auto"}
         assert browser.post("/api/guide/tier", json={"tier": "turbo"}).status_code == 422
         assert browser.post("/api/guide/tier", json={"tier": "avancado"}).json() == {"tier": "avancado"}
         assert browser.get("/api/guide/tier").json() == {"tier": "avancado"}
@@ -35,4 +35,4 @@ def test_model_is_chosen_in_the_chat_for_bots_and_zaizai(database, monkeypatch):
     with client() as other:
         login(other, "bruno@demo.local")
         assert other.post(f"/api/bots/{bot_id}/tier", json={"tier": "avancado"}).status_code == 404
-        assert other.get("/api/guide/tier").json() == {"tier": "equilibrado"}
+        assert other.get("/api/guide/tier").json() == {"tier": "auto"}

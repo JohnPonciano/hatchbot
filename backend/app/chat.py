@@ -530,7 +530,7 @@ def run_turn(
             return subagents.as_result(subagents.run_team(provider, context, tasks, consult, tick))
         finally:
             if billing is not None and plan is not None:
-                billing.settle(bot, plan.tier, mark)
+                billing.settle(bot, plan, mark)
 
     @contextmanager
     def publish(*, browsing: bool = False):
