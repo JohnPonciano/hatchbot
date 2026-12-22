@@ -150,6 +150,8 @@ No **Automático**, o [roteador](bots.md) escolhe entre os três a cada mensagem
 - a franquia está em dia. Créditos extras comprados nunca são gastos assim;
 - o gasto do mês com essas subidas está abaixo do teto da empresa: 20% da franquia, ajustável em **Uso e limites** (0 desliga).
 
+Quando a pesquisa se divide entre subagentes, as partes rodam no Equilibrado e a resposta final, no Avançado.
+
 Rotinas, vigias, tarefas delegadas e o navegador não passam pelo roteador: no Automático, usam o Equilibrado.
 
 ```dotenv

@@ -431,12 +431,11 @@ class TurnBilling:
         tier = base_tier(chosen)
         target = next((option for option in TIERS if option == wanted), tier)
         # Descer numa mensagem simples vale para todos. Subir, só no Automático.
-        rises = chosen == AUTO and TIER_RANK[target] > TIER_RANK[tier] and self.can_rise(target, tier)
-        if rises or TIER_RANK[target] < TIER_RANK[tier]:
-            tier = target
-        with self.meter.reserve(tier) as plan:
-            # Entre a conferência e a reserva o saldo pode ter mudado de fonte.
-            plan = replace(plan, auto=rises and plan.tier == target)
+        rises = chosen == AUTO and TIER_RANK[target] > TIER_RANK[tier]
+        with self.meter.reserve(target if TIER_RANK[target] < TIER_RANK[tier] else tier) as plan:
+            # Decidido com a empresa travada: outra conversa pode ter gasto o teto enquanto esta esperava.
+            if rises and self.can_rise(plan, target):
+                plan = replace(plan, tier=target, auto=True)
             mark = len(self.calls)
             yield self.provider_for(plan.tier), plan
             spent = credits_for(plan.tier, self.calls[mark:])
@@ -448,14 +447,21 @@ class TurnBilling:
             self.providers[tier] = self.build(tier)
         return self.providers[tier]
 
-    def can_rise(self, target: Tier, base: Tier) -> bool:
+    def can_rise(self, plan: Plan, target: Tier) -> bool:
         """O roteador só sobe com a franquia em dia, dentro do teto do mês e se houver modelo melhor."""
-        state = self.meter.snapshot()
-        if state.auto_advanced.full or not self.meter.byok and state.pool_reason() is not None:
+        if plan.source not in ("pool", "byok") or self.meter.snapshot().auto_advanced.full:
             return False
-        better, usual = (getattr(self.provider_for(tier), "model", None) for tier in (target, base))
+        better, usual = (getattr(self.provider_for(tier), "model", None) for tier in (target, plan.tier))
         # Sem modelo próprio no Avançado, subir cobraria mais caro pela mesma resposta.
         return better is not None and better != usual
+
+    def for_parts(self, provider: Any, plan: Plan) -> tuple[Any, Plan]:
+        """Subagentes rodam fora da reserva, então a subida automática não vale para eles: ficam no
+        Equilibrado, e só a resposta final usa o Avançado."""
+        if not plan.auto:
+            return provider, plan
+        tier = base_tier(AUTO)
+        return self.provider_for(tier), replace(plan, tier=tier, auto=False)
 
     def affords(self, tier: Tier, mark: int) -> bool:
         """O saldo ainda cobre o que já rodou desde mark, sem travar a empresa?"""
@@ -466,14 +472,14 @@ class TurnBilling:
         return not plan.econ and (
             plan.available is None or plan.available > credits_for(tier, self.calls[mark:]))
 
-    def settle(self, bot: Any, used: Plan, mark: int) -> None:
+    def settle(self, bot: Any, tier: Tier, mark: int) -> None:
         """Cobra as chamadas feitas fora da reserva (subagentes), a partir da posição mark."""
-        spent = credits_for(used.tier, self.calls[mark:])
+        spent = credits_for(tier, self.calls[mark:])
         if spent <= 0:
             return
         try:
-            with self.meter.reserve(used.tier) as plan:
-                self.meter.charge(replace(plan, auto=used.auto), spent, None if bot is None else self.bot_ids.get(id(bot)), "reply")
+            with self.meter.reserve(tier) as plan:
+                self.meter.charge(plan, spent, None if bot is None else self.bot_ids.get(id(bot)), "reply")
         except LimitReached:
             # O saldo acabou durante o trabalho. A próxima etapa do turno já para e avisa.
             pass
