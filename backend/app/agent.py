@@ -19,7 +19,7 @@ from pydantic import ValidationError
 import re
 from decimal import Decimal
 
-from . import access, attachments, autonomy, browser, credits, memory, site_blocks, usage
+from . import access, attachments, autonomy, browser, connections, credits, memory, site_blocks, usage
 from .actions import post
 from .autonomy import FINAL_WORDS
 from .db import Connection
@@ -274,6 +274,18 @@ class Run:
         # Pedido à pessoa que encerra este trecho, com o ponto de retomada.
         self.request: dict[str, Any] | None = None
         self.waiting: dict[str, Any] = {}
+        self.app_state: str | None = None
+
+    def note_connection(self, page: PageSnapshot) -> None:
+        """O bot está vendo o app: é a prova mais fresca de que a conta segue ligada ou caiu."""
+        if page.app_state not in {"logged_in", "login_required"} or page.app_state == self.app_state:
+            return
+        self.app_state = page.app_state
+        app = next((item.id for item in browser.APPS if host_of(page.url).endswith(item.domain)), None)
+        if app is not None:
+            with self.conn.transaction():
+                connections.record(self.conn, self.job.bot_id, app, told=True,
+                                   status="connected" if page.app_state == "logged_in" else "needs_login")
 
     def load_checkpoint(self) -> None:
         """Leitura interrompida ou navegação que esperou a pessoa num cartão. Uma tarefa que age e
@@ -474,6 +486,7 @@ class Run:
             if raw.get("gone"):
                 return "stopped", ""
             page = PageSnapshot.model_validate(raw)
+            self.note_connection(page)
             host = host_of(page.url)
             if site_blocks.refused(page) and host in f"{job.start_url or ''} {job.goal}".lower():
                 # O site pedido recusou o navegador: insistir só gasta créditos.

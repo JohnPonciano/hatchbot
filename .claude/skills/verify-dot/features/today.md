@@ -1,0 +1,27 @@
+# Painel Hoje
+
+O dia em uma tela: conversas esperando no WhatsApp, pedidos esperando o OK, respostas aprovadas e se os
+apps dos bots seguem conectados. É a tela inicial de quem criou a equipe pronta.
+
+## Partes
+
+- `numeros`: um cartão por número. O que não tem fonte confiável não aparece.
+- `passos`: ficha da empresa, WhatsApp e primeira aprovação. Some quando os três estão feitos.
+- `conexoes`: um item por app, com `Reconectar`, `Conferir agora` e `Parar de acompanhar`.
+
+## Como chegar
+
+- Botão `Hoje` acima da lista de bots.
+- Entrar no app com a equipe pronta já criada.
+
+## Como verificar
+
+`drive.cjs today` cria a equipe, abre o passo do WhatsApp e simula no banco a conexão e a queda.
+
+Sem jornada: a queda de uma conta de verdade e o aviso no celular. `backend/tests/test_connections.py`
+cobre as regras.
+
+## Armadilhas
+
+- A contagem de conversas é da última conferência, e não de agora. O horário aparece no cartão.
+- Reconectar um bot de um espaço exige abrir o espaço antes.

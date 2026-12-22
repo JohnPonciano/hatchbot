@@ -1,9 +1,9 @@
-import { BellRing, Building2, InboxIcon, MessageCircle, Sparkles, UsersRound, X } from 'lucide-react'
+import { BellRing, Building2, House, InboxIcon, Plug, MessageCircle, Sparkles, UsersRound, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { User } from './api'
 import { Modal } from './Spaces'
 
-export type NewsAction = 'spaces' | 'team' | 'card' | 'approvals'
+export type NewsAction = 'spaces' | 'team' | 'card' | 'approvals' | 'today'
 interface Item { icon: LucideIcon; title: string; text: string; action?: NewsAction; label?: string; adminOnly?: boolean }
 interface Edition { id: string; date: string; items: Item[] }
 
@@ -13,7 +13,15 @@ interface Edition { id: string; date: string; items: Item[] }
  */
 export const editions: Edition[] = [
   {
-    id: '2026-12-aprovacoes', date: 'Dezembro de 2026',
+    id: '2026-12-hoje', date: 'Dezembro de 2026',
+    items: [
+      { icon: House, title: 'O dia em uma tela', text: 'Quantas conversas esperam, o que falta aprovar e o que a equipe já fez.', action: 'today', label: 'Abrir Hoje' },
+      { icon: Plug, title: 'Aviso quando o WhatsApp cair', text: 'O ZaiZai confere a conexão de hora em hora, das 8h às 20h, e te chama para ler o QR code.' },
+      { icon: InboxIcon, title: 'Rotinas e vigias na caixa de aprovações', text: 'O que o bot sugere fazer sozinho também espera o seu OK na mesma fila.', action: 'approvals', label: 'Ver aprovações' },
+    ],
+  },
+  {
+    id: '2026-12-aprovacoes', date: 'Também em dezembro',
     items: [
       { icon: InboxIcon, title: 'Aprovações em um lugar só', text: 'Tudo que seus bots prepararam e espera o seu OK, dos seus bots e dos espaços. Aprove, edite ou recuse sem abrir cada conversa.', action: 'approvals', label: 'Ver aprovações' },
       { icon: BellRing, title: 'Aviso que abre no pedido certo', text: 'Bot parado avisa na hora. O que pode esperar chega junto, no máximo a cada 30 minutos.' },

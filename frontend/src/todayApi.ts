@@ -1,0 +1,27 @@
+import { request } from './api'
+
+export interface Connection {
+  bot_id: string; bot_name: string; app: string; name: string
+  status: 'new' | 'connected' | 'needs_login' | 'down'
+  since: string; checked_at: string; waiting: number | null; asked: boolean
+  space_id: string | null; space: string | null
+}
+export interface Today {
+  waiting_conversations: number | null
+  waiting_checked_at: string | null
+  pending_approvals: number
+  drafts_approved: number
+  drafts_edited: number
+  connections: Connection[]
+  checklist: { id: 'company' | 'whatsapp' | 'approval'; done: boolean }[]
+}
+
+const path = (item: Connection) => `/connections/${item.bot_id}/${item.app}`
+
+export const todayApi = {
+  get: (signal?: AbortSignal) => request<Today>('/dashboard/today', { signal }),
+  /** Passa a acompanhar o WhatsApp do bot, antes de a pessoa ler o QR code. */
+  follow: (botId: string) => request<void>(`/connections/${botId}/whatsapp`, { method: 'PUT' }),
+  checkNow: (item: Connection) => request<void>(`${path(item)}/check`, { method: 'POST' }),
+  forget: (item: Connection) => request<void>(path(item), { method: 'DELETE' }),
+}

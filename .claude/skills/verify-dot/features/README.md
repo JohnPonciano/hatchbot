@@ -21,6 +21,7 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 | Primeiro acesso | entrar sem ter bots | [Primeiro acesso](welcome.md) |
 | Espaços e Novidades | botão acima da lista de bots e menu da conta | [Espaços de trabalho](spaces.md) |
 | Conversa com a ZaiZai | tela inicial depois de entrar | [Perguntar no chat](chat.md) |
+| Hoje | botão acima da lista de bots; tela inicial de quem montou a equipe pronta | [Painel Hoje](today.md) |
 | Aprovações | botão acima da lista de bots | [Caixa de aprovações](approvals.md) |
 | Tarefas | menu da conta → `Tarefas` | [Agendar uma checagem](tasks.md) |
 | Criação de bot | `Chocar novo bot`, o `+` da lateral | [Criar um bot](bot.md) |

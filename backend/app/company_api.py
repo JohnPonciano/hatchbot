@@ -8,7 +8,7 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field, StringConstraints
 
-from . import company, credits, public_pages, usage
+from . import company, credits, events, public_pages, usage
 from .api import DB, Bot, BotId, CurrentUser, Payload, User, WorkspaceAdmin, conversation_for, insert_bot, post
 from .db import Connection
 from .enterprise import audit
@@ -108,7 +108,9 @@ class TeamInput(Payload):
 def create_team(payload: TeamInput, conn: DB, user: CurrentUser) -> list[Bot]:
     """Todos ou nenhum: se um nome repete ou o plano não comporta, nenhum bot é criado."""
     with conn.transaction():
-        return [insert_bot(item, conn, user) for item in payload.bots]
+        bots = [insert_bot(item, conn, user) for item in payload.bots]
+        events.emit(conn, user.company_id, user.person_id or user.id, "team_hatched", bots=len(bots))
+        return bots
 
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]

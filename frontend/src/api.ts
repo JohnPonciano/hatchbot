@@ -15,7 +15,7 @@ export interface User {
   company_access?: boolean
   /** Entrou com senha temporária do administrador: precisa criar a própria. */
   must_change_password?: boolean
-  person_id?: string | null; space?: { id: string; name: string; can_manage: boolean } | null // espaço aberto: id é o do espaço
+  has_team?: boolean; person_id?: string | null; space?: { id: string; name: string; can_manage: boolean } | null // espaço aberto: id é o do espaço
 }
 
 export type WorkspaceRole = 'admin' | 'member'

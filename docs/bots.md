@@ -69,6 +69,21 @@ Em todos, pagar, apagar e mexer em arquivos ou programas do computador da pessoa
 
 Colocar um e-mail na lixeira ou no spam conta como apagar. Baixar o nível vale até para uma tarefa em andamento.
 
+## Painel Hoje
+
+O botão **Hoje**, acima da lista de bots, mostra as conversas não lidas no WhatsApp, os pedidos que esperam o
+OK, as respostas aprovadas no dia e o estado das conexões. É a tela inicial de quem montou a equipe pronta. O que
+ainda não tem fonte confiável (orçamentos parados, pedidos do dia e tempo da primeira resposta) volta vazio na
+API e não aparece.
+
+**Saúde das conexões.** Um app passa a ser acompanhado quando o bot entra nele ou quando a pessoa abre o passo
+"Conecte o WhatsApp". O worker confere de hora em hora, das 8h às 20h, de segunda a sábado, sem IA e sem abrir
+conversa. Se a conta saiu, o bot avisa no chat e no celular uma vez, e no máximo a cada 4 horas. Três falhas
+seguidas para carregar viram "fora do ar", sem aviso. Contas Google conectadas em **Integrações** não entram aqui.
+
+O que aconteceu fica em `product_events` (rascunho criado, aprovado, editado ou recusado, alerta, app conectado,
+queda e volta), sem nenhum trecho de conversa. Rascunhos e alertas são gravados por gatilho no banco (migração 077).
+
 ## Caixa de aprovações
 
 O botão **Aprovações**, acima da lista de bots, junta em uma fila tudo que espera a pessoa: os pedidos

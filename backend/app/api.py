@@ -382,6 +382,8 @@ class User:
     home_company_id: UUID | None = None
     active_company_id: UUID | None = None
     company_access: bool = False
+    # Montou a equipe pronta: o app abre no painel Hoje.
+    has_team: bool = False
     # Com um espaço de trabalho aberto, id é o dono do espaço e person_id é a pessoa (spaces.py).
     person_id: UUID | None = None
     space: dict | None = None
@@ -417,6 +419,7 @@ def session_user(conn: Connection, dot_session: str | None) -> User:
                        THEN i.name END AS impersonated_by,
                   (s.active_company_id IS NOT NULL) AS company_access,
                   u.must_change_password AND s.impersonator_id IS NULL AS must_change_password,
+                  EXISTS (SELECT 1 FROM product_events e WHERE e.user_id = u.id AND e.type = 'team_hatched') AS has_team,
                   u.last_seen_at IS NULL OR u.last_seen_at < now() - interval '5 minutes'
                       AS stale
            FROM sessions s JOIN users u ON u.id = s.user_id
@@ -5011,6 +5014,7 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
 from .company_api import router as company_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
 from .inbox_api import router as inbox_router  # noqa: E402
+from .today_api import router as today_router  # noqa: E402
 from .plugins_api import router as plugins_router  # noqa: E402
 from .push_api import router as push_router  # noqa: E402
 from .spaces_api import router as spaces_router  # noqa: E402
@@ -5021,4 +5025,5 @@ app.include_router(files_router)
 app.include_router(company_router)
 app.include_router(push_router)
 app.include_router(inbox_router)
+app.include_router(today_router)
 app.include_router(spaces_router)

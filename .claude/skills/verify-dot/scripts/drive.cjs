@@ -295,6 +295,47 @@ const journeys = {
     dot.check(dot.sql(`SELECT string_agg(a.status, ',' ORDER BY a.status) FROM approvals a JOIN conversations c ON c.id = a.conversation_id JOIN users u ON u.id = c.user_id WHERE u.email = '${email}'`) === 'approved,rejected', 'as decisões não chegaram ao banco')
   },
 
+  async today(dot) {
+    // Loja com equipe pronta: abre no painel, conecta, cai e reconecta. A queda é simulada no banco.
+    const tag = unique('hoje').toLowerCase()
+    const email = `rosa-${tag}@demo.local`
+    dot.sql(`WITH c AS (INSERT INTO companies (id, name, allow_external_ai, is_demo)
+               VALUES (gen_random_uuid(), 'Loja ${tag}', true, true) RETURNING id)
+             INSERT INTO users (id, company_id, email, name, password_hash, role)
+             SELECT gen_random_uuid(), c.id, '${email}', 'Rosa', u.password_hash, 'admin' FROM c, users u WHERE u.email = 'ana@demo.local'`)
+    await dot.login(email)
+    const made = await dot.page.evaluate(async () => {
+      const team = await (await fetch('/api/company/team')).json()
+      return (await fetch('/api/company/team', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Dot-Request': '1' },
+        body: JSON.stringify({ bots: team.slice(0, 3).map(item => item.bot) }) })).status
+    })
+    dot.check(made === 201, `a equipe respondeu ${made}`)
+    await dot.page.reload()
+    await dot.page.getByRole('heading', { name: 'Hoje' }).waitFor()
+    await dot.page.getByText('Conecte o WhatsApp').waitFor()
+    dot.check(!(await dot.page.getByText('no WhatsApp', { exact: false }).first().isVisible()), 'mostrou contagem sem fonte')
+    await dot.shot('comeco')
+    const lia = `(SELECT b.id FROM bots b JOIN users u ON u.id = b.user_id WHERE u.email = '${email}' AND b.name = 'Lia')`
+    await dot.page.getByRole('listitem').filter({ hasText: 'Conecte o WhatsApp' }).getByRole('button', { name: 'Abrir' }).click()
+    await dot.page.waitForTimeout(800)
+    await dot.shot('navegador')
+    dot.check(dot.sql(`SELECT status FROM bot_connections WHERE bot_id = ${lia}`) === 'new', 'não começou a acompanhar')
+    dot.sql(`UPDATE bot_connections SET status = 'connected', waiting = 4, next_check_at = 'infinity' WHERE bot_id = ${lia}`)
+    await dot.page.reload()
+    await dot.page.getByText('conversas não lidas no WhatsApp').waitFor()
+    await dot.shot('conectado')
+    dot.sql(`UPDATE bot_connections SET status = 'needs_login', waiting = NULL, since = clock_timestamp(), alerted_for = NULL WHERE bot_id = ${lia}`)
+    await dot.page.setViewportSize({ width: 390, height: 844 })
+    await dot.button('Reconectar').waitFor()
+    dot.check(!(await dot.page.getByText('conversas não lidas no WhatsApp').isVisible()), 'manteve a contagem de uma conta desconectada')
+    await dot.page.waitForTimeout(400)
+    await dot.shot('caiu-celular')
+    await dot.button('Reconectar').scrollIntoViewIfNeeded()
+    await dot.shot('caiu-conexao')
+    await dot.button('Conferir agora').click()
+    await dot.button('Conferindo…').or(dot.page.getByText('Desconectado desde')).first().waitFor()
+  },
+
   async tasks(dot) {
     await dot.login('bruno@demo.local')
     const pending = () => Number(dot.sql(

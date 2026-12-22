@@ -16,6 +16,7 @@ reserva a rotina (próxima execução já reagendada) e só depois liga o navega
 import hashlib
 import logging
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urlsplit
@@ -23,7 +24,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import browser, credits, memory, usage
+from . import browser, connections, credits, memory, usage
 from .actions import post
 from .db import Connection, connect
 from .providers import Alert, BotProfile, ProviderError, Triage, TriageContext, WatchEvent
@@ -347,6 +348,11 @@ def run(conn: Connection, routine: dict) -> None:
         try:
             with conn.transaction():
                 state, error = apply(conn, routine, row["last_state"] or {}, result)
+                if routine["target"] in APPS and result.get("status") in {"ok", "needs_login"}:
+                    login = result["status"] == "needs_login"
+                    connections.record(conn, routine["bot_id"], routine["target"],
+                                       "needs_login" if login else "connected", told=login,
+                                       waiting=None if login else connections.waiting_in(result))
         except Exception:
             logger.exception("Falha ao registrar a conferência da rotina %s", routine["id"])
             state, error = row["last_state"], "A conferência falhou. Consulte o log do worker."
@@ -386,10 +392,10 @@ class Checks:
         with self.lock:
             return list(self.bots)
 
-    def submit(self, routine: dict) -> None:
+    def submit(self, routine: dict, work: Callable[[Connection, dict], None] = run) -> None:
         with self.lock:
             self.bots.append(routine["bot_id"])
-        future = self.pool.submit(self._run, routine)
+        future = self.pool.submit(self._run, routine, work)
         future.add_done_callback(lambda _: self._done(routine["bot_id"]))
 
     def _done(self, bot_id: UUID) -> None:
@@ -397,9 +403,9 @@ class Checks:
             self.bots.remove(bot_id)
 
     @staticmethod
-    def _run(routine: dict) -> None:
+    def _run(routine: dict, work: Callable[[Connection, dict], None]) -> None:
         try:
             with connect() as conn:
-                run(conn, routine)
+                work(conn, routine)
         except Exception:
-            logger.exception("Falha na conferência do computador da rotina %s", routine["id"])
+            logger.exception("Falha na conferência do navegador do bot %s", routine["bot_id"])
