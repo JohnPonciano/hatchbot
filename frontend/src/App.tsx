@@ -12,6 +12,7 @@ import type { ChatContextUsage, ChatState } from './api'
 import type { AlertPayload, VoiceConfig, Bot, BotColor, BotInput, BotShape, BrowsePayload, CreditStatus, DevPayload, InstallMcpPayload, MemoryProposalPayload, ModelTier, Followup, McpCallPayload, Message, MyCompany, Notice, Routine, RoutineAction, RoutineGoalInput, RoutinePayload, ShowCardPayload, Task, User, WatchProposal } from './api'
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { RoutineCard, RoutineDialog, RoutineForm, scheduleLabel } from './Routines'
+import { AccessCard, BrowsePermissionCard } from './Access'
 import { InstallMcpCard, McpCallCard } from './Mcp'
 import { LibraryView } from './Library'
 import { DevCard } from './Dev'
@@ -812,6 +813,13 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                     : (message.kind === 'mcp' || message.payload?.action === 'mcp_call' || message.payload?.action === 'google_call' || message.payload?.action === 'computer_call') && message.payload && 'tool' in message.payload
                       ? <McpCallCard payload={message.payload as McpCallPayload} approvalId={message.approval_id}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
+                    : message.payload?.action === 'access_request'
+                      ? <AccessCard payload={message.payload} approvalId={message.approval_id}
+                        report={report} onChanged={() => { void refresh(); onSent() }} />
+                    : message.payload?.action === 'browse_permission'
+                      ? <BrowsePermissionCard payload={message.payload} approvalId={message.approval_id}
+                        report={report} onChanged={() => { void refresh(); onSent() }}
+                        onOpen={() => { const { payload } = message; if (payload && 'need' in payload) browse({ id: payload.bot_id, takeOver: true }) }} />
                     : message.payload?.action === 'delegate' && message.approval_id
                       ? <DelegationCard payload={message.payload} approvalId={message.approval_id}
                         report={report} onChanged={() => { void refresh(); onSent() }} />

@@ -166,6 +166,41 @@ const journeys = {
     await dot.shot('partes')
   },
 
+  async access(dot) {
+    const name = unique('Ace')
+    const user = "SELECT company_id, id FROM users WHERE email = 'bruno@demo.local'"
+    await dot.login('bruno@demo.local')
+    await dot.hatch(name)
+    dot.sql(`DELETE FROM google_connections WHERE user_id IN (SELECT id FROM users WHERE email = 'bruno@demo.local')`)
+    await dot.send('pedir acesso service=gmail why=e-mails')
+    const connect = dot.log.getByRole('button', { name: 'Conectar e continuar' })
+    await connect.waitFor()
+    await dot.shot('pedido')
+
+    // Sem conta conectada, o toque leva ao login do Google e o pedido continua aberto.
+    await dot.page.route(/accounts\.google\.com/, route => route.fulfill({ contentType: 'text/html', body: 'Google' }))
+    await connect.click()
+    await dot.page.waitForURL(/accounts\.google\.com.*client_id=dot-verify/)
+    dot.check(dot.sql('SELECT count(*) FROM google_oauth_states WHERE approval_id IS NOT NULL') !== '0', 'o login não ficou ligado ao cartão')
+
+    // Com a conta conectada, o mesmo toque libera só este bot e a tarefa segue sozinha.
+    dot.sql(`INSERT INTO google_connections (company_id, user_id, email, access_token, refresh_token, expires_at, scopes)
+      SELECT u.company_id, u.id, 'bruno@example.test', 'x', 'x', now() + interval '1 hour',
+             'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.compose' FROM (${user}) u`)
+    await dot.page.goto(dot.base)
+    // Com um pedido aberto, o nome do botão começa por "Precisa de você".
+    await dot.page.getByRole('list').getByRole('button', { name: new RegExp(name) }).click()
+    await connect.click()
+    await dot.log.getByText('Liberei o Gmail. Pode continuar.').waitFor()
+    await dot.log.getByText('Liberado', { exact: true }).waitFor()
+    for (let i = 0; i < 40 && dot.sql(`SELECT state FROM agent_jobs WHERE bot_name = '${name}'`) !== 'finished'; i++) {
+      await dot.page.waitForTimeout(250)
+    }
+    dot.check(dot.sql(`SELECT state FROM agent_jobs WHERE bot_name = '${name}'`) === 'finished', 'a tarefa não continuou')
+    dot.check(dot.sql(`SELECT count(*) FROM google_bot_access a JOIN bots b ON b.id = a.bot_id WHERE b.name = '${name}'`) === '1', 'o bot não recebeu o acesso')
+    await dot.shot('continuou')
+  },
+
   async agent(dot) {
     const name = unique('Nav')
     await dot.login()

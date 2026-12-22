@@ -162,6 +162,9 @@ def up(with_browser: bool) -> None:
         "DOT_INTEGRATIONS_KEY_FILE": str(HOME / "secrets/integrations.key"),
         "BROWSER_URL": f"http://127.0.0.1:{BROWSER_PORT}", "BROWSER_TOKEN": "dot-verify",
         "BROWSER_SUPERVISOR_URL": "", "WORKSTATION_URL": "",
+        # Falsos: bastam para os cartões de acesso ao Google. O login de verdade não funciona aqui.
+        "GOOGLE_CLIENT_ID": "dot-verify", "GOOGLE_CLIENT_SECRET": "dot-verify",
+        "GOOGLE_REDIRECT_URI": f"http://127.0.0.1:{WEB_PORT}/api/plugins/google/callback",
         "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
         "PYTHONUNBUFFERED": "1",
     }

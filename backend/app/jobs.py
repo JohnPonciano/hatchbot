@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, memory, python_sandbox, routines, shutdown, usage, workstation
+from . import access, agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, memory, python_sandbox, routines, shutdown, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -120,14 +120,7 @@ def queue_browse(
         return
     update_card(conn, card_id, "queued", bot_id=str(bot_id))
     payload = {
-        "turn": context.model_dump(
-            mode="json", exclude={"bot", "tools", "dev_repo", "memories", "attachments", "related_chats"},
-        ),
-        "steps": steps,
-        "request_message_id": chat_turn.message_id if chat_turn is not None else None,
-        "think": context.think,
-        "tier": context.tier,
-        "attachment_ids": [str(attachment_id) for attachment_id in attachment_ids],
+        **access.turn_payload(context, steps, attachment_ids, chat_turn),
         "capture_page": agent.wants_screenshot(context.message) and not any(
             result.server == "ZaiZai" and result.tool == "browse" and result.arguments.get("screenshot")
             for result in context.tool_results
@@ -279,7 +272,14 @@ def chat_tools(
         offered, deferred = lists(bot)
         if deferred:
             offered.append(search_tools_spec())
+        if allow_external_ai and chat_turn is not None and bot is not None:
+            offered.extend(access.specs(conn, owner, bot_ids.get(id(bot))))
         return offered
+
+    def ask_access(bot: BotProfile, decision: UseTool, bot_name: str, context: ChatContext, steps: int) -> bool:
+        return chat_turn is not None and access.ask_service(
+            conn, owner, chat_turn, bot_ids[id(bot)], bot_name, decision.arguments, context, steps,
+            lock_turn=lock_turn)
 
     def run(bot: BotProfile | None, decision: UseTool, bot_name: str) -> ToolResult | None:
         bot_id = bot_ids.get(id(bot)) if bot is not None else None
@@ -585,7 +585,7 @@ def chat_tools(
                 (conversation_id, card_id, Jsonb(payload)),
             )
 
-    return ToolHooks(specs, run, dev_repo=dev_repo, develop=develop, install=install)
+    return ToolHooks(specs, run, dev_repo=dev_repo, develop=develop, install=install, access=ask_access)
 
 
 def conclude(
@@ -772,7 +772,7 @@ def _execute_inner(conn: Connection, job: dict) -> None:
                 card_id=job["card_id"], byok=byok, tier=credits.agent_tier(bot.model_tier),
                 read_only=(job["payload"] or {}).get("read_only") is True,
                 provider_factory=partial(build, credits.agent_tier(bot.model_tier)),
-                capture_page=data.get("capture_page", False),
+                capture_page=data.get("capture_page", False), **access.grants(data),
             ), conn, chat_turn=chat_turn).run(job["id"], resume="turn" in data, reattach=reattach)
         if result is not None:
             resume_browse(conn, job, owner, bot, build, byok, result, chat_turn)

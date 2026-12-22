@@ -131,15 +131,20 @@ def scope(company_id: UUID, user_id: UUID) -> str:
     return f"{company_id}:{user_id}:google"
 
 
-def start(conn: Connection, company_id: UUID, user_id: UUID, product: str | None = None) -> str:
+def start(conn: Connection, company_id: UUID, user_id: UUID, product: str | None = None,
+          approval_id: UUID | None = None) -> str:
+    """approval_id: cartão do chat que pediu o login e continua na volta."""
     configured = configuration()
     if configured is None:
         raise GooglePluginError("Configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET e GOOGLE_REDIRECT_URI.")
     state = secrets.token_urlsafe(32)
     conn.execute(
-        """INSERT INTO google_oauth_states (state_hash, company_id, user_id, expires_at)
-           VALUES (%s, %s, %s, clock_timestamp() + %s * interval '1 second')""",
-        (hashlib.sha256(state.encode()).hexdigest(), company_id, user_id, OAUTH_STATE_SECONDS),
+        """INSERT INTO google_oauth_states (state_hash, company_id, user_id, expires_at, approval_id)
+           VALUES (%s, %s, %s, clock_timestamp() + %s * interval '1 second',
+               (SELECT a.id FROM approvals a JOIN conversations c ON c.id = a.conversation_id
+                WHERE a.id = %s AND c.company_id = %s AND c.user_id = %s))""",
+        (hashlib.sha256(state.encode()).hexdigest(), company_id, user_id, OAUTH_STATE_SECONDS,
+         approval_id, company_id, user_id),
     )
     client_id, _, redirect = configured
     # Login por serviço pede só as permissões daquele produto; sem produto, pede tudo.
@@ -154,13 +159,14 @@ def start(conn: Connection, company_id: UUID, user_id: UUID, product: str | None
     })
 
 
-def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: str) -> None:
+def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: str) -> UUID | None:
+    """Conclui o login e devolve o cartão do chat que o abriu, se houver."""
     configured = configuration()
     if configured is None or not state or not code or len(state) > 200 or len(code) > 4096:
         raise GooglePluginError("Conexão Google indisponível ou expirada.")
     row = conn.execute(
         """DELETE FROM google_oauth_states WHERE state_hash = %s AND company_id = %s
-           AND user_id = %s AND expires_at > clock_timestamp() RETURNING state_hash""",
+           AND user_id = %s AND expires_at > clock_timestamp() RETURNING approval_id""",
         (hashlib.sha256(state.encode()).hexdigest(), company_id, user_id),
     ).fetchone()
     if row is None:
@@ -182,7 +188,7 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
             # na tela do Google, em vez de derrubar a conexão inteira. Escopos de
             # logins anteriores por serviço continuam valendo (união com os salvos).
             existing_row = conn.execute(
-                "SELECT scopes, refresh_token FROM google_connections "
+                "SELECT email, scopes, refresh_token FROM google_connections "
                 "WHERE company_id = %s AND user_id = %s",
                 (company_id, user_id),
             ).fetchone()
@@ -231,12 +237,12 @@ def finish(conn: Connection, company_id: UUID, user_id: UUID, state: str, code: 
          encrypted_refresh, expires, drive_enabled, write_enabled, tasks_enabled,
          " ".join(sorted(granted))),
     )
-    # Reautorizar não concede automaticamente novos Zaibots.
-    conn.execute(
-        "DELETE FROM google_bot_access WHERE company_id = %s AND user_id = %s",
-        (company_id, user_id),
-    )
+    # Trocar de conta tira o acesso dos bots. Reconectar a mesma, para liberar mais um serviço,
+    # mantém o que a pessoa já tinha escolhido e não concede nada novo.
+    if existing_row is None or existing_row["email"].casefold() != email.casefold():
+        conn.execute("DELETE FROM google_bot_access WHERE company_id = %s AND user_id = %s", (company_id, user_id))
     conn.commit()
+    return row["approval_id"]
 
 
 def status(conn: Connection, company_id: UUID, user_id: UUID) -> dict:
@@ -283,6 +289,13 @@ def disconnect(conn: Connection, company_id: UUID, user_id: UUID) -> None:
 def grant(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID, enabled: bool,
           product: str | None = None) -> None:
     """Liga/desliga um serviço (ou todos, sem product) do Google para um Zaibot."""
+    allow(conn, company_id, user_id, bot_id, product, enabled=enabled)
+    conn.commit()
+
+
+def allow(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
+          product: str | None = None, *, enabled: bool = True) -> None:
+    """O mesmo que `grant`, dentro da transação de quem chama."""
     if product is not None and product not in PRODUCTS:
         raise GooglePluginError("Serviço Google desconhecido.")
     owned = conn.execute(
@@ -323,7 +336,6 @@ def grant(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID, enabl
             "DELETE FROM google_bot_access WHERE company_id = %s AND user_id = %s AND bot_id = %s",
             (company_id, user_id, bot_id),
         )
-    conn.commit()
 
 
 def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> list[ToolSpec]:

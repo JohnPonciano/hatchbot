@@ -19,7 +19,7 @@ from pydantic import ValidationError
 import re
 from decimal import Decimal
 
-from . import attachments, browser, credits, usage
+from . import access, attachments, browser, credits, usage
 from .actions import post
 from .db import Connection
 from .providers import (
@@ -83,6 +83,10 @@ class AgentJob:
     byok: bool = False
     read_only: bool = False
     capture_page: bool = False
+    # Liberado pela pessoa no cartão, só para esta navegação (a autonomia do bot não muda).
+    allowed: bool = False
+    # Ação sem volta (pagar, apagar) que ela acabou de confirmar. Vale uma vez.
+    confirmed: str | None = None
 
 
 def card_payload(job: AgentJob) -> dict[str, Any]:
@@ -170,6 +174,27 @@ def requires_handoff(step: BrowseStep, page: PageSnapshot, autonomy: bool) -> bo
             or isinstance(step, ClickAt))
 
 
+# Sem volta: mesmo com "pode continuar nesta tarefa", pergunta de novo antes.
+FINAL_WORDS = re.compile(
+    r"\b(pagar|pay|pagamento|checkout|finalizar|concluir compra|place order|transferir|transfer|"
+    r"assinar|subscribe|comprar|buy|excluir|apagar|deletar|delete|remover|remove)\b", re.IGNORECASE
+)
+
+
+def irreversible(step: BrowseStep, page: PageSnapshot) -> str | None:
+    """Identifica a ação de pagar ou apagar, para a pessoa confirmar justamente ela."""
+    host = host_of(page.url)
+    if isinstance(step, Click):
+        label = next((e.label for e in page.elements if e.index == step.index), "")
+        return f"{host}: {label[:120]}" if FINAL_WORDS.search(label) else None
+    # Coordenada e Enter, em tecla ou no fim de um texto, não dizem o que acionam: valem os botões
+    # que estão na tela.
+    blind = (isinstance(step, ClickAt) or isinstance(step, Press) and step.key not in NAV_KEYS
+             or isinstance(step, TypeText) and step.submit)
+    label = next((e.label for e in page.elements if blind and FINAL_WORDS.search(e.label)), None)
+    return f"{host}: tela com {label[:120]}" if label is not None else None
+
+
 SCREENSHOT_WORDS = r"prints?|screenshots?|capturas? d[ae] tela"
 SCREENSHOT_REQUEST = re.compile(
     rf"\b(?:tir[ae]r?|fac[ao]|faz(?:er)?|ger[ae]r?|mand[ae]r?|envi[ae]r?|anex[ae]r?|salv[ae]r?|"
@@ -207,24 +232,6 @@ def describe(step: BrowseStep, page: PageSnapshot) -> str:
     return "Esperando a página carregar"
 
 
-def autonomy_handoff(step: BrowseStep, page: PageSnapshot) -> str:
-    """Explique a permissão ausente sem confundi-la com login ou navegador fora do ar."""
-    action = "Digitar no campo da página" if isinstance(step, TypeText) else describe(step, page)
-    message = (
-        f"Não executei esta ação: {action}. "
-        "A autonomia para ações externas está desativada neste bot. "
-        "Modo agente ligado não ativa essa permissão. "
-        "Você pode abrir o navegador e assumir o controle para fazer esta etapa, "
-        "ou, se quiser autorizar o bot, ir a Configurações do bot → Ações externas "
-        "e ativar “Autonomia para enviar, alterar e publicar sem confirmação por ação”. "
-        "Essa opção também permite alterações e envios, não só consultas. "
-        "Depois, peça para tentar novamente."
-    )
-    if isinstance(step, TypeText):
-        message += f"\n\nPreparei este rascunho. Confira antes de usar no navegador:\n\n{step.text}"
-    return message
-
-
 def collected_excerpt(reason: str, url: str, excerpt: str, notes: Sequence[str] = ()) -> str:
     """As anotações vêm antes: são o que o bot achou, de todas as páginas, e não só da última."""
     noted = "Anotações do que encontrei\n\n" + "\n".join(f"- {note}" for note in notes) if notes else ""
@@ -247,10 +254,14 @@ class Run:
         self.meter = credits.Meter(conn, job.company_id, job.user_id, job.byok)
         self.calls: list[usage.UsageEvent] = []
         self.spent = Decimal(0)
+        self.confirmed = job.confirmed
+        # Pedido à pessoa que encerra este trecho, com o ponto de retomada.
+        self.request: dict[str, Any] | None = None
+        self.waiting: dict[str, Any] = {}
 
     def load_checkpoint(self) -> None:
-        if not self.job.read_only:
-            return
+        """Leitura interrompida ou navegação que esperou a pessoa num cartão. Uma tarefa que age e
+        caiu no meio não chega aqui: ela é encerrada para não repetir um envio."""
         with self.conn.transaction():
             row = self.conn.execute(
                 "SELECT payload->'browse_checkpoint' AS checkpoint FROM agent_jobs WHERE id = %s AND state = 'running'",
@@ -261,14 +272,26 @@ class Run:
             self.visited = {item["url"]: VisitedPage.model_validate(item) for item in self.checkpoint["pages"]}
             self.notes = list(self.checkpoint.get("notes") or [])
             self.spent = Decimal(self.checkpoint["spent"])
+            self.card["steps"] = list(self.checkpoint.get("steps") or [])
+
+    def snapshot(self, thought: int) -> dict[str, Any]:
+        return {
+            "pages": [page.model_dump() for page in self.visited.values()],
+            "thought": thought, "spent": str(self.spent), "notes": self.notes,
+        }
+
+    def ask_person(self, need: str, page: PageSnapshot, thought: int, text: str, **request: Any) -> tuple[str, str]:
+        """Para e pede no chat o que falta. A resposta retoma daqui, com o que já foi feito."""
+        if self.job.read_only:
+            return "ask", text
+        self.request = {"need": need, "site": host_of(page.url), **request}
+        self.waiting = {**self.snapshot(thought), "steps": self.card["steps"], "url": page.url}
+        return "ask", text
 
     def save_checkpoint(self, thought: int) -> None:
         if not self.job.read_only:
             return
-        checkpoint = {
-            "pages": [page.model_dump() for page in self.visited.values()],
-            "thought": thought, "spent": str(self.spent), "notes": self.notes,
-        }
+        checkpoint = self.snapshot(thought)
         with self.conn.transaction():
             if self.chat_turn is not None:
                 self.chat_turn.ensure(self.conn, lock=True)
@@ -330,6 +353,8 @@ class Run:
         """Revogação vale antes de cada ação, inclusive em tarefas já enfileiradas."""
         if self.job.read_only:
             return False
+        if self.job.allowed:
+            return True
         with self.conn.transaction():
             row = self.conn.execute(
                 """SELECT external_autonomy FROM bots
@@ -393,6 +418,13 @@ class Run:
             {"do": "navigate", "url": job.start_url}, f"Abrindo {host_of(job.start_url)}"
         ) == "stopped":
             return "stopped", ""
+        resume_url = self.checkpoint.get("url")
+        if opening and resume_url and not str(
+                browser.agent_snapshot(job.bot_id).get("url") or "").startswith(("https://", "http://")):
+            # O navegador dormiu enquanto a pessoa decidia. Se a página ainda está aberta, não
+            # recarrega: o que já foi preenchido nela continua lá.
+            if self.act({"do": "navigate", "url": resume_url}, f"Voltando para {host_of(resume_url)}") == "stopped":
+                return "stopped", ""
         thought = self.checkpoint.get("thought", 0)
         misses = 0
         last_scroll = None
@@ -516,13 +548,20 @@ class Run:
             if isinstance(step, AskUser):
                 return "ask", step.question
             if page.app_state == "login_required" and isinstance(step, (TypeText, Click, Press)):
-                return "ask", "Entre na sua conta pelo navegador para eu continuar."
+                return self.ask_person("login", page, thought, "Entre na sua conta pelo navegador para eu continuar.")
             if job.read_only and not isinstance(step, (Scroll, Wait, Look)):
                 return "ask", "Esta leitura precisa de interação. Abra o navegador para continuar."
             # O banco, não o modelo, decide. Releia para captar revogação durante o passo.
             autonomy = self.autonomous()
             if requires_handoff(step, page, autonomy):
-                return "ask", autonomy_handoff(step, page)
+                return self.ask_person("permission", page, thought, "Preciso da sua permissão para continuar.",
+                                       step=describe(step, page), draft=getattr(step, "text", None))
+            risky = irreversible(step, page) if job.allowed else None
+            if risky is not None and risky != self.confirmed:
+                return self.ask_person("confirm", page, thought, "Preciso que você confirme esta ação.",
+                                       step=describe(step, page), confirm=risky)
+            if risky is not None:
+                self.confirmed = None
             if isinstance(step, Scroll) and step.direction in unavailable:
                 blocked = (step.direction, *scroll_position[:3])
                 if blocked_scroll == blocked:
@@ -630,6 +669,10 @@ class Run:
                         (Jsonb({"result": result.model_dump(mode="json")}), job_id),
                     )
                     return result
-                post(self.conn, job.conversation_id, text, job.profile.name)
+                if status == "ask" and self.request is not None:
+                    access.ask_browser(self.conn, job.conversation_id, job.bot_id, job.profile.name, job.goal,
+                                       job_id, self.request, self.waiting)
+                else:
+                    post(self.conn, job.conversation_id, text, job.profile.name)
                 self.conn.execute("UPDATE agent_jobs SET state = 'finished', payload = NULL WHERE id = %s", (job_id,))
         return None

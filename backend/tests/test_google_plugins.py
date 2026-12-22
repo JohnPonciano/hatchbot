@@ -37,7 +37,7 @@ def test_google_start_uses_owner_state_and_read_only_scopes(monkeypatch):
 
         def execute(self, sql, args):
             assert "google_oauth_states" in sql
-            assert args[1:] == (company, user, google_plugins.OAUTH_STATE_SECONDS)
+            assert args[1:] == (company, user, google_plugins.OAUTH_STATE_SECONDS, None, company, user)
             assert len(args[0]) == 64  # Hash, não o state bruto.
 
     url = google_plugins.start(Connection(), company, user)

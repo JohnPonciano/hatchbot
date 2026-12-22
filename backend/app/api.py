@@ -40,6 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import Request
 
 from . import (
+    access,
     agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, credits, desktop, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines,
     signups,
     password_recovery,
@@ -703,6 +704,8 @@ GoogleCallbackToken = Annotated[str | None, Cookie(alias=GOOGLE_CALLBACK_COOKIE)
 class GoogleConnect(Payload):
     # None = conectar/reconectar tudo; um produto = login só daquele serviço.
     product: Literal["gmail", "agenda", "drive", "docs", "sheets", "slides", "tasks"] | None = None
+    # Cartão do chat que pediu o serviço: na volta do login, a tarefa continua.
+    approval_id: UUID | None = Field(default=None, strict=False)
 
 
 @router.post("/plugins/google/connect")
@@ -712,7 +715,7 @@ def google_connect(
     if not user.allow_external_ai:
         raise HTTPException(403, "Integrações externas estão desativadas neste workspace.")
     try:
-        url = google_plugins.start(conn, user.company_id, user.id, payload.product)
+        url = google_plugins.start(conn, user.company_id, user.id, payload.product, payload.approval_id)
         conn.commit()
     except google_plugins.GooglePluginError as exc:
         raise HTTPException(503, str(exc)) from exc
@@ -736,7 +739,7 @@ def google_callback(
     callback_token: GoogleCallbackToken = None,
 ) -> RedirectResponse:
     # O motivo volta na URL para a tela explicar o que houve (sem segredos).
-    result, reason = "failed", ""
+    result, reason, back = "failed", "", None
     if error:
         reason = "denied"
     elif not state or not code:
@@ -751,7 +754,9 @@ def google_callback(
                 reason = "disabled"
             else:
                 try:
-                    google_plugins.finish(conn, user.company_id, user.id, state, code)
+                    card = google_plugins.finish(conn, user.company_id, user.id, state, code)
+                    if card is not None:
+                        back = access.connected(conn, IntegrationOwner(user.company_id, user.id), card)
                     result, reason = "connected", ""
                 except google_plugins.GooglePluginError as exc:
                     message = str(exc)
@@ -761,7 +766,7 @@ def google_callback(
                 except ProviderError:
                     reason = "exchange"
                     logger.warning("google callback failed reason=exchange")
-    target = f"/?plugins={result}" + (f"&reason={reason}" if reason else "")
+    target = back or f"/?plugins={result}" + (f"&reason={reason}" if reason else "")
     response = RedirectResponse(
         target, status_code=303, headers={"Referrer-Policy": "no-referrer"},
     )
@@ -4142,7 +4147,7 @@ def clear_chat(payload: ReadInput, conn: DB, user: CurrentUser) -> dict:
         ).fetchone()
         assert row is not None
         conn.execute(
-            """UPDATE approvals SET status = 'rejected', decided_at = clock_timestamp()
+            """UPDATE approvals SET status = 'rejected', decided_at = clock_timestamp(), payload = payload - 'resume'
                WHERE conversation_id = %s AND status = 'pending' AND message_id <= %s""",
             (conversation_id, row["cleared_through_message_id"]),
         )
@@ -4263,6 +4268,15 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
         if approval["status"] != "pending":
             return {"id": approval_id, "status": approval["status"]}
         approved = payload.decision == "approve"
+        if approval["action"] in access.ACTIONS:
+            try:
+                return {"id": approval_id, "status": access.decide(
+                    conn, IntegrationOwner(user.company_id, user.id), approval, approved, payload.scope,
+                    user.allow_external_ai)}
+            except access.NeedsConnection as exc:
+                return {"id": approval_id, "status": "pending", "connect": exc.product}
+            except access.AccessError as exc:
+                raise HTTPException(409, str(exc)) from exc
         status = "approved" if approved else "rejected"
         conn.execute(
             "UPDATE approvals SET status = %s, decided_at = clock_timestamp() WHERE id = %s",
