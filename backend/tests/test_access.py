@@ -92,8 +92,8 @@ def test_connected_account_is_allowed_with_one_tap_and_the_turn_continues(databa
     with database() as conn:
         granted = google_plugins.status(conn, company, user)["bot_products"]
         assert "gmail" in granted[bot_id] and other not in granted
-        assert conn.execute("SELECT external_autonomy FROM bots WHERE id = %s", (bot_id,)
-                            ).fetchone()["external_autonomy"] is False
+        assert conn.execute("SELECT autonomy FROM bots WHERE id = %s", (bot_id,)
+                            ).fetchone()["autonomy"] == "ask"
     # Um segundo toque não repete a tarefa.
     assert decide(ana, card).json()["status"] == "approved"
     with database() as conn:
@@ -246,8 +246,8 @@ def test_browser_waits_in_chat_resumes_and_confirms_payment(database, shop):  # 
     with database() as conn:
         assert conn.execute("SELECT count(*) AS n FROM workspace_audit WHERE action = 'bot.action_allowed'"
                             ).fetchone()["n"] == 2
-        assert conn.execute("SELECT external_autonomy FROM bots WHERE id = %s", (bot_id,)
-                            ).fetchone()["external_autonomy"] is False
+        assert conn.execute("SELECT autonomy FROM bots WHERE id = %s", (bot_id,)
+                            ).fetchone()["autonomy"] == "ask"
 
 
 def test_always_turns_on_autonomy_and_is_audited(database, shop):  # noqa: F811
@@ -257,8 +257,8 @@ def test_always_turns_on_autonomy_and_is_audited(database, shop):  # noqa: F811
     drain(database)
     assert decide(ana, last_card(ana, bot_id), scope="bot").json()["status"] == "approved"
     with database() as conn:
-        assert conn.execute("SELECT external_autonomy FROM bots WHERE id = %s", (bot_id,)
-                            ).fetchone()["external_autonomy"] is True
+        assert conn.execute("SELECT autonomy FROM bots WHERE id = %s", (bot_id,)
+                            ).fetchone()["autonomy"] == "notify"
         assert conn.execute("SELECT 1 FROM workspace_audit WHERE action = 'bot.autonomy_enabled'").fetchone()
 
 
@@ -301,5 +301,5 @@ def test_login_card_resumes_and_reopens_the_page_if_the_browser_slept(
     assert fake.acts[-1] == "Voltando para web.whatsapp.com"
     assert "Li as conversas" in ana.get("/api/chat", params={"bot_id": bot_id}).json()[-1]["content"]
     with database() as conn:
-        assert conn.execute("SELECT external_autonomy FROM bots WHERE id = %s", (bot_id,)
-                            ).fetchone()["external_autonomy"] is False
+        assert conn.execute("SELECT autonomy FROM bots WHERE id = %s", (bot_id,)
+                            ).fetchone()["autonomy"] == "ask"

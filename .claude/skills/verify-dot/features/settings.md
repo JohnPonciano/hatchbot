@@ -7,7 +7,8 @@ Um painel lateral (folha de baixo no celular) com as configurações do bot em q
 - `config-perfil`: nome, carinha e trabalho.
 - `config-instrucoes`: instruções, tom, modelo de IA e até 3 skills.
 - `config-ferramentas`: ferramentas conectadas, servidores MCP e sistemas do computador da pessoa.
-- `config-permissoes`: aprovação ou autonomia, e uso do computador.
+- `config-permissoes`: três níveis de autonomia (`Pergunta antes`, `Faz e me avisa`, `Faz tudo`) e uso do
+  computador. As regras de cada nível estão em `backend/app/autonomy.py`.
 
 ## Como chegar
 
@@ -16,7 +17,7 @@ Um painel lateral (folha de baixo no celular) com as configurações do bot em q
 ## Como verificar
 
 `drive.cjs settings` muda nome e tom, tenta fechar sem salvar, libera o Notion, desliga o computador,
-salva e confere cada mudança no banco.
+passa pelos níveis de autonomia, salva e confere cada mudança no banco.
 
 ## Armadilhas
 

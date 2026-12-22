@@ -293,7 +293,7 @@ def test_money_apps_always_ask_even_with_autonomy(database, service, monkeypatch
     connect(ana, service, app)
     assert ana.post(f"/api/plugins/apps/{app}/bots/{bot}", json={"enabled": True}).status_code == 204
     with database() as conn:
-        conn.execute("UPDATE bots SET external_autonomy = true WHERE id = %s", (bot,))
+        conn.execute("UPDATE bots SET autonomy = 'full' WHERE id = %s", (bot,))
         conn.commit()
     ask(ana, bot, "Cancela o pedido 7")
     drain(database)

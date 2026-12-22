@@ -29,6 +29,7 @@
 .settings-choice:hover { border-color: #555; }
 .settings-choice:has(:checked) { border-color: #fff; background: #282828; }
 .settings-choice strong { font-size: .88rem; font-weight: 600; }
+.settings-tag { margin-left: 8px; padding: 2px 8px; border-radius: 99px; background: #ffffff14; color: var(--muted); font-size: .7rem; font-weight: 500; }
 .settings-choice small { color: var(--muted); font-size: .78rem; line-height: 1.4; }
 :is(.settings-choice, .settings-pills label) input { position: absolute; opacity: 0; pointer-events: none; }
 :is(.settings-choice, .settings-pills label):has(:focus-visible) { outline: 2px solid #ffffff99; outline-offset: 2px; }
@@ -57,6 +58,7 @@
 .settings-dialog .look-shape { width: 52px; height: 52px; }
 .settings-dialog .look-shape .creature { width: 34px; height: 34px; }
 .settings-dialog .tier-hint { margin: 0; }
+.agent-banner.refused small { white-space: normal; line-height: 1.45; }
 @media (max-width: 760px) {
   .settings-dialog { width: 100%; height: calc(100dvh - 24px); margin: auto 0 0; border: 0; border-top: 1px solid #2e2e2e; border-radius: 24px 24px 0 0; animation-name: sheet-up; }
   .settings-field :is(input, textarea) { font-size: 16px; }

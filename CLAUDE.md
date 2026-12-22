@@ -25,7 +25,7 @@ Para tarefas grandes, o plugin `pstack` oferece `/pstack:poteto-mode`.
 | Arquivo novo tem até 800 linhas. Os que já passaram não crescem além do teto | `.github/ratchet.py` no CI |
 | Sem `useEffect` novo | `.github/ratchet.py` no CI |
 | Sem resíduo de conflito do git | `.github/ratchet.py` no CI |
-| Nada externo é criado, enviado ou apagado sem confirmação ou autonomia ligada | testes de `agent_autonomy` e `flow`. Ao criar uma ação, escreva o teste dela |
+| Nada externo é criado, enviado ou apagado sem confirmação ou autonomia ligada | testes de `agent_autonomy`, `autonomy_levels` e `flow`. Ao criar uma ação, escreva o teste dela |
 | Toda consulta filtra por `company_id` e `user_id` | nada automático: confira na revisão |
 | Migração publicada não muda. Crie a próxima | nada automático: confira na revisão |
 

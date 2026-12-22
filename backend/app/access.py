@@ -273,7 +273,7 @@ def _approve_browser(
     # Confirmar uma ação sem volta nunca vira permissão permanente.
     always = need == "permission" and scope == "bot"
     if always:
-        conn.execute("UPDATE bots SET external_autonomy = true WHERE id = %s", (bot_id,))
+        conn.execute("UPDATE bots SET autonomy = 'notify' WHERE id = %s", (bot_id,))
         audit(conn, owner.company_id, owner.user_id, "bot.autonomy_enabled", bot_name)
     elif need != "login":
         resume["allowed"] = True

@@ -48,6 +48,7 @@ from . import (
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
+from .autonomy import Level
 from .chat import BrowserFallback, append_message, memory_hooks, mentioned, run_turn
 from .router import route
 from .db import Connection, connect
@@ -270,7 +271,7 @@ class AgentCommand(Payload):
 class Bot(BotProfile):
     id: UUID
     skills: list[str] = Field(default_factory=list)
-    external_autonomy: bool = False
+    autonomy: Level = "ask"
     computer_enabled: bool = True
     # No perfil o nível fica fora do prompt; na API ele aparece.
     model_tier: ModelTier = "equilibrado"
@@ -351,7 +352,7 @@ class HookEvent(BaseModel):
 
 BOT_COLUMNS = (
     "id, name, instructions, focus, tone, color, shape, model_tier, default_plugins, skills, "
-    "external_autonomy, computer_enabled, pinned_at IS NOT NULL AS pinned"
+    "autonomy, computer_enabled, pinned_at IS NOT NULL AS pinned"
 )
 MAX_PINNED = 3
 
@@ -1378,7 +1379,7 @@ def conversation_for(conn: Connection, user: User, bot_id: UUID | None = None) -
 def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
     rows = conn.execute(
         """SELECT b.id, b.name, b.instructions, b.focus, b.tone, b.color, b.shape, b.model_tier,
-                   b.default_plugins, b.external_autonomy, b.computer_enabled,
+                   b.default_plugins, b.autonomy, b.computer_enabled,
                    b.pinned_at IS NOT NULL AS pinned,
                   last.content AS last_message, last.created_at AS last_at,
                   COALESCE(c.busy_since > clock_timestamp() - interval '5 minutes', false)
@@ -1540,7 +1541,7 @@ def choose_bot_tier(bot_id: UUID, payload: TierChoice, conn: DB, user: CurrentUs
 
 
 class AutonomyChoice(Payload):
-    enabled: bool
+    level: Level
 
 
 @router.post("/bots/{bot_id}/autonomy")
@@ -1548,10 +1549,10 @@ def choose_bot_autonomy(bot_id: UUID, payload: AutonomyChoice, conn: DB, user: C
     """Apenas o dono pode conceder autonomia; templates e IA não alteram este campo."""
     with conn.transaction():
         row = conn.execute(
-            f"""UPDATE bots SET external_autonomy = %s
+            f"""UPDATE bots SET autonomy = %s
                 WHERE id = %s AND company_id = %s AND user_id = %s
                 RETURNING {BOT_COLUMNS}""",
-            (payload.enabled, bot_id, user.company_id, user.id),
+            (payload.level, bot_id, user.company_id, user.id),
         ).fetchone()
     if row is None:
         raise HTTPException(404, "Zaibot não encontrado.")

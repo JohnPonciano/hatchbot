@@ -19,8 +19,9 @@ from pydantic import ValidationError
 import re
 from decimal import Decimal
 
-from . import access, attachments, browser, credits, usage
+from . import access, attachments, autonomy, browser, credits, site_blocks, usage
 from .actions import post
+from .autonomy import FINAL_WORDS
 from .db import Connection
 from .providers import (
     AskUser,
@@ -29,6 +30,7 @@ from .providers import (
     BrowseStep,
     Click,
     ClickAt,
+    Element,
     Finish,
     GoTo,
     LLMProvider,
@@ -58,6 +60,7 @@ PAGE_EVIDENCE_LIMIT = 1800
 MAX_MISSES = 3
 # Mesma ação repetida sem a página mudar: loop, não progresso. Para e entrega o parcial.
 MAX_REPEAT = 3
+MAX_ACTED = 15
 # Teto de tempo de uma sessão de navegação, sem contar a pausa em que a pessoa assume o controle.
 DRIVE_BUDGET_SECONDS = 25 * 60
 # Quanto tempo o agente espera a pessoa devolver o controle antes de desistir.
@@ -174,24 +177,27 @@ def requires_handoff(step: BrowseStep, page: PageSnapshot, autonomy: bool) -> bo
             or isinstance(step, ClickAt))
 
 
-# Sem volta: mesmo com "pode continuar nesta tarefa", pergunta de novo antes.
-FINAL_WORDS = re.compile(
-    r"\b(pagar|pay|pagamento|checkout|finalizar|concluir compra|place order|transferir|transfer|"
-    r"assinar|subscribe|comprar|buy|excluir|apagar|deletar|delete|remover|remove)\b", re.IGNORECASE
-)
+# Itens de lista mostram texto de outras pessoas ("Maria: posso pagar amanhã?"): só contam quando o
+# próprio item é a ação ("Apagar conversa").
+CONTENT_ROLES = {"listitem", "option", "row", "gridcell", "article"}
+
+
+def final_label(element: Element) -> bool:
+    found = FINAL_WORDS.search(element.label)
+    return bool(found) and (element.kind not in CONTENT_ROLES or found.start() == 0)
 
 
 def irreversible(step: BrowseStep, page: PageSnapshot) -> str | None:
     """Identifica a ação de pagar ou apagar, para a pessoa confirmar justamente ela."""
     host = host_of(page.url)
     if isinstance(step, Click):
-        label = next((e.label for e in page.elements if e.index == step.index), "")
-        return f"{host}: {label[:120]}" if FINAL_WORDS.search(label) else None
+        element = next((e for e in page.elements if e.index == step.index), None)
+        return f"{host}: {element.label[:120]}" if element is not None and final_label(element) else None
     # Coordenada e Enter, em tecla ou no fim de um texto, não dizem o que acionam: valem os botões
     # que estão na tela.
     blind = (isinstance(step, ClickAt) or isinstance(step, Press) and step.key not in NAV_KEYS
              or isinstance(step, TypeText) and step.submit)
-    label = next((e.label for e in page.elements if blind and FINAL_WORDS.search(e.label)), None)
+    label = next((e.label for e in page.elements if blind and final_label(e)), None)
     return f"{host}: tela com {label[:120]}" if label is not None else None
 
 
@@ -251,6 +257,8 @@ class Run:
         self.checkpoint: dict[str, Any] = {}
         self.visited: dict[str, VisitedPage] = {}
         self.notes: list[str] = []
+        # O que mudou fora daqui, para contar à pessoa no nível "Faz e me avisa".
+        self.acted: list[str] = []
         self.meter = credits.Meter(conn, job.company_id, job.user_id, job.byok)
         self.calls: list[usage.UsageEvent] = []
         self.spent = Decimal(0)
@@ -271,13 +279,14 @@ class Run:
             self.checkpoint = row["checkpoint"]
             self.visited = {item["url"]: VisitedPage.model_validate(item) for item in self.checkpoint["pages"]}
             self.notes = list(self.checkpoint.get("notes") or [])
+            self.acted = list(self.checkpoint.get("acted") or [])
             self.spent = Decimal(self.checkpoint["spent"])
             self.card["steps"] = list(self.checkpoint.get("steps") or [])
 
     def snapshot(self, thought: int) -> dict[str, Any]:
         return {
             "pages": [page.model_dump() for page in self.visited.values()],
-            "thought": thought, "spent": str(self.spent), "notes": self.notes,
+            "thought": thought, "spent": str(self.spent), "notes": self.notes, "acted": self.acted,
         }
 
     def ask_person(self, need: str, page: PageSnapshot, thought: int, text: str, **request: Any) -> tuple[str, str]:
@@ -355,13 +364,10 @@ class Run:
             return False
         if self.job.allowed:
             return True
-        with self.conn.transaction():
-            row = self.conn.execute(
-                """SELECT external_autonomy FROM bots
-                   WHERE id = %s AND company_id = %s AND user_id = %s""",
-                (self.job.bot_id, self.job.company_id, self.job.user_id),
-            ).fetchone()
-        return bool(row and row["external_autonomy"])
+        return self.level() != "ask"
+
+    def level(self) -> autonomy.Level:
+        return autonomy.level(self.conn, self.job.company_id, self.job.user_id, self.job.bot_id)
 
     def act(self, step: dict[str, Any], label: str) -> str | None:
         """Executa um passo; devolve 'stopped', 'paused' ou None."""
@@ -456,6 +462,10 @@ class Run:
             if raw.get("gone"):
                 return "stopped", ""
             page = PageSnapshot.model_validate(raw)
+            host = host_of(page.url)
+            if site_blocks.refused(page) and host in f"{job.start_url or ''} {job.goal}".lower():
+                # O site pedido recusou o navegador: insistir só gasta créditos.
+                return "limit", site_blocks.explain(host, on_computer=browser.on_computer(job.bot_id))
             prior_pages = list(self.visited.values())
             if page.url.startswith(("https://", "http://")):
                 advanced = advanced or bool(seen) and page.url not in seen
@@ -484,7 +494,7 @@ class Run:
                 if scroll_position == previous_position and previous_direction not in unavailable:
                     unavailable.append(previous_direction)
             cap = self.meter.snapshot().agent_task_cap
-            autonomy = self.autonomous()
+            free = self.autonomous()
             remaining = None if job.byok else Decimal(cap) - self.spent
             cap_message = (
                 f"Cheguei no teto de {cap} créditos desta tarefa e parei para não gastar "
@@ -517,7 +527,7 @@ class Run:
                                 notes=self.notes,
                                 unavailable_scroll=unavailable,
                                 capture_page=job.capture_page,
-                                external_autonomy=autonomy,
+                                external_autonomy=free,
                             )
                         )
                         misses = 0
@@ -552,11 +562,12 @@ class Run:
             if job.read_only and not isinstance(step, (Scroll, Wait, Look)):
                 return "ask", "Esta leitura precisa de interação. Abra o navegador para continuar."
             # O banco, não o modelo, decide. Releia para captar revogação durante o passo.
-            autonomy = self.autonomous()
-            if requires_handoff(step, page, autonomy):
+            external = requires_handoff(step, page, False)
+            if external and not self.autonomous():
                 return self.ask_person("permission", page, thought, "Preciso da sua permissão para continuar.",
                                        step=describe(step, page), draft=getattr(step, "text", None))
-            risky = irreversible(step, page) if job.allowed else None
+            # Pagar e apagar pedem confirmação em qualquer nível de autonomia.
+            risky = irreversible(step, page)
             if risky is not None and risky != self.confirmed:
                 return self.ask_person("confirm", page, thought, "Preciso que você confirme esta ação.",
                                        step=describe(step, page), confirm=risky)
@@ -597,6 +608,8 @@ class Run:
             outcome = self.act(step.model_dump(exclude={"note"}), describe(step, page))
             if outcome == "stopped":
                 return "stopped", ""
+            if external and risky is None and outcome is None:
+                self.acted = [*self.acted, f"{describe(step, page)} em {host_of(page.url)}"][-MAX_ACTED:]
             if not job.byok and self.spent >= cap:
                 return self.notes and self.collected(cap_message) or ("limit", cap_message)
         if self.visited and (job.capture_page or any(item.text for item in self.visited.values())):
@@ -655,6 +668,9 @@ class Run:
                     post(self.conn, job.conversation_id, "Captura da página inteira", job.profile.name, "text",
                          {"attachments": [info.model_dump(mode="json")]})
                     text += "\n\nA captura da página inteira foi anexada ao chat."
+                if self.acted and status != "ask" and self.level() == "notify":
+                    post(self.conn, job.conversation_id, "Fiz sem perguntar:\n" + "\n".join(
+                        f"- {item}" for item in self.acted), job.profile.name)
                 if resume and status in {"done", "partial"}:
                     if status == "partial":
                         text = f"Coleta parcial. Use somente os trechos confirmados.\n\n{text}"

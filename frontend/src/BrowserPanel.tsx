@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent } from 'react'
-import { ArrowLeft, ArrowRight, ClipboardCopy, Globe, Hand, LockKeyhole, MessageSquareReply, MousePointerClick, Play, Plus, RotateCw, Sparkles, Square, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ClipboardCopy, Globe, Hand, LockKeyhole, MessageSquareReply, MousePointerClick, Play, Plus, RotateCw, ShieldAlert, Sparkles, Square, Trash2, X } from 'lucide-react'
 import { api, browserStreamUrl, errorMessage } from './api'
 import type { Bot, BrowserStatus, ReplyDraft } from './api'
 import { BotAvatar } from './Egg'
@@ -32,6 +32,9 @@ function tabLabel(tab: Tab) {
   if (!tab.url || tab.url === 'about:blank') return 'Nova aba'
   try { return new URL(tab.url).hostname } catch { return tab.url }
 }
+
+/** Título das páginas de recusa da Akamai e da Cloudflare, que barram navegadores de servidor. */
+const REFUSED = /^(access denied|attention required! \| cloudflare)$/i
 
 /** Apps de mensagem: o bot escreve, mas quem envia é sempre a pessoa. */
 const MESSAGING = ['whatsapp.com', 'instagram.com', 'messenger.com', 'facebook.com', 'telegram.org']
@@ -213,6 +216,7 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
 
   const currentUrl = url === 'about:blank' ? '' : url
   const driving = !!agent && !agent.paused
+  const refused = tabs.some(tab => tab.active && REFUSED.test(tab.title.trim()))
 
   const send = useCallback((event: object) => {
     const ws = socket.current
@@ -339,6 +343,11 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
             : <button className="take-control" onClick={() => send({ type: 'agent_resume' })}><Play size={15} /> Devolver para {agent.name}</button>}
           <button className="secondary" onClick={() => send({ type: 'agent_stop' })}><Square size={13} /> Parar</button>
         </div>
+      </div>}
+      {refused && <div className="agent-banner paused refused" role="status">
+        <ShieldAlert size={17} />
+        <div><strong>Este site bloqueia navegadores que rodam em servidor</strong>
+          <small>Abra o app ZaiZai no seu computador: {bot.name} passa a usar o navegador do seu PC, que o site costuma aceitar. Confira em Configurações → Permissões se “Usar o meu computador” está ligado.</small></div>
       </div>}
       <div className="browser-screen" ref={screen} tabIndex={0} data-driving={driving}
         onMouseDown={event => mouse('down', event)} onMouseUp={event => mouse('up', event)} onMouseMove={event => mouse('move', event)}

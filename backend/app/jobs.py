@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import access, agent, approval_rules, attachments, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, mcp_catalog, memory, python_sandbox, routines, shutdown, usage, workstation
+from . import access, agent, approval_rules, attachments, autonomy, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, mcp_catalog, memory, python_sandbox, routines, shutdown, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -237,15 +237,6 @@ def chat_tools(
     """Ferramentas MCP de cada bot no turno: leitura roda já; o resto vira pedido de aprovação."""
     loaded: dict[UUID, mcp.BotTools] = {}
 
-    def autonomous(bot_id: UUID) -> bool:
-        with conn.transaction():
-            row = conn.execute(
-                """SELECT external_autonomy FROM bots
-                   WHERE id = %s AND company_id = %s AND user_id = %s""",
-                (bot_id, owner.company_id, owner.user_id),
-            ).fetchone()
-        return bool(row and row["external_autonomy"])
-
     def of(bot: BotProfile | None) -> mcp.BotTools | None:
         bot_id = bot_ids.get(id(bot)) if bot is not None else None
         if bot_id is None:
@@ -306,7 +297,8 @@ def chat_tools(
             if decision.tool in google_plugins.WRITE_TOOLS:
                 # Regra salva pela pessoa (nesta conversa ou sempre para este agente):
                 # roda direto, com o cartão mostrando que foi a regra dela que permitiu.
-                allowed_by = approval_rules.allowed(
+                free = autonomy.free_call(conn, owner.company_id, owner.user_id, bot_id, decision.tool, decision.arguments)
+                allowed_by = free or approval_rules.allowed(
                     conn, owner.company_id, owner.user_id, bot_id, conversation_id,
                     google_plugins.SERVER, decision.tool,
                 )
@@ -498,8 +490,10 @@ def chat_tools(
         # regra salva pela pessoa permite esta ferramenta (nesta conversa/sempre).
         # A permissão é relida no momento da ação; não é inferida do prompt/modelo.
         note: dict[str, Any] = {}
-        if allow_external_ai and autonomous(bot_ids[id(bot)]) and not mcp_catalog.protected(row["app"]):
-            note = {"autonomous": True}
+        free = autonomy.free_call(
+            conn, owner.company_id, owner.user_id, bot_ids[id(bot)], spec.name, decision.arguments)
+        if allow_external_ai and free and not mcp_catalog.protected(row["app"]):
+            note = {"allowed_by": free}
         else:
             scope = approval_rules.allowed(
                 conn, owner.company_id, owner.user_id, bot_ids[id(bot)], conversation_id,
@@ -1323,12 +1317,9 @@ def develop(conn: Connection, job: dict, owner: IntegrationOwner, bot: BotProfil
             "repo": data["repo"], "base": data["base"], "branch": data["branch"],
             "commit": result.get("commit"),
         }
-        autonomy = conn.execute(
-            """SELECT external_autonomy FROM bots
-               WHERE id = %s AND company_id = %s AND user_id = %s""",
-            (job["bot_id"], owner.company_id, owner.user_id),
-        ).fetchone()
-        if autonomy and autonomy["external_autonomy"] and job["allow_external_ai"]:
+        # Publicar código só no nível mais alto: "Faz e me avisa" ainda pergunta.
+        granted = autonomy.level(conn, owner.company_id, owner.user_id, job["bot_id"])
+        if granted == "full" and job["allow_external_ai"]:
             enqueue(conn, job["conversation_id"], job["card_id"], job["bot_id"], job["bot_name"],
                     "dev_push", f"Subir {data['branch']} para {data['base']}",
                     payload={**approval, "target": data["base"]})

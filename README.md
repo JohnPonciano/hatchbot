@@ -589,9 +589,22 @@ continua sozinho depois do toque, sem a pessoa repetir o pedido (`app/access.py`
 - **Navegador parado.** Antes de escrever, enviar ou publicar, o bot pergunta **Permitir nesta
   tarefa**, **Sempre permitir** ou **Parar**. No login de um site, o botão é **Já entrei,
   continuar**. A navegação volta da mesma página, com o que já leu e os créditos já gastos.
-- **Pagar e apagar.** A permissão de uma tarefa não cobre essas ações: cada uma pede a própria
-  confirmação. **Sempre permitir** liga a autonomia do bot (Configurações do bot → Ações
-  externas), que não pergunta mais, e a tela avisa isso antes de ligar.
+- **Pagar e apagar.** Nenhuma permissão cobre essas ações: cada uma pede a própria confirmação.
+  **Sempre permitir** muda o bot para o nível **Faz e me avisa**.
+
+Cada bot tem um nível de autonomia, em Configurações do bot → Permissões (`app/autonomy.py`):
+
+| Nível | Enviar e alterar | Publicar código | Aviso |
+|---|---|---|---|
+| **Pergunta antes** (padrão) | pergunta | pergunta | — |
+| **Faz e me avisa** | sozinho | pergunta | conta no chat o que fez |
+| **Faz tudo** | sozinho | sozinho | só o cartão de cada ferramenta |
+
+Em todos, pagar, apagar e mexer em arquivos ou programas do computador da pessoa pedem confirmação.
+
+Quando um site recusa o navegador da nuvem ("Access Denied", comum em portais com proteção contra
+robôs), o bot para e indica o app do computador, que usa o navegador da própria pessoa
+(`app/site_blocks.py`). O ZaiZai não disfarça o navegador para passar pela proteção.
 
 O bot só pede. Quem libera é a pessoa dona da conversa, e cada liberação fica na auditoria do
 workspace. Rotinas e tarefas em segundo plano ainda não usam estes cartões.
@@ -606,7 +619,7 @@ se registra sozinho, guarda o token criptografado e o renova. Depois, a pessoa e
 - **Slack, HubSpot, Asana e Zoom** exigem um aplicativo cadastrado antes. Crie o aplicativo no painel do serviço, com
   o retorno `https://SEU-DOMINIO/api/plugins/apps/callback`, e preencha `MCP_OAUTH_<SERVIÇO>_CLIENT_ID` e
   `MCP_OAUTH_<SERVIÇO>_CLIENT_SECRET`.
-- Em **Mercado Pago, Stripe, PayPal e Supabase**, alterar algo sempre pede aprovação, mesmo com autonomia ligada.
+- Em **Mercado Pago, Stripe, PayPal e Supabase**, alterar algo sempre pede aprovação, em qualquer nível de autonomia.
 
 Os serviços ficam em `backend/app/mcp_catalog.py`.
 

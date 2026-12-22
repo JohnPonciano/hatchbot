@@ -2,8 +2,8 @@ import { Blocks, BookOpen, Check, Plus, ShieldCheck, Smile, X } from 'lucide-rea
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
-import type { Bot, BotInput, ModelTier, SkillInfo } from './api'
-import { focusOptions, focuses, modelTiers, skillLabels, tierOptions, toneOptions, tones } from './catalog'
+import type { AutonomyLevel, Bot, BotInput, ModelTier, SkillInfo } from './api'
+import { autonomyLevels, autonomyOptions, focusOptions, focuses, modelTiers, skillLabels, tierOptions, toneOptions, tones } from './catalog'
 import { Creature } from './Egg'
 import { LookPicker } from './Hatch'
 import { BotMcpPicker } from './Mcp'
@@ -219,7 +219,7 @@ const sections = [
 /** Configurações do bot em quatro seções. Perfil e instruções têm Salvar; ferramentas e permissões salvam na hora. */
 export function BotSettings({ bot, saving, save, close, openIntegrations, onAutonomyChange, onComputerAccessChange }: {
   bot: Bot; saving: boolean; save: (input: BotInput, id?: string) => Promise<boolean>;
-  close: () => void; openIntegrations: () => void; onAutonomyChange: (enabled: boolean) => void;
+  close: () => void; openIntegrations: () => void; onAutonomyChange: (level: AutonomyLevel) => void;
   onComputerAccessChange?: (enabled: boolean) => void;
 }) {
   const [section, setSection] = useState<typeof sections[number]['id']>('profile')
@@ -230,7 +230,7 @@ export function BotSettings({ bot, saving, save, close, openIntegrations, onAuto
   })
   const [profile, setProfile] = useState(original)
   const dirty = JSON.stringify(profile) !== JSON.stringify(original)
-  const [autonomy, setAutonomy] = useState(bot.external_autonomy ?? false)
+  const [autonomy, setAutonomy] = useState<AutonomyLevel>(bot.autonomy ?? 'ask')
   const [autonomyBusy, setAutonomyBusy] = useState(false)
   const [autonomyError, setAutonomyError] = useState('')
   const [computerAccess, setComputerAccess] = useState(bot.computer_enabled ?? true)
@@ -248,20 +248,19 @@ export function BotSettings({ bot, saving, save, close, openIntegrations, onAuto
     if (!dirty || window.confirm('Sair sem salvar as mudanças?')) next()
   }
 
-  async function chooseAutonomy(enabled: boolean) {
-    if (enabled && !window.confirm(`Permitir que ${bot.name} envie mensagens, altere dados e publique código (inclusive na branch base) sem pedir aprovação em cada ação? Você pode revogar isso aqui a qualquer momento.`)) return
-    setAutonomy(enabled)
+  async function chooseAutonomy(level: AutonomyLevel) {
+    const before = autonomy
+    if (level === before) return
+    if (level === 'full' && !window.confirm(`Deixar ${bot.name} enviar mensagens, alterar dados e publicar código sem perguntar? Pagar e apagar continuam pedindo sua confirmação. Você pode voltar atrás aqui quando quiser.`)) return
+    setAutonomy(level)
     setAutonomyBusy(true)
     setAutonomyError('')
     try {
-      const saved = await api.setBotAutonomy(bot.id, enabled)
-      setAutonomy(saved.external_autonomy)
-      onAutonomyChange(saved.external_autonomy)
+      onAutonomyChange((await api.setBotAutonomy(bot.id, level)).autonomy)
     } catch (error) {
-      setAutonomy(!enabled)
+      setAutonomy(before)
       setAutonomyError(errorMessage(error))
-    }
-    finally { setAutonomyBusy(false) }
+    } finally { setAutonomyBusy(false) }
   }
 
   async function chooseComputerAccess(enabled: boolean) {
@@ -321,13 +320,13 @@ export function BotSettings({ bot, saving, save, close, openIntegrations, onAuto
           <BotSystemsPanel bot={bot} />
         </>}
         {section === 'permissions' && <>
-          <fieldset className="settings-block"><legend>Antes de enviar, alterar ou publicar</legend>
+          <fieldset className="settings-block"><legend>Autonomia</legend>
             <div className="settings-choices single">
-              <label className="settings-choice"><input type="radio" name="external_autonomy" checked={!autonomy} disabled={autonomyBusy} onChange={() => void chooseAutonomy(false)} />
-                <strong>Pedir minha aprovação</strong><small>Padrão. {bot.name} mostra um cartão no chat e espera o seu toque.</small></label>
-              <label className="settings-choice"><input type="radio" name="external_autonomy" checked={autonomy} disabled={autonomyBusy} onChange={() => void chooseAutonomy(true)} />
-                <strong>Fazer sozinho</strong><small>Envia, altera e publica sem confirmar cada ação.</small></label>
+              {autonomyOptions.map(level => <label key={level} className="settings-choice">
+                <input type="radio" name="autonomy" checked={autonomy === level} disabled={autonomyBusy} onChange={() => void chooseAutonomy(level)} />
+                <strong>{autonomyLevels[level].label}{level === 'ask' && <span className="settings-tag">Padrão</span>}</strong><small>{autonomyLevels[level].hint}</small></label>)}
             </div>
+            <p className="settings-hint"><ShieldCheck size={14} aria-hidden="true" /> Em todos os níveis, pagar, apagar e mexer em arquivos ou programas do seu computador pedem confirmação.</p>
             {autonomyError && <p role="alert" className="form-error">{autonomyError}</p>}
           </fieldset>
           <section className="settings-block"><h3>Seu computador</h3>
