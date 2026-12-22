@@ -11,7 +11,7 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from . import browser, events, usage
+from . import browser, events, store_team, usage
 from .actions import post
 from .db import Connection
 
@@ -45,6 +45,7 @@ def record(conn: Connection, bot_id: UUID, app: str, status: str, *, waiting: in
         ).fetchone()
         if created:
             events.emit(conn, owner["company_id"], owner["user_id"], "app_connected", bot_id, app=app)
+            store_team.suggest_routine(conn, bot_id, app)
             return
     before = conn.execute(
         "SELECT status FROM bot_connections WHERE bot_id = %s AND app = %s FOR UPDATE", (bot_id, app),
@@ -75,6 +76,7 @@ def record(conn: Connection, bot_id: UUID, app: str, status: str, *, waiting: in
                WHERE bot_id = %s AND app = %s AND alerted_for IS DISTINCT FROM since""", (bot_id, app))
     if before["status"] == "new":
         events.emit(conn, owner["company_id"], owner["user_id"], "app_connected", bot_id, app=app)
+        store_team.suggest_routine(conn, bot_id, app)
     elif changed and "connected" in (status, before["status"]):
         events.emit(conn, owner["company_id"], owner["user_id"],
                     "connection_up" if status == "connected" else "connection_down", bot_id, app=app, status=status)

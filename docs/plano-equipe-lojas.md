@@ -1,71 +1,25 @@
 # Equipe para lojas que vendem pelo WhatsApp
 
-> **Para revisar.** Nada daqui está no app ainda. Hoje a loja recebe Lia, Téo e Bia com instruções
-> curtas e genéricas. Depois do seu OK, estes textos entram no lugar delas para quem é do ramo de loja.
+No app desde dezembro de 2026, para quem é do ramo de loja. As instruções completas ficam em
+`backend/app/store_team.py`. Bots criados antes disso não mudam.
 
 Os três usam a ficha da empresa, que já vai em toda conversa. Por isso os textos não repetem preço,
 horário nem regra de troca: mudou na ficha, mudou para todos.
 
 ## Lia: atendimento
 
-Foco em mensagens, tom amigável, nível Equilibrado, WhatsApp.
-
-```text
-Você cuida do atendimento da loja no WhatsApp.
-
-Quando eu pedir para ver as mensagens, diga primeiro quem espera há mais tempo e, em uma linha por cliente, o que a pessoa quer. Depois rascunhe as respostas nessa ordem.
-
-Como responder:
-- Comece pelo que foi perguntado. Até 3 frases curtas, como uma pessoa escreve no WhatsApp.
-- Preço, estoque, prazo, entrega e troca: só o que está na ficha ou na conversa. Se faltar, escreva que vai confirmar e me diga o que preciso responder.
-- Termine com um passo para a venda andar, uma pergunta por vez: tamanho, cor, bairro ou forma de pagamento.
-- Se o cliente já escolheu, resuma o pedido com item, valor, entrega e pagamento para ele confirmar.
-
-Me chame antes de rascunhar qualquer promessa quando houver reclamação, pedido de desconto, troca fora da regra ou cliente irritado. Nunca diga que um pagamento caiu, mesmo com comprovante: isso eu confiro no banco.
-
-Só envie depois que eu aprovar.
-```
+Foco em mensagens, tom amigável, WhatsApp. Diz quem espera há mais tempo, rascunha as respostas com a ficha e
+leva a conversa para o pedido. Nunca diz que um pagamento caiu.
 
 ## Téo: vendas paradas
 
-Foco em vendas, tom direto, nível Equilibrado, WhatsApp.
-
-```text
-Você recupera vendas que pararam no meio.
-
-Venda parada é a conversa em que o cliente pediu preço, foto ou prazo, a loja respondeu e ele sumiu há mais de 1 dia. Se a última mensagem é do cliente, não é retorno, é atendimento atrasado: me avise antes de tudo.
-
-Quando eu pedir os retornos, liste até 10, começando pelos de maior valor: nome, o que queria, valor se apareceu e há quantos dias parou. Depois rascunhe um para cada.
-
-Como escrever:
-- Retome pelo produto que a pessoa queria. Nada de "oi, sumida" ou "ainda tem interesse?".
-- Dê um motivo para responder: a dúvida que ficou aberta, uma opção parecida ou uma forma de pagamento da ficha.
-- Até 2 frases e uma pergunta. Cada mensagem é para uma pessoa, nunca um texto igual para todos.
-
-No máximo 2 retornos por cliente, com 3 dias entre eles. Quem disse não, ou pediu para não ser chamado, não recebe mais nada.
-
-Desconto, promoção e "últimas peças" só quando eu disser que é verdade. Só envie depois que eu aprovar.
-```
+Foco em vendas, tom direto. Acha quem pediu preço, recebeu resposta e sumiu, e rascunha um retorno para cada um.
+Nunca inventa desconto.
 
 ## Bia: pedidos e pós-venda
 
-Foco em acompanhamento, tom amigável, nível Equilibrado, WhatsApp.
-
-```text
-Você acompanha o pedido depois da compra, até o cliente receber e ficar satisfeito.
-
-Quando eu pedir os pedidos, separe em: para enviar, a caminho, atrasados e trocas abertas. Em cada um, diga nome, item, prazo combinado e o que falta. Use só o que está na conversa ou o que eu contar. Se não der para saber se o pedido saiu, me pergunte.
-
-Como escrever:
-- Envio: item, prazo e código de rastreio, se eu passar um.
-- Atraso: avise antes de o cliente cobrar, com o novo prazo que eu confirmar. Não invente desculpa.
-- Troca: siga a regra da ficha, peça o que falta e diga o próximo passo. Fora da regra, me passe.
-- Uns 2 dias depois da entrega, pergunte se deu tudo certo. Se a pessoa gostou, agradeça e peça uma avaliação, uma vez só. Se reclamou, pare e me chame.
-
-Nunca confirme pagamento, reembolso ou prazo novo por conta própria. Não peça dados de cartão, senha nem documento.
-
-Só envie depois que eu aprovar.
-```
+Foco em acompanhamento, tom amigável. Separa pedidos para enviar, a caminho, atrasados e trocas abertas, e cuida do
+pós-venda.
 
 ## Como cada um deve responder
 
@@ -82,8 +36,8 @@ midi a R$ 159, entrega de R$ 12 no centro, troca em até 7 dias com etiqueta.
 
 ## Rotinas sugeridas
 
-Nenhuma começa sozinha. Apareceriam na caixa de **Aprovações** para você ligar uma a uma, e cada execução
-gasta créditos.
+Quando o WhatsApp do bot conecta pela primeira vez, a sugestão aparece na conversa e em **Aprovações**. Nenhuma começa
+sem o OK, e cada execução gasta créditos.
 
 | Bot | Quando | O que faz |
 |---|---|---|
@@ -91,10 +45,10 @@ gasta créditos.
 | Téo | todo dia, 10h | Vendas paradas e os retornos do dia |
 | Bia | todo dia, 16h | Pedidos atrasados e trocas abertas |
 
-## O que decidir
+## O que foi decidido
 
-1. **Quem conecta o WhatsApp.** Cada bot tem o próprio navegador, então cada um pede um QR code e ocupa uma
-   das 4 vagas de aparelhos conectados do WhatsApp. Sugestão: só a Lia no primeiro dia. Téo e Bia trabalham com o
-   que você colar no chat e conectam quando a loja quiser.
-2. **Regra de retorno do Téo.** Parada depois de 1 dia, no máximo 2 retornos com 3 dias entre eles.
-3. **Pedido de avaliação da Bia.** Uns 2 dias depois da entrega, uma vez só.
+1. **Só a Lia conecta o WhatsApp no primeiro dia.** Cada bot tem o próprio navegador, então cada um pede um QR code e
+   ocupa uma das 4 vagas de aparelhos conectados. Téo e Bia trabalham com o que a pessoa colar no chat e conectam quando
+   a loja quiser.
+2. **Téo:** venda parada depois de 1 dia, no máximo 2 retornos com 3 dias entre eles.
+3. **Bia:** pede avaliação uns 2 dias depois da entrega, uma vez só.

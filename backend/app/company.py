@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from . import store_team
 from .db import Connection
 from .providers import LLMProvider, MockProvider, ProviderError, loose_json, normalize
 from .templates import BotInput
@@ -186,10 +187,7 @@ TEAM = {
         role="Pedidos e pós-venda", why="Acompanha pedidos, entregas e trocas até o cliente receber.", picked=True,
         bot=BotInput(
             name="Bia", focus="followup", tone="friendly", color="violet", shape="flower",
-            default_plugins=["whatsapp"],
-            instructions="Acompanhe os pedidos fechados até a entrega. Aponte pedido parado, entrega atrasada e troca "
-            "sem resposta, e rascunhe a mensagem para o cliente. Depois da entrega, prepare um pós-venda curto. "
-            f"{NEVER_INVENT} Não prometa prazo, troca ou devolução fora da ficha. Só envie depois que eu aprovar.",
+            instructions=store_team.INSTRUCTIONS["orders"],
         ),
     ),
     "finance": Suggestion(
@@ -223,7 +221,8 @@ def suggest_team(profile: CompanyProfile, taken: set[str]) -> list[Suggestion]:
     words = normalize(f"{profile.segment} {profile.about}")
     health = HEALTH.search(words) is not None
     booked = health or BOOKED.search(words) is not None
-    if STORE.search(normalize(profile.segment)):
+    store = STORE.search(normalize(profile.segment)) is not None
+    if store:
         order = ["service", "sales", "orders", "finance"]
     elif booked:
         order = ["service", "schedule", "finance", "sales"]
@@ -235,6 +234,10 @@ def suggest_team(profile: CompanyProfile, taken: set[str]) -> list[Suggestion]:
         if item.bot.name.casefold() in taken:
             continue
         item.picked = position < 3
+        if store and key in store_team.INSTRUCTIONS:
+            item.bot.instructions = store_team.INSTRUCTIONS[key]
+            # Só a Lia começa no WhatsApp: cada bot pede o próprio QR code e ocupa um aparelho conectado.
+            item.bot.default_plugins = ["whatsapp"] if key == "service" else []
         if health and key in {"service", "schedule"}:
             item.bot.instructions += HEALTH_RULE
         team.append(item)

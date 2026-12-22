@@ -1419,7 +1419,7 @@ def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
             user.company_id,
             user.id,
             payload.name,
-            bot_skills.augment_instructions(
+            bot_skills.stored_instructions(
                 payload.name, payload.instructions, payload.focus,
                 explicit_ids=list(payload.skills) if payload.skills else None,
             ),
