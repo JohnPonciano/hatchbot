@@ -23,6 +23,7 @@ def process_one(conn: Connection) -> bool:
                JOIN companies c ON c.id = t.company_id
                WHERE t.status = 'pending' AND t.run_at <= clock_timestamp()
                  AND u.disabled_at IS NULL AND c.suspended_at IS NULL
+                 AND NOT company_closed(c.plan_status, c.trial_ends_at)
                  AND (NOT c.is_demo OR %s)
                ORDER BY t.run_at, t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED""",
             (demo_mode(),),
@@ -93,6 +94,7 @@ def process_routine(conn: Connection, checks: Checks | None = None) -> bool:
                LEFT JOIN bots b ON b.id = c.bot_id
                WHERE r.active AND r.next_run_at <= clock_timestamp()
                  AND u.disabled_at IS NULL AND company.suspended_at IS NULL
+                 AND NOT company_closed(company.plan_status, company.trial_ends_at)
                  AND (NOT company.is_demo OR %s)
                  AND (r.action <> 'check_computer'
                       OR (%s AND c.bot_id IS NOT NULL AND NOT c.bot_id = ANY(%s::uuid[])))

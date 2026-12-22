@@ -22,6 +22,7 @@ import { modeText } from './Credits'
 import { PlatformView } from './Platform'
 import { DesktopPairView } from './DesktopPair'
 import { SystemBanners } from './SystemBanners'
+import { PlanScreen } from './Trial'
 import { ApprovalCard, ShowCardView, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
 import { BotActionsMenu, DeleteBotDialog } from './BotActions'
@@ -1229,6 +1230,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [notices, setNotices] = useState<Notice[] | null>(null)
   const [alerts, setAlerts] = useState(0)
+  const [plan, setPlan] = useState(!!user.closed && !user.company_access)
   const [today, setToday] = useState<Today | null>(null)
   const [queue, setQueue] = useState<ApprovalPage | null>(null)
   const approvals = queue?.total ?? 0
@@ -1582,7 +1584,8 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     openBot(created.id)
   }
 
-  const welcoming = welcome ?? (bots?.length === 0 && !user.space && !user.company_access && !user.impersonated_by && !welcomeSkipped(user))
+  if (plan) return <PlanScreen user={user} back={() => setPlan(false)} logout={() => void logoutDevice().catch(report)} />
+  const welcoming = welcome ?? (!user.closed && bots?.length === 0 && !user.space && !user.company_access && !user.impersonated_by && !welcomeSkipped(user))
   if (welcoming && !hatching) {
     return <Welcome user={user} onFinish={finishHatch} onSingle={() => setHatching(true)}
       onTeam={created => { setWelcome(true); setBots(current => [...(current ?? []), ...created]) }} />
@@ -1622,7 +1625,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       const view = page ?? active
       setScrolledView(target.scrollTop > 24 ? view : current => (current === view ? null : current))
     }}>
-      <SystemBanners user={user} />
+      <SystemBanners user={user} openPlan={() => setPlan(true)} />
       {creditStatus && creditStatus.mode === 'normal' && creditStatus.warning !== null && !creditDismissed && <div className="credit-alert" role="alert">
         <Gauge size={16} />
         <span>{creditStatus.warning >= 100

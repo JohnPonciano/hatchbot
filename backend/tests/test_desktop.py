@@ -1,5 +1,6 @@
 """App desktop: pareamento de computador, relay de comandos e status do bot."""
 
+import time
 import threading
 
 import pytest
@@ -209,6 +210,11 @@ def test_paused_machine_is_skipped_everywhere(database):  # noqa: F811
         ws.send_json({"kind": "capabilities", "capabilities": {
             "shell": True, "screen": False, "clipboardRead": False,
             "workspaceCount": 1, "paused": True}})
+        # O servidor recebe o aviso em outra thread: espera ele chegar antes de conferir.
+        limit = time.monotonic() + 5
+        while not desktop_module.hub.capabilities(machine["id"]).get("paused"):
+            assert time.monotonic() < limit, "o aviso de pausa não chegou"
+            time.sleep(0.01)
         assert desktop_module.machine_for_owner(UUID(me["id"])) is None
         assert desktop_module.machine_for_bot(UUID(bot_id)) is None
         assert desktop_module.specs_for_owner(UUID(me["id"]), UUID(bot_id)) == []

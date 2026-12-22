@@ -6,6 +6,7 @@ import type { ApprovedSignup, PlatformCompanyDetail, User, WorkspaceRole } from 
 import { Columns, HorizontalBars } from './PlatformOverview'
 import { actions, ago, ApprovedNotice, day, money, number, when } from './PlatformShared'
 import type { Run } from './PlatformShared'
+import { CompanyBilling } from './PlatformBilling'
 
 const monthName = new Intl.DateTimeFormat('pt-BR', { month: 'short', timeZone: 'UTC' })
 const monthLong = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
@@ -176,6 +177,8 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
           {data.consumption.tiers.length > 0 && <div><h4>Por nível e origem (30 dias)</h4>
             <HorizontalBars rows={data.consumption.tiers.map(row => ({ label: tierLabel(row.label), value: row.credits, note: `${row.uses}×` }))} /></div>}
         </section>
+
+        <CompanyBilling key={`${data.id}${data.plan_status}${data.trial_ends_at}${data.payment_link}`} company={data} run={run} />
 
         <section className="platform-drawer-section">
           <h3>Pessoas</h3>

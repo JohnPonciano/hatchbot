@@ -336,6 +336,63 @@ const journeys = {
     await dot.button('Conferindo…').or(dot.page.getByText('Desconectado desde')).first().waitFor()
   },
 
+  async trial(dot) {
+    // Empresa em teste: avisa no fim, vira modo leitura e volta quando a Plataforma libera.
+    const tag = unique('teste').toLowerCase()
+    const email = `rosa-${tag}@demo.local`
+    const company = dot.sql(`WITH c AS (INSERT INTO companies (id, name, allow_external_ai, is_demo, plan_status, trial_ends_at, payment_link)
+               VALUES (gen_random_uuid(), 'Loja ${tag}', true, true, 'trial', now() + interval '60 hours', '00020126PIXDEEXEMPLO') RETURNING id)
+             INSERT INTO users (id, company_id, email, name, password_hash, role)
+             SELECT gen_random_uuid(), c.id, '${email}', 'Rosa', u.password_hash, 'admin' FROM c, users u WHERE u.email = 'ana@demo.local'
+             RETURNING company_id`).split('\n')[0]
+    await dot.login(email)
+    await dot.page.getByText('Seu teste acaba em 3 dias').waitFor()
+    await dot.send('oi')
+    await dot.shot('aviso')
+    await dot.button('Continuar com o ZaiZai').click()
+    dot.check(await dot.page.getByLabel('Pix copia e cola').inputValue() === '00020126PIXDEEXEMPLO', 'o Pix não apareceu')
+    await dot.shot('pagar-antes')
+    dot.sql(`UPDATE companies SET trial_ends_at = now() - interval '1 minute' WHERE id = '${company}'`)
+    await dot.button('Atualizar').click()
+    await dot.page.getByRole('heading', { name: 'Seu teste acabou.' }).waitFor()
+    await dot.page.setViewportSize({ width: 390, height: 844 })
+    await dot.shot('acabou-celular')
+    await dot.page.setViewportSize({ width: 1280, height: 800 })
+    await dot.button('Ver minhas conversas').click()
+    await dot.log.getByText('oi', { exact: true }).first().waitFor()
+    await dot.page.getByText('Modo leitura').waitFor()
+    await dot.page.getByRole('textbox', { name: 'Mensagem' }).fill('ainda funciona?')
+    await dot.button('Enviar mensagem').click()
+    await dot.page.getByText('O período de teste acabou').first().waitFor()
+    dot.check(dot.sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id
+      WHERE c.company_id = '${company}' AND m.content = 'ainda funciona?'`) === '0', 'gravou mensagem em modo leitura')
+    await dot.shot('leitura')
+    // Outra janela: a Plataforma confirma o pagamento.
+    const support = await dot.page.context().browser().newContext({ viewport: { width: 1280, height: 900 } })
+    const page = await support.newPage()
+    page.setDefaultTimeout(TIMEOUT)
+    await page.goto(dot.base)
+    await page.getByRole('textbox', { name: 'E-mail' }).fill('ana@demo.local')
+    await page.getByRole('textbox', { name: 'Senha' }).fill('dot-demo-local')
+    await page.getByRole('button', { name: 'Entrar no ZaiZai' }).click()
+    await page.getByRole('button', { name: 'Pular por agora' }).or(page.getByRole('button', { name: 'Entendi' })).click()
+    await page.locator('button.rail-user').click()
+    await page.getByRole('menuitem', { name: 'Plataforma' }).click()
+    await page.getByRole('button', { name: 'Empresas' }).or(page.getByRole('tab', { name: 'Empresas' })).first().click()
+    await page.getByRole('button', { name: `Loja ${tag}` }).click()
+    const billing = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Teste e pagamento' }) }).last()
+    await billing.getByLabel('Situação').selectOption('active')
+    await billing.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: `${dot.folder}/plataforma.png` })
+    await billing.getByRole('button', { name: 'Salvar teste e pagamento' }).click()
+    await billing.getByText('Agora: ativa.').waitFor()
+    await support.close()
+    await dot.page.reload()
+    await dot.send('voltou?')
+    dot.check(!(await dot.page.getByText('Modo leitura').isVisible()), 'continuou em modo leitura')
+    dot.check(dot.sql(`SELECT plan_status FROM companies WHERE id = '${company}'`) === 'active', 'a empresa não foi ativada')
+  },
+
   async tasks(dot) {
     await dot.login('bruno@demo.local')
     const pending = () => Number(dot.sql(

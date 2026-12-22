@@ -166,7 +166,8 @@ def services() -> dict[str, Any]:
 def company(conn: Connection, company_id: UUID, timezone: str) -> dict[str, Any]:
     info = conn.execute(
         """SELECT id, name, notes, is_demo, created_at, suspended_at, monthly_credits,
-                  allow_external_ai, plan, extra_bots, extra_seats, extra_machines
+                  allow_external_ai, plan, extra_bots, extra_seats, extra_machines,
+                  plan_status, trial_ends_at, payment_link
            FROM companies WHERE id = %s""",
         (company_id,),
     ).fetchone()

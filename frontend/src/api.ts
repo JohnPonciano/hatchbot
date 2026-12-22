@@ -1,5 +1,5 @@
 import { openSpace, rememberSpace } from './openSpace'
-export interface User {
+export type PlanStatus = 'trial' | 'active' | 'past_due' | 'cancelled'; export interface User {
   id: string
   company_id?: string
   company: string
@@ -15,7 +15,7 @@ export interface User {
   company_access?: boolean
   /** Entrou com senha temporária do administrador: precisa criar a própria. */
   must_change_password?: boolean
-  has_team?: boolean; person_id?: string | null; space?: { id: string; name: string; can_manage: boolean } | null // espaço aberto: id é o do espaço
+  closed?: boolean; plan_status?: PlanStatus; trial_ends_at?: string | null; payment_link?: string; has_team?: boolean; person_id?: string | null; space?: { id: string; name: string; can_manage: boolean } | null // espaço aberto: id é o do espaço
 }
 
 export type WorkspaceRole = 'admin' | 'member'
@@ -700,7 +700,7 @@ export interface ReplyDraft {
 }
 
 export interface PlatformCompany {
-  id: string
+  id: string; plan_status: PlanStatus; trial_ends_at: string | null
   name: string
   is_demo: boolean
   created_at: string
@@ -882,7 +882,7 @@ export interface PlatformMember {
 }
 
 export interface PlatformCompanyDetail {
-  id: string
+  id: string; plan_status: PlanStatus; trial_ends_at: string | null; payment_link: string
   name: string
   notes: string
   is_demo: boolean

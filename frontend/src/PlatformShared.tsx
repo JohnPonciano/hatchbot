@@ -1,6 +1,6 @@
 import { Copy } from 'lucide-react'
 import { useState } from 'react'
-import type { ApprovedSignup } from './api'
+import type { ApprovedSignup, PlanStatus } from './api'
 
 export const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
 export const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -18,6 +18,7 @@ export const actions: Record<string, string> = {
   'company.suspended': 'Suspendeu a empresa',
   'company.reactivated': 'Reativou a empresa',
   'company.plan': 'Mudou a franquia',
+  'company.billing': 'Mudou o teste ou o pagamento',
   'company.access_started': 'Acessou a empresa como super admin',
   'credits.grant': 'Liberou créditos',
   'user.enabled': 'Reativou o usuário',
@@ -55,6 +56,12 @@ export const actions: Record<string, string> = {
   'settings.llm_timeout': 'Mudou o timeout da IA',
   'settings.credit_unit_usd': 'Mudou o custo por crédito',
   'settings.daily_cost_alert_usd': 'Mudou o aviso de custo diário',
+}
+
+/** Situação do teste ou do pagamento, em poucas palavras. */
+export function billingLabel({ plan_status: status, trial_ends_at: end }: { plan_status: PlanStatus; trial_ends_at: string | null }): string {
+  if (status === 'trial' && end) return new Date(end) > new Date() ? `teste até ${day.format(new Date(end))}` : `teste acabou em ${day.format(new Date(end))}`
+  return status === 'past_due' ? 'pagamento atrasado' : status === 'cancelled' ? 'cancelada' : 'ativa'
 }
 
 /** "há 5 min", "há 3 dias"... para a última atividade. */

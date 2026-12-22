@@ -16,7 +16,7 @@ from uuid import UUID
 
 from pydantic import StringConstraints, field_validator
 
-from . import platform
+from . import platform, trial
 from .db import Connection
 from .enterprise import Email, EnterpriseInput, InviteInput, create_workspace, issue_invite
 from .enterprise import audit as workspace_audit
@@ -144,6 +144,7 @@ def approve(
     # Aprovar cria uma empresa nova: o e-mail pode já ter conta em outra (login escolhe).
     name = (company or row["company"] or f"Empresa de {row['name']}")[:100]
     company_id = create_workspace(conn, name)
+    trial.start(conn, company_id)
     workspace_audit(conn, company_id, None, "workspace_created", name)
     invite = issue_invite(conn, company_id, None, InviteInput(email=row["email"], role="admin"))
     conn.execute(

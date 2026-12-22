@@ -12,7 +12,7 @@ import type {
 import { CompanyDrawer } from './PlatformCompany'
 import { ErrorsView } from './PlatformErrors'
 import { PlatformOverviewView } from './PlatformOverview'
-import { actions, ago, ApprovedNotice, day, downloadCsv, number, when } from './PlatformShared'
+import { actions, ago, ApprovedNotice, billingLabel, day, downloadCsv, number, when } from './PlatformShared'
 import type { Run } from './PlatformShared'
 
 type Tab = 'overview' | 'signups' | 'companies' | 'users' | 'errors' | 'announcements' | 'audit' | 'settings'
@@ -56,6 +56,7 @@ function CompanyRow({ company, run, open }: { company: PlatformCompany; run: Run
         <small>{company.plan && <span className="status-pill soon">{company.plan}</span>}{' '}
           {company.is_demo && <span className="platform-tag">demonstração</span>}
           {suspended && <span className="platform-tag danger">suspensa desde {day.format(new Date(company.suspended_at!))}</span>}
+          {company.plan_status !== 'active' && <span className={`platform-tag ${company.plan_status === 'trial' ? '' : 'danger'}`}>{billingLabel(company)}</span>}
           {company.users} {company.users === 1 ? 'pessoa' : 'pessoas'} · {company.bots} bots · desde {day.format(new Date(company.created_at))}
           {company.last_activity ? ` · última atividade ${ago(company.last_activity)}` : ' · sem atividade'}</small>
       </div>

@@ -44,7 +44,7 @@ from . import (
     agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, cost_guard, credits, desktop, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
     signups, spaces,
     password_recovery,
-    templates, usage, voice, watch, workstation,
+    templates, trial, usage, voice, watch, workstation,
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
@@ -384,6 +384,11 @@ class User:
     company_access: bool = False
     # Montou a equipe pronta: o app abre no painel Hoje.
     has_team: bool = False
+    # Teste e pagamento (trial.py). closed: modo leitura.
+    plan_status: str = "active"
+    trial_ends_at: datetime | None = None
+    payment_link: str = ""
+    closed: bool = False
     # Com um espaço de trabalho aberto, id é o dono do espaço e person_id é a pessoa (spaces.py).
     person_id: UUID | None = None
     space: dict | None = None
@@ -420,11 +425,14 @@ def session_user(conn: Connection, dot_session: str | None) -> User:
                   (s.active_company_id IS NOT NULL) AS company_access,
                   u.must_change_password AND s.impersonator_id IS NULL AS must_change_password,
                   EXISTS (SELECT 1 FROM product_events e WHERE e.user_id = u.id AND e.type = 'team_hatched') AS has_team,
+                  t.plan_status, t.trial_ends_at, company_closed(t.plan_status, t.trial_ends_at) AS closed,
+                  CASE WHEN s.active_company_id IS NOT NULL OR u.role = 'admin' THEN t.payment_link ELSE '' END AS payment_link,
                   u.last_seen_at IS NULL OR u.last_seen_at < now() - interval '5 minutes'
                       AS stale
            FROM sessions s JOIN users u ON u.id = s.user_id
            JOIN companies c ON c.id = u.company_id
            LEFT JOIN companies ac ON ac.id = s.active_company_id
+           JOIN companies t ON t.id = COALESCE(ac.id, u.company_id)
            LEFT JOIN users i ON i.id = s.impersonator_id
            WHERE s.token_hash = %s AND s.expires_at > clock_timestamp()
              AND u.disabled_at IS NULL
@@ -1186,7 +1194,7 @@ def login(
     sessions.set_cookie(response, token)
     # Sobra de um "entrar como" anterior neste navegador não pode voltar por cima deste login.
     response.delete_cookie(ADMIN_SESSION_COOKIE)
-    return User(**row)
+    return session_user(conn, token)
 
 
 @router.get("/me")
@@ -2141,7 +2149,7 @@ def websocket_owner(token: str | None, origin: str | None, host: str | None, bot
             owned_bot(conn, user, bot_id)
         except HTTPException:
             return False
-    return True
+    return not user.closed or user.company_access
 
 
 APP_URLS = {app.id: app.url for app in browser.APPS}
@@ -2206,6 +2214,8 @@ def voice_call_setup(
             user = require_user(conn, token)
         except HTTPException:
             return "Sessão inválida. Entre de novo."
+        if user.closed:
+            return trial.CLOSED
         reason = voice.unavailable_reason(user.allow_external_ai)
         if reason:
             return reason
@@ -5020,6 +5030,7 @@ from .company_api import router as company_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
 from .inbox_api import router as inbox_router  # noqa: E402
 from .today_api import router as today_router  # noqa: E402
+from .trial_api import router as trial_router  # noqa: E402
 from .plugins_api import router as plugins_router  # noqa: E402
 from .push_api import router as push_router  # noqa: E402
 from .spaces_api import router as spaces_router  # noqa: E402
@@ -5031,4 +5042,5 @@ app.include_router(company_router)
 app.include_router(push_router)
 app.include_router(inbox_router)
 app.include_router(today_router)
+app.include_router(trial_router)
 app.include_router(spaces_router)
