@@ -16,6 +16,7 @@ export const editions: Edition[] = [
     id: '2026-12-equipe-no-mais', date: 'Dezembro de 2026',
     items: [
       { icon: UsersRound, title: 'Crie uma equipe inteira pelo +', text: 'Escolha um espaço, conte o que a equipe vai fazer e receba os bots prontos para aquele trabalho.', action: 'team', label: 'Criar equipe' },
+      { icon: Building2, title: 'Produto, serviço ou os dois', text: 'Diga na ficha o que a empresa vende. Os bots falam de orçamento e horário com quem presta serviço, e de entrega e troca com quem vende produto.', action: 'card', label: 'Abrir ficha', adminOnly: true },
       { icon: House, title: 'Lateral mais limpa', text: 'Hoje, Aprovações e a troca de espaço agora ficam no menu do seu nome. O número amarelo mostra o que espera o seu OK.' },
     ],
   },

@@ -2,8 +2,9 @@ import { request } from './api'
 import type { Bot, BotInput } from './api'
 
 /** Ficha da empresa: o que todos os bots, de todas as pessoas, sabem do negócio. */
+export type Sells = '' | 'products' | 'services' | 'both'
 export interface CompanyProfile {
-  segment: string; about: string; hours: string; contact: string; services: string; delivery: string; faq: string; tone: string; manager: string
+  sells: Sells;  segment: string; about: string; hours: string; contact: string; services: string; delivery: string; faq: string; tone: string; manager: string
 }
 export interface CompanyCard { profile: CompanyProfile; filled: boolean; can_edit: boolean }
 export interface TeamSuggestion { role: string; why: string; picked: boolean; bot: BotInput }
@@ -11,8 +12,8 @@ export interface TeamSuggestion { role: string; why: string; picked: boolean; bo
 export const companyApi = {
   card: () => request<CompanyCard>('/company/profile'),
   saveCard: (body: CompanyProfile) => request<void>('/company/profile', { method: 'PUT', body }),
-  draftCard: (site: string, notes: string) =>
-    request<CompanyProfile>('/company/profile/draft', { method: 'POST', body: { site, notes } }),
+  draftCard: (site: string, notes: string, sells: Sells) =>
+    request<CompanyProfile>('/company/profile/draft', { method: 'POST', body: { site, notes, sells } }),
   team: () => request<TeamSuggestion[]>('/company/team'),
   /** A mesma `key` devolve a equipe já criada: clique duplo ou conexão que caiu não duplica. */
   createTeam: (bots: BotInput[], key: string) =>

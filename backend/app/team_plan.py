@@ -22,6 +22,7 @@ WORK = {
     "service": r"atend|whatsapp|mensage|duvida|suporte|\bsac\b|responder",
     "sales": r"\bvend|orcament|\bleads?\b|proposta|prospec|comercial",
     "orders": r"pedido|entrega|\btrocas?\b|pos.?venda|envio",
+    "jobs": r"projeto|andamento|\bobras?\b|servicos? contratad|execucao",
     "schedule": r"agend|horario|consulta|marcar|reserva",
     "finance": r"financ|\bcontas?\b|boleto|planilha|\bpagar|receber|cobranc|nota fiscal",
 }

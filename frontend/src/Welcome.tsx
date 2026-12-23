@@ -5,8 +5,8 @@ import { errorMessage } from './api'
 import type { Bot, User } from './api'
 import { useBrowserStatus } from './BrowserPanel'
 import { companyApi } from './companyApi'
-import type { CompanyProfile, TeamSuggestion } from './companyApi'
-import { CompanyFields, emptyCompany } from './CompanyCard'
+import type { CompanyProfile, Sells, TeamSuggestion } from './companyApi'
+import { CompanyFields, SellsField, emptyCompany } from './CompanyCard'
 import { Creature } from './Egg'
 import { ConnectApps } from './Hatch'
 
@@ -16,6 +16,19 @@ const titles: Record<Step, string> = {
 }
 const MORNING = 'Abra o WhatsApp e me diga quem está esperando resposta e o que cada pessoa quer. '
   + 'Rascunhe as respostas com a ficha da empresa. Não envie nada.'
+
+const ownWords: Record<Sells, string> = {
+  '': 'Somos uma clínica de estética no centro.\nLimpeza de pele R$ 180\nSeg a sex, 9h às 18h',
+  products: 'Vendemos roupas femininas pelo WhatsApp.\nVestido midi R$ 159\nEntrega no centro R$ 12\nSeg a sáb, 9h às 18h',
+  services: 'Instalamos e limpamos ar-condicionado.\nLimpeza de split R$ 180\nInstalação sob orçamento\nSeg a sex, 8h às 18h',
+  both: 'Temos um pet shop com banho e tosa.\nBanho R$ 60\nRação 10 kg R$ 149\nSeg a sáb, 9h às 18h',
+}
+const customerAsks: Record<Sells, string> = {
+  '': 'Oi! Quanto custa e tem horário amanhã?',
+  products: 'Oi! Tem no tamanho M? Quanto fica com a entrega?',
+  services: 'Oi! Quanto fica o serviço e quando vocês conseguem vir?',
+  both: 'Oi! Quanto custa e tem horário amanhã?',
+}
 
 const skippedKey = (user: User) => `zaizai-boas-vindas:${user.id}`
 export const welcomeSkipped = (user: User) => localStorage.getItem(skippedKey(user)) !== null
@@ -83,7 +96,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
   })
 
   const read = () => run('read', async () => {
-    setCard(await companyApi.draftCard(site.trim(), notes.trim()))
+    setCard(await companyApi.draftCard(site.trim(), notes.trim(), card.sells))
     go('card')
   })
 
@@ -143,12 +156,13 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
         {step === 'source' && <form onSubmit={event => { event.preventDefault(); void read() }}>
           <h1>O que a sua empresa faz?</h1>
           <p>Cole o site e a ZaiZai preenche a ficha. Não tem site? Escreva do seu jeito, ou cole a tabela de preços.</p>
+          <SellsField value={card.sells} onChange={sells => setCard({ ...card, sells })} />
           <label className="hatch-label"><span>Site <small>opcional</small></span>
             <input className="hatch-input" inputMode="url" autoCapitalize="none" placeholder="suaempresa.com.br" maxLength={2000} autoFocus
               value={site} onChange={event => setSite(event.target.value)} /></label>
           <label className="hatch-label"><span>Com as suas palavras <small>opcional, se colou o site</small></span>
             <textarea rows={5} maxLength={8000} value={notes} onChange={event => setNotes(event.target.value)}
-              placeholder={'Somos uma clínica de estética no centro.\nLimpeza de pele R$ 180\nSeg a sex, 9h às 18h'} /></label>
+              placeholder={ownWords[card.sells]} /></label>
           <div className="hatch-actions">
             <button className="primary" disabled={!!busy || !(site.trim() || notes.trim())}>{busy ? 'Lendo…' : 'Preencher ficha'} <ArrowRight size={16} /></button>
             <button type="button" className="text-button" disabled={!!busy} onClick={() => go('card')}>Preencher à mão</button>
@@ -185,7 +199,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
           <h1>Mostre uma mensagem de cliente para {lead.name}.</h1>
           <p>Cole uma que você recebeu de verdade. {lead.name} escreve a resposta aqui, e nada é enviado.</p>
           <label className="hatch-label">Mensagem do cliente
-            <textarea rows={3} maxLength={2000} autoFocus required value={message} placeholder="Oi! Quanto custa e tem horário amanhã?"
+            <textarea rows={3} maxLength={2000} autoFocus required value={message} placeholder={customerAsks[card.sells]}
               onChange={event => { setMessage(event.target.value); setDraft('') }} /></label>
           {draft && <>
             <label className="hatch-label"><span>Resposta de {lead.name} <small>pode editar</small></span>

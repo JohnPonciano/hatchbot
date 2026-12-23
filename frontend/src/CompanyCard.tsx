@@ -3,11 +3,13 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { errorMessage } from './api'
 import { companyApi } from './companyApi'
-import type { CompanyProfile } from './companyApi'
+import type { CompanyProfile, Sells } from './companyApi'
 
-export const emptyCompany: CompanyProfile = { segment: '', about: '', hours: '', contact: '', services: '', delivery: '', faq: '', tone: '', manager: '' }
+export const emptyCompany: CompanyProfile = { sells: '', segment: '', about: '', hours: '', contact: '', services: '', delivery: '', faq: '', tone: '', manager: '' }
 
-const fields: { key: keyof CompanyProfile; label: string; example: string; max: number; rows?: number }[] = [
+type TextField = Exclude<keyof CompanyProfile, 'sells'>
+interface Field { key: TextField; label: string; example: string; max: number; rows?: number }
+const baseFields: Field[] = [
   { key: 'segment', label: 'Ramo', example: 'Ex.: loja de roupas femininas', max: 80 },
   { key: 'about', label: 'O que a empresa faz', example: 'Em uma ou duas frases', max: 600, rows: 2 },
   { key: 'services', label: 'Serviços ou produtos, com preço', example: 'Um por linha. Ex.: Vestido midi — R$ 189, do P ao GG', max: 3000, rows: 5 },
@@ -19,16 +21,41 @@ const fields: { key: keyof CompanyProfile; label: string; example: string; max: 
   { key: 'manager', label: 'Quem resolve o que o bot não sabe', example: 'Ex.: Rosa, dona da loja, (11) 90000-0000', max: 200 },
 ]
 
+/** A mesma ficha, com as perguntas de quem vende só produto ou só serviço. */
+const wording: Partial<Record<Sells, Partial<Record<TextField, Partial<Field>>>>> = {
+  products: { services: { label: 'Produtos, com preço' } },
+  services: {
+    segment: { example: 'Ex.: instalação de ar-condicionado' },
+    services: { label: 'Serviços, com preço', example: 'Um por linha. Ex.: Limpeza de split — R$ 180, leva 1 hora. Sem preço fixo? Escreva "sob orçamento".' },
+    contact: { example: 'Rua, bairro, telefone, Instagram. Atende só no local do cliente? Escreva aqui.' },
+    delivery: { label: 'Onde atende, pagamento e cancelamento', example: 'Ex.: até 20 km do centro, visita R$ 50. Pix ou cartão em 3x. Remarca até 24h antes.' },
+    faq: { example: 'Ex.: Tem garantia? 90 dias. Atende no sábado? Até as 13h.' },
+    manager: { example: 'Ex.: Rosa, responsável técnica, (11) 90000-0000' },
+  },
+}
+const sellsOptions: [Exclude<Sells, ''>, string][] = [['products', 'Produtos'], ['services', 'Serviços'], ['both', 'Os dois']]
+
+/** Decide a equipe sugerida e o jeito de todos os bots falarem com o cliente. */
+export function SellsField({ value, onChange }: { value: Sells; onChange: (value: Sells) => void }) {
+  return <fieldset className="company-sells"><legend>O que a empresa vende?</legend>
+    <div className="settings-pills">{sellsOptions.map(([id, label]) => <label key={id}>
+      <input type="radio" name="sells" checked={value === id} onChange={() => onChange(id)} /> {label}</label>)}</div>
+  </fieldset>
+}
+
 /** O que um cliente pergunta primeiro. Sem isso o bot não consegue rascunhar a resposta sozinho. */
-const essential: (keyof CompanyProfile)[] = ['services', 'hours', 'delivery']
+const essential: TextField[] = ['services', 'hours', 'delivery']
 
 /** Campos da ficha. Usados no primeiro acesso e na página do workspace. */
 export function CompanyFields({ value, onChange }: { value: CompanyProfile; onChange: (value: CompanyProfile) => void }) {
+  const fields = baseFields.map(field => ({ ...field, ...wording[value.sells]?.[field.key] }))
   const missing = fields.filter(field => essential.includes(field.key) && !value[field.key].trim())
-  const filled = fields.filter(field => value[field.key].trim()).length
+  const filled = fields.filter(field => value[field.key].trim()).length + (value.sells ? 1 : 0)
+  const total = fields.length + 1
   return <div className="company-fields">
-    <label className="company-progress"><span>{filled} de {fields.length} campos preenchidos</span>
-      <progress value={filled} max={fields.length} /></label>
+    <label className="company-progress"><span>{filled} de {total} campos preenchidos</span>
+      <progress value={filled} max={total} /></label>
+    <SellsField value={value.sells} onChange={sells => onChange({ ...value, sells })} />
     {fields.map(field => <label key={field.key} className="hatch-label">{field.label}
       {field.rows
         ? <textarea rows={field.rows} maxLength={field.max} placeholder={field.example} value={value[field.key]}

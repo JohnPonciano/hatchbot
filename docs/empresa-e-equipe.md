@@ -12,17 +12,26 @@ Quem entra sem nenhum bot passa por cinco etapas, e pode pular a qualquer moment
 
 Quem não administra a empresa começa na etapa 3. Depois disso, o `+` da lista de bots cria um bot ou outra equipe.
 
-| Ramo | Equipe sugerida |
+A etapa 1 pergunta também **o que a empresa vende**: produtos, serviços ou os dois. A resposta fica na ficha
+(`sells`), muda as perguntas dela e decide a equipe:
+
+| Vende | Equipe sugerida |
 |---|---|
-| Loja | Lia (atendimento), Téo (vendas), Bia (pedidos e pós-venda) |
-| Atende com hora marcada | Lia (atendimento), Bia (agenda), Nina (financeiro) |
-| Outros | Lia (atendimento), Téo (vendas), Nina (financeiro) |
+| Produtos | Lia (atendimento), Téo (vendas), Bia (pedidos e pós-venda) |
+| Serviços | Lia (atendimento), Téo (orçamentos), Davi (serviços em andamento) |
+| Serviços com hora marcada | Lia (atendimento), Bia (agenda), Nina (financeiro) |
+| Os dois | Lia (atendimento), Téo (vendas), Bia (pedidos e pós-venda) |
+| Os dois, com hora marcada | Lia (atendimento), Bia (agenda), Cora (pedidos e pós-venda) |
+| Não se sabe | Lia (atendimento), Téo (vendas), Nina (financeiro) |
 
-Na loja, cada bot tem instruções próprias, e só a Lia começa no WhatsApp. Os detalhes estão em
-[Equipe para lojas](plano-equipe-lojas.md).
+Quem não responde cai no que o ramo indica: "loja de roupas" é produto, "contabilidade" é serviço. Hora marcada sai
+sempre pelo ramo. A escolha é fixa por palavras, em `backend/app/company.py`, sem gastar créditos.
 
-Em saúde, Lia e Bia recebem a regra de não dar diagnóstico. A escolha é fixa por palavras do
-ramo, em `backend/app/company.py`, sem gastar créditos.
+Cada equipe tem instruções próprias, e só a Lia começa no WhatsApp. Os detalhes estão em
+[Equipe para lojas](plano-equipe-lojas.md) e [Equipe para serviços](plano-equipe-servicos.md). Quem vende os dois usa os
+textos da loja com um complemento para serviços.
+
+Em saúde, todos que falam com o paciente recebem a regra de não dar diagnóstico.
 
 ## Criar uma equipe pelo +
 
@@ -41,8 +50,11 @@ O código está em `backend/app/team_plan.py` (sugestão) e `backend/app/team_ap
 
 ## Ficha da empresa
 
-Ramo, descrição, horários, contato, serviços e preços, entrega e pagamento, dúvidas, jeito de falar
+O que vende, ramo, descrição, horários, contato, serviços e preços, entrega e pagamento, dúvidas, jeito de falar
 e quem resolve o que o bot não sabe. A tela mostra quantos campos já têm resposta. Fica em **Workspace → Ficha da empresa**. Todos leem, só administradores mudam.
+
+O que a empresa vende é a primeira linha que todo bot lê, também os que a pessoa criou sozinha. Com só serviços, eles
+falam de orçamento, horário e prazo, e não de estoque, frete ou troca.
 
 A ficha entra no contexto na hora da resposta, e não nas instruções de cada bot. Por isso uma
 mudança vale para todos os bots na mensagem seguinte. Campo vazio não entra, e o bot é instruído

@@ -508,8 +508,14 @@ def test_computer_tools_specs_and_rpc(database):  # noqa: F811
         ws.send_json({"kind": "capabilities", "capabilities": {
             "shell": True, "screen": False, "clipboardRead": False, "workspaceCount": 1}})
 
-        specs = desktop_module.specs_for_owner(UUID(me["id"]))
-        names = {spec.name for spec in specs}
+        # O servidor lê a mensagem em outra thread: espera ela chegar antes de conferir.
+        deadline = time.monotonic() + 5
+        while True:
+            specs = desktop_module.specs_for_owner(UUID(me["id"]))
+            names = {spec.name for spec in specs}
+            if "shell_exec" in names or time.monotonic() > deadline:
+                break
+            time.sleep(0.02)
         assert names >= {"fs_list", "fs_read", "fs_write", "shell_exec", "computer_info"}
         assert "clipboard_read" not in names  # permissão desligada no app
         assert all(spec.server == desktop_module.SERVER for spec in specs)

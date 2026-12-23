@@ -1,6 +1,6 @@
 # Equipe para lojas que vendem pelo WhatsApp
 
-No app desde dezembro de 2026, para quem é do ramo de loja. As instruções completas ficam em
+No app desde dezembro de 2026, para quem vende produtos. As instruções completas ficam em
 `backend/app/store_team.py`. Bots criados antes disso não mudam.
 
 Os três usam a ficha da empresa, que já vai em toda conversa. Por isso os textos não repetem preço,

@@ -2,6 +2,8 @@
 .welcome-body { flex: 1; width: min(100%, 640px); margin: 0 auto; padding: 4vh 24px 56px; }
 .welcome-body > .feedback { margin-bottom: 18px; }
 .company-fields { display: grid; gap: 14px; }
+.company-sells { margin: 0; padding: 0; border: 0; }
+.company-sells legend { margin-bottom: 8px; padding: 0; color: #bdbdbd; font-size: .84rem; }
 :is(.company-fields, .welcome-body) .hatch-label :is(input, textarea) { width: 100%; margin: 0; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised); color: var(--text); font: inherit; font-size: .95rem; line-height: 1.5; }
 :is(.company-fields, .welcome-body) .hatch-label textarea { resize: vertical; }
 :is(.company-fields, .welcome-body) .hatch-label :is(input, textarea):focus { border-color: #777; outline: none; }

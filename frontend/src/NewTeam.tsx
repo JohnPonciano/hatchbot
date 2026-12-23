@@ -12,7 +12,7 @@ const steps = ['place', 'work', 'team'] as const
 const titles = { place: 'Espaço', work: 'Trabalho', team: 'Equipe' }
 const ideas = [
   'Atender clientes no WhatsApp', 'Recuperar vendas paradas', 'Cuidar dos pedidos e das trocas',
-  'Organizar contas a pagar e a receber', 'Criar posts e campanhas',
+  'Confirmar e remarcar horários', 'Acompanhar serviços em andamento', 'Organizar contas a pagar e a receber', 'Criar posts e campanhas',
 ]
 
 /** O + da lateral: um bot, ou uma equipe em um espaço. Nada é criado antes do último passo. */
