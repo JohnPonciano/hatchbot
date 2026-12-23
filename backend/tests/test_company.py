@@ -176,14 +176,14 @@ def test_bots_know_the_company_name_even_with_an_empty_card(database):
         # Só o nome do cadastro não conta como ficha preenchida.
         assert seen["profile"]["name"] == me["company"] and seen["filled"] is False
         with connect() as conn:
-            told = memory.company_text(conn, me["company_id"])
+            told = memory.company_text(conn, me["company_id"], me["id"])
         assert f"Nome da empresa: {me['company']}." in told and "Não adivinhe" in told
         assert browser.put("/api/company/profile", json={**CLINIC, "name": "  "}).status_code == 422
         assert browser.put("/api/company/profile", json=CLINIC).status_code == 204
         assert browser.get("/api/me").json()["company"] == "Clínica Flor"
         assert other.get("/api/me").json()["company"] == neighbor["company"]
         with connect() as conn:
-            told = memory.company_text(conn, me["company_id"])
+            told = memory.company_text(conn, me["company_id"], me["id"])
         assert told.startswith("Nome da empresa: Clínica Flor.") and "Não adivinhe" not in told
         # Tela antiga sem o campo não apaga o nome.
         old = {key: value for key, value in CLINIC.items() if key != "name"}

@@ -80,6 +80,22 @@ def load(conn: Connection, company_id: UUID) -> CompanyProfile:
     return CompanyProfile(**{key: value for key, value in row.items() if value is not None}) if row else CompanyProfile()
 
 
+def load_card(conn: Connection, company_id: UUID, card_id: UUID | None) -> CompanyProfile | None:
+    """Uma ficha da empresa. Sem id, a principal; de outra empresa, nada."""
+    if card_id is None:
+        return load(conn, company_id)
+    row = conn.execute(
+        "SELECT profile FROM company_cards WHERE id = %s AND company_id = %s", (card_id, company_id)).fetchone()
+    return CompanyProfile(**row["profile"]) if row else None
+
+
+def load_for(conn: Connection, company_id: UUID, user_id: UUID) -> CompanyProfile:
+    """A ficha dos bots deste dono: a do espaço, se ele escolheu uma, ou a principal."""
+    row = conn.execute(
+        "SELECT card_id FROM team_spaces WHERE company_id = %s AND owner_id = %s", (company_id, user_id)).fetchone()
+    return (load_card(conn, company_id, row.get("card_id")) if row else None) or load(conn, company_id)
+
+
 def save(conn: Connection, company_id: UUID, user_id: UUID, profile: CompanyProfile) -> None:
     values = profile.model_dump(exclude={"name"})
     if profile.name:

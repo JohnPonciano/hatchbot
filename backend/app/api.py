@@ -2524,7 +2524,7 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
         if row is None:
             raise HTTPException(404, "Bot não encontrado.")
         owner = IntegrationOwner(user.company_id, user.id)
-        integration, card = load_integration(conn, owner), memory.company_text(conn, user.company_id)
+        integration, card = load_integration(conn, owner), memory.company_text(conn, user.company_id, user.id)
     profile = BotProfile(**{k: v for k, v in row.items() if k != "id"}).with_skills()
     try:
         page = browser.page_snapshot(bot_id)
@@ -5029,6 +5029,7 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
 
 # Depois das dependências acima, que estas rotas importam.
 from .company_api import router as company_router  # noqa: E402
+from .company_cards_api import router as cards_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
 from .inbox_api import router as inbox_router  # noqa: E402
 from .today_api import router as today_router  # noqa: E402
@@ -5038,13 +5039,6 @@ from .push_api import router as push_router  # noqa: E402
 from .spaces_api import router as spaces_router  # noqa: E402
 from .team_api import router as team_router  # noqa: E402
 
-app.include_router(router)
-app.include_router(plugins_router)
-app.include_router(files_router)
-app.include_router(company_router)
-app.include_router(push_router)
-app.include_router(inbox_router)
-app.include_router(today_router)
-app.include_router(trial_router)
-app.include_router(spaces_router)
-app.include_router(team_router)
+for item in (router, plugins_router, files_router, company_router, cards_router, push_router, inbox_router, today_router,
+             trial_router, spaces_router, team_router):
+    app.include_router(item)

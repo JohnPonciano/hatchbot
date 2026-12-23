@@ -162,7 +162,7 @@ def first_reply(payload: CustomerMessage, conn: DB, user: CurrentUser) -> dict:
     """O bot responde a uma mensagem colada, com a ficha da empresa. Nada é enviado ao cliente."""
     with conn.transaction():
         profile = bot_profile(conn, user, payload.bot_id).with_skills()
-        card = company.text(company.load(conn, user.company_id))
+        card = company.text(company.load_for(conn, user.company_id, user.id))
     context = DraftContext(
         bot=profile, url="", title="Mensagem de cliente", text=payload.message, note=payload.note, company=card,
     )

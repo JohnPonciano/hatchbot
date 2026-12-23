@@ -1,8 +1,3 @@
-import { Building2, Check } from 'lucide-react'
-import { useState } from 'react'
-import type { FormEvent } from 'react'
-import { errorMessage } from './api'
-import { companyApi } from './companyApi'
 import type { CompanyProfile, Sells } from './companyApi'
 
 export const emptyCompany: CompanyProfile = { name: '', sells: '', segment: '', about: '', hours: '', contact: '', services: '', booking: '', delivery: '', faq: '', tone: '', manager: '' }
@@ -64,9 +59,9 @@ export function CompanySummary({ value }: { value: CompanyProfile }) {
 /** O que um cliente pergunta primeiro. Sem isso o bot não consegue rascunhar a resposta sozinho. */
 const essential: TextField[] = ['services', 'hours', 'delivery']
 
-/** O mínimo para escolher a equipe: o que vende, o ramo e, para quem marca horário, as regras da agenda. */
+/** Preenchida o bastante para escolher a equipe. Pronta, ninguém pede de novo. */
 export const companyReady = (value: CompanyProfile) =>
-  !!value.name.trim() && !!value.sells && !!value.segment.trim() && !!value.services.trim() && (value.sells === 'products' || !!value.booking.trim())
+  !!value.name.trim() && !!value.sells && [value.segment, value.about, value.services].some(text => text.trim())
 
 /** Campos da ficha. Usados no primeiro acesso e na página do workspace. */
 export function CompanyFields({ value, required, onChange }: { value: CompanyProfile; required?: boolean; onChange: (value: CompanyProfile) => void }) {
@@ -90,41 +85,4 @@ export function CompanyFields({ value, required, onChange }: { value: CompanyPro
       Ainda falta: {missing.map(field => field.label.toLowerCase()).join('; ')}. Sem isso, os bots param e perguntam para você.
     </p>}
   </div>
-}
-
-/** Ficha na administração: carrega ao abrir, porque quase nunca é usada nesta página. */
-export function CompanyCardEditor() {
-  const [card, setCard] = useState<CompanyProfile | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [error, setError] = useState('')
-
-  async function run(action: () => Promise<void>) {
-    setBusy(true)
-    setError('')
-    try {
-      await action()
-    } catch (failure) {
-      setError(errorMessage(failure))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (card) void run(async () => { await companyApi.saveCard(card); setSaved(true) })
-  }
-
-  return <form className="bot-editor company-card" onSubmit={submit}>
-    <h2><Building2 size={18} /> Ficha da empresa</h2>
-    <p className="muted">Preços, horários e dúvidas que todos os bots, de todas as pessoas, usam para atender.</p>
-    {error && <p className="feedback" role="alert">{error}</p>}
-    {card ? <>
-      <CompanyFields value={card} onChange={value => { setCard(value); setSaved(false) }} />
-      {saved && <p className="integration-success" role="status"><Check size={16} /> Salvo. Os bots já usam na próxima mensagem.</p>}
-      <button className="primary" disabled={busy}>{busy ? 'Salvando…' : 'Salvar ficha'}</button>
-    </> : <button type="button" className="secondary" disabled={busy}
-      onClick={() => void run(async () => setCard((await companyApi.card()).profile))}>{busy ? 'Abrindo…' : 'Ver e editar ficha'}</button>}
-  </form>
 }

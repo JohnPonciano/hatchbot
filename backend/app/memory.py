@@ -50,13 +50,13 @@ def load_docs(conn: Connection, company_id: UUID, user_id: UUID) -> dict[str, st
         "SELECT kind, content FROM agent_docs WHERE company_id = %s AND user_id = %s",
         (company_id, user_id),
     ).fetchall()
-    return {row["kind"]: row["content"] for row in rows} | {"company": company_text(conn, company_id)}
+    return {row["kind"]: row["content"] for row in rows} | {"company": company_text(conn, company_id, user_id)}
 
 
-def company_text(conn: Connection, company_id: UUID) -> str:
+def company_text(conn: Connection, company_id: UUID, user_id: UUID) -> str:
     from . import company
 
-    return company.text(company.load(conn, company_id))
+    return company.text(company.load_for(conn, company_id, user_id))
 
 
 def curated(docs: dict[str, str]) -> str:

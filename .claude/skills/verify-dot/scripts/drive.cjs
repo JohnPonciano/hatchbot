@@ -5,7 +5,7 @@
    drive.cjs login bot               só as indicadas
    drive.cjs run caminho/passos.cjs  um roteiro seu: module.exports = async (dot) => { ... }
 */
-const { arrive, companyStep, needsName } = require('./arrive.cjs')
+const { arrive, companyStep, needsName, secondCard } = require('./arrive.cjs')
 const { chromium } = require('playwright')
 const { execFileSync } = require('node:child_process')
 const { mkdirSync, rmSync, writeFileSync } = require('node:fs')
@@ -215,7 +215,7 @@ const journeys = {
     await dot.page.setViewportSize({ width: 390, height: 844 })
     await dot.button('Abrir bots e atalhos').click()
     await dot.menu('Empresa')
-    await dot.button('Ver e editar ficha').click()
+    await dot.button(`Editar ficha ${tag}`).click()
     await dot.page.getByText('Os dois', { exact: true }).click()
     await dot.page.getByRole('textbox', { name: /Entrega, pagamento e trocas/ }).waitFor()
     await dot.page.getByRole('group', { name: 'O que a empresa vende?' }).scrollIntoViewIfNeeded()
@@ -327,13 +327,13 @@ const journeys = {
     await dot.page.waitForTimeout(400)
     await dot.shot('celular-espaco')
     await dot.button('Continuar').click()
-    await companyStep(dot, true)
     await dot.page.getByRole('textbox', { name: 'Trabalho da equipe' }).fill('Organizar as contas a pagar')
     await dot.button('Montar equipe').click()
     await dot.button('Criar 1 bot').click()
     await dot.page.getByRole('region', { name: 'Conversa com Nina' }).waitFor()
     await dot.log.getByText('Organizar as contas a pagar').waitFor()
     dot.check(count('team_spaces x') === '1' && count('bots x') === '3', 'a equipe não foi para o espaço existente')
+    await secondCard(dot, `Loja ${tag}`)
   },
 
   async spaces(dot) {

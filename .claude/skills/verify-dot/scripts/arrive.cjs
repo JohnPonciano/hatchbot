@@ -31,16 +31,10 @@ exports.needsName = async dot => {
   await name.fill(registered)
 }
 
-/** Etapa da empresa ao criar uma equipe: sem a ficha não passa; com ela, só confere. */
-exports.companyStep = async (dot, filled = false) => {
-  if (filled) {
-    await dot.page.getByText('Vestido midi R$ 189').waitFor()
-    await dot.page.waitForTimeout(400)
-    await dot.shot('confere')
-    return button(dot.page, 'Está certo').click()
-  }
+/** Etapa da empresa ao criar uma equipe: sem a ficha não passa. */
+exports.companyStep = async dot => {
   await dot.page.getByRole('heading', { name: 'Conte sobre a empresa.' }).waitFor()
-  await button(dot.page, 'Está certo').click()
+  await button(dot.page, 'Salvar e continuar').click()
   dot.check(await dot.page.getByRole('radio', { name: 'Serviços' }).evaluate(input => !input.checkValidity()), 'passou sem dizer o que a empresa vende')
   await dot.page.getByText('Serviços', { exact: true }).click()
   await dot.page.getByRole('textbox', { name: /Regras da agenda/ }).waitFor()
@@ -49,5 +43,40 @@ exports.companyStep = async (dot, filled = false) => {
   await dot.page.getByText('Produtos', { exact: true }).click()
   await dot.page.getByRole('textbox', { name: 'Ramo' }).fill('Loja de roupas')
   await dot.page.getByRole('textbox', { name: /Produtos, com preço/ }).fill('Vestido midi R$ 189')
-  await button(dot.page, 'Está certo').click()
+  await button(dot.page, 'Salvar e continuar').click()
+}
+
+/** Com a ficha pronta, a equipe nova só escolhe: a que existe ou outra. Todas aparecem em Empresa. */
+exports.secondCard = async (dot, main) => {
+  await button(dot.page, 'Abrir bots e atalhos').click()
+  await dot.button('Chocar novo bot').click()
+  await dot.button(/^Uma equipe/).click()
+  await dot.page.getByRole('textbox', { name: 'Nome do espaço' }).fill('Clínica')
+  await button(dot.page, 'Continuar').click()
+  const options = dot.page.getByRole('group', { name: 'Ficha da equipe' })
+  await options.locator('[aria-pressed=true]', { hasText: main }).waitFor()
+  dot.check(await dot.page.getByRole('textbox').count() === 0, 'pediu para preencher de novo uma ficha pronta')
+  await dot.page.waitForTimeout(400)
+  await dot.shot('fichas')
+  await dot.button(/^Nova ficha/).click()
+  await dot.page.getByRole('textbox', { name: 'Nome da empresa' }).fill('Clínica Sol')
+  await dot.page.getByText('Serviços', { exact: true }).click()
+  await dot.page.getByRole('textbox', { name: 'Ramo' }).fill('Clínica de estética')
+  await button(dot.page, 'Salvar e continuar').click()
+  await dot.page.getByRole('textbox', { name: 'Trabalho da equipe' }).fill('Atender clientes no WhatsApp')
+  await button(dot.page, 'Montar equipe').click()
+  await button(dot.page, 'Criar 1 bot').click()
+  await dot.page.getByRole('region', { name: 'Conversa com Lia' }).waitFor()
+  const lia = dot.sql(`SELECT count(*) FROM bots b JOIN team_spaces t ON t.owner_id = b.user_id JOIN company_cards k ON k.id = t.card_id
+    JOIN companies c ON c.id = t.company_id WHERE c.name = '${main}' AND k.profile->>'name' = 'Clínica Sol' AND b.instructions NOT LIKE '%da loja%'`)
+  dot.check(lia === '1', 'a Lia da clínica nasceu com outra ficha ou com texto de loja')
+  await button(dot.page, 'Abrir bots e atalhos').click()
+  await dot.menu('Empresa')
+  await dot.button(`Editar ficha ${main}`).waitFor()
+  await dot.page.waitForTimeout(400)
+  await dot.shot('todas-as-fichas')
+  await dot.button('Editar ficha Clínica Sol').click()
+  await dot.page.getByRole('textbox', { name: 'Horário de atendimento' }).fill('Seg a sex, 9h às 18h')
+  await button(dot.page, 'Salvar ficha').click()
+  await dot.page.getByText('Salvo. Os bots já usam na próxima mensagem.').waitFor()
 }

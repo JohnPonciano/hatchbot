@@ -443,7 +443,7 @@ class Run:
             return "stopped", ""
         provider = job.provider_factory()
         with self.conn.transaction():
-            card = memory.company_text(self.conn, job.company_id)
+            card = memory.company_text(self.conn, job.company_id, job.user_id)
         if opening and job.start_url and self.act(
             {"do": "navigate", "url": job.start_url}, f"Abrindo {host_of(job.start_url)}"
         ) == "stopped":
