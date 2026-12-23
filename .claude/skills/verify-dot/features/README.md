@@ -25,7 +25,8 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 | Teste e pagamento | faixa no topo, ou sozinha quando o teste acaba | [Fim do teste](trial.md) |
 | Aprovações | menu da conta | [Caixa de aprovações](approvals.md) |
 | Tarefas | menu da conta → `Tarefas` | [Agendar uma checagem](tasks.md) |
-| Criação de bot | `Chocar novo bot`, o `+` da lateral | [Criar um bot](bot.md) |
+| Criação de bot | `Chocar novo bot`, o `+` da lateral → `Um bot` | [Criar um bot](bot.md) |
+| Criação de equipe | `+` da lateral → `Uma equipe` | [Criar uma equipe](team.md) |
 | Configurações do bot | nome do bot, no topo da conversa | [Configurar um bot](settings.md) |
 | Subagentes | conversa de um bot | [Dividir uma pesquisa](subagents.md) |
 | Pedido de acesso | conversa de um bot | [Conectar e autorizar no chat](access.md) |

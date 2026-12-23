@@ -67,10 +67,8 @@ async function session(context, name) {
     },
     async hatch(name) {
       await button('Chocar novo bot').click()
-      const alone = button('Criar um bot do zero')
       const field = page.getByRole('textbox', { name: 'Nome do bot' })
-      await field.or(alone).waitFor()
-      if (await alone.isVisible()) await alone.click()
+      await button(/^Um bot/).click()
       await field.or(button('Começar')).waitFor()
       if (!await field.isVisible()) await button('Começar').click()
       await field.fill(name)
@@ -213,6 +211,61 @@ const journeys = {
     const pct = () => dot.sql(`SELECT auto_advanced_pct FROM companies WHERE name = '${tag}'`)
     for (let i = 0; i < 30 && pct() !== '35'; i++) await dot.page.waitForTimeout(100)
     dot.check(pct() === '35', `o teto ficou em ${pct()}`)
+  },
+
+  async team(dot) {
+    // O + cria uma equipe: primeiro em um espaço novo, depois mais um bot no espaço que já existe.
+    const tag = unique('eq').toLowerCase()
+    const email = `rosa-${tag}@demo.local`
+    dot.sql(`WITH c AS (INSERT INTO companies (id, name, allow_external_ai, is_demo)
+               VALUES (gen_random_uuid(), 'Loja ${tag}', true, true) RETURNING id)
+             INSERT INTO users (id, company_id, email, name, password_hash, role)
+             SELECT gen_random_uuid(), c.id, p.login || '-${tag}@demo.local', p.name, u.password_hash, p.role FROM c, users u,
+               (VALUES ('rosa', 'Rosa', 'admin'), ('caio', 'Caio', 'member')) p (login, name, role) WHERE u.email = 'ana@demo.local'`)
+    const count = what => dot.sql(`SELECT count(*) FROM ${what} JOIN companies c ON c.id = x.company_id WHERE c.name = 'Loja ${tag}'`)
+    await dot.login(email)
+    await dot.button('Chocar novo bot').click()
+    await dot.button(/^Uma equipe/).waitFor()
+    await dot.page.waitForTimeout(400)
+    await dot.shot('escolha')
+    await dot.button(/^Uma equipe/).click()
+    await dot.page.getByRole('textbox', { name: 'Nome do espaço' }).fill('Balcão')
+    await dot.page.getByRole('checkbox', { name: /Caio/ }).check()
+    await dot.page.waitForTimeout(400)
+    await dot.shot('espaco')
+    await dot.button('Continuar').click()
+    await dot.button('Atender clientes no WhatsApp').click()
+    await dot.button('Recuperar vendas paradas').click()
+    await dot.page.waitForTimeout(400)
+    await dot.shot('trabalho')
+    await dot.button('Montar equipe').click()
+    await dot.page.getByRole('group', { name: 'Bots da equipe' }).getByText('Téo').waitFor()
+    await dot.page.waitForTimeout(400)
+    await dot.shot('equipe')
+    dot.check(count('team_spaces x') === '0' && count('bots x') === '0', 'criou algo antes do último passo')
+    await dot.button('Criar 2 bots').click()
+    await dot.page.getByRole('region', { name: 'Conversa com Lia' }).waitFor()
+    await dot.log.getByText('Tudo pronto por aqui!').waitFor()
+    await dot.page.locator('button.rail-user', { hasText: 'Balcão' }).waitFor()
+    await dot.page.waitForTimeout(400)
+    await dot.shot('pronta')
+    dot.check(count('team_spaces x') === '1' && count('bots x') === '2', 'o espaço ou os bots não foram salvos')
+
+    // Celular, no espaço já aberto.
+    await dot.page.setViewportSize({ width: 390, height: 844 })
+    await dot.button('Abrir bots e atalhos').click()
+    await dot.button('Chocar novo bot').click()
+    await dot.button(/^Uma equipe/).click()
+    await dot.button(/^Balcão/).click()
+    await dot.page.waitForTimeout(400)
+    await dot.shot('celular-espaco')
+    await dot.button('Continuar').click()
+    await dot.page.getByRole('textbox', { name: 'Trabalho da equipe' }).fill('Organizar as contas a pagar')
+    await dot.button('Montar equipe').click()
+    await dot.button('Criar 1 bot').click()
+    await dot.page.getByRole('region', { name: 'Conversa com Nina' }).waitFor()
+    await dot.log.getByText('Organizar as contas a pagar').waitFor()
+    dot.check(count('team_spaces x') === '1' && count('bots x') === '3', 'a equipe não foi para o espaço existente')
   },
 
   async spaces(dot) {

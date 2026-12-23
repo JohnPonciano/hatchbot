@@ -10,8 +10,7 @@ A empresa se apresenta, recebe três bots prontos e vê um deles responder a um 
 
 ## Como chegar
 
-- Entrar com uma pessoa sem bots, ou o `+` da lateral enquanto não houver bots.
-- `Montar equipe`, nas Novidades.
+- Entrar com uma pessoa sem bots. Depois de pular, a equipe se cria pelo `+` ([Criar uma equipe](team.md)).
 
 ## Como verificar
 

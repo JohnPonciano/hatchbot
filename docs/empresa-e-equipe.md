@@ -10,7 +10,7 @@ Quem entra sem nenhum bot passa por cinco etapas, e pode pular a qualquer moment
 4. **Primeira resposta**: cola a mensagem de um cliente e vê o rascunho. Nada é enviado.
 5. **Conectar**: WhatsApp e, se quiser, um resumo diário às 8h.
 
-Quem não administra a empresa começa na etapa 3. O bot avulso continua no `+` da lista de bots.
+Quem não administra a empresa começa na etapa 3. Depois disso, o `+` da lista de bots cria um bot ou outra equipe.
 
 | Ramo | Equipe sugerida |
 |---|---|
@@ -23,6 +23,21 @@ Na loja, cada bot tem instruções próprias, e só a Lia começa no WhatsApp. O
 
 Em saúde, Lia e Bia recebem a regra de não dar diagnóstico. A escolha é fixa por palavras do
 ramo, em `backend/app/company.py`, sem gastar créditos.
+
+## Criar uma equipe pelo +
+
+O `+` da lista de bots pergunta: **Um bot** ou **Uma equipe**. A equipe segue três passos:
+
+1. **Espaço**: um novo, com nome e participantes, ou um de que a pessoa já participa.
+2. **Trabalho**: o que a equipe vai fazer, em texto livre.
+3. **Equipe**: de 1 a 4 bots para aquele trabalho. Dá para tirar os que não servem.
+
+A IA usa os papéis prontos quando eles fazem o trabalho, com as regras do ramo e os textos da loja. Quando nenhum
+serve, escreve um bot novo. Essa sugestão gasta os créditos de uma resposta. Sem IA externa, os papéis saem por
+palavras do pedido.
+
+O espaço e os bots nascem juntos no último passo, ou nada nasce. Depois, o espaço abre na conversa do primeiro bot.
+O código está em `backend/app/team_plan.py` (sugestão) e `backend/app/team_api.py` (criação).
 
 ## Ficha da empresa
 

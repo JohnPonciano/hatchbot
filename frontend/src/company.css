@@ -30,3 +30,7 @@
 .company-progress progress::-webkit-progress-bar { background: var(--line-strong); }
 .company-progress progress::-webkit-progress-value { border-radius: 999px; background: #4ade80; }
 .company-progress progress::-moz-progress-bar { background: #4ade80; }
+/* Criar uma equipe pelo + da lateral. */
+.team-ideas { gap: 6px; }
+.team-ideas button { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 6px 12px; border-radius: 999px; font-size: .8rem; font-weight: 500; }
+.welcome-body .space-people { margin: 4px 0 0; }

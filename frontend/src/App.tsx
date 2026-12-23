@@ -46,6 +46,9 @@ import { ApprovalsView } from './Approvals'
 import { approvalsApi } from './approvalsApi'
 import type { ApprovalPage } from './approvalsApi'
 import { TodayView } from './Today'
+import { NewTeam } from './NewTeam'
+import type { CreateStep } from './NewTeam'
+import { landingBot, openSpace } from './openSpace'
 import { todayApi } from './todayApi'
 import type { Today } from './todayApi'
 import { BotSuggestion } from './BotSuggestion'
@@ -1208,7 +1211,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const [bots, setBots] = useState<Bot[] | null>(null)
   const [guideTier, setGuideTier] = useState<ModelTier>('auto')
   useEffect(() => { api.guideTier().then(result => setGuideTier(result.tier)).catch(() => undefined) }, [])
-  const [active, setActive] = useState(() => pushDestination(location.search).bot ?? HANNI.id)
+  const [active, setActive] = useState(() => landingBot(user) ?? pushDestination(location.search).bot ?? HANNI.id)
   const [googleReturn] = useState(() => new URLSearchParams(location.search).get('plugins'))
   const [googleReason] = useState(() => new URLSearchParams(location.search).get('reason'))
   const [creditStatus, setCreditStatus] = useState<CreditStatus | null>(null)
@@ -1221,7 +1224,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     return () => { alive = false; window.clearInterval(timer) }
   }, [])
   const [page, setPage] = useState<Page | null>(() => googleReturn === 'connected' || googleReturn === 'failed'
-    ? 'integrations' : pushDestination(location.search).approvals ? 'approvals' : pushDestination(location.search).notices ? 'notifications' : initialPage)
+    ? 'integrations' : pushDestination(location.search).approvals ? 'approvals' : pushDestination(location.search).notices ? 'notifications' : landingBot(user) ? null : initialPage)
   const [railOpen, setRailOpen] = useState(false)
   // Página que já rolou um pouco: o cabeçalho ganha vidro fosco e o título pequeno aparece.
   const [scrolledView, setScrolledView] = useState<string | null>(null)
@@ -1240,6 +1243,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const [error, setError] = useState('')
   const [syncError, setSyncError] = useState('')
   const [hatching, setHatching] = useState(false)
+  const [creating, setCreating] = useState<CreateStep | null>(null)
   // null: abre sozinho só para quem chega sem nenhum bot e ainda não pulou.
   const [welcome, setWelcome] = useState<boolean | null>(null)
   const [spacesOpen, setSpacesOpen] = useState(false)
@@ -1324,6 +1328,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       setBrowsers([])
       setActiveBrowser(null)
       setHatching(false)
+      setCreating(null)
       setError('')
       setPulse(value => value + 1)
     }
@@ -1507,6 +1512,17 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   }
   const reloadUser = async () => onUser(await api.me())
 
+  // Outro espaço remonta a tela já no bot novo. No mesmo espaço, só entra na conversa.
+  async function teamCreated() {
+    await reloadUser()
+    setBots(await api.bots())
+    setCreating(null)
+    setWelcome(false)
+    setActive(openSpace.landing?.bot ?? HANNI.id)
+    setPage(null)
+    setRailOpen(false)
+  }
+
   function finishHatch(bot: Bot | null) {
     setHatching(false)
     if (welcoming) closeNews() // quem acabou de chegar já viu tudo no primeiro acesso
@@ -1587,6 +1603,10 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
 
   if (plan) return <PlanScreen user={user} back={() => setPlan(false)} logout={() => void logoutDevice().catch(report)} />
   const welcoming = welcome ?? (!user.closed && bots?.length === 0 && !user.space && !user.company_access && !user.impersonated_by && !welcomeSkipped(user))
+  if (creating) {
+    return <NewTeam user={user} start={creating} onCancel={() => setCreating(null)} onBot={() => { setCreating(null); setHatching(true) }}
+      onCreated={teamCreated} />
+  }
   if (welcoming && !hatching) {
     return <Welcome user={user} onFinish={finishHatch} onSingle={() => setHatching(true)}
       onTeam={created => { setWelcome(true); setBots(current => [...(current ?? []), ...created]) }} />
@@ -1619,7 +1639,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         requestAnimationFrame(() => stageMenu.current?.focus())
       }}
       openSpaces={() => setSpacesOpen(true)} openNews={() => setNews(true)}
-      hatch={() => bots?.length || user.space ? setHatching(true) : setWelcome(true)} logout={() => void act('logout', logoutDevice)} />
+      hatch={() => user.company_access || user.impersonated_by ? setHatching(true) : setCreating('kind')} logout={() => void act('logout', logoutDevice)} />
     <main className={`stage${scrolledView === (page ?? active) ? ' scrolled' : ''}`} onScrollCapture={event => {
       const target = event.target as HTMLElement
       if (!target.classList?.contains('list-page') && !target.classList?.contains('chat-scroll')) return
@@ -1724,7 +1744,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     {news && bots && !spacesOpen && !user.impersonated_by && !user.company_access && <NewsDialog user={user} onClose={closeNews} onAction={action => {
       closeNews()
       if (action === 'spaces') setSpacesOpen(true)
-      else if (action === 'team') setWelcome(true)
+      else if (action === 'team') setCreating('place')
       else if (action === 'approvals' || action === 'today') setPage(action)
       else setPage('workspace')
     }} />}

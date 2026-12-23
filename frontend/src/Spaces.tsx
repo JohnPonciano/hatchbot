@@ -6,8 +6,8 @@ import type { Bot, Message, User } from './api'
 import { spacesApi } from './spacesApi'
 import type { Space, SpaceList } from './spacesApi'
 
-const personOf = (user: User) => user.person_id ?? user.id
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+export const personOf = (user: User) => user.person_id ?? user.id
+export const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 /** Janela modal. Abre ao montar e carrega o que precisa pelo ref, sem efeito. */
 export function Modal({ label, className = '', onClose, onOpen, children }: {
@@ -24,7 +24,7 @@ export function Modal({ label, className = '', onClose, onOpen, children }: {
     onClick={event => { if (event.target === event.currentTarget) onClose() }}>{children}</dialog>
 }
 
-function useSpaces() {
+export function useSpaces() {
   const [data, setData] = useState<SpaceList | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -118,6 +118,20 @@ export function SpacesDialog({ user, onClose, onSwitched }: { user: User; onClos
   </Modal>
 }
 
+/** Quem participa. locked: quem está criando não pode se tirar. */
+export function SpacePeople({ people, members, me, locked, onChange }: {
+  people: SpaceList['people']; members: string[]; me: string; locked: boolean; onChange: (members: string[]) => void
+}) {
+  return <fieldset className="space-people"><legend>Quem participa</legend>
+    {people.map(person => <label key={person.id}>
+      <input type="checkbox" checked={members.includes(person.id)} disabled={locked && person.id === me}
+        onChange={event => onChange(event.target.checked ? [...members, person.id] : members.filter(id => id !== person.id))} />
+      <span><strong>{person.name}{person.id === me && ' (você)'}</strong><small>{person.email}</small></span>
+    </label>)}
+    {people.length === 1 && <p className="muted">Por enquanto só você está na empresa. Convide a equipe em Workspace.</p>}
+  </fieldset>
+}
+
 function SpaceForm({ space, people, me, busy, save, remove, cancel }: {
   space: Space | null; people: SpaceList['people']; me: string; busy: boolean
   save: (name: string, members: string[]) => void; remove: () => void; cancel: () => void
@@ -134,14 +148,7 @@ function SpaceForm({ space, people, me, busy, save, remove, cancel }: {
   return <form onSubmit={submit}>
     <label className="space-name" htmlFor={field}>Nome</label>
     <input id={field} autoFocus required maxLength={40} placeholder="Ex.: Atendimento da loja" value={name} onChange={event => setName(event.target.value)} />
-    <fieldset className="space-people"><legend>Quem participa</legend>
-      {people.map(person => <label key={person.id}>
-        <input type="checkbox" checked={members.includes(person.id)} disabled={!space && person.id === me}
-          onChange={event => setMembers(current => event.target.checked ? [...current, person.id] : current.filter(id => id !== person.id))} />
-        <span><strong>{person.name}{person.id === me && ' (você)'}</strong><small>{person.email}</small></span>
-      </label>)}
-      {people.length === 1 && <p className="muted">Por enquanto só você está na empresa. Convide a equipe em Workspace.</p>}
-    </fieldset>
+    <SpacePeople people={people} members={members} me={me} locked={!space} onChange={setMembers} />
     <p className="muted">Quem participa lê todas as conversas dos bots deste espaço e pode usar as contas conectadas neles.</p>
     <div className="bot-delete-actions">
       {space && <button type="button" className="secondary space-remove" disabled={busy} onClick={remove}><Trash2 size={16} /> Apagar espaço</button>}

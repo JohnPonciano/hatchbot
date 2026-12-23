@@ -10,7 +10,7 @@ A pessoa cria um bot da equipe com nome, trabalho, tom e aparência, e conversa 
 
 ## Como chegar
 
-- `Chocar novo bot`, o `+` no topo da lateral.
+- `Chocar novo bot`, o `+` no topo da lateral → `Um bot`.
 - `Criar um bot sob medida`, na conversa com a ZaiZai (sem jornada).
 
 ## Como verificar

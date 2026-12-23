@@ -96,29 +96,42 @@ def list_spaces(conn: DB, user: CurrentUser) -> dict:
     }
 
 
+def make_space(conn: Connection, user: User, payload: SpaceInput) -> dict:
+    """Roda na transação de quem chama. Nome repetido levanta UniqueViolation."""
+    owner = conn.execute(
+        """INSERT INTO users (id, company_id, email, name, password_hash, role, briefing_enabled, is_space)
+           SELECT id, %s, 'espaco-' || id || '@espaco.invalid', %s, %s, 'member', false, true
+           FROM (SELECT gen_random_uuid() AS id) novo RETURNING id""",
+        (user.company_id, payload.name, hash_password(secrets.token_urlsafe(32))),
+    ).fetchone()
+    assert owner is not None
+    space = conn.execute(
+        """INSERT INTO team_spaces (company_id, owner_id, name, created_by)
+           VALUES (%s, %s, %s, %s) RETURNING id, owner_id""",
+        (user.company_id, owner["id"], payload.name, user.id),
+    ).fetchone()
+    assert space is not None
+    set_members(conn, user, space["id"], [*payload.members, user.id])
+    audit(conn, user.company_id, user.id, "space.created", payload.name)
+    return space
+
+
 @router.post("", status_code=201)
 def create_space(payload: SpaceInput, conn: DB, user: CurrentUser) -> dict:
     own_account(user)
     try:
         with conn.transaction():
-            owner = conn.execute(
-                """INSERT INTO users (id, company_id, email, name, password_hash, role, briefing_enabled, is_space)
-                   SELECT id, %s, 'espaco-' || id || '@espaco.invalid', %s, %s, 'member', false, true
-                   FROM (SELECT gen_random_uuid() AS id) novo RETURNING id""",
-                (user.company_id, payload.name, hash_password(secrets.token_urlsafe(32))),
-            ).fetchone()
-            assert owner is not None
-            space = conn.execute(
-                """INSERT INTO team_spaces (company_id, owner_id, name, created_by)
-                   VALUES (%s, %s, %s, %s) RETURNING id""",
-                (user.company_id, owner["id"], payload.name, user.id),
-            ).fetchone()
-            assert space is not None
-            set_members(conn, user, space["id"], [*payload.members, user.id])
-            audit(conn, user.company_id, user.id, "space.created", payload.name)
+            space = make_space(conn, user, payload)
     except psycopg.errors.UniqueViolation as exc:
         raise HTTPException(409, "Já existe um espaço com esse nome.") from exc
     return {"id": space["id"]}
+
+
+def activate(conn: Connection, user: User, session: str, space_id: UUID | None) -> None:
+    conn.execute(
+        "UPDATE sessions SET active_space_id = %s WHERE token_hash = %s AND user_id = %s",
+        (space_id, token_hash(session), user.id),
+    )
 
 
 class OpenInput(Payload):
@@ -133,10 +146,7 @@ def open_space(payload: OpenInput, conn: DB, user: CurrentUser, dot_session: Ses
     with conn.transaction():
         if payload.space_id is not None and not find(conn, user, payload.space_id)["member"]:
             raise HTTPException(403, "Entre como membro deste espaço para abrir.")
-        conn.execute(
-            "UPDATE sessions SET active_space_id = %s WHERE token_hash = %s AND user_id = %s",
-            (payload.space_id, token_hash(dot_session), user.id),
-        )
+        activate(conn, user, dot_session, payload.space_id)
     return Response(status_code=204)
 
 

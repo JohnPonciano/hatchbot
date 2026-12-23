@@ -216,10 +216,14 @@ HEALTH_RULE = (
 )
 
 
-def suggest_team(profile: CompanyProfile, taken: set[str]) -> list[Suggestion]:
-    """Três papéis para o ramo, mais um opcional. Regra fixa: igual para todos e sem gastar créditos."""
+def is_health(profile: CompanyProfile) -> bool:
+    return HEALTH.search(normalize(f"{profile.segment} {profile.about}")) is not None
+
+
+def ready_team(profile: CompanyProfile) -> dict[str, Suggestion]:
+    """Todos os papéis prontos, com as regras do ramo, do mais ao menos provável."""
     words = normalize(f"{profile.segment} {profile.about}")
-    health = HEALTH.search(words) is not None
+    health = is_health(profile)
     booked = health or BOOKED.search(words) is not None
     store = STORE.search(normalize(profile.segment)) is not None
     if store:
@@ -228,11 +232,9 @@ def suggest_team(profile: CompanyProfile, taken: set[str]) -> list[Suggestion]:
         order = ["service", "schedule", "finance", "sales"]
     else:
         order = ["service", "sales", "finance", "schedule"]
-    team = []
-    for position, key in enumerate(order):
+    team = {}
+    for position, key in enumerate([*order, *(key for key in TEAM if key not in order)]):
         item = TEAM[key].model_copy(deep=True)
-        if item.bot.name.casefold() in taken:
-            continue
         item.picked = position < 3
         if store and key in store_team.INSTRUCTIONS:
             item.bot.instructions = store_team.INSTRUCTIONS[key]
@@ -240,5 +242,10 @@ def suggest_team(profile: CompanyProfile, taken: set[str]) -> list[Suggestion]:
             item.bot.default_plugins = ["whatsapp"] if key == "service" else []
         if health and key in {"service", "schedule"}:
             item.bot.instructions += HEALTH_RULE
-        team.append(item)
+        team[key] = item
     return team
+
+
+def suggest_team(profile: CompanyProfile, taken: set[str]) -> list[Suggestion]:
+    """Três papéis para o ramo, mais um opcional. Regra fixa: igual para todos e sem gastar créditos."""
+    return [item for item in list(ready_team(profile).values())[:4] if item.bot.name.casefold() not in taken]

@@ -5035,6 +5035,7 @@ from .trial_api import router as trial_router  # noqa: E402
 from .plugins_api import router as plugins_router  # noqa: E402
 from .push_api import router as push_router  # noqa: E402
 from .spaces_api import router as spaces_router  # noqa: E402
+from .team_api import router as team_router  # noqa: E402
 
 app.include_router(router)
 app.include_router(plugins_router)
@@ -5045,3 +5046,4 @@ app.include_router(inbox_router)
 app.include_router(today_router)
 app.include_router(trial_router)
 app.include_router(spaces_router)
+app.include_router(team_router)
