@@ -34,7 +34,7 @@ export interface Tool extends Omit<PluginApp, 'server'> {
 
 const googleTools: { id: GoogleProduct; name: string; category: Category; logo: string; detail: string }[] = [
   { id: 'gmail', name: 'Gmail', category: 'agenda', logo: 'gmail', detail: 'Busca e lê e-mails, cria rascunhos (nunca envia) e organiza mensagens.' },
-  { id: 'agenda', name: 'Google Agenda', category: 'agenda', logo: 'googlecalendar', detail: 'Consulta seus compromissos e cria eventos na sua agenda. O cliente não recebe convite: o bot escreve a confirmação para você mandar.' },
+  { id: 'agenda', name: 'Google Agenda', category: 'agenda', logo: 'googlecalendar', detail: 'Consulta compromissos, mostra horários livres e marca clientes, com convite por e-mail se você aprovar. As regras ficam em Empresa → Agenda.' },
   { id: 'drive', name: 'Google Drive', category: 'docs', logo: 'googledrive', detail: 'Busca e lê arquivos, cria e edita textos. Não compartilha nem apaga.' },
   { id: 'docs', name: 'Google Docs', category: 'docs', logo: 'googledocs', detail: 'Lê documentos, troca trechos e acrescenta texto no fim.' },
   { id: 'sheets', name: 'Google Sheets', category: 'docs', logo: 'googlesheets', detail: 'Lê e escreve intervalos e adiciona linhas em planilhas.' },
@@ -45,7 +45,7 @@ const googleTools: { id: GoogleProduct; name: string; category: Category; logo: 
 const logos = new Set(['notion', 'linear', 'asana', 'jira', 'clickup', 'airtable', 'todoist', 'calendly', 'intercom', 'stripe', 'miro',
   'webflow', 'sentry', 'supabase', 'zoom', 'github', 'hubspot', 'mercadopago', 'paypal', 'wix'])
 // Sem logo de uso livre: letra na cor da marca.
-const colors: Record<string, string> = { canva: '#7d2ae8', slack: '#611f69', monday: '#d83a52', attio: '#2f6bff', granola: '#5d7a2f', fireflies: '#6a3df0' }
+const colors: Record<string, string> = { canva: '#7d2ae8', calcom: '#3f3f46', slack: '#611f69', monday: '#d83a52', attio: '#2f6bff', granola: '#5d7a2f', fireflies: '#6a3df0' }
 
 export function toolsOf(google: GooglePluginStatus, apps: PluginApp[]): Tool[] {
   return [

@@ -27,6 +27,8 @@ FINAL_WORDS = re.compile(
 ACTION_KEYS = {"action", "acao", "operation", "operacao", "method", "command", "type"}
 # No Gmail, pôr um destes marcadores manda a mensagem para a lixeira ou para o spam, que se esvaziam.
 DISCARD_LABELS = {"trash", "spam", "lixeira"}
+# Tira o horário do cliente e avisa por e-mail. "Cancelar" não entra em FINAL_WORDS: em sites, é o botão de desistir.
+FINAL_TOOLS = {"agenda_cancelar"}
 
 
 def level(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> Level:
@@ -40,6 +42,8 @@ def level(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> Le
 
 def final_call(tool: str, arguments: dict[str, Any]) -> bool:
     """A chamada paga ou apaga? `deletePage`, `delete-page` e `{"action": "delete"}` contam."""
+    if tool in FINAL_TOOLS:
+        return True
     said = [tool, *(value for key, value in arguments.items()
                     if key.lower() in ACTION_KEYS and isinstance(value, str) and len(value) <= 60)]
     labels = [item for key, value in arguments.items() if "label" in key.lower()

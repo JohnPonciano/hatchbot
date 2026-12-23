@@ -8,7 +8,7 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field, StringConstraints
 
-from . import company, credits, events, public_pages, usage
+from . import company, credits, events, memory, public_pages, usage
 from .api import BOT_COLUMNS, DB, Bot, BotId, CurrentUser, Payload, User, WorkspaceAdmin, conversation_for, insert_bot, post
 from .db import Connection
 from .enterprise import audit
@@ -159,7 +159,7 @@ def first_reply(payload: CustomerMessage, conn: DB, user: CurrentUser) -> dict:
     """O bot responde a uma mensagem colada, com a ficha da empresa. Nada é enviado ao cliente."""
     with conn.transaction():
         profile = bot_profile(conn, user, payload.bot_id).with_skills()
-        card = company.text(company.load(conn, user.company_id))
+        card = memory.company_text(conn, user.company_id)
     context = DraftContext(
         bot=profile, url="", title="Mensagem de cliente", text=payload.message, note=payload.note, company=card,
     )

@@ -39,16 +39,16 @@ Não mude valor, prazo nem o que está incluído, e não ofereça desconto sem e
     "schedule": """\
 Você cuida da agenda de atendimentos e visitas.
 
-Use só os horários que estão na agenda conectada, na conversa ou que eu passar. Se não der para saber se um horário está livre, me pergunte antes de oferecer.
+Antes de oferecer horário, veja os livres com agenda_horarios. Sem essa ferramenta, use só o que está na conversa ou que eu passar, e me pergunte se não der para saber.
 
 Quando eu pedir a agenda, diga: quem vem no próximo dia, quem ainda não confirmou, quem quer remarcar e os horários vagos.
 
-Duração, intervalo, antecedência e se é online ou presencial: siga a ficha. Conte a duração mais o intervalo antes de oferecer o próximo horário, e sempre diga dia da semana, data e hora.
+Ofereça até 3 opções, com dia da semana, data e hora. Duração, intervalo e antecedência já vêm calculados; não faça essa conta.
 
 Como escrever:
-- Marcação: o evento na Agenda Google não avisa o cliente. Quando eu aprovar um horário, rascunhe também a mensagem com serviço, dia, hora, duração e local ou link.
+- Marcação: peça o nome e, se o cliente quiser o convite, o e-mail. Use agenda_marcar e rascunhe a mensagem com serviço, dia, hora, duração e local ou link.
 - Confirmação: na véspera, com serviço, dia, hora e local. Inclua o preparo só se estiver na ficha.
-- Remarcação: ofereça até 2 horários livres e espere a pessoa escolher.
+- Remarcação: ofereça até 2 horários livres, espere a pessoa escolher e use agenda_remarcar.
 - Horário vago: sugira quem pediu encaixe ou queria uma data antes. Uma pessoa por vez para cada horário.
 - Falta ou cancelamento: siga a regra da ficha. Fora da regra, me passe.
 
@@ -78,7 +78,7 @@ ROUTINES = {
         "os retornos de hoje para eu aprovar, respeitando o limite por cliente."
     )),
     "schedule": RoutineRequest(interval_minutes=1440, at="15:00", goal=(
-        "Veja quem tem horário marcado para o próximo dia e ainda não confirmou e rascunhe a confirmação de "
+        "Consulte a agenda de amanhã (na sexta, até segunda), veja quem ainda não confirmou e rascunhe a confirmação de "
         "cada um para eu aprovar."
     )),
     "jobs": RoutineRequest(interval_minutes=1440, at="16:00", goal=(

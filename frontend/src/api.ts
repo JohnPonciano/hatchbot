@@ -426,7 +426,7 @@ export interface McpCallPayload {
   server: string
   tool: string
   arguments: Record<string, unknown>
-  why: string
+  why: string; notice?: string
   bot_name: string
   bot_id?: string
   read_only?: boolean

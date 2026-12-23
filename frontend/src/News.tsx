@@ -1,4 +1,4 @@
-import { BellRing, Building2, House, InboxIcon, Plug, MessageCircle, Sparkles, UsersRound, X } from 'lucide-react'
+import { BellRing, Building2, CalendarClock, House, InboxIcon, Plug, MessageCircle, Sparkles, UsersRound, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { User } from './api'
 import { Modal } from './Spaces'
@@ -13,7 +13,14 @@ interface Edition { id: string; date: string; items: Item[] }
  */
 export const editions: Edition[] = [
   {
-    id: '2026-12-equipe-no-mais', date: 'Dezembro de 2026',
+    id: '2026-12-agenda', date: 'Dezembro de 2026',
+    items: [
+      { icon: CalendarClock, title: 'Agenda de clientes', text: 'Defina serviços, duração e dias de atendimento. O bot só oferece horário livre e marca na sua Agenda Google depois do seu OK, com convite por e-mail se o cliente quiser.', action: 'card', label: 'Abrir agenda', adminOnly: true },
+      { icon: BellRing, title: 'Lembrete na véspera', text: 'O bot vê quem tem horário amanhã e ainda não confirmou, e deixa a mensagem pronta para você aprovar.' },
+    ],
+  },
+  {
+    id: '2026-12-equipe-no-mais', date: 'Também em dezembro',
     items: [
       { icon: UsersRound, title: 'Crie uma equipe inteira pelo +', text: 'Escolha um espaço, conte o que a equipe vai fazer e receba os bots prontos para aquele trabalho.', action: 'team', label: 'Criar equipe' },
       { icon: Building2, title: 'Produto, serviço ou os dois', text: 'Diga na ficha o que a empresa vende. Os bots falam de orçamento e horário com quem presta serviço, e de entrega e troca com quem vende produto.', action: 'card', label: 'Abrir ficha', adminOnly: true },

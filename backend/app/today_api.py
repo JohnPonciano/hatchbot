@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response
 
-from . import company, inbox, usage
+from . import agenda, company, inbox, usage
 from .api import DB, CurrentUser, User
 from .computer import label
 from .db import Connection
@@ -95,7 +95,11 @@ def today(conn: DB, user: CurrentUser) -> dict:
         assert done is not None
         connections = connections_of(conn, user)
         pending = len(inbox.pending(conn, user.company_id, user.id))
-        card = company.load(conn, user.company_id).model_dump()
+        profile = company.load(conn, user.company_id)
+        card = profile.model_dump()
+        # Só para quem atende com hora marcada: os outros nunca concluiriam este passo.
+        booked = company.trade(profile) in {"services", "both"} and (company.is_booked(profile) or company.is_health(profile))
+        steps = [{"id": "agenda", "done": agenda.load(conn, user.company_id) is not None}] if booked else []
     counted = [row for row in connections if row["app"] == "whatsapp" and row["status"] == "connected"
                and row["waiting"] is not None]
     return {
@@ -109,6 +113,7 @@ def today(conn: DB, user: CurrentUser) -> dict:
         "connections": connections,
         "checklist": [
             {"id": "company", "done": all(card[key] for key in ESSENTIAL)},
+            *steps,
             {"id": "whatsapp", "done": any(row["app"] == "whatsapp" and row["status"] != "new" for row in connections)},
             {"id": "approval", "done": done["ever"]},
         ],

@@ -45,6 +45,8 @@ class Item(BaseModel):
     tool: str | None = None
     server: str | None = None
     arguments: dict[str, Any] | None = None
+    # O que vai acontecer, conferido pelo servidor.
+    notice: str = ""
     need: str | None = None
     service: str | None = None
     customer: str | None = None
@@ -108,7 +110,7 @@ def item_of(row: dict[str, Any]) -> Item:
             arguments.pop(text_key(data) or "", None)
         fields |= {
             "title": f"Usar {data['tool']}", "tool": data["tool"], "server": data["server"],
-            "arguments": arguments, "body": draft or "", "kind": "draft_reply" if draft else "action",
+            "arguments": arguments, "notice": data.get("notice") or "", "body": draft or "", "kind": "draft_reply" if draft else "action",
             "channel": channel_of(data["server"], data["tool"]),
         }
     elif action == "access_request":

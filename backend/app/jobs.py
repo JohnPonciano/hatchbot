@@ -295,6 +295,9 @@ def chat_tools(
                                   arguments=decision.arguments, error=True,
                                   result="Essa ferramenta Google não está ligada para este bot.")
             if decision.tool in google_plugins.WRITE_TOOLS:
+                checked = google_plugins.prepare(conn, owner.company_id, owner.user_id, bot_id, decision.tool, decision.arguments)
+                if checked.error:
+                    return checked
                 # Regra salva pela pessoa (nesta conversa ou sempre para este agente):
                 # roda direto, com o cartão mostrando que foi a regra dela que permitiu.
                 free = autonomy.free_call(conn, owner.company_id, owner.user_id, bot_id, decision.tool, decision.arguments)
@@ -307,7 +310,7 @@ def chat_tools(
                         "server": google_plugins.SERVER, "tool": decision.tool,
                         "arguments": decision.arguments, "why": decision.why, "bot_name": bot_name,
                         "bot_id": str(bot_id), "action": "google_call", "status": "running",
-                        "read_only": False, "allowed_by": allowed_by,
+                        "read_only": False, "allowed_by": allowed_by, "notice": checked.result,
                     }
                     with conn.transaction():
                         if chat_turn is not None:
@@ -330,7 +333,7 @@ def chat_tools(
                         "server": google_plugins.SERVER, "tool": decision.tool,
                         "arguments": decision.arguments, "why": decision.why, "bot_name": bot_name,
                         "bot_id": str(bot_id), "action": "google_call", "status": "review",
-                        "read_only": False,
+                        "read_only": False, "notice": checked.result,
                     }
                     card_id = post(conn, conversation_id, f"Usar {decision.tool}", bot_name,
                                    "approval", payload)
@@ -341,7 +344,7 @@ def chat_tools(
                     )
                 desktop.notify_owner_sync(owner.user_id, {
                     "title": f"{bot_name} pede sua aprovação",
-                    "body": f"{decision.tool} (Google)",
+                    "body": checked.result or f"{decision.tool} (Google)",
                     "url": f"/?bot={bot_id}",
                 })
                 return None

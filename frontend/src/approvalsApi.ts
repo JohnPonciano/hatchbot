@@ -15,6 +15,7 @@ export interface ApprovalItem {
   tool: string | null
   server: string | null
   arguments: JsonRecord | null
+  notice: string
   need: 'permission' | 'confirm' | 'login' | null
   service: string | null
   customer: string | null

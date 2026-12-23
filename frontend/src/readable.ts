@@ -45,6 +45,9 @@ export function readData(text: string, cut = false): JsonRecord | Json[] | undef
 const labels: Record<string, string> = {
   agenda_consultar: 'Consultar a agenda', agenda_criar: 'Criar compromisso', email_consultar: 'Procurar e-mails',
   email_ler: 'Ler e-mail', email_rascunho: 'Criar rascunho de e-mail', email_organizar: 'Organizar e-mail',
+  agenda_horarios: 'Ver horários livres', agenda_marcar: 'Marcar cliente', agenda_remarcar: 'Remarcar cliente', agenda_cancelar: 'Cancelar horário',
+  servico: 'Serviço', quando: 'Quando', cliente: 'Cliente', telefone: 'Telefone', recado: 'Recado no convite', minutos: 'Duração (min)', convite: 'Convite',
+  horarios: 'Horários livres', livres: 'Livres', dia: 'Dia', data: 'Data', resumo: 'Resumo', meeting: 'Reunião',
   tarefas_listar: 'Ver tarefas', drive_buscar: 'Buscar no Drive', drive_ler: 'Ler arquivo do Drive',
   title: 'Título', name: 'Nome', url: 'Link', link: 'Link', type: 'Tipo', status: 'Situação', state: 'Situação',
   description: 'Descrição', date: 'Data', start: 'Início', end: 'Fim', from: 'De', to: 'Para', subject: 'Assunto',

@@ -1,4 +1,4 @@
-import { AtSign, Bot as BotIcon, Check, ChevronRight, Copy, Mail, MessageCircle, Pencil, X } from 'lucide-react'
+import { AtSign, Bot as BotIcon, CalendarClock, Check, ChevronRight, Copy, Mail, MessageCircle, Pencil, X } from 'lucide-react'
 import { useState } from 'react'
 import { ApiError, errorMessage } from './api'
 import { approvalsApi } from './approvalsApi'
@@ -113,6 +113,7 @@ function Item({ item, focused, onSettled, openBot }: {
     <h2>{item.customer ? `${item.customer}: ${title}` : title}</h2>
     {item.run_at && <p className="approval-why">{`Em ${runFormat.format(new Date(item.run_at))}`}</p>}
     {item.why && <p className="approval-why">{item.why}</p>}
+    {item.notice && <p className="mcp-notice"><CalendarClock size={15} /> {item.notice}</p>}
     {item.arguments && Object.keys(item.arguments).length > 0 && <ToolArguments value={item.arguments} />}
     {editing ? <textarea autoFocus aria-label={`Texto de ${item.bot.name}`} rows={5} maxLength={item.action === 'browse_permission' ? 2000 : 8000} value={text} onChange={event => setText(event.target.value)} />
       : item.body && <p className="approval-body">{item.body}</p>}
