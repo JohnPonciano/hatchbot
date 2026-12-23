@@ -5,8 +5,9 @@ from app.db import connect
 from tests.test_flow import client, login, pytestmark  # noqa: F401
 
 CLINIC = {
+    "sells": "services",
     "segment": "Clínica de estética", "about": "Tratamentos faciais.", "hours": "Seg a sex, 9h às 18h",
-    "contact": "", "services": "Limpeza de pele — R$ 180\nPeeling — R$ 250", "delivery": "", "faq": "", "tone": "Acolhedor", "manager": "",
+    "contact": "", "services": "Limpeza de pele — R$ 180\nPeeling — R$ 250", "booking": "", "delivery": "", "faq": "", "tone": "Acolhedor", "manager": "",
 }
 
 
@@ -29,7 +30,7 @@ def test_admin_fills_the_card_for_everyone_and_nobody_else(database):
         seen = colleague.get("/api/company/profile").json()
         assert (seen["profile"], seen["can_edit"]) == (CLINIC, False)
         assert seen["completeness"] == {
-            "filled": 5, "total": 9, "missing": ["contact", "delivery", "faq", "manager"]}
+            "filled": 6, "total": 11, "missing": ["contact", "booking", "delivery", "faq", "manager"]}
         assert colleague.put("/api/company/profile", json={**CLINIC, "hours": "24h"}).status_code == 403
         assert colleague.post("/api/company/profile/draft", json={"notes": "oi"}).status_code == 403
     with client() as other:
@@ -90,7 +91,8 @@ def test_team_follows_the_segment():
     assert roles(segment="Clínica de estética") == ["Atendimento", "Agenda", "Financeiro"]
     assert roles(segment="Loja de roupas") == ["Atendimento", "Vendas", "Pedidos e pós-venda"]
     assert roles(segment="Pet shop com banho e tosa") == ["Atendimento", "Agenda", "Financeiro"]
-    assert roles(segment="Contabilidade") == ["Atendimento", "Vendas", "Financeiro"]
+    assert roles(segment="Contabilidade") == ["Atendimento", "Orçamentos", "Serviços em andamento"]
+    assert roles(segment="Cooperativa") == ["Atendimento", "Vendas", "Financeiro"]
     store = company.suggest_team(company.CompanyProfile(segment="Loja de roupas"), set())
     assert [item.bot.name for item in store] == ["Lia", "Téo", "Bia", "Nina"]
     clinic = company.suggest_team(company.CompanyProfile(segment="Odontologia"), {"nina"})
@@ -151,7 +153,13 @@ def test_first_reply_uses_the_card_and_is_private(database):
         keep = {**body, "draft": reply.json()["draft"]}
         assert browser.post("/api/company/first-reply/keep", json=keep).status_code == 204
         assert [item["role"] for item in browser.get(f"/api/chat?bot_id={bot['id']}").json()] == ["user", "assistant"]
+        # A aprovação do primeiro acesso conta no Hoje, com ou sem ajuste da pessoa.
+        assert browser.post("/api/company/first-reply/keep", json={**keep, "edited": True}).status_code == 204
+        seen = browser.get("/api/dashboard/today").json()
+        assert (seen["drafts_approved"], seen["drafts_edited"]) == (2, 1)
+        assert {step["id"]: step["done"] for step in seen["checklist"]}["approval"] is True
     with client() as other:
         login(other, "bruno@demo.local")
+        assert other.get("/api/dashboard/today").json()["drafts_approved"] == 0
         assert other.post("/api/company/first-reply", json=body).status_code == 404
         assert other.post("/api/company/first-reply/keep", json=keep).status_code == 404

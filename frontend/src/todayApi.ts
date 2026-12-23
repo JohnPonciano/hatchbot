@@ -22,6 +22,11 @@ export const todayApi = {
   get: (signal?: AbortSignal) => request<Today>('/dashboard/today', { signal }),
   /** Passa a acompanhar o WhatsApp do bot, antes de a pessoa ler o QR code. */
   follow: (botId: string) => request<void>(`/connections/${botId}/whatsapp`, { method: 'PUT' }),
+  /** A pessoa leu o QR code: acompanha e confere agora. */
+  confirmWhatsApp: async (botId: string) => {
+    await request<void>(`/connections/${botId}/whatsapp`, { method: 'PUT' })
+    await request<void>(`/connections/${botId}/whatsapp/check`, { method: 'POST' })
+  },
   checkNow: (item: Connection) => request<void>(`${path(item)}/check`, { method: 'POST' }),
   forget: (item: Connection) => request<void>(path(item), { method: 'DELETE' }),
 }

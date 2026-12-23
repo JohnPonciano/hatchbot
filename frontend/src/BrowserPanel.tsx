@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent } from 'react'
-import { ArrowLeft, ArrowRight, ClipboardCopy, Globe, Hand, LockKeyhole, MessageSquareReply, MousePointerClick, Play, Plus, RotateCw, ShieldAlert, Sparkles, Square, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ClipboardCopy, Globe, Hand, LockKeyhole, MessageSquareReply, MousePointerClick, Play, Plus, QrCode, RotateCw, ShieldAlert, Sparkles, Square, Trash2, X } from 'lucide-react'
 import { api, browserStreamUrl, errorMessage } from './api'
 import type { Bot, BrowserStatus, ReplyDraft } from './api'
 import { BotAvatar } from './Egg'
+import { todayApi } from './todayApi'
 
 const WIDTH = 1280
 const HEIGHT = 800
@@ -111,6 +112,8 @@ function Copilot({ bot, messaging, paste, close }: {
   </aside>
 }
 
+const hostOf = (url: string) => { try { return new URL(url).hostname } catch { return '' } }
+
 function readAgent(value: unknown): Agent | null {
   if (typeof value !== 'object' || value === null) return null
   const text = (key: string) => key in value && typeof (value as Record<string, unknown>)[key] === 'string' ? String((value as Record<string, unknown>)[key]) : ''
@@ -178,6 +181,10 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
   const screen = useRef<HTMLDivElement>(null)
   const image = useRef<HTMLImageElement>(null)
   const lastMove = useRef(0)
+  // Página em que o navegador estava quando pedimos outro app: a imagem dela não deve aparecer.
+  const [leaving, setLeaving] = useState<string | null>(null)
+  const greeted = useRef(false)
+  const [confirming, setConfirming] = useState(false)
   const { status, error: statusError, refresh } = useBrowserStatus(bot.id)
   const startApp = attempt === 0 ? initialApp : undefined
 
@@ -185,12 +192,16 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
     let retry: number | undefined
     const ws = new WebSocket(browserStreamUrl(bot.id, startApp))
     socket.current = ws
+    greeted.current = false
     ws.onopen = () => { setLink('live'); setNotice('') }
     ws.onmessage = event => {
       const message = parse(event.data)
       if (!message) return
       if (message.type === 'frame') setFrame(`data:image/jpeg;base64,${message.data}`)
       else if (message.type === 'state') {
+        const first = !greeted.current
+        greeted.current = true
+        setLeaving(current => first ? (startApp ? message.url : null) : current === message.url ? current : null)
         setUrl(message.url); setTabs(message.tabs); setAgent(message.agent)
         // Veio do botão "Assumir controle" do chat: pausa o bot assim que a tela abre.
         if (takeOver && !tookOver.current && message.agent && !message.agent.paused) {
@@ -198,7 +209,7 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
           ws.send(JSON.stringify({ type: 'agent_pause' }))
         }
       }
-      else setNotice(message.message)
+      else { setNotice(message.message); setLeaving(null) }
     }
     ws.onclose = event => {
       setLink('closed')
@@ -216,6 +227,9 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
 
   const currentUrl = url === 'about:blank' ? '' : url
   const driving = !!agent && !agent.paused
+  const target = startApp ? status?.apps.find(app => app.id === startApp) : undefined
+  const arriving = leaving !== null && !!startApp && (!target || hostOf(leaving) !== hostOf(target.url))
+  const pairing = !agent && !arriving && hostOf(currentUrl) === 'web.whatsapp.com' && !!status && !status.apps.some(app => app.id === 'whatsapp' && app.connected)
   const refused = tabs.some(tab => tab.active && REFUSED.test(tab.title.trim()))
 
   const send = useCallback((event: object) => {
@@ -292,6 +306,16 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
     }
   }
 
+  async function confirmPairing() {
+    setConfirming(true)
+    try {
+      await todayApi.confirmWhatsApp(bot.id)
+    } catch (failure) {
+      setConfirming(false)
+      setNotice(errorMessage(failure))
+    }
+  }
+
   const connected = status?.apps.filter(app => app.connected).length ?? 0
   return <div className="browser-overlay" role="dialog" aria-modal="true" aria-label={`Navegador de ${bot.name}`}>
     <div className={`browser-window ${driving ? 'agent-driving' : agent ? 'agent-paused' : ''}`}>
@@ -349,13 +373,27 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
         <div><strong>Este site bloqueia navegadores que rodam em servidor</strong>
           <small>Abra o app ZaiZai no seu computador: {bot.name} passa a usar o navegador do seu PC, que o site costuma aceitar. Confira em Configurações → Permissões se “Usar o meu computador” está ligado.</small></div>
       </div>}
+      {pairing && <div className="agent-banner paused refused" role="status">
+        <QrCode size={17} />
+        <div><strong>{confirming ? 'Conferindo a conexão…' : 'No celular: WhatsApp → Aparelhos conectados → Conectar aparelho'}</strong>
+          <small>{confirming ? 'Este aviso some quando o WhatsApp responder. Você já pode fechar: o resultado aparece em Hoje.'
+            : 'Aponte a câmera para o código. Ele pode levar até 1 minuto para aparecer, e a tela fica branca enquanto isso.'}</small></div>
+        <div className="agent-banner-actions">
+          {!confirming && <button className="secondary" onClick={() => void confirmPairing()}><Check size={14} /> Já li o código</button>}
+          <button className="secondary" onClick={() => send({ type: 'reload' })}><RotateCw size={14} /> Recarregar</button>
+        </div>
+      </div>}
       <div className="browser-screen" ref={screen} tabIndex={0} data-driving={driving}
         onMouseDown={event => mouse('down', event)} onMouseUp={event => mouse('up', event)} onMouseMove={event => mouse('move', event)}
         onContextMenu={event => event.preventDefault()} onKeyDown={key}
         onPaste={event => { const text = event.clipboardData.getData('text'); if (text) send({ type: 'text', text }) }}>
-        {frame ? <img ref={image} src={frame} alt={`Tela do navegador de ${bot.name}`} draggable={false} />
+        {frame && !arriving ? <img ref={image} src={frame} alt={`Tela do navegador de ${bot.name}`} draggable={false} />
           : <div className="browser-placeholder">
-            {link === 'closed' ? 'Navegador desconectado.' : `Abrindo o navegador de ${bot.name}…`}
+            {link === 'closed' ? 'Navegador desconectado.' : <div className="browser-loading" role="status">
+              <strong>Abrindo {target?.name ?? `o navegador de ${bot.name}`}…</strong><span className="browser-progress" aria-hidden />
+              <small>Costuma levar alguns segundos.</small>
+              <button className="secondary browser-late" onClick={() => { setLeaving(null); setLink('connecting'); setAttempt(value => value + 1) }}><RotateCw size={14} /> Está demorando. Tentar de novo</button>
+            </div>}
           </div>}
         {driving && <div className="agent-veil" onClick={() => setNotice(`Clique em Assumir controle para usar o navegador enquanto ${agent?.name ?? 'o bot'} trabalha.`)} />}
         {link !== 'live' && frame && <div className="browser-veil">{link === 'closed' ? 'Desconectado' : 'Reconectando…'}</div>}

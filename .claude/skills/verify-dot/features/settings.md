@@ -21,6 +21,7 @@ passa pelos níveis de autonomia, salva e confere cada mudança no banco.
 
 ## Armadilhas
 
+- Não rode junto com a jornada `integrations`: as duas recriam o mesmo Notion do Bruno.
 - `Perfil` e `Instruções` só gravam com `Salvar`, que aparece quando há mudança. `Ferramentas` e
   `Permissões` gravam na hora.
 - Fechar com mudança pendente abre um `confirm` do navegador. No roteiro, trate o evento `dialog` antes.

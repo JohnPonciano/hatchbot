@@ -19,13 +19,14 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 |---|---|---|
 | Entrada | `/` sem sessão | [Entrar e sair](login.md) |
 | Primeiro acesso | entrar sem ter bots | [Primeiro acesso](welcome.md) |
-| Espaços e Novidades | botão acima da lista de bots e menu da conta | [Espaços de trabalho](spaces.md) |
+| Espaços e Novidades | menu da conta | [Espaços de trabalho](spaces.md) |
 | Conversa com a ZaiZai | tela inicial depois de entrar | [Perguntar no chat](chat.md) |
-| Hoje | botão acima da lista de bots; tela inicial de quem montou a equipe pronta | [Painel Hoje](today.md) |
+| Hoje | menu da conta; tela inicial de quem montou a equipe pronta | [Painel Hoje](today.md) |
 | Teste e pagamento | faixa no topo, ou sozinha quando o teste acaba | [Fim do teste](trial.md) |
-| Aprovações | botão acima da lista de bots | [Caixa de aprovações](approvals.md) |
+| Aprovações | menu da conta | [Caixa de aprovações](approvals.md) |
 | Tarefas | menu da conta → `Tarefas` | [Agendar uma checagem](tasks.md) |
-| Criação de bot | `Chocar novo bot`, o `+` da lateral | [Criar um bot](bot.md) |
+| Criação de bot | `Chocar novo bot`, o `+` da lateral → `Um bot` | [Criar um bot](bot.md) |
+| Criação de equipe | `+` da lateral → `Uma equipe` | [Criar uma equipe](team.md) |
 | Configurações do bot | nome do bot, no topo da conversa | [Configurar um bot](settings.md) |
 | Subagentes | conversa de um bot | [Dividir uma pesquisa](subagents.md) |
 | Pedido de acesso | conversa de um bot | [Conectar e autorizar no chat](access.md) |
@@ -33,7 +34,7 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 | Integrações | menu da conta | [Conectar ferramentas](integrations.md) |
 | Navegador do bot | conversa do bot → `Abrir navegador` | [Modo agente](agent.md) |
 | Perfil, Marketplace, Biblioteca, Notificações, Vigias, Uso e limites | menu da conta | sem mapa |
-| Workspace, com a ficha da empresa | menu da conta, só administrador | sem mapa |
+| Empresa: ficha, convites e plano | menu da conta, só administrador | sem mapa |
 | Plataforma | menu da conta, só superadministrador | sem mapa |
 
 O menu da conta abre no botão com o nome da pessoa, no canto inferior esquerdo

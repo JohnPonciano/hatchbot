@@ -681,7 +681,7 @@ export interface CreditStatus {
   person_day: CreditWindow
   econ_day: CreditWindow
   agent_tasks: CreditWindow; auto_advanced: CreditWindow // o que o Automático gastou no Avançado
-  agent_task_cap: number
+  agent_task_cap: number; plan?: string
   packs_left: number
   packs: CreditPack[]
   catalog: { sku: string; credits: number; price_cents: number; label: string }[]

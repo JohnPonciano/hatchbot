@@ -189,8 +189,8 @@ def send_welcome(settings: MailSettings, approved: dict[str, Any]) -> bool:
         approved["email"],
         "Seu acesso ao ZaiZai foi aprovado",
         f"Oi, {first}!\n\n"
-        f"Seu cadastro no ZaiZai foi aprovado. Abra o link para criar sua senha e entrar no "
-        f"workspace {approved['company']}. Ele vale por 72 horas.\n\n"
+        f"Seu cadastro no ZaiZai foi aprovado. Abra o link para criar sua senha e entrar na "
+        f"empresa {approved['company']}. Ele vale por 72 horas.\n\n"
         f"{approved['link']}\n\n"
         "Se você não pediu este acesso, pode ignorar esta mensagem.",
         action_url=approved["link"],

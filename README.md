@@ -118,4 +118,5 @@ As regras do projeto estão no [CLAUDE.md](CLAUDE.md). **Push na `main` publica 
 | Bots que escrevem código | [Máquina de desenvolvimento](docs/maquina-de-desenvolvimento.md) |
 | Painel do super admin | [Plataforma](docs/plataforma.md) |
 | Equipe para lojas que vendem pelo WhatsApp | [plano-equipe-lojas.md](docs/plano-equipe-lojas.md) |
+| Equipe para empresas de serviços | [plano-equipe-servicos.md](docs/plano-equipe-servicos.md) |
 | Planos em andamento | [Evolução dos bots](docs/plano-bots.md) e [tarefas longas](docs/plano-tarefas-longas.md) |

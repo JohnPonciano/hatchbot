@@ -100,7 +100,7 @@ function ToolDialog({ tool, bots, allowExternal, close, changed }: {
         <ul className="template-tools">{tool.actions.map(name => <li key={name} title={name}>{labelOf(name, tool.name)}</li>)}</ul></details>}
       <button type="button" className="text-button danger-text" disabled={!!busy} onClick={leave}>{busy === 'leave' ? 'Desconectando…' : tool.google ? 'Desconectar Conta Google' : 'Desconectar'}</button>
     </>}
-    {!allowExternal && <p className="tool-note">O administrador desligou as integrações externas neste workspace.</p>}
+    {!allowExternal && <p className="tool-note">O administrador desligou as integrações externas nesta empresa.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
   </dialog>
 }
@@ -147,7 +147,7 @@ export function PluginsSection({ allowExternal, returned }: { allowExternal: boo
       <label className="marketplace-search tool-search"><Search size={17} aria-hidden="true" />
         <input type="search" aria-label="Buscar ferramentas" placeholder="Buscar ferramentas" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} /></label>
     </div>
-    {!allowExternal && <p className="tool-note">O administrador desligou as integrações externas neste workspace.</p>}
+    {!allowExternal && <p className="tool-note">O administrador desligou as integrações externas nesta empresa.</p>}
     {connected.length > 0 && <section className="tool-group"><h2>Conectadas</h2>{grid(connected)}</section>}
     {groups.map(group => <section key={group.id} className="tool-group"><h2>{group.label}</h2>{grid(group.tools)}</section>)}
     {found.length === 0 && <p className="template-empty">Nenhuma ferramenta com esse nome. Em Avançado você conecta qualquer servidor MCP pelo endereço.</p>}

@@ -291,12 +291,12 @@ def send_registration_email(settings: MailSettings, email: str, token: str) -> N
     send_mail(
         settings,
         email,
-        "Confirme seu e-mail para criar um workspace no Dot",
-        "Abra o link para criar seu workspace no Dot. Ele expira em uma hora.\n\n"
+        "Confirme seu e-mail para criar sua conta no ZaiZai",
+        "Abra o link para criar a conta da sua empresa no ZaiZai. Ele expira em uma hora.\n\n"
         f"{settings.public_url}/#cadastro={token}\n\n"
         "Se você não solicitou este cadastro, pode ignorar esta mensagem.",
         action_url=f"{settings.public_url}/#cadastro={token}",
-        action_label="Criar meu workspace",
+        action_label="Criar minha conta",
     )
 
 

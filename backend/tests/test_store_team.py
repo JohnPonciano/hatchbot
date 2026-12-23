@@ -28,7 +28,7 @@ def test_store_gets_its_own_texts_and_other_businesses_do_not():
     assert [store_team.role_of(item.bot.instructions) for item in (lia, teo, bia)] == ["service", "sales", "orders"]
     assert [item.bot.default_plugins for item in (lia, teo, bia)] == [["whatsapp"], [], []]
     assert all("Só envie depois que eu aprovar." in item.bot.instructions for item in (lia, teo, bia))
-    office = company.suggest_team(company.CompanyProfile(segment="Contabilidade"), set())
+    office = company.suggest_team(company.CompanyProfile(segment="Cooperativa"), set())
     assert [store_team.role_of(item.bot.instructions) for item in office[:3]] == [None, None, None]
     # Pedir a equipe da loja não muda o texto padrão das outras.
     assert company.TEAM["service"].bot.instructions == office[0].bot.instructions

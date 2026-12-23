@@ -13,7 +13,7 @@ espaços de que ela participa. Quem está com o bot parado ou com um alerta urge
 
 ## Como chegar
 
-- Botão `Aprovações` acima da lista de bots, com a contagem.
+- Menu da conta, no rodapé da lateral → `Aprovações`. A contagem aparece também ao lado do nome, com o menu fechado.
 - Aviso no celular, que abre `/?page=approvals&item=<id>` com o pedido no topo.
 
 ## Como verificar

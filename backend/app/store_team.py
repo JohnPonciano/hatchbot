@@ -6,7 +6,7 @@ A ficha da empresa já vai em toda conversa, então os textos não repetem preç
 from types import SimpleNamespace
 from uuid import UUID
 
-from . import routines
+from . import routines, service_team
 from .actions import post
 from .db import Connection
 from .providers import RoutineRequest
@@ -73,10 +73,18 @@ ROUTINES = {
 }
 
 
-def role_of(instructions: str) -> str | None:
+def role_of(instructions: str, texts: dict[str, str] = INSTRUCTIONS) -> str | None:
     """O papel do bot pela primeira frase: a pessoa pode ter ajustado o resto."""
     first = instructions.strip().split("\n", 1)[0].strip()
-    return next((key for key, text in INSTRUCTIONS.items() if text.split("\n", 1)[0] == first), None)
+    return next((key for key, text in texts.items() if text.split("\n", 1)[0] == first), None)
+
+
+def routine_for(instructions: str) -> tuple[str, RoutineRequest] | None:
+    """O papel e a rotina de um bot de loja ou de serviços. Os outros não têm."""
+    for texts, options in ((INSTRUCTIONS, ROUTINES), (service_team.INSTRUCTIONS, service_team.ROUTINES)):
+        if role := role_of(instructions, texts):
+            return role, options[role]
+    return None
 
 
 def suggest_routine(conn: Connection, bot_id: UUID, app: str) -> None:
@@ -88,9 +96,10 @@ def suggest_routine(conn: Connection, bot_id: UUID, app: str) -> None:
         return
     bot = conn.execute(
         "SELECT name, instructions, company_id, user_id AS id FROM bots WHERE id = %s", (bot_id,)).fetchone()
-    role = role_of(bot["instructions"]) if bot else None
-    if bot is None or role is None:
+    found = routine_for(bot["instructions"]) if bot else None
+    if bot is None or found is None:
         return
+    role, routine = found
     conversation = conversation_for(conn, SimpleNamespace(id=bot["id"], company_id=bot["company_id"]), bot_id)
     if conn.execute(
         """SELECT 1 FROM messages WHERE conversation_id = %s AND kind = 'routine' AND payload->>'store' IS NOT NULL
@@ -98,5 +107,6 @@ def suggest_routine(conn: Connection, bot_id: UUID, app: str) -> None:
         (conversation, conversation),
     ).fetchone():
         return
-    content, kind, payload = routines.proposal(ROUTINES[role], has_bot=True)
+    content, kind, payload = routines.proposal(routine, has_bot=True)
+    # "store" marca que a sugestão já apareceu, também para os bots de serviços.
     post(conn, conversation, content, bot["name"], kind, {**(payload or {}), "store": role})

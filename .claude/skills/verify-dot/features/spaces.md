@@ -11,7 +11,7 @@ Pessoas da mesma empresa usam os mesmos bots e a mesma conversa. As novidades ab
 
 ## Como chegar
 
-- Botão acima da lista de bots: `Meus bots` ou o nome do espaço aberto.
+- Menu da conta, no rodapé da lateral → `Meus bots` ou o nome do espaço aberto. Fechado, o rodapé mostra o espaço.
 - Botão direito em um bot → `Levar para um espaço`.
 - Menu da conta → `Novidades`.
 

@@ -13,7 +13,16 @@ interface Edition { id: string; date: string; items: Item[] }
  */
 export const editions: Edition[] = [
   {
-    id: '2026-12-automatico', date: 'Dezembro de 2026',
+    id: '2026-12-equipe-no-mais', date: 'Dezembro de 2026',
+    items: [
+      { icon: UsersRound, title: 'Crie uma equipe inteira pelo +', text: 'Escolha um espaço, conte o que a equipe vai fazer e receba os bots prontos para aquele trabalho.', action: 'team', label: 'Criar equipe' },
+      { icon: Building2, title: 'Produto, serviço ou os dois', text: 'Diga na ficha o que a empresa vende. Os bots falam de orçamento e horário com quem presta serviço, e de entrega e troca com quem vende produto.', action: 'card', label: 'Abrir ficha', adminOnly: true },
+      { icon: MessageCircle, title: 'WhatsApp com passo a passo', text: 'Antes do QR code, veja qual número usar e o que a IA lê. Depois de conectar, o app confere e mostra que deu certo.' },
+      { icon: House, title: 'Lateral mais limpa', text: 'Hoje, Aprovações e a troca de espaço agora ficam no menu do seu nome. O número amarelo mostra o que espera o seu OK.' },
+    ],
+  },
+  {
+    id: '2026-12-automatico', date: 'Também em dezembro',
     items: [
       { icon: Sparkles, title: 'O nível certo a cada mensagem', text: 'No Automático, o bot usa o Rápido no simples e o Avançado em análises e documentos. Dá para fixar um nível no alto da conversa.' },
       { icon: UsersRound, title: 'Equipe feita para lojas', text: 'Lia atende, Téo recupera vendas paradas e Bia cuida dos pedidos até a entrega. Nada sai sem o seu OK.', action: 'team', label: 'Montar equipe' },

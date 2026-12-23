@@ -8,7 +8,7 @@ import type { InviteDetails, User, WorkspaceInfo, WorkspaceRole } from './api'
 const roles: Record<WorkspaceRole, string> = { admin: 'Administrador', member: 'Membro' }
 const inviteStatus = { pending: 'Pendente', accepted: 'Aceito', revoked: 'Cancelado', expired: 'Expirado' }
 const actions: Record<string, string> = {
-  workspace_created: 'Criou o workspace', 'company.profile': 'Editou a ficha', invite_created: 'Gerou convite', invite_revoked: 'Cancelou convite',
+  workspace_created: 'Criou a empresa', 'company.profile': 'Editou a ficha', invite_created: 'Gerou convite', invite_revoked: 'Cancelou convite',
   invite_accepted: 'Aceitou convite', member_disabled: 'Suspendeu acesso', member_enabled: 'Reativou acesso',
   external_ai_enabled: 'Liberou IA externa', external_ai_disabled: 'Bloqueou IA externa',
   member_temporary_password: 'Gerou senha temporária',
@@ -50,7 +50,7 @@ export function InvitationView({ token, onAccept, onExit }: {
   return <main className="login-shell"><section className="login-card">
     <div className="login-heading">
       <h1>{details ? `Entrar em ${details.company}` : 'Convite para o ZaiZai'}</h1>
-      {details ? <p>{details.email} · {roles[details.role]}</p> : !error && <p role="status">Validando convite…</p>}
+      {details ? <><p>{details.email} · {roles[details.role]}</p><p>Seus bots vão usar os dados de {details.company}. Se a sua empresa é outra, peça um cadastro próprio.</p></> : !error && <p role="status">Validando convite…</p>}
     </div>
     {error && <p className="feedback" role="alert">{error}</p>}
     {details && <form className="login-form" onSubmit={submit}>
@@ -132,16 +132,17 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
 
   return <section className="list-page admin-page">
     <h1>{workspace?.name ?? user.company}</h1>
-    <p className="page-intro">Administração do workspace</p>
+    <p className="page-intro">Ficha, pessoas, plano e segurança</p>
     {error && <div className="feedback" role="alert">{error}
       {!workspace && <button className="text-button" onClick={() => { setError(''); setReload(value => value + 1) }}>Tentar novamente</button>}
     </div>}
     {message && <p className="integration-success" role="status">{message}</p>}
-    {!workspace ? !error && <p className="loading" role="status">Carregando workspace…</p> : <>
+    {!workspace ? !error && <p className="loading" role="status">Carregando a empresa…</p> : <>
       <CompanyCardEditor />
       <div className="admin-top">
         <form className="bot-editor login-form" onSubmit={invite}>
           <h2>Convidar pessoa</h2>
+          <p className="muted">Quem aceita entra em {workspace.name} e usa a ficha desta empresa. Um cliente com outra empresa precisa de um cadastro próprio.</p>
           <label>E-mail de trabalho<input type="email" maxLength={254} value={email} required
             onChange={event => setEmail(event.target.value)} /></label>
           <label>Papel<select value={role} onChange={event => setRole(event.target.value === 'admin' ? 'admin' : 'member')}>
@@ -159,7 +160,7 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
         </form>
         <div className="bot-editor admin-policy">
           <h2><ShieldCheck size={18} />Política de IA</h2>
-          <p>Com a IA externa desativada, a ZaiZai e os demais bots usam apenas o modo mock.</p>
+          <p>Com a IA externa desativada, a ZaiZai e os demais bots respondem só no modo de demonstração.</p>
           <label className="policy-toggle"><input type="checkbox" checked={workspace.allow_external_ai}
             disabled={busy} onChange={event => {
               const allowed = event.target.checked
@@ -167,10 +168,10 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
             }} /> Permitir APIs de IA externas</label>
         </div>
       </div>
-      {workspace.plan_limits && <section className="workspace-plan" aria-label="Plano do workspace">
+      {workspace.plan_limits && <section className="workspace-plan" aria-label="Plano da empresa">
         <h2><ShieldCheck size={18} /> Plano {workspace.plan_limits.label}</h2>
-        <p>{number.format(workspace.plan_limits.monthly_credits)} créditos/mês · {workspace.usage?.bots ?? 0} de {workspace.plan_limits.bots} bots · {workspace.usage?.users ?? 0} de {workspace.plan_limits.users ?? '∞'} usuários · até {workspace.plan_limits.machines} máquinas (navegadores) simultâneas</p>
-        <p className="muted">Precisa de mais bots, assentos ou máquinas? Fale com o administrador da plataforma para liberar extras — a franquia de créditos extras continua valendo.</p>
+        <p>{number.format(workspace.plan_limits.monthly_credits)} créditos/mês · {workspace.usage?.bots ?? 0} de {workspace.plan_limits.bots} bots · {workspace.usage?.users ?? 0} de {workspace.plan_limits.users ?? '∞'} pessoas · até {workspace.plan_limits.machines} bots navegando ao mesmo tempo</p>
+        <p className="muted">Precisa de mais bots, pessoas ou navegadores? Fale com quem te atende no ZaiZai.</p>
       </section>}
       <h2 className="section-title">Membros</h2>
       <ul className="item-list">{workspace.members.map(member => <li key={member.id} className="list-item admin-row">
@@ -213,7 +214,7 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
             onClick={() => void run(async () => { await api.revokeInvite(item.id); setLink('') })}>Cancelar convite</button>}
         </li>)}</ul>}
       <h2 className="section-title">Atividade administrativa</h2>
-      {workspace.audit.length === 0 ? <p className="muted section-empty">As mudanças do workspace aparecerão aqui.</p>
+      {workspace.audit.length === 0 ? <p className="muted section-empty">As mudanças da empresa aparecem aqui.</p>
         : <ul className="item-list">{workspace.audit.map(item => <li key={item.id} className="list-item">
           <div className="item-body"><h2>{actions[item.action] ?? item.action}</h2>
             <p>{item.subject} · {item.actor ?? 'Operação do servidor'} · {format(item.created_at)}</p></div>

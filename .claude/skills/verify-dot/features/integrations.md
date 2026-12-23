@@ -20,5 +20,6 @@ banco e desconecta. Também confere o aviso do Slack e a volta do login (`/?plug
 
 ## Armadilhas
 
+- Não rode junto com a jornada `settings`: as duas recriam o mesmo Notion do Bruno.
 - `Entrar com …` vai ao serviço de verdade e registra o ZaiZai nele. Não toque nele com a URL local.
   O login completo, contra um serviço falso, está em `backend/tests/test_mcp_oauth.py`.

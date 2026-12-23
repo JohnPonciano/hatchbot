@@ -65,6 +65,7 @@ def save_profile(payload: company.CompanyProfile, conn: DB, user: WorkspaceAdmin
 class DraftInput(Payload):
     site: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
     notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=company.SOURCE_LIMIT)] = ""
+    sells: company.Sells = ""
 
 
 @router.post("/profile/draft")
@@ -88,7 +89,7 @@ def draft_profile(payload: DraftInput, conn: DB, user: WorkspaceAdmin) -> compan
     if not parts:
         raise HTTPException(422, "Cole o site ou conte o que a empresa faz.")
     source = "\n\n".join(parts)
-    return with_ai(conn, user, "equilibrado", None, "suggest", lambda provider: company.draft(provider, source))
+    return with_ai(conn, user, "equilibrado", None, "suggest", lambda provider: company.draft(provider, source, payload.sells))
 
 
 @router.get("/team")
@@ -172,6 +173,8 @@ class ApprovedReply(Payload):
     bot_id: BotId
     message: Text
     draft: Text
+    # A pessoa mexeu no texto antes de aprovar.
+    edited: bool = False
 
 
 @router.post("/first-reply/keep", status_code=204)
@@ -185,4 +188,6 @@ def keep_reply(payload: ApprovedReply, conn: DB, user: CurrentUser) -> Response:
             (conversation_id, f"Um cliente escreveu: “{payload.message}” Como respondo?"),
         )
         post(conn, conversation_id, payload.draft, profile.name)
+        events.emit(conn, user.company_id, user.id, "draft_edited" if payload.edited else "draft_approved",
+                    payload.bot_id, first_access=True)
     return Response(status_code=204)

@@ -1,6 +1,5 @@
 /* Caixa de aprovações: botões grandes, pensada para o polegar. */
-.approvals-button b { min-width: 22px; padding: 2px 7px; border-radius: 999px; background: #fbbf24; color: #1c1403; font-size: .74rem; font-weight: 700; text-align: center; }
-.approvals-button.active { background: #2a2a2a; color: #fff; }
+.count.waiting-count { background: #fbbf24; color: #1c1403; }
 .approvals-page { max-width: 680px; }
 .approval-list { display: grid; gap: 14px; margin: 18px 0; padding: 0; list-style: none; }
 .approval-item { padding: 16px; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--raised); }

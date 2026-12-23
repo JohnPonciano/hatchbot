@@ -158,7 +158,7 @@ A resposta do formulário é sempre a mesma, tenha a pessoa conta ou não, e há
 
 ### Cadastro pelo site
 
-O primeiro administrador seleciona **Cadastrar** no login, confirma seu e-mail de trabalho e escolhe o nome da empresa, seu nome e a senha. O link vale por uma hora e só pode ser usado uma vez. O Dot abre o painel **Workspace**, onde o administrador pode convidar a equipe. As pessoas entram na empresa pelo convite individual enviado pelo administrador.
+O primeiro administrador seleciona **Cadastrar** no login, confirma seu e-mail de trabalho e escolhe o nome da empresa, seu nome e a senha. O link vale por uma hora e só pode ser usado uma vez. O Dot abre o painel **Empresa**, onde o administrador pode convidar a equipe. As pessoas entram na empresa pelo convite individual enviado pelo administrador.
 
 Para habilitar o cadastro pelo site, configure estas variáveis no `.env` da implantação:
 
@@ -186,7 +186,7 @@ docker compose exec api python -m app.provision "Empresa Piloto" admin@empresa.e
 
 O comando mostra o link de convite do primeiro administrador. Use `--url` para definir o endereço privado que os membros usarão para abrir o Dot. Em uma implantação HTTPS, defina `COOKIE_SECURE=1`. Cada conta pertence a um workspace nesta versão.
 
-O administrador pode gerar convites de uso único para membros e outros administradores. O link expira em 72 horas. O destinatário define o nome e a senha ao aceitar. No menu **Workspace**, a administração pode cancelar convites, suspender ou reativar acessos, consultar alterações recentes e liberar APIs externas de IA. Novos workspaces começam em modo mock. Suspender um acesso encerra as sessões, cancela as checagens pendentes e pausa as rotinas daquela pessoa.
+O administrador pode gerar convites de uso único para membros e outros administradores. O link expira em 72 horas. O destinatário define o nome e a senha ao aceitar. No menu **Empresa**, a administração pode cancelar convites, suspender ou reativar acessos, consultar alterações recentes e liberar APIs externas de IA. Novos workspaces começam em modo mock. Suspender um acesso encerra as sessões, cancela as checagens pendentes e pausa as rotinas daquela pessoa.
 
 Se alguém esquecer a senha, o administrador usa **Senha temporária** na lista de membros. A senha aparece uma vez só, vale por 72 horas e derruba as sessões da pessoa. No primeiro login com ela, a pessoa precisa criar a própria senha antes de usar o app. Cada pessoa troca o nome e a senha em **Perfil**, no menu da conta. Trocar a senha encerra as sessões dos outros aparelhos.
 

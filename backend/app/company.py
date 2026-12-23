@@ -1,12 +1,12 @@
 """Ficha da empresa e equipe pronta: o que os bots sabem do negócio desde o primeiro dia."""
 
 import re
-from typing import Annotated
+from typing import Annotated, Literal, get_args
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from . import store_team
+from . import service_team, store_team
 from .db import Connection
 from .providers import LLMProvider, MockProvider, ProviderError, loose_json, normalize
 from .templates import BotInput
@@ -17,6 +17,7 @@ LABELS = {
     "hours": "Horário de atendimento",
     "contact": "Endereço e contato",
     "services": "Serviços ou produtos, com preços",
+    "booking": "Como funciona a agenda",
     "delivery": "Entrega, pagamento e trocas",
     "faq": "Perguntas frequentes",
     "tone": "Jeito de falar com o cliente",
@@ -24,19 +25,29 @@ LABELS = {
 }
 LIMITS = {
     "segment": 80, "about": 600, "hours": 300, "contact": 400, "services": 3000,
-    "delivery": 800, "faq": 3000, "tone": 300, "manager": 200,
+    "booking": 800, "delivery": 800, "faq": 3000, "tone": 300, "manager": 200,
 }
-COLUMNS = ", ".join(LABELS)
+Sells = Literal["", "products", "services", "both"]
+SELLS = {
+    "products": "produtos",
+    "services": "serviços. Fale de orçamento, horário e prazo do serviço, não de estoque, frete ou troca",
+    "both": "produtos e serviços. Se não estiver claro de qual dos dois o cliente fala, pergunte antes de dar preço ou prazo",
+}
+# Quem só presta serviço não tem entrega nem troca: o mesmo campo guarda outra coisa.
+SERVICE_LABELS = {"services": "Serviços, com preços", "delivery": "Onde atende, pagamento e cancelamento"}
+COLUMNS = ", ".join(("sells", *LABELS))
 SOURCE_LIMIT = 8000
 
 
 class CompanyProfile(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    sells: Sells = ""
     segment: Annotated[str, Field(max_length=LIMITS["segment"])] = ""
     about: Annotated[str, Field(max_length=LIMITS["about"])] = ""
     hours: Annotated[str, Field(max_length=LIMITS["hours"])] = ""
     contact: Annotated[str, Field(max_length=LIMITS["contact"])] = ""
     services: Annotated[str, Field(max_length=LIMITS["services"])] = ""
+    booking: Annotated[str, Field(max_length=LIMITS["booking"])] = ""
     delivery: Annotated[str, Field(max_length=LIMITS["delivery"])] = ""
     faq: Annotated[str, Field(max_length=LIMITS["faq"])] = ""
     tone: Annotated[str, Field(max_length=LIMITS["tone"])] = ""
@@ -53,8 +64,10 @@ class CompanyProfile(BaseModel):
 
     @property
     def completeness(self) -> dict[str, int | list[str]]:
-        missing = [key for key, value in self.model_dump().items() if not value]
-        return {"filled": len(LABELS) - len(missing), "total": len(LABELS), "missing": missing}
+        # Loja não marca horário: o campo da agenda não aparece para ela.
+        values = self.model_dump(exclude={"booking"} if self.sells == "products" else None)
+        missing = [key for key, value in values.items() if not value]
+        return {"filled": len(values) - len(missing), "total": len(values), "missing": missing}
 
 
 def load(conn: Connection, company_id: UUID) -> CompanyProfile:
@@ -68,27 +81,35 @@ def save(conn: Connection, company_id: UUID, user_id: UUID, profile: CompanyProf
     values = profile.model_dump()
     conn.execute(
         f"""INSERT INTO company_profiles (company_id, updated_by, {COLUMNS})
-            VALUES (%s, %s, {", ".join(["%s"] * len(LABELS))})
+            VALUES (%s, %s, {", ".join(["%s"] * len(values))})
             ON CONFLICT (company_id) DO UPDATE SET updated_by = EXCLUDED.updated_by,
-                updated_at = clock_timestamp(), {", ".join(f"{key} = EXCLUDED.{key}" for key in LABELS)}""",
-        (company_id, user_id, *(values[key] for key in LABELS)),
+                updated_at = clock_timestamp(), {", ".join(f"{key} = EXCLUDED.{key}" for key in values)}""",
+        (company_id, user_id, *(values[key] for key in COLUMNS.split(", "))),
     )
 
 
 def text(profile: CompanyProfile) -> str:
     """A ficha como os bots leem. Vazia quando ninguém preencheu nada."""
     values = profile.model_dump()
-    return "\n".join(f"{label}: {values[key]}" for key, label in LABELS.items() if values[key])
+    labels = LABELS | (SERVICE_LABELS if profile.sells == "services" else {})
+    if profile.sells == "products":
+        labels.pop("booking")
+    lines = [f"{label}: {values[key]}" for key, label in labels.items() if values[key]]
+    if profile.sells:
+        lines.insert(0, f"O que a empresa vende: {SELLS[profile.sells]}.")
+    return "\n".join(lines)
 
 
 EXTRACT_PROMPT = f"""Você preenche a ficha de uma pequena ou média empresa brasileira a partir do
 site dela e do que a pessoa escreveu. Os bots da empresa vão atender clientes com esta ficha.
 Responda somente com um objeto JSON com estes campos, todos texto, em português brasileiro:
-{{"segment":"","about":"","hours":"","contact":"","services":"","delivery":"","faq":"","tone":"","manager":""}}
-segment: o ramo em até 6 palavras. about: o que a empresa faz, em até 3 frases.
+{{"sells":"","segment":"","about":"","hours":"","contact":"","services":"","booking":"","delivery":"","faq":"","tone":"","manager":""}}
+sells: products se vende produtos, services se presta serviços, both se faz os dois. segment: o ramo em até 6 palavras. about: o que a empresa faz, em até 3 frases.
 hours: dias e horários. contact: endereço, telefone e outros canais.
 services: um serviço ou produto por linha, com o preço depois de um travessão quando ele aparecer.
-delivery: áreas, prazo e preço de entrega, formas de pagamento e regra de troca.
+booking: como marcar horário: duração, intervalo, antecedência, fuso, online ou presencial.
+delivery: para produtos, áreas, prazo e preço de entrega e regra de troca; para serviços, onde atende e regra de
+cancelamento. Nos dois casos, formas de pagamento.
 faq: perguntas e respostas que estejam no texto, uma por linha. tone: como a empresa fala.
 manager: nome e contato de quem resolve exceções, só se o texto disser.
 Use só o que está escrito. Deixe vazio o que não aparecer: preço, horário ou regra inventada
@@ -132,15 +153,23 @@ def sample_answer(card: str, message: str) -> str:
     )
 
 
-def draft(provider: LLMProvider, source: str) -> CompanyProfile:
+def draft(provider: LLMProvider, source: str, sells: Sells = "") -> CompanyProfile:
+    """A ficha a partir do texto. O que a pessoa disse que vende vale mais do que o que a IA entendeu."""
+    profile = read_card(provider, source, sells)
+    return profile.model_copy(update={"sells": sells or profile.sells or trade(profile)})
+
+
+def read_card(provider: LLMProvider, source: str, sells: Sells) -> CompanyProfile:
     if isinstance(provider, MockProvider):
         provider.complete(EXTRACT_PROMPT, source)
         return simple_draft(source)
     try:
-        data = loose_json(provider.complete(EXTRACT_PROMPT, source, kind="compact"))  # type: ignore[attr-defined]
+        told = f"A empresa vende {SELLS[sells].split('.')[0]}.\n\n" if sells else ""
+        data = loose_json(provider.complete(EXTRACT_PROMPT, told + source, kind="compact"))  # type: ignore[attr-defined]
         if not isinstance(data, dict):
             raise ValueError
-        return CompanyProfile(**{key: as_text(data.get(key))[:limit] for key, limit in LIMITS.items()})
+        fields = {key: as_text(data.get(key))[:limit] for key, limit in LIMITS.items()}
+        return CompanyProfile(**fields, sells=data["sells"] if data.get("sells") in get_args(Sells) else "")
     except (ValueError, ValidationError) as exc:
         raise ProviderError("A IA não conseguiu montar a ficha. Tente de novo ou preencha à mão.") from exc
 
@@ -190,6 +219,13 @@ TEAM = {
             instructions=store_team.INSTRUCTIONS["orders"],
         ),
     ),
+    "jobs": Suggestion(
+        role="Serviços em andamento", why="Acompanha cada serviço contratado até a entrega e avisa antes de atrasar.", picked=True,
+        bot=BotInput(
+            name="Davi", focus="followup", tone="friendly", color="sky", shape="clover",
+            instructions=service_team.INSTRUCTIONS["jobs"],
+        ),
+    ),
     "finance": Suggestion(
         role="Financeiro", why="Organiza planilhas, contas a pagar e o que falta receber.", picked=True,
         bot=BotInput(
@@ -211,34 +247,75 @@ STORE = re.compile(
     r"\bloja|varejo|atacad|\bmoda\b|roupa|calcad|sapat|acessorio|bijuter|\bjoia|cosmetic|perfum|papelaria|presente|"
     r"eletronic|celular|\bmoveis|decorac|brinquedo|otica|armarinho|suplement|floricultura|material de construc"
 )
+SERVICE = re.compile(
+    r"contab|agencia|marketing|publicid|limpeza|faxin|manutenc|conserto|assistencia tecnica|instalac|eletricist|encanad|"
+    r"pintur|reforma|constru|engenh|arquitet|informatica|software|freela|evento|buffet|transport|mudanca|"
+    r"\bcurso|treinamento|corret|imobiliar|segur|traduc|prestac|servico"
+)
 HEALTH_RULE = (
     " Não dê diagnóstico nem orientação de tratamento: dúvida clínica ou urgência vai para um profissional da equipe."
 )
 
 
-def suggest_team(profile: CompanyProfile, taken: set[str]) -> list[Suggestion]:
-    """Três papéis para o ramo, mais um opcional. Regra fixa: igual para todos e sem gastar créditos."""
-    words = normalize(f"{profile.segment} {profile.about}")
-    health = HEALTH.search(words) is not None
-    booked = health or BOOKED.search(words) is not None
-    store = STORE.search(normalize(profile.segment)) is not None
-    if store:
-        order = ["service", "sales", "orders", "finance"]
-    elif booked:
-        order = ["service", "schedule", "finance", "sales"]
-    else:
-        order = ["service", "sales", "finance", "schedule"]
-    team = []
-    for position, key in enumerate(order):
+def is_health(profile: CompanyProfile) -> bool:
+    return HEALTH.search(normalize(f"{profile.segment} {profile.about}")) is not None
+
+
+def trade(profile: CompanyProfile) -> Sells:
+    """Produto, serviço ou os dois. Quem não disse, sai pelo ramo; ramo desconhecido fica vazio."""
+    if profile.sells:
+        return profile.sells
+    segment = normalize(profile.segment)
+    if STORE.search(segment):
+        return "products"
+    # Só o ramo: a descrição de quem vende doces também fala em "eventos".
+    if SERVICE.search(segment) or is_health(profile) or is_booked(profile):
+        return "services"
+    return ""
+
+
+def role_order(sells: Sells, booked: bool) -> list[str]:
+    if sells == "products":
+        return ["service", "sales", "orders", "finance", "schedule"]
+    if sells == "services":
+        return ["service", "schedule", "finance", "sales", "jobs"] if booked else ["service", "sales", "jobs", "finance", "schedule"]
+    if sells == "both":
+        return ["service", "schedule", "orders", "sales", "jobs", "finance"] if booked else [
+            "service", "sales", "orders", "jobs", "schedule", "finance"]
+    return ["service", "sales", "finance", "schedule", "orders", "jobs"]
+
+
+def is_booked(profile: CompanyProfile) -> bool:
+    return BOOKED.search(normalize(f"{profile.segment} {profile.about}")) is not None
+
+
+def ready_team(profile: CompanyProfile) -> dict[str, Suggestion]:
+    """Os papéis prontos que servem para o que a empresa vende, do mais ao menos provável."""
+    sells, health = trade(profile), is_health(profile)
+    booked = health or is_booked(profile)
+    texts = {
+        "": {}, "products": store_team.INSTRUCTIONS, "services": service_team.INSTRUCTIONS,
+        "both": service_team.INSTRUCTIONS | store_team.INSTRUCTIONS,
+    }[sells]
+    team: dict[str, Suggestion] = {}
+    for position, key in enumerate(role_order(sells, booked)):
         item = TEAM[key].model_copy(deep=True)
-        if item.bot.name.casefold() in taken:
-            continue
         item.picked = position < 3
-        if store and key in store_team.INSTRUCTIONS:
-            item.bot.instructions = store_team.INSTRUCTIONS[key]
+        if key in texts:
+            item.bot.instructions = texts[key] + (service_team.ALSO.get(key, "") if sells == "both" else "")
             # Só a Lia começa no WhatsApp: cada bot pede o próprio QR code e ocupa um aparelho conectado.
             item.bot.default_plugins = ["whatsapp"] if key == "service" else []
-        if health and key in {"service", "schedule"}:
+        if sells == "services" and key == "sales":
+            item.role, item.why = "Orçamentos", "Mostra o que falta enviar e prepara o retorno para quem não respondeu."
+        if health and key != "finance":
             item.bot.instructions += HEALTH_RULE
-        team.append(item)
+        # Agenda e pedidos têm a mesma Bia. Na mesma equipe, o segundo muda de nome.
+        if item.bot.name in {other.bot.name for other in team.values()}:
+            item.bot.name = "Cora"
+        team[key] = item
     return team
+
+
+def suggest_team(profile: CompanyProfile, taken: set[str]) -> list[Suggestion]:
+    """Três papéis para o ramo, mais um opcional. Regra fixa: igual para todos e sem gastar créditos."""
+    return [item for item in list(ready_team(profile).values())[:4] if item.bot.name.casefold() not in taken]

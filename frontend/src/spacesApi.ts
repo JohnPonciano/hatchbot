@@ -1,10 +1,19 @@
 import { request } from './api'
+import type { Bot, BotInput } from './api'
+import type { TeamSuggestion } from './companyApi'
 
 export interface Space { id: string; name: string; bots: number; members: string[]; member: boolean; can_manage: boolean }
 export interface Colleague { id: string; name: string; email: string }
 export interface SpaceList { spaces: Space[]; people: Colleague[] }
 
+interface NewTeamInput { goal: string; bots: BotInput[]; idempotency_key: string; space_id?: string; space?: { name: string; members: string[] } }
+
 export const spacesApi = {
+  /** Sugere os bots para o trabalho. Não cria nada. */
+  planTeam: (goal: string, spaceId: string | null) =>
+    request<TeamSuggestion[]>('/spaces/team/plan', { method: 'POST', body: { goal, space_id: spaceId } }),
+  /** Cria o espaço, se for novo, com os bots dentro, e já o deixa aberto. */
+  createTeam: (body: NewTeamInput) => request<{ space_id: string; bots: Bot[] }>('/spaces/team/create', { method: 'POST', body }),
   list: () => request<SpaceList>('/spaces'),
   create: (name: string, members: string[]) => request<{ id: string }>('/spaces', { method: 'POST', body: { name, members } }),
   update: (id: string, name: string, members: string[]) =>

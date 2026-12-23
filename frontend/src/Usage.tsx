@@ -2,7 +2,7 @@ import { Activity, Gauge, Globe, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
-import type { Usage, UsageLimit } from './api'
+import type { Usage, UsageLimit, User } from './api'
 import { CreditsPanel } from './Credits'
 
 const number = new Intl.NumberFormat('pt-BR')
@@ -47,7 +47,7 @@ function limitText(limit: UsageLimit) {
   return { remaining: parts.join(' · ') || 'Sem limite informado', reset }
 }
 
-export function UsageView({ onExpired }: { onExpired: () => void }) {
+export function UsageView({ user, openPlan, onExpired }: { user: User; openPlan: () => void; onExpired: () => void }) {
   const [usage, setUsage] = useState<Usage | null>(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -76,7 +76,7 @@ export function UsageView({ onExpired }: { onExpired: () => void }) {
       setRetry(value => value + 1)
     }}>Tentar novamente</button></div>}
     {!usage ? !error && <p className="loading" role="status">Carregando uso…</p> : <>
-      <CreditsPanel onExpired={onExpired} />
+      <CreditsPanel user={user} openPlan={openPlan} onExpired={onExpired} />
       <div className="usage-stats">
         <Stat icon={<Activity size={15} />} label="Hoje" value={number.format(usage.today.calls)} note={`${compact.format(usage.today.tokens)} tokens`} />
         <Stat icon={<Gauge size={15} />} label="Últimos 7 dias" value={number.format(usage.week.calls)} note={`${compact.format(usage.week.tokens)} tokens`} />

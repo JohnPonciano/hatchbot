@@ -1,4 +1,4 @@
-import { Check, ChevronRight, CircleCheck, House, InboxIcon, MessageCircle, Plug, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Check, ChevronRight, CircleCheck, InboxIcon, MessageCircle, Plug, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { errorMessage } from './api'
 import type { User } from './api'
@@ -12,10 +12,6 @@ const clock = (value: string) =>
   (new Date(value).toDateString() === new Date().toDateString() ? timeFormat : dayFormat).format(new Date(value))
 
 const at = (value: string) => `${new Date(value).toDateString() === new Date().toDateString() ? 'às' : 'em'} ${clock(value)}`
-
-export function TodayButton({ active, onOpen }: { active: boolean; onOpen: () => void }) {
-  return <button className={`space-button approvals-button ${active ? 'active' : ''}`} onClick={onOpen}><House size={16} /><span>Hoje</span></button>
-}
 
 const steps = {
   company: { title: 'Complete a ficha da empresa', text: 'Preços, horários e entrega: é o que o cliente mais pergunta.' },

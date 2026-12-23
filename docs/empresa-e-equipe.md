@@ -8,26 +8,56 @@ Quem entra sem nenhum bot passa por cinco etapas, e pode pular a qualquer moment
 2. **Ficha**: confere e corrige.
 3. **Equipe**: três bots escolhidos pelo ramo, criados todos de uma vez ou nenhum. Clique duplo ou conexão que cai no meio não cria a equipe duas vezes.
 4. **Primeira resposta**: cola a mensagem de um cliente e vê o rascunho. Nada é enviado.
-5. **Conectar**: WhatsApp e, se quiser, um resumo diário às 8h.
+5. **Conectar**: WhatsApp e, se quiser, um resumo diário às 8h. Antes do QR code, o app explica qual número usar, o que ter na mão e o que a IA lê. Dá para deixar para depois.
 
-Quem não administra a empresa começa na etapa 3. O bot avulso continua no `+` da lista de bots.
+Quem não administra a empresa começa lendo a ficha e confirma que é a empresa certa. Um cliente com outra empresa precisa
+de um cadastro próprio: convite dá acesso à **sua** empresa e à ficha dela.
 
-| Ramo | Equipe sugerida |
+A resposta aprovada na etapa 4 já conta em **Hoje**. Depois disso, o `+` da lista de bots cria um bot ou outra equipe.
+
+A etapa 1 pergunta também **o que a empresa vende**: produtos, serviços ou os dois. A resposta fica na ficha
+(`sells`), muda as perguntas dela e decide a equipe:
+
+| Vende | Equipe sugerida |
 |---|---|
-| Loja | Lia (atendimento), Téo (vendas), Bia (pedidos e pós-venda) |
-| Atende com hora marcada | Lia (atendimento), Bia (agenda), Nina (financeiro) |
-| Outros | Lia (atendimento), Téo (vendas), Nina (financeiro) |
+| Produtos | Lia (atendimento), Téo (vendas), Bia (pedidos e pós-venda) |
+| Serviços | Lia (atendimento), Téo (orçamentos), Davi (serviços em andamento) |
+| Serviços com hora marcada | Lia (atendimento), Bia (agenda), Nina (financeiro) |
+| Os dois | Lia (atendimento), Téo (vendas), Bia (pedidos e pós-venda) |
+| Os dois, com hora marcada | Lia (atendimento), Bia (agenda), Cora (pedidos e pós-venda) |
+| Não se sabe | Lia (atendimento), Téo (vendas), Nina (financeiro) |
 
-Na loja, cada bot tem instruções próprias, e só a Lia começa no WhatsApp. Os detalhes estão em
-[Equipe para lojas](plano-equipe-lojas.md).
+Quem não responde cai no que o ramo indica: "loja de roupas" é produto, "contabilidade" é serviço. Hora marcada sai
+sempre pelo ramo. A escolha é fixa por palavras, em `backend/app/company.py`, sem gastar créditos.
 
-Em saúde, Lia e Bia recebem a regra de não dar diagnóstico. A escolha é fixa por palavras do
-ramo, em `backend/app/company.py`, sem gastar créditos.
+Cada equipe tem instruções próprias, e só a Lia começa no WhatsApp. Os detalhes estão em
+[Equipe para lojas](plano-equipe-lojas.md) e [Equipe para serviços](plano-equipe-servicos.md). Quem vende os dois usa os
+textos da loja com um complemento para serviços.
+
+Em saúde, todos que falam com o paciente recebem a regra de não dar diagnóstico.
+
+## Criar uma equipe pelo +
+
+O `+` da lista de bots pergunta: **Um bot** ou **Uma equipe**. A equipe segue três passos:
+
+1. **Espaço**: um novo, com nome e participantes, ou um de que a pessoa já participa.
+2. **Trabalho**: o que a equipe vai fazer, em texto livre.
+3. **Equipe**: de 1 a 4 bots para aquele trabalho. Dá para tirar os que não servem.
+
+A IA usa os papéis prontos quando eles fazem o trabalho, com as regras do ramo e os textos da loja. Quando nenhum
+serve, escreve um bot novo. Essa sugestão gasta os créditos de uma resposta. Sem IA externa, os papéis saem por
+palavras do pedido.
+
+O espaço e os bots nascem juntos no último passo, ou nada nasce. Depois, o espaço abre na conversa do primeiro bot.
+O código está em `backend/app/team_plan.py` (sugestão) e `backend/app/team_api.py` (criação).
 
 ## Ficha da empresa
 
-Ramo, descrição, horários, contato, serviços e preços, entrega e pagamento, dúvidas, jeito de falar
-e quem resolve o que o bot não sabe. A tela mostra quantos campos já têm resposta. Fica em **Workspace → Ficha da empresa**. Todos leem, só administradores mudam.
+O que vende, ramo, descrição, horários, regras da agenda (duração, intervalo, antecedência, online ou presencial), contato, serviços e preços, entrega e pagamento, dúvidas, jeito de falar
+e quem resolve o que o bot não sabe. A tela mostra quantos campos já têm resposta. Fica em **Empresa → Ficha da empresa**, no menu da conta. Todos leem, só administradores mudam.
+
+O que a empresa vende é a primeira linha que todo bot lê, também os que a pessoa criou sozinha. Com só serviços, eles
+falam de orçamento, horário e prazo, e não de estoque, frete ou troca.
 
 A ficha entra no contexto na hora da resposta, e não nas instruções de cada bot. Por isso uma
 mudança vale para todos os bots na mensagem seguinte. Campo vazio não entra, e o bot é instruído
@@ -35,8 +65,8 @@ a perguntar em vez de inventar.
 
 ## Espaços de trabalho
 
-Um espaço reúne bots usados por várias pessoas da mesma empresa. Troque de lugar no botão acima
-da lista de bots (**Meus bots**). Dentro do espaço, todos veem os mesmos bots, conversas, tarefas,
+Um espaço reúne bots usados por várias pessoas da mesma empresa. Troque de lugar no menu da
+conta, no rodapé da lateral (**Meus bots**). Dentro do espaço, todos veem os mesmos bots, conversas, tarefas,
 rotinas e arquivos. Cada mensagem mostra quem escreveu.
 
 Para levar um bot, clique nele com o botão direito → **Levar para um espaço**:

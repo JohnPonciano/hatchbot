@@ -2,7 +2,7 @@ import { CalendarDays, Coins, Sparkles, Leaf, PackagePlus, Settings2, User as Us
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
-import type { CreditSettings, CreditStatus, CreditWindow } from './api'
+import type { CreditSettings, CreditStatus, CreditWindow, User } from './api'
 
 const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
 const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 })
@@ -46,7 +46,7 @@ export function modeText(status: CreditStatus) {
     case 'blocked':
       return `A IA parou: ${status.reason} e o modo econômico de hoje também acabou. Ela volta quando o limite renovar ou com créditos extras.`
     default:
-      return `Restam ${number.format(left)} créditos neste mês, cerca de ${number.format(left / balanced)} respostas no nível Equilibrado.`
+      return `Dá para cerca de ${number.format(left / balanced)} respostas neste mês. Tarefas longas e o nível Avançado gastam mais.`
   }
 }
 
@@ -90,7 +90,18 @@ function SettingsForm({ status, onSaved }: { status: CreditStatus; onSaved: () =
   </form>
 }
 
-export function CreditsPanel({ onExpired }: { onExpired: () => void }) {
+/** Em qual plano a empresa está e até quando vai o teste, para qualquer pessoa. */
+function PlanLine({ user, plan, openPlan }: { user: User; plan: string | undefined; openPlan: () => void }) {
+  if (!plan) return null
+  const trial = user.plan_status === 'trial' && user.trial_ends_at
+  return <p className="plan-line"><strong>Plano {plan}</strong>
+    {trial && <span>Teste grátis até {date.format(new Date(trial))}</span>}
+    {user.plan_status === 'past_due' && <span>Pagamento atrasado</span>}
+    {user.role === 'admin' && user.plan_status !== 'active' && <button type="button" className="text-button" onClick={openPlan}>Ver pagamento</button>}
+  </p>
+}
+
+export function CreditsPanel({ user, openPlan, onExpired }: { user: User; openPlan: () => void; onExpired: () => void }) {
   const [status, setStatus] = useState<CreditStatus | null>(null)
   const [error, setError] = useState('')
   const [buying, setBuying] = useState('')
@@ -133,6 +144,7 @@ export function CreditsPanel({ onExpired }: { onExpired: () => void }) {
   const pending = status.packs.filter(pack => !pack.paid_at)
   const byok = status.mode === 'byok'
   return <section className={`credits-panel mode-${status.mode}`} aria-label="Créditos de IA">
+    <PlanLine user={user} plan={status.plan} openPlan={openPlan} />
     <div className="usage-credits-head">
       <div><span>Créditos deste mês</span>
         <strong>{decimal.format(status.month.used)}<small> de {number.format(status.month.limit)}</small></strong></div>

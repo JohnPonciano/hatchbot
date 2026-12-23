@@ -254,7 +254,7 @@ const FAILURES: Record<string, string> = {
   session: 'Sua sessão expirou no meio da conexão. Entre de novo no ZaiZai e conecte outra vez.',
   expired: 'A autorização expirou antes de concluir. Toque em Conectar para começar de novo.',
   scopes: 'O Google não concedeu as permissões pedidas. Na tela do Google, aceite as permissões dos serviços que você quer usar e tente de novo.',
-  disabled: 'As integrações externas estão desligadas neste workspace. Um administrador precisa ligá-las.',
+  disabled: 'As integrações externas estão desligadas nesta empresa. Um administrador precisa ligá-las.',
   exchange: 'O Google recusou a troca do código de autorização. Tente conectar novamente; se persistir, peça ao administrador para conferir o GOOGLE_REDIRECT_URI no Google Cloud.',
   'app-denied': 'Você cancelou a conexão na tela do serviço. Tente de novo quando quiser.',
   app: 'O serviço não concluiu a conexão. Tente de novo em alguns minutos.',
