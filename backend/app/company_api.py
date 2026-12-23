@@ -173,6 +173,8 @@ class ApprovedReply(Payload):
     bot_id: BotId
     message: Text
     draft: Text
+    # A pessoa mexeu no texto antes de aprovar.
+    edited: bool = False
 
 
 @router.post("/first-reply/keep", status_code=204)
@@ -186,4 +188,6 @@ def keep_reply(payload: ApprovedReply, conn: DB, user: CurrentUser) -> Response:
             (conversation_id, f"Um cliente escreveu: “{payload.message}” Como respondo?"),
         )
         post(conn, conversation_id, payload.draft, profile.name)
+        events.emit(conn, user.company_id, user.id, "draft_edited" if payload.edited else "draft_approved",
+                    payload.bot_id, first_access=True)
     return Response(status_code=204)

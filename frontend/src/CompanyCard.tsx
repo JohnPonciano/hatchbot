@@ -5,7 +5,7 @@ import { errorMessage } from './api'
 import { companyApi } from './companyApi'
 import type { CompanyProfile, Sells } from './companyApi'
 
-export const emptyCompany: CompanyProfile = { sells: '', segment: '', about: '', hours: '', contact: '', services: '', delivery: '', faq: '', tone: '', manager: '' }
+export const emptyCompany: CompanyProfile = { sells: '', segment: '', about: '', hours: '', contact: '', services: '', booking: '', delivery: '', faq: '', tone: '', manager: '' }
 
 type TextField = Exclude<keyof CompanyProfile, 'sells'>
 interface Field { key: TextField; label: string; example: string; max: number; rows?: number }
@@ -15,6 +15,7 @@ const baseFields: Field[] = [
   { key: 'services', label: 'Serviços ou produtos, com preço', example: 'Um por linha. Ex.: Vestido midi — R$ 189, do P ao GG', max: 3000, rows: 5 },
   { key: 'hours', label: 'Horário de atendimento', example: 'Ex.: seg. a sex., 9h às 18h; sáb., 9h às 13h', max: 300, rows: 2 },
   { key: 'contact', label: 'Endereço e contato', example: 'Rua, bairro, telefone, Instagram', max: 400, rows: 2 },
+  { key: 'booking', label: 'Como funciona a agenda', example: 'Ex.: sessão de 50 min, 10 min de intervalo. Online ou presencial. Marca com 24h de antecedência, no horário de Brasília.', max: 800, rows: 3 },
   { key: 'delivery', label: 'Entrega, pagamento e trocas', example: 'Ex.: entrega no mesmo dia no centro, R$ 10. Pix, cartão em 3x. Troca em 7 dias.', max: 800, rows: 3 },
   { key: 'faq', label: 'Dúvidas que sempre aparecem', example: 'Ex.: Pode provar na loja? Sim. Vende no atacado? Não.', max: 3000, rows: 4 },
   { key: 'tone', label: 'Jeito de falar com o cliente', example: 'Ex.: acolhedor, sem gírias', max: 300 },
@@ -43,12 +44,22 @@ export function SellsField({ value, onChange }: { value: Sells; onChange: (value
   </fieldset>
 }
 
+/** Loja não marca horário: o campo da agenda só aparece para quem presta serviço ou ainda não respondeu. */
+const fieldsOf = (sells: Sells) => baseFields.filter(field => field.key !== 'booking' || sells !== 'products')
+  .map(field => ({ ...field, ...wording[sells]?.[field.key] }))
+
+/** A ficha só para ler: quem não administra confere de que empresa os bots vão falar. */
+export function CompanySummary({ value }: { value: CompanyProfile }) {
+  const answered = fieldsOf(value.sells).filter(field => value[field.key].trim())
+  return <dl className="company-summary">{answered.map(field => <div key={field.key}><dt>{field.label}</dt><dd>{value[field.key]}</dd></div>)}</dl>
+}
+
 /** O que um cliente pergunta primeiro. Sem isso o bot não consegue rascunhar a resposta sozinho. */
 const essential: TextField[] = ['services', 'hours', 'delivery']
 
 /** Campos da ficha. Usados no primeiro acesso e na página do workspace. */
 export function CompanyFields({ value, onChange }: { value: CompanyProfile; onChange: (value: CompanyProfile) => void }) {
-  const fields = baseFields.map(field => ({ ...field, ...wording[value.sells]?.[field.key] }))
+  const fields = fieldsOf(value.sells)
   const missing = fields.filter(field => essential.includes(field.key) && !value[field.key].trim())
   const filled = fields.filter(field => value[field.key].trim()).length + (value.sells ? 1 : 0)
   const total = fields.length + 1

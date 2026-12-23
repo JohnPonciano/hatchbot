@@ -131,28 +131,28 @@ function AgentDocsPanel({ readOnly, onExpired }: { readOnly: boolean; onExpired:
   const numbersValid = historyLimit >= 20 && historyLimit <= 400
     && historyChars >= 8_000 && historyChars <= 400_000
   return <form className="bot-editor agent-docs-panel" onSubmit={submit}>
-    <h2><Brain size={18} /> Memória e contexto</h2>
-    <p className="muted">Dois documentos seus valem em todas as conversas e para todos os bots.
-      A memória automática (abaixo) continua existindo: estes são a camada que você escreve e revisa.</p>
-    <label>Instruções gerais dos agentes (AGENTS.md)
+    <h2><Brain size={18} /> O que todos os bots sabem</h2>
+    <p className="muted">Estes dois textos valem em todas as suas conversas, com todos os bots.
+      O que eles aprendem sozinhos fica em outra lista, mais abaixo.</p>
+    <label>Instruções para todos os bots
       <textarea value={agents} rows={7} maxLength={20_000} disabled={readOnly || !loaded}
         placeholder={'Ex.: Responda sempre em português direto ao ponto. Antes de propor compra ou envio, confirme preço e prazo. Nunca prometa desconto.'}
         onChange={event => { setAgents(event.target.value); setSaved(false) }} />
       <small>{agents.length}/20000</small>
     </label>
-    <label>Memória curada (MEMORY.md)
+    <label>O que eles devem lembrar sobre você
       <textarea value={memoryDoc} rows={7} maxLength={20_000} disabled={readOnly || !loaded}
         placeholder={'Ex.: Minha loja abre de seg. a sáb., 9h–18h. Meu cliente mais importante é a Carla (pedidos acima de R$ 5 mil). Prefiro Pix.'}
         onChange={event => { setMemoryDoc(event.target.value); setSaved(false) }} />
       <small>{memoryDoc.length}/20000</small>
     </label>
     <fieldset className="plugin-bots">
-      <legend>Tamanho do contexto (histórico que os bots leem)</legend>
+      <legend>Quanto da conversa os bots releem</legend>
       <div className="memory-presets">
         {CONTEXT_PRESETS.map(preset => <button key={preset.label} type="button" className="secondary small"
           disabled={readOnly || !loaded}
           onClick={() => { setHistoryLimit(preset.history_limit); setHistoryChars(preset.history_chars); setSaved(false) }}>
-          {preset.label} · {preset.history_limit} msgs
+          {preset.label} · {preset.history_limit} mensagens
         </button>)}
       </div>
       <label>Mensagens recentes
@@ -163,12 +163,12 @@ function AgentDocsPanel({ readOnly, onExpired }: { readOnly: boolean; onExpired:
         <input type="number" min={8000} max={400000} step={8000} value={historyChars} disabled={readOnly || !loaded}
           onChange={event => { setHistoryChars(Number(event.target.value)); setSaved(false) }} />
       </label>
-      <small className="muted">Maior context = bots lembram mais da conversa, mas cada resposta custa mais tokens. O medidor no chat mostra o uso.</small>
+      <small className="muted">Quanto maior, mais eles lembram da conversa e mais créditos cada resposta pode gastar. O medidor no chat mostra o uso.</small>
     </fieldset>
     {error && <div className="feedback" role="alert">{error}</div>}
     {saved && <p className="integration-success" role="status"><Check size={16} /> Salvo. Vale já na próxima mensagem.</p>}
     <button className="primary" disabled={busy || readOnly || !loaded || !numbersValid}>
-      {busy ? 'Salvando…' : 'Salvar memória e contexto'}
+      {busy ? 'Salvando…' : 'Salvar'}
     </button>
   </form>
 }
@@ -353,7 +353,7 @@ export function ProfileView({ user, onUser, onExpired }: {
         <h2><UserRound size={18} /> Seu nome</h2>
         <label>Nome<input autoComplete="name" value={name} maxLength={80} required disabled={support}
           onChange={event => setName(event.target.value)} /></label>
-        <p className="muted">É como os bots e a equipe do workspace te chamam. O e-mail de acesso não muda.</p>
+        <p className="muted">É como os bots e a sua equipe te chamam. O e-mail de acesso não muda.</p>
         <button className="primary" disabled={busy || support || !name.trim() || name.trim() === user.name}>
           {busy ? 'Salvando…' : 'Salvar nome'}
         </button>

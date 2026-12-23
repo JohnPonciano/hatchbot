@@ -128,7 +128,7 @@ export function SpacePeople({ people, members, me, locked, onChange }: {
         onChange={event => onChange(event.target.checked ? [...members, person.id] : members.filter(id => id !== person.id))} />
       <span><strong>{person.name}{person.id === me && ' (você)'}</strong><small>{person.email}</small></span>
     </label>)}
-    {people.length === 1 && <p className="muted">Por enquanto só você está na empresa. Convide a equipe em Workspace.</p>}
+    {people.length === 1 && <p className="muted">Por enquanto só você está na empresa. Quem administra convida a equipe em Empresa, no menu da conta.</p>}
   </fieldset>
 }
 

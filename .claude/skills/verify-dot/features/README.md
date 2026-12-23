@@ -34,7 +34,7 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 | Integrações | menu da conta | [Conectar ferramentas](integrations.md) |
 | Navegador do bot | conversa do bot → `Abrir navegador` | [Modo agente](agent.md) |
 | Perfil, Marketplace, Biblioteca, Notificações, Vigias, Uso e limites | menu da conta | sem mapa |
-| Workspace, com a ficha da empresa | menu da conta, só administrador | sem mapa |
+| Empresa: ficha, convites e plano | menu da conta, só administrador | sem mapa |
 | Plataforma | menu da conta, só superadministrador | sem mapa |
 
 O menu da conta abre no botão com o nome da pessoa, no canto inferior esquerdo

@@ -68,7 +68,7 @@ const timeFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '
 const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
-const pages = { today: 'Hoje', approvals: 'Aprovações', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Workspace', platform: 'Plataforma' }
+const pages = { today: 'Hoje', approvals: 'Aprovações', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Empresa', platform: 'Plataforma' }
 type Page = keyof typeof pages
 const mobileLayout = '(max-width: 760px)'
 const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -263,7 +263,7 @@ function LoginView({ onLogin, onSignup, onForgot }: {
       {choices ? <>
         <div className="login-heading">
           <h1>Escolha a empresa</h1>
-          <p>Este e-mail existe em mais de um workspace. Escolha em qual você quer entrar.</p>
+          <p>Este e-mail existe em mais de uma empresa. Escolha em qual você quer entrar.</p>
         </div>
         <div className="company-choices">
           {choices.map(company => <button key={company.company_id} type="button" className="company-choice"
@@ -297,7 +297,7 @@ function LoginView({ onLogin, onSignup, onForgot }: {
         }}>{account}</button>)}</div>
       </div>}
     </section>
-    <p className="login-footer"><ShieldCheck size={16} />{demo ? 'Ambiente de demonstração' : 'Acesso privado ao workspace'}</p>
+    <p className="login-footer"><ShieldCheck size={16} />{demo ? 'Ambiente de demonstração' : 'Acesso privado da sua empresa'}</p>
   </main>
 }
 
@@ -316,7 +316,7 @@ function CompanyPicker({ user, companies, error, onPick, onDismiss }: {
         <h1>Escolha a empresa</h1>
         <p>{user.platform_admin
           ? 'Você entrou como super admin. Escolha em qual empresa quer trabalhar agora.'
-          : 'Este e-mail existe em mais de um workspace. Escolha em qual quer entrar.'}</p>
+          : 'Este e-mail existe em mais de uma empresa. Escolha em qual quer entrar.'}</p>
       </div>
       <div className="company-choices">
         {companies.map(company => {
@@ -1149,7 +1149,7 @@ function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openS
         </button>)}
       {(user.role === 'admin' || user.platform_admin) && <hr />}
       {user.role === 'admin' && <button role="menuitem" className={`rail-link ${page === 'workspace' ? 'active' : ''}`}
-        onClick={() => go('workspace')}><ShieldCheck size={16} /><span>Workspace</span></button>}
+        onClick={() => go('workspace')}><ShieldCheck size={16} /><span>{pages.workspace}</span></button>}
       {user.platform_admin && <button role="menuitem" className={`rail-link ${page === 'platform' ? 'active' : ''}`}
         onClick={() => go('platform')}><Crown size={16} /><span>Plataforma</span></button>}
       {user.platform_admin && <button role="menuitem" className="rail-link"
@@ -1716,7 +1716,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
       {page === 'biblioteca' && <LibraryView onExpired={onLogout} />}
       {page === 'integrations' && <IntegrationsView onExpired={onLogout} googleReturn={googleReturn} googleReason={googleReason} />}
-      {page === 'usage' && <UsageView onExpired={onLogout} />}
+      {page === 'usage' && <UsageView user={user} openPlan={() => setPlan(true)} onExpired={onLogout} />}
       {page === 'profile' && <ProfileView user={user} onUser={onUser} onExpired={onLogout} />}
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user.person_id ? { ...user, id: user.person_id } : user} onExpired={onLogout} />}
       {page === 'platform' && user.platform_admin && <PlatformView user={user} onExpired={onLogout} />}

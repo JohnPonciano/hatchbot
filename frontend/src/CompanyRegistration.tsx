@@ -30,7 +30,7 @@ function RegistrationCard({ title, children, onExit, icon }: {
 
 export function InviteOnlyRegistration({ onExit }: { onExit: () => void }) {
   return <RegistrationCard title="Cadastro por convite" icon={<Mail size={21} />} onExit={onExit}>
-    <p className="registration-intro">Peça um convite ao administrador do seu workspace. Abra o link do convite para escolher seu nome e criar sua senha.</p>
+    <p className="registration-intro">Peça um convite a quem administra o ZaiZai na sua empresa. Abra o link do convite para escolher seu nome e criar sua senha.</p>
   </RegistrationCard>
 }
 
@@ -71,7 +71,7 @@ export function RequestAccess({ onExit }: { onExit: () => void }) {
       <p>Se o endereço estiver disponível, você receberá um e-mail confirmando o recebimento. Quando o convite chegar, abra o link para criar sua senha.</p>
       <button className="secondary" type="button" onClick={onExit}>Voltar para o login</button>
     </div> : <form className="login-form" onSubmit={submit}>
-      <p className="registration-intro">O ZaiZai está em acesso antecipado. Conte um pouco sobre você e liberamos seu workspace.</p>
+      <p className="registration-intro">O ZaiZai está em acesso antecipado. Conte um pouco sobre você e liberamos seu acesso.</p>
       <label>E-mail<input type="email" autoComplete="email" maxLength={254} required value={email}
         onChange={event => setEmail(event.target.value)} disabled={busy} /></label>
       <label>Seu nome<input autoComplete="name" maxLength={80} required value={name}
@@ -192,7 +192,7 @@ export function RequestRegistration({ onExit }: { onExit: () => void }) {
   return <RegistrationCard title={submitted ? 'Confira sua caixa de entrada' : 'Cadastre sua empresa'}
     icon={submitted ? <Mail size={21} /> : <Building2 size={21} />} onExit={onExit}>
     {submitted ? <div className="registration-status" role="status">
-      <p>Se <strong>{submitted}</strong> estiver disponível para cadastro, você receberá um link para criar seu workspace.</p>
+      <p>Se <strong>{submitted}</strong> estiver disponível para cadastro, você receberá um link para criar sua conta.</p>
       <p>O link vale por uma hora. Você também pode conferir a pasta de spam.</p>
       <button className="secondary" type="button" onClick={() => setSubmitted('')}>Usar outro e-mail ou tentar novamente</button>
     </div> : <form className="login-form" onSubmit={submit}>
@@ -233,7 +233,7 @@ export function ConfirmRegistration({ token, onAccept, onExit }: {
   }
 
   return <RegistrationCard title={token ? "Crie seu workspace" : "Crie sua conta"} icon={<Building2 size={21} />} onExit={onExit}>
-    <p className="registration-intro">Você será responsável por administrar o workspace e convidar as pessoas da equipe.</p>
+    <p className="registration-intro">Você será responsável por administrar a conta da empresa e convidar as pessoas da equipe.</p>
     <form className="login-form" onSubmit={submit}>
       {!token && <label>E-mail<input type="email" autoComplete="email" maxLength={254} required
         value={email} onChange={event => setEmail(event.target.value)} disabled={busy} /></label>}

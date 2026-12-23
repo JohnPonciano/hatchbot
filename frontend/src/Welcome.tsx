@@ -6,7 +6,7 @@ import type { Bot, User } from './api'
 import { useBrowserStatus } from './BrowserPanel'
 import { companyApi } from './companyApi'
 import type { CompanyProfile, Sells, TeamSuggestion } from './companyApi'
-import { CompanyFields, SellsField, emptyCompany } from './CompanyCard'
+import { CompanyFields, CompanySummary, SellsField, emptyCompany } from './CompanyCard'
 import { Creature } from './Egg'
 import { ConnectApps } from './Hatch'
 
@@ -50,12 +50,13 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
   const [message, setMessage] = useState('')
   const [note, setNote] = useState('')
   const [draft, setDraft] = useState('')
+  const [edited, setEdited] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
   const [visit] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`)
 
-  const steps: Step[] = canEdit ? ['source', 'card', 'team', 'reply', 'connect'] : ['team', 'reply', 'connect']
+  const steps: Step[] = canEdit ? ['source', 'card', 'team', 'reply', 'connect'] : ['card', 'team', 'reply', 'connect']
   const index = step ? steps.indexOf(step) : -1
   const chosen = team.filter(item => item.picked)
   const lead = bots.find(bot => bot.focus === 'messages') ?? bots[0]
@@ -91,8 +92,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
     const found = await companyApi.card()
     setCard(found.profile)
     setCanEdit(found.can_edit)
-    if (!found.can_edit) await openTeam()
-    else go(found.filled ? 'card' : 'source')
+    go(found.filled || !found.can_edit ? 'card' : 'source')
   })
 
   const read = () => run('read', async () => {
@@ -114,11 +114,12 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
 
   const answer = () => run('reply', async () => {
     setDraft((await companyApi.firstReply(lead.id, message.trim(), note.trim())).draft)
+    setEdited(false)
     setCopied(false)
   })
 
   const keep = () => run('keep', async () => {
-    await companyApi.keepReply(lead.id, message.trim(), draft.trim())
+    await companyApi.keepReply(lead.id, message.trim(), draft.trim(), edited)
     go('connect')
   })
 
@@ -131,7 +132,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
     }
   }
 
-  const previous = step === 'card' ? 'source' : step === 'team' && canEdit ? 'card' : null
+  const previous = step === 'card' && canEdit ? 'source' : step === 'team' ? 'card' : null
   return <div className="hatch-shell">
     <header className="hatch-top">
       {previous ? <button className="icon-button" onClick={() => go(previous)} disabled={!!busy} aria-label="Voltar"><ArrowLeft size={18} /></button> : <span />}
@@ -146,7 +147,9 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
         {step === null && <>
           <span className="hatch-kicker"><Sparkles size={14} /> Bem-vindo</span>
           <h1>{user.name}, vamos montar a sua equipe.</h1>
-          <p>Conte o que a empresa faz, receba os bots certos para ela e veja um deles responder a um cliente. Leva poucos minutos.</p>
+          <p>{user.role === 'admin'
+            ? 'Conte o que a empresa faz, receba os bots certos para ela e veja um deles responder a um cliente. Leva poucos minutos.'
+            : `Você entrou em ${user.company}. Confira os dados da empresa, receba os bots certos para ela e veja um deles responder a um cliente.`}</p>
           <div className="hatch-actions">
             <button className="primary" disabled={!!busy} onClick={() => void start()}>{busy ? 'Abrindo…' : 'Começar'} <ArrowRight size={16} /></button>
             <button className="text-button" disabled={!!busy} onClick={onSingle}><EggIcon size={15} /> Criar um bot do zero</button>
@@ -169,7 +172,17 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
           </div>
         </form>}
 
-        {step === 'card' && <form onSubmit={event => { event.preventDefault(); void saveCard() }}>
+        {step === 'card' && !canEdit && <>
+          <h1>Você está em {user.company}.</h1>
+          <p>Os bots vão falar em nome desta empresa, com os dados abaixo. A sua empresa é outra? Pare aqui e peça um cadastro próprio a quem te convidou.</p>
+          {card.about.trim() || card.services.trim() || card.segment.trim() ? <CompanySummary value={card} />
+            : <p className="company-missing" role="status">Esta empresa ainda não preencheu a ficha. Peça a quem administra: sem ela, os bots param e perguntam para você.</p>}
+          <div className="hatch-actions">
+            <button className="primary" disabled={!!busy} onClick={() => void run('card', openTeam)}>{busy ? 'Abrindo…' : 'É esta empresa'} <ArrowRight size={16} /></button>
+          </div>
+        </>}
+
+        {step === 'card' && canEdit && <form onSubmit={event => { event.preventDefault(); void saveCard() }}>
           <h1>Confira a ficha da empresa.</h1>
           <p>Os bots respondem aos clientes com isto. Corrija o que estiver errado e complete o que souber: o resto pode ficar para depois.</p>
           <CompanyFields value={card} onChange={setCard} />
@@ -180,7 +193,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
 
         {step === 'team' && <>
           <h1>Esta é a sua equipe.</h1>
-          <p>Eles já conhecem a empresa e pedem o seu OK antes de enviar qualquer coisa. Dá para mudar tudo depois.</p>
+          <p>Eles usam a ficha de {user.company} e pedem o seu OK antes de enviar qualquer coisa. Dá para mudar tudo depois.</p>
           <div className="welcome-team" role="group" aria-label="Bots da equipe">
             {team.map(item => <button key={item.bot.name} type="button" className="hatch-option" aria-pressed={item.picked}
               onClick={() => setTeam(team.map(other => other === item ? { ...item, picked: !item.picked } : other))}>
@@ -201,9 +214,10 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
           <label className="hatch-label">Mensagem do cliente
             <textarea rows={3} maxLength={2000} autoFocus required value={message} placeholder={customerAsks[card.sells]}
               onChange={event => { setMessage(event.target.value); setDraft('') }} /></label>
+          {!message && <button type="button" className="text-button" onClick={() => setMessage(customerAsks[card.sells])}>Não tenho uma agora, usar um exemplo</button>}
           {draft && <>
             <label className="hatch-label"><span>Resposta de {lead.name} <small>pode editar</small></span>
-              <textarea className="welcome-draft" rows={5} maxLength={2000} value={draft} onChange={event => { setDraft(event.target.value); setCopied(false) }} /></label>
+              <textarea className="welcome-draft" rows={5} maxLength={2000} value={draft} onChange={event => { setDraft(event.target.value); setEdited(true); setCopied(false) }} /></label>
             <label className="hatch-label"><span>Quer mudar algo? <small>opcional</small></span>
               <input value={note} maxLength={500} placeholder="Ex.: mais curta e direta" onChange={event => setNote(event.target.value)} /></label>
           </>}
@@ -230,7 +244,7 @@ function Connect({ bot, busy, run, finish }: {
   const [daily, setDaily] = useState(false)
   return <>
     <h1>Agora ligue {bot.name} ao trabalho de verdade.</h1>
-    <p>{bot.name} tem um navegador só dele. Entre uma vez no WhatsApp e ele passa a ler as mensagens que chegam.</p>
+    <p>Cada bot tem o próprio navegador. Entre uma vez no WhatsApp e {bot.name} passa a ler as mensagens que chegam. Dá para fazer isso depois.</p>
     <ConnectApps bot={bot} />
     {status?.available && <label className="welcome-routine">
       <input type="checkbox" checked={daily} onChange={event => setDaily(event.target.checked)} />
@@ -242,6 +256,7 @@ function Connect({ bot, busy, run, finish }: {
         if (daily) await companyApi.dailyRoutine(bot.id, MORNING)
         finish()
       })}><MessageCircle size={16} /> Conversar com {bot.name}</button>
+      <button type="button" className="text-button" disabled={busy} onClick={finish}>Conectar depois</button>
     </div>
   </>
 }

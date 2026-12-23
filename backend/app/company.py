@@ -17,6 +17,7 @@ LABELS = {
     "hours": "Horário de atendimento",
     "contact": "Endereço e contato",
     "services": "Serviços ou produtos, com preços",
+    "booking": "Como funciona a agenda",
     "delivery": "Entrega, pagamento e trocas",
     "faq": "Perguntas frequentes",
     "tone": "Jeito de falar com o cliente",
@@ -24,7 +25,7 @@ LABELS = {
 }
 LIMITS = {
     "segment": 80, "about": 600, "hours": 300, "contact": 400, "services": 3000,
-    "delivery": 800, "faq": 3000, "tone": 300, "manager": 200,
+    "booking": 800, "delivery": 800, "faq": 3000, "tone": 300, "manager": 200,
 }
 Sells = Literal["", "products", "services", "both"]
 SELLS = {
@@ -46,6 +47,7 @@ class CompanyProfile(BaseModel):
     hours: Annotated[str, Field(max_length=LIMITS["hours"])] = ""
     contact: Annotated[str, Field(max_length=LIMITS["contact"])] = ""
     services: Annotated[str, Field(max_length=LIMITS["services"])] = ""
+    booking: Annotated[str, Field(max_length=LIMITS["booking"])] = ""
     delivery: Annotated[str, Field(max_length=LIMITS["delivery"])] = ""
     faq: Annotated[str, Field(max_length=LIMITS["faq"])] = ""
     tone: Annotated[str, Field(max_length=LIMITS["tone"])] = ""
@@ -62,7 +64,8 @@ class CompanyProfile(BaseModel):
 
     @property
     def completeness(self) -> dict[str, int | list[str]]:
-        values = self.model_dump()
+        # Loja não marca horário: o campo da agenda não aparece para ela.
+        values = self.model_dump(exclude={"booking"} if self.sells == "products" else None)
         missing = [key for key, value in values.items() if not value]
         return {"filled": len(values) - len(missing), "total": len(values), "missing": missing}
 
@@ -89,6 +92,8 @@ def text(profile: CompanyProfile) -> str:
     """A ficha como os bots leem. Vazia quando ninguém preencheu nada."""
     values = profile.model_dump()
     labels = LABELS | (SERVICE_LABELS if profile.sells == "services" else {})
+    if profile.sells == "products":
+        labels.pop("booking")
     lines = [f"{label}: {values[key]}" for key, label in labels.items() if values[key]]
     if profile.sells:
         lines.insert(0, f"O que a empresa vende: {SELLS[profile.sells]}.")
@@ -98,10 +103,11 @@ def text(profile: CompanyProfile) -> str:
 EXTRACT_PROMPT = f"""Você preenche a ficha de uma pequena ou média empresa brasileira a partir do
 site dela e do que a pessoa escreveu. Os bots da empresa vão atender clientes com esta ficha.
 Responda somente com um objeto JSON com estes campos, todos texto, em português brasileiro:
-{{"sells":"","segment":"","about":"","hours":"","contact":"","services":"","delivery":"","faq":"","tone":"","manager":""}}
+{{"sells":"","segment":"","about":"","hours":"","contact":"","services":"","booking":"","delivery":"","faq":"","tone":"","manager":""}}
 sells: products se vende produtos, services se presta serviços, both se faz os dois. segment: o ramo em até 6 palavras. about: o que a empresa faz, em até 3 frases.
 hours: dias e horários. contact: endereço, telefone e outros canais.
 services: um serviço ou produto por linha, com o preço depois de um travessão quando ele aparecer.
+booking: como marcar horário: duração, intervalo, antecedência, fuso, online ou presencial.
 delivery: para produtos, áreas, prazo e preço de entrega e regra de troca; para serviços, onde atende e regra de
 cancelamento. Nos dois casos, formas de pagamento.
 faq: perguntas e respostas que estejam no texto, uma por linha. tone: como a empresa fala.

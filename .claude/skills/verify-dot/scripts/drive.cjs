@@ -204,13 +204,18 @@ const journeys = {
     // Celular: a mesma ficha, na administração.
     await dot.page.setViewportSize({ width: 390, height: 844 })
     await dot.button('Abrir bots e atalhos').click()
-    await dot.menu('Workspace')
+    await dot.menu('Empresa')
     await dot.button('Ver e editar ficha').click()
     await dot.page.getByText('Os dois', { exact: true }).click()
     await dot.page.getByRole('textbox', { name: /Entrega, pagamento e trocas/ }).waitFor()
     await dot.page.getByRole('group', { name: 'O que a empresa vende?' }).scrollIntoViewIfNeeded()
     await dot.page.waitForTimeout(400)
     await dot.shot('celular')
+    await dot.button('Abrir bots e atalhos').click()
+    await dot.menu('Hoje')
+    await dot.page.getByText('resposta aprovada hoje').waitFor()
+
+    await require('./invited.cjs')(dot, tag, email)
   },
 
   async store(dot) {

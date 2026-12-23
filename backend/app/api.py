@@ -41,7 +41,7 @@ from starlette.requests import Request
 
 from . import (
     access,
-    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, cost_guard, credits, desktop, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
+    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, connections, cost_guard, credits, desktop, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
     signups, spaces,
     password_recovery,
     templates, trial, usage, voice, watch, workstation,
@@ -678,7 +678,7 @@ def change_integration(payload: IntegrationInput, conn: DB, user: CurrentUser) -
 def test_integration(payload: IntegrationInput, conn: DB, user: CurrentUser) -> Response:
     allow_integration(user, payload.provider)
     if not user.allow_external_ai and payload.provider == "server" and not server_ai_is_local():
-        raise WorkspaceError(403, "Este workspace usa apenas o modo mock.")
+        raise WorkspaceError(403, "Esta empresa usa só o modo de demonstração.")
     owner = IntegrationOwner(user.company_id, user.id)
     with conn.transaction():
         saved = load_integration(conn, owner)
@@ -727,7 +727,7 @@ def google_connect(
     request: Request, response: Response, payload: GoogleConnect, conn: DB, user: CurrentUser,
 ) -> dict:
     if not user.allow_external_ai:
-        raise HTTPException(403, "Integrações externas estão desativadas neste workspace.")
+        raise HTTPException(403, "As integrações externas estão desligadas nesta empresa.")
     try:
         url = google_plugins.start(conn, user.company_id, user.id, payload.product, payload.approval_id)
         conn.commit()
@@ -804,7 +804,7 @@ def google_bot_permission(
     bot_id: UUID, payload: GoogleBotPermission, conn: DB, user: CurrentUser,
 ) -> Response:
     if not user.allow_external_ai:
-        raise HTTPException(403, "Integrações externas estão desativadas neste workspace.")
+        raise HTTPException(403, "As integrações externas estão desligadas nesta empresa.")
     try:
         google_plugins.grant(conn, user.company_id, user.id, bot_id, payload.enabled, payload.product)
     except google_plugins.GooglePluginError as exc:
@@ -1855,7 +1855,7 @@ def bot_icon(bot_id: UUID, conn: DB) -> Response:
 @router.get("/bots/{bot_id}/browser")
 def bot_browser(bot_id: UUID, conn: DB, user: CurrentUser) -> browser.BrowserStatus:
     owned_bot(conn, user, bot_id)
-    return browser.status(bot_id)
+    return connections.seen(conn, bot_id, browser.status(bot_id))
 
 
 @router.post("/bots/{bot_id}/browser/reset", status_code=204)
@@ -2433,6 +2433,7 @@ def credit_status(conn: DB, user: CurrentUser) -> dict:
         status = credits.public_status(
             conn, user.company_id, user.id, uses_own_ai(conn, user)
         )
+        status["plan"] = enterprise.company_limits(conn, user.company_id)["label"]
     status["admin"] = user.role == "admin"
     status["demo"] = demo_mode()
     return status

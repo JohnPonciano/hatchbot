@@ -34,7 +34,7 @@ export interface Tool extends Omit<PluginApp, 'server'> {
 
 const googleTools: { id: GoogleProduct; name: string; category: Category; logo: string; detail: string }[] = [
   { id: 'gmail', name: 'Gmail', category: 'agenda', logo: 'gmail', detail: 'Busca e lê e-mails, cria rascunhos (nunca envia) e organiza mensagens.' },
-  { id: 'agenda', name: 'Google Agenda', category: 'agenda', logo: 'googlecalendar', detail: 'Consulta seus compromissos em qualquer data e cria eventos, sem convidar ninguém.' },
+  { id: 'agenda', name: 'Google Agenda', category: 'agenda', logo: 'googlecalendar', detail: 'Consulta seus compromissos e cria eventos na sua agenda. O cliente não recebe convite: o bot escreve a confirmação para você mandar.' },
   { id: 'drive', name: 'Google Drive', category: 'docs', logo: 'googledrive', detail: 'Busca e lê arquivos, cria e edita textos. Não compartilha nem apaga.' },
   { id: 'docs', name: 'Google Docs', category: 'docs', logo: 'googledocs', detail: 'Lê documentos, troca trechos e acrescenta texto no fim.' },
   { id: 'sheets', name: 'Google Sheets', category: 'docs', logo: 'googlesheets', detail: 'Lê e escreve intervalos e adiciona linhas em planilhas.' },

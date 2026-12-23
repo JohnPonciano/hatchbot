@@ -82,6 +82,17 @@ def record(conn: Connection, bot_id: UUID, app: str, status: str, *, waiting: in
                     "connection_up" if status == "connected" else "connection_down", bot_id, app=app, status=status)
 
 
+def seen(conn: Connection, bot_id: UUID, status: browser.BrowserStatus) -> browser.BrowserStatus:
+    """O login do WhatsApp não fica em cookie: quem sabe se ele está conectado é a conferência."""
+    with conn.transaction():
+        apps = {row["app"] for row in conn.execute(
+            "SELECT app FROM bot_connections WHERE bot_id = %s AND status = 'connected'", (bot_id,)).fetchall()}
+    if "whatsapp" in apps:
+        for item in status.apps:
+            item.connected = item.connected or item.id == "whatsapp"
+    return status
+
+
 def waiting_in(result: dict[str, Any]) -> int:
     items = result.get("items")
     if isinstance(items, list) and items:

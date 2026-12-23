@@ -36,3 +36,28 @@
 .team-ideas { gap: 6px; }
 .team-ideas button { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 6px 12px; border-radius: 999px; font-size: .8rem; font-weight: 500; }
 .welcome-body .space-people { margin: 4px 0 0; }
+.company-summary { display: grid; gap: 14px; margin: 0; padding: 16px; border: 1px solid var(--line-strong); border-radius: 16px; }
+.company-summary dt { color: var(--muted); font-size: .82rem; }
+.company-summary dd { margin: 3px 0 0; font-size: .92rem; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+/* WhatsApp: preparo e espera do QR code. */
+.whatsapp-prep { display: grid; gap: 16px; margin: 14px 0 4px; padding: 0; list-style: none; }
+.whatsapp-prep li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; }
+.whatsapp-prep li > svg { margin-top: 2px; color: #4ade80; }
+.whatsapp-prep strong { font-size: .94rem; font-weight: 600; }
+.whatsapp-prep p { margin: 3px 0 0; color: var(--muted); font-size: .87rem; line-height: 1.5; }
+.browser-loading { display: grid; justify-items: center; gap: 12px; padding: 24px; text-align: center; }
+.browser-loading strong { color: var(--text); font-weight: 600; }
+.browser-progress { width: 180px; height: 4px; border-radius: 99px; background: linear-gradient(90deg, #fff2 25%, #fffc 50%, #fff2 75%) 0 0 / 200% 100%; animation: browser-progress 1.4s linear infinite; }
+@keyframes browser-progress { from { background-position: 200% 0; } to { background-position: 0 0; } }
+.browser-late { visibility: hidden; animation: browser-late 0s 20s forwards; }
+@keyframes browser-late { to { visibility: visible; } }
+@media (prefers-reduced-motion: reduce) { .browser-progress { animation: none; } }
+/* No celular o menu de modelo se alinha à tela, e não ao botão, que tem outros à direita. */
+@media (max-width: 760px) {
+  .model-switch { position: static; }
+  .browser-nav .address { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; height: 38px; min-width: 0; padding: 0 12px; }
+  .browser-nav .address input { width: 100%; min-width: 0; margin: 0; padding: 0; }
+  .model-switch .model-menu { right: 12px; top: calc(100% + 4px); }
+}
+.plan-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 14px; font-size: .92rem; }
+.plan-line .text-button { padding: 0; text-decoration: underline; text-underline-offset: 3px; }

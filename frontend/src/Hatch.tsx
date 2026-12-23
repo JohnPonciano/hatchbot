@@ -5,6 +5,8 @@ import type { Bot, BotInput, User } from './api'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
 import { colorOptions, colors, emptyProfile, focusOptions, focuses, nameIdeas, shapeOptions, shapes, toneOptions, tones } from './catalog'
 import { Creature, Egg } from './Egg'
+import { todayApi } from './todayApi'
+import { WhatsAppPrep } from './WhatsAppPrep'
 import type { EggState } from './Egg'
 
 const steps = ['name', 'focus', 'tone', 'hatch', 'look', 'connect'] as const
@@ -38,9 +40,10 @@ export function LookPicker({ value, onChange }: {
 export function ConnectApps({ bot }: { bot: Bot }) {
   const { status } = useBrowserStatus(bot.id)
   const [open, setOpen] = useState<string | null>(null)
+  const [preparing, setPreparing] = useState(false)
   return <>
     <div className="hatch-apps">
-      {(status?.apps ?? []).map(app => <button key={app.id} type="button" className={`hatch-app ${app.connected ? 'connected' : ''}`} onClick={() => setOpen(app.id)}>
+      {(status?.apps ?? []).map(app => <button key={app.id} type="button" className={`hatch-app ${app.connected ? 'connected' : ''}`} onClick={() => app.id === 'whatsapp' && !app.connected ? setPreparing(true) : setOpen(app.id)}>
         <strong>{app.name}</strong>
         <small>{app.connected ? <><Check size={13} /> Conectado</> : 'Entrar'}</small>
       </button>)}
@@ -49,6 +52,12 @@ export function ConnectApps({ bot }: { bot: Bot }) {
       </button>
     </div>
     {status && !status.available && <p className="hatch-hint">O navegador dos bots está fora do ar. Você pode conectar depois.</p>}
+    {preparing && <WhatsAppPrep name={bot.name} onClose={() => setPreparing(false)} onOpen={() => {
+      setPreparing(false)
+      setOpen('whatsapp')
+      // Começa a acompanhar: assim que conectar, o app mostra aqui e em Hoje.
+      void todayApi.follow(bot.id).catch(() => undefined)
+    }} />}
     {open !== null && <BrowserPanel bot={bot} initialApp={open || undefined} onClose={() => setOpen(null)} />}
   </>
 }
@@ -139,12 +148,12 @@ export function Hatch({ user, first, save, onFinish, onCancel }: {
         {step === 'intro' && <>
           <span className="hatch-kicker"><EggIcon size={14} /> Hatch</span>
           <h1>{user.name}, vamos chocar seu primeiro bot.</h1>
-          <p>Seus bots são a sua equipe: você conversa direto com cada um. Dê um nome, um papel e um jeito de falar. Quando o ovo rachar, você escolhe a carinha dele e conecta os apps que ele vai usar no navegador exclusivo dele.</p>
+          <p>Seus bots são a sua equipe: você conversa direto com cada um. Dê um nome, um papel e um jeito de falar. Quando o ovo rachar, você escolhe a aparência e conecta os apps que o bot vai usar no navegador exclusivo dele.</p>
           <div className="hatch-actions"><button className="primary" onClick={() => setStep('name')}>Começar <ArrowRight size={16} /></button></div>
         </>}
 
         {step === 'name' && <form onSubmit={submitName}>
-          <h1>Como ele vai se chamar?</h1>
+          <h1>Como o bot vai se chamar?</h1>
           <p>É o nome que aparece na sua lista de bots.</p>
           <input ref={nameInput} className="hatch-input" value={profile.name} maxLength={48} placeholder="Nome do bot"
             onChange={event => setProfile({ ...profile, name: event.target.value })} />
@@ -180,7 +189,7 @@ export function Hatch({ user, first, save, onFinish, onCancel }: {
 
         {step === 'hatch' && <>
           <h1>{egg === 'hatched' ? `${bot?.name ?? name} nasceu!` : `${name} está pronto para nascer.`}</h1>
-          <p>{egg === 'hatched' ? 'Agora escolha a carinha dele.' : 'Clique para rachar o ovo.'}</p>
+          <p>{egg === 'hatched' ? 'Agora escolha a aparência.' : 'Clique para rachar o ovo.'}</p>
           {egg !== 'hatched' && <div className="hatch-actions">
             <button className="primary hatch-cta" disabled={busy} onClick={() => void hatch()}><EggIcon size={17} /> {busy ? 'Rachando…' : 'Chocar o ovo'}</button>
             <button className="text-button" disabled={busy} onClick={back}>Revisar</button>
@@ -196,7 +205,7 @@ export function Hatch({ user, first, save, onFinish, onCancel }: {
 
         {step === 'connect' && bot && <>
           <h1>Conecte {bot.name} aos seus apps.</h1>
-          <p>{bot.name} tem um computador só dele. Entre uma vez nas contas que ele vai usar: os logins ficam nesse navegador, separados de você e dos outros bots.</p>
+          <p>Cada bot tem o próprio navegador. Entre uma vez nas contas que {bot.name} vai usar: os logins ficam lá, separados de você e dos outros bots.</p>
           <ConnectApps bot={bot} />
           <div className="hatch-actions">
             <button className="primary" onClick={() => onFinish(bot)}><MessageCircle size={16} /> Conversar com {bot.name}</button>

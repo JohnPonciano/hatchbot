@@ -28,7 +28,7 @@ def owner_of(user: User) -> IntegrationOwner:
 
 def allowed(user: User) -> IntegrationOwner:
     if not user.allow_external_ai:
-        raise HTTPException(403, "Integrações externas estão desativadas neste workspace.")
+        raise HTTPException(403, "As integrações externas estão desligadas nesta empresa.")
     return owner_of(user)
 
 

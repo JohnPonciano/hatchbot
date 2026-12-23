@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app import connections
+from app import browser, connections
 from tests.test_agent import new_bot
 from tests.test_company import member
 from tests.test_flow import client, database, login  # noqa: F401
@@ -111,6 +111,24 @@ def test_reading_the_qr_code_by_hand_starts_the_watch(database):  # noqa: F811
     # Pedir de novo não apaga o que já se sabe.
     ana.put(f"/api/connections/{bot}/whatsapp")
     assert today(ana)["connections"][0]["status"] == "connected"
+
+
+def test_whatsapp_shows_connected_only_after_the_check(database, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.browser.status", lambda bot_id: browser.BrowserStatus(
+        available=True, running=True, apps=browser.app_statuses([])))
+    ana = login(client())
+    bot = new_bot(ana, "Lia")
+
+    def shown():
+        return {app["id"] for app in ana.get(f"/api/bots/{bot}/browser").json()["apps"] if app["connected"]}
+
+    assert ana.put(f"/api/connections/{bot}/whatsapp").status_code == 204
+    assert ana.post(f"/api/connections/{bot}/whatsapp/check").status_code == 204
+    assert shown() == set()
+    see(database, bot, "connected")
+    assert shown() == {"whatsapp"}
+    see(database, bot, "needs_login")
+    assert shown() == set()
 
 
 def test_slow_page_is_down_only_after_three_failures(database):  # noqa: F811

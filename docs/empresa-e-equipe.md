@@ -8,9 +8,12 @@ Quem entra sem nenhum bot passa por cinco etapas, e pode pular a qualquer moment
 2. **Ficha**: confere e corrige.
 3. **Equipe**: três bots escolhidos pelo ramo, criados todos de uma vez ou nenhum. Clique duplo ou conexão que cai no meio não cria a equipe duas vezes.
 4. **Primeira resposta**: cola a mensagem de um cliente e vê o rascunho. Nada é enviado.
-5. **Conectar**: WhatsApp e, se quiser, um resumo diário às 8h.
+5. **Conectar**: WhatsApp e, se quiser, um resumo diário às 8h. Antes do QR code, o app explica qual número usar, o que ter na mão e o que a IA lê. Dá para deixar para depois.
 
-Quem não administra a empresa começa na etapa 3. Depois disso, o `+` da lista de bots cria um bot ou outra equipe.
+Quem não administra a empresa começa lendo a ficha e confirma que é a empresa certa. Um cliente com outra empresa precisa
+de um cadastro próprio: convite dá acesso à **sua** empresa e à ficha dela.
+
+A resposta aprovada na etapa 4 já conta em **Hoje**. Depois disso, o `+` da lista de bots cria um bot ou outra equipe.
 
 A etapa 1 pergunta também **o que a empresa vende**: produtos, serviços ou os dois. A resposta fica na ficha
 (`sells`), muda as perguntas dela e decide a equipe:
@@ -50,8 +53,8 @@ O código está em `backend/app/team_plan.py` (sugestão) e `backend/app/team_ap
 
 ## Ficha da empresa
 
-O que vende, ramo, descrição, horários, contato, serviços e preços, entrega e pagamento, dúvidas, jeito de falar
-e quem resolve o que o bot não sabe. A tela mostra quantos campos já têm resposta. Fica em **Workspace → Ficha da empresa**. Todos leem, só administradores mudam.
+O que vende, ramo, descrição, horários, regras da agenda (duração, intervalo, antecedência, online ou presencial), contato, serviços e preços, entrega e pagamento, dúvidas, jeito de falar
+e quem resolve o que o bot não sabe. A tela mostra quantos campos já têm resposta. Fica em **Empresa → Ficha da empresa**, no menu da conta. Todos leem, só administradores mudam.
 
 O que a empresa vende é a primeira linha que todo bot lê, também os que a pessoa criou sozinha. Com só serviços, eles
 falam de orçamento, horário e prazo, e não de estoque, frete ou troca.

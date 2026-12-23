@@ -109,3 +109,11 @@ def test_answer_is_saved_and_connection_suggests_the_service_routine(database): 
         with connect() as conn:
             goal = conn.execute("SELECT payload->>'goal' AS goal FROM messages WHERE kind = 'routine'").fetchone()["goal"]
         assert goal == service_team.ROUTINES["jobs"].goal
+
+
+def test_booking_rules_are_only_for_who_books():
+    rules = "Sessão de 50 min, 10 de intervalo, online."
+    assert rules in company.text(company.CompanyProfile(sells="services", booking=rules))
+    shop = company.CompanyProfile(sells="products", booking=rules)
+    assert rules not in company.text(shop) and "booking" not in shop.completeness["missing"]
+    assert shop.completeness["total"] == company.CompanyProfile(sells="services").completeness["total"] - 1
