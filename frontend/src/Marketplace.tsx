@@ -238,7 +238,7 @@ function TemplateReview({ selection, tools, installed, withdrawn, onError }: {
     <div className="template-review-summary">
       <Creature size={52} shape={bot.shape} color={bot.color} />
       <div>{template.description && <p>{template.description}</p>}
-        <p className="template-help">{focuses[bot.focus].label} · {tones[bot.tone].label} · {modelTiers[bot.model_tier ?? 'equilibrado'].label}</p>
+        <p className="template-help">{focuses[bot.focus].label} · {tones[bot.tone].label} · {modelTiers[bot.model_tier ?? 'auto'].label}</p>
       </div>
     </div>
     <ToolLabels bot={bot} tools={tools} />

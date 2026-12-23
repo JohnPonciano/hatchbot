@@ -1,4 +1,4 @@
-import { CalendarDays, Coins, Leaf, PackagePlus, Settings2, User as UserIcon, Zap } from 'lucide-react'
+import { CalendarDays, Coins, Sparkles, Leaf, PackagePlus, Settings2, User as UserIcon, Zap } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
@@ -81,6 +81,7 @@ function SettingsForm({ status, onSaved }: { status: CreditStatus; onSaved: () =
     {field('person_factor', 'Limite por pessoa (× a parte justa)', `Com ${status.users} ${status.users === 1 ? 'pessoa' : 'pessoas'}, cada uma pode usar até esse múltiplo da sua parte do dia.`, 1, 20, 0.5)}
     {field('agent_task_cap', 'Teto por tarefa do agente (créditos)', 'O agente para e avisa quando chega aqui.', 10, 5000)}
     {field('agent_tasks_daily', 'Tarefas do agente por dia', 'Vale também para quem usa a própria chave.', 0, 10000)}
+    {field('auto_advanced_pct', 'Avançado automático (% do mês)', 'Quanto os bots no Automático podem gastar no nível Avançado. 0 desliga.', 0, 100)}
     {field('econ_daily_credits', 'Modo econômico por pessoa no dia', 'Respostas no nível Rápido depois que a franquia acaba. 0 desliga.', 0, 10000)}
     <div className="credit-settings-actions">
       <button className="secondary" disabled={saving}><Settings2 size={15} /> {saving ? 'Salvando…' : 'Salvar limites'}</button>
@@ -146,6 +147,8 @@ export function CreditsPanel({ onExpired }: { onExpired: () => void }) {
       <Limit icon={<Leaf size={15} />} label="Modo econômico hoje" window={status.econ_day} note="Só depois que a franquia acaba" />
       <Limit icon={<Zap size={15} />} label="Tarefas do agente hoje" window={status.agent_tasks} unit="tarefas"
         note={`Até ${number.format(status.agent_task_cap)} créditos por tarefa`} />
+      <Limit icon={<Sparkles size={15} />} label="Avançado automático no mês" window={status.auto_advanced}
+        note="Depois do teto, o Automático segue no Equilibrado" />
     </div>}
 
     <div className="credit-tiers">
@@ -155,7 +158,7 @@ export function CreditsPanel({ onExpired }: { onExpired: () => void }) {
         <span>{byok ? 'Na sua chave' : `≈ ${decimal.format(tier.per_reply)} por resposta`}</span>
         {!byok && <small>{number.format(status.month.limit / Math.max(tier.per_reply, 0.01))} respostas com a franquia</small>}
       </li>)}</ul>
-      <p className="usage-empty">Escolha o nível de cada bot nas configurações dele. O modo agente usa no mínimo o Equilibrado.</p>
+      <p className="usage-empty">No Automático, o ZaiZai escolhe o nível a cada mensagem. Você também pode fixar um nível nas configurações do bot. O modo agente usa no mínimo o Equilibrado.</p>
     </div>
 
     {!byok && <div className="credit-packs">

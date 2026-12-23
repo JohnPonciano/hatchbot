@@ -40,7 +40,7 @@ class BotInput(BaseModel):
     tone: BotTone = "friendly"
     color: BotColor = "pearl"
     shape: BotShape = "round"
-    model_tier: ModelTier = "equilibrado"
+    model_tier: ModelTier = "auto"
     default_plugins: Annotated[list[str], Field(max_length=3)] = Field(default_factory=list)
 
     @field_validator("skills")

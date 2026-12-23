@@ -18,6 +18,9 @@ Quem não administra a empresa começa na etapa 3. O bot avulso continua no `+` 
 | Atende com hora marcada | Lia (atendimento), Bia (agenda), Nina (financeiro) |
 | Outros | Lia (atendimento), Téo (vendas), Nina (financeiro) |
 
+Na loja, cada bot tem instruções próprias, e só a Lia começa no WhatsApp. Os detalhes estão em
+[Equipe para lojas](plano-equipe-lojas.md).
+
 Em saúde, Lia e Bia recebem a regra de não dar diagnóstico. A escolha é fixa por palavras do
 ramo, em `backend/app/company.py`, sem gastar créditos.
 

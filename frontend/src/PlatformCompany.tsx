@@ -11,7 +11,7 @@ import { CompanyBilling } from './PlatformBilling'
 const monthName = new Intl.DateTimeFormat('pt-BR', { month: 'short', timeZone: 'UTC' })
 const monthLong = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 })
-const tiers: Record<string, string> = { rapido: 'Rápido', equilibrado: 'Equilibrado', avancado: 'Avançado' }
+const tiers: Record<string, string> = { auto: 'Automático', rapido: 'Rápido', equilibrado: 'Equilibrado', avancado: 'Avançado' }
 const sources: Record<string, string> = { pool: 'franquia', pack: 'pacote', econ: 'econômico', byok: 'chave própria' }
 
 function plural(count: number, one: string, many: string) {

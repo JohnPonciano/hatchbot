@@ -142,10 +142,20 @@ Em **Plataforma → Configurações**, o super admin define sem redeploy: agente
 
 ## Níveis de modelo e créditos
 
-Cada bot tem um nível: **Rápido**, **Equilibrado** (padrão) ou **Avançado**. A pessoa escolhe o nível nas configurações do bot e o servidor decide o modelo:
+Cada bot tem um nível: **Automático** (padrão), **Rápido**, **Equilibrado** ou **Avançado**. A pessoa escolhe no alto da conversa ou nas configurações do bot, e o servidor decide o modelo.
+
+No **Automático**, o [roteador](bots.md) escolhe entre os três a cada mensagem do chat. Ele só sobe para o Avançado quando:
+
+- o Avançado tem um modelo próprio, diferente do Equilibrado. Sem isso, cobraria mais pela mesma resposta;
+- a franquia está em dia. Créditos extras comprados nunca são gastos assim;
+- o gasto do mês com essas subidas está abaixo do teto da empresa: 20% da franquia, ajustável em **Uso e limites** (0 desliga).
+
+Quando a pesquisa se divide entre subagentes, as partes rodam no Equilibrado e a resposta final, no Avançado.
+
+Rotinas, vigias, tarefas delegadas e o navegador não passam pelo roteador: no Automático, usam o Equilibrado.
 
 ```dotenv
-LLM_MODEL=modelo-equilibrado          # nível Equilibrado (e a ZaiZai)
+LLM_MODEL=modelo-equilibrado          # nível Equilibrado
 LLM_MODEL_RAPIDO=modelo-barato        # vazio = usa LLM_MODEL
 LLM_MODEL_AVANCADO=modelo-mais-forte  # vazio = usa LLM_MODEL
 ```
@@ -166,6 +176,7 @@ Limites, ajustáveis por um admin em **Uso e limites**:
 - **Por pessoa no dia:** 2,5 vezes a parte justa.
 - **Por tarefa do modo agente:** 150 créditos.
 - **Tarefas do agente por dia:** 40.
+- **Avançado escolhido pelo Automático:** 20% do mês.
 
 Ao atingir um limite, o gasto sai dos **créditos extras** (pacotes pré-pagos que valem 90 dias). Sem pacote, os bots caem para o **modo econômico**: nível Rápido, fora da franquia, com um teto diário por pessoa. Só depois disso a IA para até o limite renovar. Quem usa a própria chave não gasta créditos; o extrato registra o gasto só para consulta.
 

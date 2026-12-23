@@ -72,8 +72,9 @@ export const emptyProfile: BotInput = {
 
 /** Nível do modelo: a pessoa escolhe o nível; o servidor decide qual modelo está por trás. */
 export const modelTiers: Record<ModelTier, { label: string; hint: string }> = {
+  auto: { label: 'Automático', hint: 'O ZaiZai escolhe a cada mensagem: Rápido para o simples, Avançado para análises e documentos. Tem um teto por mês.' },
   rapido: { label: 'Rápido', hint: 'Respostas do dia a dia, curtas e baratas. O modo agente usa o Equilibrado.' },
-  equilibrado: { label: 'Equilibrado', hint: 'O padrão: bom para quase tudo, inclusive navegar sozinho.' },
+  equilibrado: { label: 'Equilibrado', hint: 'Bom para quase tudo, inclusive navegar sozinho.' },
   avancado: { label: 'Avançado', hint: 'Respostas mais caprichadas para análises e textos difíceis. Gasta mais créditos.' },
 }
 export const tierOptions = Object.keys(modelTiers) as ModelTier[]

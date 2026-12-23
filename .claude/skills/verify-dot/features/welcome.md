@@ -17,7 +17,10 @@ A empresa se apresenta, recebe três bots prontos e vê um deles responder a um 
 
 `drive.cjs welcome` cria uma empresa nova por SQL, passa pelas etapas e confere os três bots no banco.
 
-Sem jornada: ler a ficha a partir de um site, a rotina diária e a edição da ficha em Workspace.
+`drive.cjs store` faz o mesmo com uma loja: textos próprios, só a Lia no WhatsApp, nível Automático e o teto do
+Avançado em `Uso e limites`.
+
+Sem jornada: a rotina sugerida quando o WhatsApp conecta (`tests/test_store_team.py`), ler a ficha a partir de um site, a rotina diária e a edição da ficha em Workspace.
 
 ## Armadilhas
 

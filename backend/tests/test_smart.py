@@ -6,7 +6,6 @@ import httpx
 import pytest
 
 from app import chat
-from app.credits import TIER_RANK
 from app.providers import (
     REPLY_LIMIT,
     Builtin,
@@ -25,7 +24,7 @@ from app.providers import (
     parse_decision,
     read_stream,
 )
-from app.router import route
+from app.router import route, route_turn
 from tests.test_flow import client, database, login  # noqa: F401
 from tests.test_flow import pytestmark as needs_database
 from tests.test_providers import install_transport
@@ -222,9 +221,25 @@ def test_hard_questions_think_with_streaming(monkeypatch):
         ("oi", "rapido", False),
         ("Valeu, ZaiZai!", "rapido", False),
         ("Bom dia, tudo bem?", "rapido", False),
-        ("Qual o horário da loja?", None, False),
+        ("Qual o horário da loja?", "rapido", False),
+        ("que horas são?", "rapido", False),
+        ("Quais as formas de pagamento?", "rapido", False),
+        ("Qual é a regra de troca da loja?", "rapido", False),
+        # Parece consulta, mas depende de outra fonte ou é um pedido.
+        ("Qual o horário da reunião com a Ana?", None, False),
+        ("Qual o telefone do cliente João?", None, False),
+        ("Quem me chamou hoje?", None, False),
+        ("ok, manda pra ela", None, False),
+        ("beleza, envia", None, False),
+        ("valeu, manda", None, False),
+        ("Oi Lia, tudo bem?", "rapido", False),
         ("Me explica por que as vendas caíram esse mês", None, True),
-        ("Monta um planejamento de conteúdo para dezembro", None, True),
+        ("Me avisa todo dia às 8h se alguém comparar preço", None, True),
+        ("Me manda o contrato da Joana", None, False),
+        ("Monta um planejamento de conteúdo para dezembro", "avancado", True),
+        ("Cria um contrato de aluguel completo", "avancado", True),
+        ("Analisa as vendas do mês e compara com o anterior", "avancado", True),
+        ("Vale a pena abrir uma segunda loja agora?", "avancado", True),
     ],
 )
 def test_router_picks_tier_and_thinking(message, tier, think):
@@ -238,8 +253,31 @@ def test_router_never_skips_files():
     assert route("resume", files=2).think is True
 
 
-def test_router_only_lowers_the_tier():
-    assert TIER_RANK["rapido"] < TIER_RANK["avancado"]
+@pytest.mark.parametrize("answer", ["sim", "pode ser", "isso", "ok", "fechou", "beleza", "o azul"])
+def test_short_answer_keeps_the_level_of_the_work(answer):
+    """O "sim" para um trabalho difícil é o trabalho difícil."""
+    def turn(*newest_first):
+        rows = [{"role": role, "content": content} for role, content in newest_first]
+        return route_turn(answer, rows, 0, 0).tier
+
+    offer = ("assistant", "Posso montar o contrato com esses dados?")
+    assert turn(offer, ("user", "Cria um contrato de aluguel completo")) == "avancado"
+    # Pergunta sobre um pedido comum: fica no nível do bot, sem descer.
+    assert turn(("assistant", "Mando para a Joana?"), ("user", "Responde a Joana que chega amanhã")) is None
+    assert turn(offer) is None
+
+
+@pytest.mark.parametrize("message", ["oi", "bom dia", "valeu", "que horas são?"])
+def test_greeting_is_not_an_answer(message):
+    rows = [{"role": "assistant", "content": "Qual tamanho você usa?"}, {"role": "user", "content": "Quanto custa?"}]
+    assert route_turn(message, rows, 0, 0).tier == "rapido"
+
+
+def test_small_talk_after_a_finished_answer_is_cheap():
+    rows = [{"role": "assistant", "content": "Pronto, o contrato está no arquivo."},
+            {"role": "user", "content": "Cria um contrato de aluguel completo"}]
+    assert route_turn("valeu", rows, 0, 0).tier == "rapido"
+    assert route_turn("ok", rows, 0, 0).tier == "rapido"
 
 
 class Looping:

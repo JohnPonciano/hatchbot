@@ -38,7 +38,7 @@ export function TierPicker({ value, onChange }: { value: ModelTier; onChange: (t
       {tierOptions.map(tier => <label key={tier} className={`tier-option ${value === tier ? 'selected' : ''}`}>
         <input type="radio" name="model_tier" value={tier} checked={value === tier} onChange={() => onChange(tier)} />
         <strong>{modelTiers[tier].label}</strong>
-        <small>{byok ? 'Sua chave de IA' : costs[tier] !== undefined ? `≈ ${decimal.format(costs[tier])} crédito${costs[tier] === 1 ? '' : 's'} por resposta` : '\u00a0'}</small>
+        <small>{byok ? 'Sua chave de IA' : tier === 'auto' ? 'Conforme o pedido' : costs[tier] !== undefined ? `≈ ${decimal.format(costs[tier])} crédito${costs[tier] === 1 ? '' : 's'} por resposta` : '\u00a0'}</small>
       </label>)}
     </div>
     <p className="tier-hint">{modelTiers[value].hint}</p>
@@ -226,7 +226,7 @@ export function BotSettings({ bot, saving, save, close, openIntegrations, onAuto
   const [failed, setFailed] = useState(false)
   const [original] = useState<BotInput>({
     name: bot.name, focus: bot.focus, tone: bot.tone, color: bot.color, shape: bot.shape, instructions: bot.instructions,
-    model_tier: bot.model_tier ?? 'equilibrado', skills: bot.skills ?? [],
+    model_tier: bot.model_tier ?? 'auto', skills: bot.skills ?? [],
   })
   const [profile, setProfile] = useState(original)
   const dirty = JSON.stringify(profile) !== JSON.stringify(original)
@@ -311,7 +311,7 @@ export function BotSettings({ bot, saving, save, close, openIntegrations, onAuto
             <div className="settings-pills">{toneOptions.map(value => <label key={value}>
               <input type="radio" name="tone" checked={profile.tone === value} onChange={() => setProfile({ ...profile, tone: value })} />{tones[value].label}</label>)}</div>
           </fieldset>
-          <TierPicker value={profile.model_tier ?? 'equilibrado'} onChange={model_tier => setProfile({ ...profile, model_tier })} />
+          <TierPicker value={profile.model_tier ?? 'auto'} onChange={model_tier => setProfile({ ...profile, model_tier })} />
           <SkillPicker value={profile.skills ?? []} onChange={skills => setProfile({ ...profile, skills })} />
         </>}
         {section === 'tools' && <>

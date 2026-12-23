@@ -511,6 +511,8 @@ def run_turn(
     def split(bot: BotProfile | None, provider: LLMProvider, plan: Plan | None, tasks: list[str]) -> ToolResult:
         """Fora da reserva de créditos: o saldo da empresa não fica travado enquanto as partes rodam."""
         shown = -1
+        if billing is not None and plan is not None:
+            provider, plan = billing.for_parts(provider, plan)
 
         def tick(done: int) -> bool:
             nonlocal shown

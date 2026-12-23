@@ -1088,7 +1088,7 @@ function StatusBadge({ bot }: { bot: Bot }) {
   return null
 }
 
-/** Troca de modelo na própria conversa: um chip no topo que abre os três níveis. */
+/** Troca de modelo na própria conversa: um chip no topo que abre os níveis. */
 function ModelSwitch({ tier, onChange }: { tier: ModelTier; onChange: (tier: ModelTier) => void }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
@@ -1205,7 +1205,7 @@ function BotRail({ bots, active, page, unread, alerts, approvals, user, busy, op
 
 function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogout: () => void; onUser: (user: User) => void; initialPage: Page | null }) {
   const [bots, setBots] = useState<Bot[] | null>(null)
-  const [guideTier, setGuideTier] = useState<ModelTier>('equilibrado')
+  const [guideTier, setGuideTier] = useState<ModelTier>('auto')
   useEffect(() => { api.guideTier().then(result => setGuideTier(result.tier)).catch(() => undefined) }, [])
   const [active, setActive] = useState(() => pushDestination(location.search).bot ?? HANNI.id)
   const [googleReturn] = useState(() => new URLSearchParams(location.search).get('plugins'))
@@ -1648,7 +1648,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
             <Creature shape={bot.shape} color={bot.color} size={22} mood={moodOf(bot, now)} /><span>{bot.name}</span>
           </button>}
         {!page && !isPrimary ? <div className="stage-actions">
-          <ModelSwitch tier={bot.model_tier ?? 'equilibrado'} onChange={tier => void chooseTier(tier)} />
+          <ModelSwitch tier={bot.model_tier ?? 'auto'} onChange={tier => void chooseTier(tier)} />
           {voice?.enabled && <button className="icon-button call-button" onClick={() => setCalling(true)} aria-label={`Ligar para ${bot.name}`} title="Ligar por voz"><Phone size={17} /></button>}
           <button className="icon-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}
             aria-pressed={!!bot.pinned} aria-label={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}

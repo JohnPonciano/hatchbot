@@ -13,7 +13,14 @@ interface Edition { id: string; date: string; items: Item[] }
  */
 export const editions: Edition[] = [
   {
-    id: '2026-12-hoje', date: 'Dezembro de 2026',
+    id: '2026-12-automatico', date: 'Dezembro de 2026',
+    items: [
+      { icon: Sparkles, title: 'O nível certo a cada mensagem', text: 'No Automático, o bot usa o Rápido no simples e o Avançado em análises e documentos. Dá para fixar um nível no alto da conversa.' },
+      { icon: UsersRound, title: 'Equipe feita para lojas', text: 'Lia atende, Téo recupera vendas paradas e Bia cuida dos pedidos até a entrega. Nada sai sem o seu OK.', action: 'team', label: 'Montar equipe' },
+    ],
+  },
+  {
+    id: '2026-12-hoje', date: 'Também em dezembro',
     items: [
       { icon: House, title: 'O dia em uma tela', text: 'Quantas conversas esperam, o que falta aprovar e o que a equipe já fez.', action: 'today', label: 'Abrir Hoje' },
       { icon: Plug, title: 'Aviso quando o WhatsApp cair', text: 'O ZaiZai confere a conexão de hora em hora, das 8h às 20h, e te chama para ler o QR code.' },

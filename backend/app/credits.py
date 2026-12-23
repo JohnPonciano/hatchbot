@@ -18,7 +18,7 @@ import math
 import os
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from typing import Any, Literal, get_args
 from uuid import UUID
@@ -37,7 +37,11 @@ TIER_LABELS: dict[Tier, str] = {
 # Navegar sozinho com modelo fraco erra clique e gasta passos.
 AGENT_MIN_TIER: Tier = "equilibrado"
 # A ZaiZai orienta e encaminha; o nível do meio basta.
-GUIDE_TIER: Tier = "equilibrado"
+GUIDE_TIER = "auto"
+# O nível que a pessoa escolheu pode ser "auto": o roteador decide a cada mensagem. Fora do chat
+# (rotina, vigia, navegador) e quando o roteador não decide, vale o Equilibrado.
+AUTO = "auto"
+Chosen = Literal["auto", "rapido", "equilibrado", "avancado"]
 
 Kind = Literal["reply", "agent", "agent_task", "suggest", "watch", "voice"]
 # Uma transcrição sem contagem de tokens: uns segundos de áudio e quase nada de texto.
@@ -103,7 +107,12 @@ def tier_prices(tier: Tier) -> tuple[float, float]:
     return DEFAULT_PRICES[tier]
 
 
-def agent_tier(tier: Tier) -> Tier:
+def base_tier(chosen: Chosen) -> Tier:
+    return "equilibrado" if chosen == AUTO else chosen
+
+
+def agent_tier(chosen: Chosen) -> Tier:
+    tier = base_tier(chosen)
     return tier if TIER_RANK[tier] >= TIER_RANK[AGENT_MIN_TIER] else AGENT_MIN_TIER
 
 
@@ -144,6 +153,8 @@ class Plan:
     # Por que caiu para o excedente ou o modo econômico.
     reason: str | None = None
     available: Decimal | None = None
+    # O roteador subiu para o Avançado sozinho: conta no teto do mês.
+    auto: bool = False
 
     @property
     def econ(self) -> bool:
@@ -175,6 +186,7 @@ class Snapshot:
     person_day: Window
     econ_day: Window
     agent_tasks: Window
+    auto_advanced: Window
     agent_task_cap: int
     packs_left: float
     users: int
@@ -210,7 +222,7 @@ WITH bounds AS (
            date_trunc('day', now() AT TIME ZONE %(tz)s) AT TIME ZONE %(tz)s AS day0
 )
 SELECT c.monthly_credits, c.daily_pct, c.weekly_pct, c.person_factor, c.agent_task_cap,
-       c.econ_daily_credits, c.agent_tasks_daily,
+       c.econ_daily_credits, c.agent_tasks_daily, c.auto_advanced_pct,
        (SELECT count(*) FROM users u
         WHERE u.company_id = c.id AND u.disabled_at IS NULL AND NOT u.is_space) AS users,
        -- Um espaço de trabalho soma a parte de cada membro.
@@ -226,6 +238,7 @@ SELECT c.monthly_credits, c.daily_pct, c.weekly_pct, c.person_factor, c.agent_ta
            AND l.user_id = %(user)s), 0) AS person_day_used,
        coalesce(sum(l.credits) FILTER (WHERE l.source = 'econ' AND l.created_at >= b.day0
            AND l.user_id = %(user)s), 0) AS econ_day_used,
+       coalesce(sum(l.credits) FILTER (WHERE l.auto AND l.created_at >= b.month0), 0) AS auto_used,
        count(l.id) FILTER (WHERE l.kind = 'agent_task' AND l.created_at >= b.day0)
            AS agent_tasks_today
 FROM companies c CROSS JOIN bounds b
@@ -259,17 +272,19 @@ def snapshot(conn: Connection, company_id: UUID, user_id: UUID) -> Snapshot:
         person_day=Window(float(row["person_day_used"]), person_daily),
         econ_day=Window(float(row["econ_day_used"]), float(row["econ_daily_credits"])),
         agent_tasks=Window(float(row["agent_tasks_today"]), float(row["agent_tasks_daily"])),
+        auto_advanced=Window(float(row["auto_used"]), monthly * row["auto_advanced_pct"] / 100),
         agent_task_cap=int(row["agent_task_cap"]),
         packs_left=float(packs["left"]) if packs else 0.0,
         users=users,
+        # A tela devolve isto inteiro ao salvar: só entra o que CreditSettings aceita.
         settings={
-            "monthly_credits": row["monthly_credits"],
             "daily_pct": row["daily_pct"],
             "weekly_pct": row["weekly_pct"],
             "person_factor": float(row["person_factor"]),
             "agent_task_cap": row["agent_task_cap"],
             "econ_daily_credits": row["econ_daily_credits"],
             "agent_tasks_daily": row["agent_tasks_daily"],
+            "auto_advanced_pct": row["auto_advanced_pct"],
         },
     )
 
@@ -296,7 +311,8 @@ class Meter:
         with self.conn.transaction():
             return snapshot(self.conn, self.company_id, self.user_id)
 
-    def plan(self, tier: Tier) -> Plan:
+    def plan(self, chosen: Chosen) -> Plan:
+        tier = base_tier(chosen)
         if self.byok:
             return Plan("byok", tier)
         state = self.snapshot()
@@ -315,9 +331,9 @@ class Meter:
             )
         raise LimitReached(blocked_text(reason))
 
-    def agent_plan(self, tier: Tier) -> Plan:
+    def agent_plan(self, chosen: Chosen) -> Plan:
         """O modo agente não roda no econômico e tem limite de tarefas por dia."""
-        tier = agent_tier(tier)
+        tier = agent_tier(chosen)
         if self.byok:
             state = self.snapshot()
             if state.agent_tasks.full:
@@ -342,17 +358,17 @@ class Meter:
         self.conn.execute("SELECT id FROM companies WHERE id = %s FOR NO KEY UPDATE", (self.company_id,))
 
     @contextmanager
-    def reserve(self, tier: Tier, *, maximum: Decimal | None = None) -> Iterator[Plan]:
+    def reserve(self, tier: Chosen, *, maximum: Decimal | None = None) -> Iterator[Plan]:
         # Segura o saldo disponível por empresa até concluir ou desfazer a transação.
         with self.conn.transaction():
             if not self.byok:
                 self.lock_company()
             plan = self.plan(tier)
             if maximum is not None and plan.available is not None:
-                plan = Plan(plan.source, plan.tier, plan.reason, min(plan.available, maximum))
+                plan = replace(plan, available=min(plan.available, maximum))
             yield plan
 
-    def admit_agent(self, tier: Tier, bot_id: UUID) -> None:
+    def admit_agent(self, tier: Chosen, bot_id: UUID) -> None:
         with self.conn.transaction():
             self.lock_company()
             plan = self.agent_plan(tier)
@@ -367,9 +383,9 @@ class Meter:
                 credits = self._spend_packs(credits)
             self.conn.execute(
                 """INSERT INTO credit_ledger
-                       (company_id, user_id, bot_id, kind, tier, source, credits)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-                (self.company_id, self.user_id, bot_id, kind, plan.tier, plan.source, credits),
+                       (company_id, user_id, bot_id, kind, tier, source, credits, auto)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                (self.company_id, self.user_id, bot_id, kind, plan.tier, plan.source, credits, plan.auto),
             )
             return credits
 
@@ -407,23 +423,45 @@ class TurnBilling:
     bot_ids: dict[int, UUID]
     providers: dict[Tier, Any] = field(default_factory=dict)
     # Nível da ZaiZai: a pessoa escolhe na conversa.
-    guide_tier: Tier = GUIDE_TIER
+    guide_tier: Chosen = GUIDE_TIER
 
     @contextmanager
     def provider(self, bot: Any, wanted: str | None = None) -> Iterator[tuple[Any, Plan]]:
-        tier: Tier = self.guide_tier if bot is None else bot.model_tier
-        lower = next((option for option in TIERS if option == wanted), None)
-        if lower is not None and TIER_RANK[lower] < TIER_RANK[tier]:
-            # O roteador pode descer de nível numa mensagem simples, nunca subir acima do teto.
-            tier = lower
-        with self.meter.reserve(tier) as plan:
-            if plan.tier not in self.providers:
-                self.providers[plan.tier] = self.build(plan.tier)
+        chosen: Chosen = self.guide_tier if bot is None else bot.model_tier
+        tier = base_tier(chosen)
+        target = next((option for option in TIERS if option == wanted), tier)
+        # Descer numa mensagem simples vale para todos. Subir, só no Automático.
+        rises = chosen == AUTO and TIER_RANK[target] > TIER_RANK[tier]
+        with self.meter.reserve(target if TIER_RANK[target] < TIER_RANK[tier] else tier) as plan:
+            # Decidido com a empresa travada: outra conversa pode ter gasto o teto enquanto esta esperava.
+            if rises and self.can_rise(plan, target):
+                plan = replace(plan, tier=target, auto=True)
             mark = len(self.calls)
-            yield self.providers[plan.tier], plan
+            yield self.provider_for(plan.tier), plan
             spent = credits_for(plan.tier, self.calls[mark:])
             bot_id = None if bot is None else self.bot_ids.get(id(bot))
             self.meter.charge(plan, spent, bot_id, "reply")
+
+    def provider_for(self, tier: Tier) -> Any:
+        if tier not in self.providers:
+            self.providers[tier] = self.build(tier)
+        return self.providers[tier]
+
+    def can_rise(self, plan: Plan, target: Tier) -> bool:
+        """O roteador só sobe com a franquia em dia, dentro do teto do mês e se houver modelo melhor."""
+        if plan.source not in ("pool", "byok") or self.meter.snapshot().auto_advanced.full:
+            return False
+        better, usual = (getattr(self.provider_for(tier), "model", None) for tier in (target, plan.tier))
+        # Sem modelo próprio no Avançado, subir cobraria mais caro pela mesma resposta.
+        return better is not None and better != usual
+
+    def for_parts(self, provider: Any, plan: Plan) -> tuple[Any, Plan]:
+        """Subagentes rodam fora da reserva, então a subida automática não vale para eles: ficam no
+        Equilibrado, e só a resposta final usa o Avançado."""
+        if not plan.auto:
+            return provider, plan
+        tier = base_tier(AUTO)
+        return self.provider_for(tier), replace(plan, tier=tier, auto=False)
 
     def affords(self, tier: Tier, mark: int) -> bool:
         """O saldo ainda cobre o que já rodou desde mark, sem travar a empresa?"""
@@ -477,6 +515,7 @@ def public_status(conn: Connection, company_id: UUID, user_id: UUID, byok: bool)
         "person_day": state.person_day.public(),
         "econ_day": state.econ_day.public(),
         "agent_tasks": state.agent_tasks.public(),
+        "auto_advanced": state.auto_advanced.public(),
         "agent_task_cap": state.agent_task_cap,
         "packs_left": round(state.packs_left, 2),
         "packs": [

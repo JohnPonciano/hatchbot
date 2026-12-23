@@ -215,3 +215,13 @@ def augment_instructions(
     blocks = [UNIVERSAL, *matched]
     rendered = "\n".join(f"- ({skill.id}) {skill.body}" for skill in blocks)
     return f"{instructions}\n\n## Skills embutidas\n{rendered}"
+
+
+STORED_MAX = 4000
+
+
+def stored_instructions(name: str, instructions: str, focus: str, explicit_ids: list[str] | None = None) -> str:
+    """O texto que fica salvo no bot. Se as skills não couberem no limite, ficam de fora: elas entram
+    de novo a cada uso (BotProfile)."""
+    augmented = augment_instructions(name, instructions, focus, explicit_ids=explicit_ids)
+    return augmented if len(augmented) <= STORED_MAX else instructions

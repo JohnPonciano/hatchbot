@@ -341,7 +341,7 @@ BotColor = Literal["pearl", "ember", "moss", "sky", "violet", "gold", "teal", "p
 BotShape = Literal["round", "square", "flower", "star", "clover", "bean"]
 
 
-ModelTier = Literal["rapido", "equilibrado", "avancado"]
+ModelTier = Literal["auto", "rapido", "equilibrado", "avancado"]
 
 
 class BotProfile(BaseModel):
@@ -350,7 +350,7 @@ class BotProfile(BaseModel):
     focus: BotFocus
     tone: BotTone = "friendly"
     # Nível do modelo: decide qual modelo responde e quanto crédito gasta. Fora do prompt.
-    model_tier: ModelTier = Field(default="equilibrado", exclude=True)
+    model_tier: ModelTier = Field(default="auto", exclude=True)
     # Skills específicas escolhidas para este bot; vazio = combinação automática. Fora do prompt
     # (o efeito vai embutido em instructions por with_skills).
     skills: list[str] = Field(default_factory=list, exclude=True)
@@ -476,7 +476,7 @@ class ChatContext(BaseModel):
     # O roteador pediu raciocínio (thinking) para esta pergunta. Fica fora do prompt.
     think: bool = Field(default=False, exclude=True)
     think_requested: bool = Field(default=False, exclude=True)
-    # Nível escolhido pelo roteador para esta mensagem (até o teto do bot). Fica fora do prompt.
+    # Nível que o roteador quer para esta mensagem (credits.TurnBilling aplica). Fica fora do prompt.
     tier: str | None = Field(default=None, exclude=True)
     # Última etapa do loop de agente: sem mais consultas, só a resposta final.
     last_step: bool = False
