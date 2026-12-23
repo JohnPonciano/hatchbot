@@ -30,3 +30,24 @@ exports.needsName = async dot => {
   await dot.shot('sem-nome')
   await name.fill(registered)
 }
+
+/** Etapa da empresa ao criar uma equipe: sem a ficha não passa; com ela, só confere. */
+exports.companyStep = async (dot, filled = false) => {
+  if (filled) {
+    await dot.page.getByText('Vestido midi R$ 189').waitFor()
+    await dot.page.waitForTimeout(400)
+    await dot.shot('confere')
+    return button(dot.page, 'Está certo').click()
+  }
+  await dot.page.getByRole('heading', { name: 'Conte sobre a empresa.' }).waitFor()
+  await button(dot.page, 'Está certo').click()
+  dot.check(await dot.page.getByRole('radio', { name: 'Serviços' }).evaluate(input => !input.checkValidity()), 'passou sem dizer o que a empresa vende')
+  await dot.page.getByText('Serviços', { exact: true }).click()
+  await dot.page.getByRole('textbox', { name: /Regras da agenda/ }).waitFor()
+  await dot.page.waitForTimeout(400)
+  await dot.shot('empresa')
+  await dot.page.getByText('Produtos', { exact: true }).click()
+  await dot.page.getByRole('textbox', { name: 'Ramo' }).fill('Loja de roupas')
+  await dot.page.getByRole('textbox', { name: /Produtos, com preço/ }).fill('Vestido midi R$ 189')
+  await button(dot.page, 'Está certo').click()
+}

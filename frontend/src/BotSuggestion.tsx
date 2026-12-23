@@ -2,7 +2,7 @@ import { Bot as BotIcon, Plus } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import type { BotInput, BotSuggestion as Suggestion } from './api'
-import { colorOptions, focuses, shapeOptions } from './catalog'
+import { colorOptions, focuses, shapeOptions, skillLabels } from './catalog'
 
 // Cada sugestão ganha uma carinha própria, estável pelo nome.
 function lookFor(name: string) {
@@ -32,8 +32,8 @@ export function BotSuggestion({ suggestion, onCreate, onOpen }: {
   return <div className="proposal bot-suggestion">
     <div className="proposal-heading"><BotIcon size={19} /><strong>{suggestion.name}</strong></div>
     <p className="muted">{focuses[suggestion.focus].label} · {suggestion.reason}</p>
-    {!!suggestion.skills?.length && <ul className="template-tools" aria-label="Skills sugeridas">
-      {suggestion.skills.map(skill => <li key={skill}><span className="status-pill soon">{skill}</span></li>)}
+    {!!suggestion.skills?.length && <ul className="template-tools" aria-label="Habilidades sugeridas">
+      {suggestion.skills.map(skill => <li key={skill}><span className="status-pill soon">{skillLabels[skill] ?? skill}</span></li>)}
     </ul>}
     {suggestion.created_bot_id ? <button className="secondary" onClick={() => onOpen(suggestion.created_bot_id!)}>
       Abrir bot

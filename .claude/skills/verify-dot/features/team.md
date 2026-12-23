@@ -5,6 +5,7 @@ O `+` da lateral pergunta se é um bot ou uma equipe. A equipe nasce em um espa�
 ## Partes
 
 - `equipe-lugar`: espaço novo, com nome e participantes, ou um de que a pessoa participa.
+- `equipe-empresa`: confere a ficha antes de sugerir os bots. Faltando o que vende, ramo, preços ou regras da agenda, quem administra preenche ali.
 - `equipe-trabalho`: o que a equipe vai fazer, em texto livre, com ideias para tocar.
 - `equipe-bots`: os bots sugeridos, que dá para tirar.
 - `equipe-pronta`: o espaço abre na conversa do primeiro bot, com o combinado.

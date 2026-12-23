@@ -17,7 +17,7 @@ LABELS = {
     "hours": "Horário de atendimento",
     "contact": "Endereço e contato",
     "services": "Serviços ou produtos, com preços",
-    "booking": "Como funciona a agenda",
+    "booking": "Regras da agenda",
     "delivery": "Entrega, pagamento e trocas",
     "faq": "Perguntas frequentes",
     "tone": "Jeito de falar com o cliente",
@@ -34,7 +34,7 @@ SELLS = {
     "both": "produtos e serviços. Se não estiver claro de qual dos dois o cliente fala, pergunte antes de dar preço ou prazo",
 }
 # Quem só presta serviço não tem entrega nem troca: o mesmo campo guarda outra coisa.
-SERVICE_LABELS = {"services": "Serviços, com preços", "delivery": "Onde atende, pagamento e cancelamento"}
+SERVICE_LABELS = {"services": "Serviços, com preços", "delivery": "Onde atende e pagamento"}
 COLUMNS = ", ".join(("sells", *LABELS))
 SOURCE_LIMIT = 8000
 
@@ -116,9 +116,9 @@ Responda somente com um objeto JSON com estes campos, todos texto, em português
 sells: products se vende produtos, services se presta serviços, both se faz os dois. segment: o ramo em até 6 palavras. about: o que a empresa faz, em até 3 frases.
 hours: dias e horários. contact: endereço, telefone e outros canais.
 services: um serviço ou produto por linha, com o preço depois de um travessão quando ele aparecer.
-booking: como marcar horário: duração, intervalo, antecedência, fuso, online ou presencial.
-delivery: para produtos, áreas, prazo e preço de entrega e regra de troca; para serviços, onde atende e regra de
-cancelamento. Nos dois casos, formas de pagamento.
+booking: como marcar horário: duração, intervalo, antecedência, regra de cancelamento, fuso, online ou presencial.
+delivery: para produtos, áreas, prazo e preço de entrega e regra de troca; para serviços, onde
+atende. Nos dois casos, formas de pagamento.
 faq: perguntas e respostas que estejam no texto, uma por linha. tone: como a empresa fala.
 manager: nome e contato de quem resolve exceções, só se o texto disser.
 Use só o que está escrito. Deixe vazio o que não aparecer: preço, horário ou regra inventada
@@ -314,6 +314,8 @@ def ready_team(profile: CompanyProfile) -> dict[str, Suggestion]:
             item.bot.instructions = texts[key] + (service_team.ALSO.get(key, "") if sells == "both" else "")
             # Só a Lia começa no WhatsApp: cada bot pede o próprio QR code e ocupa um aparelho conectado.
             item.bot.default_plugins = ["whatsapp"] if key == "service" else []
+        if sells == "both" and booked and key == "service":
+            item.bot.instructions = service_team.INSTRUCTIONS[key] + service_team.SELLS_TOO
         if sells == "services" and key == "sales":
             item.role, item.why = "Orçamentos", "Mostra o que falta enviar e prepara o retorno para quem não respondeu."
         if health and key != "finance":

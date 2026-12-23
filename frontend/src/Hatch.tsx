@@ -164,7 +164,7 @@ export function Hatch({ user, first, save, onFinish, onCancel }: {
 
         {step === 'focus' && <>
           <h1>Qual o trabalho de {name}?</h1>
-          <p>Escolha um ponto de partida e ajuste do seu jeito. Quando o trabalho aumentar, choque outro.</p>
+          <p>Escolha um ponto de partida e ajuste do seu jeito. Quando o trabalho aumentar, crie outro.</p>
           <div className="hatch-options grid">{focusOptions.map(focus => <button key={focus} type="button" aria-pressed={profile.focus === focus}
             className="hatch-option" onClick={() => setFocus(focus)}>
             <strong>{focuses[focus].label}</strong><span>{focuses[focus].description}</span>

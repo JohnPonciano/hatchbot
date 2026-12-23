@@ -31,7 +31,7 @@ A etapa 1 pergunta também **o que a empresa vende**: produtos, serviços ou os 
 | Serviços | Lia (atendimento), Téo (orçamentos), Davi (serviços em andamento) |
 | Serviços com hora marcada | Lia (atendimento), Bia (agenda), Nina (financeiro) |
 | Os dois | Lia (atendimento), Téo (vendas), Bia (pedidos e pós-venda) |
-| Os dois, com hora marcada | Lia (atendimento), Bia (agenda), Cora (pedidos e pós-venda) |
+| Os dois, com hora marcada (a Lia atende como serviço) | Lia (atendimento), Bia (agenda), Cora (pedidos e pós-venda) |
 | Não se sabe | Lia (atendimento), Téo (vendas), Nina (financeiro) |
 
 Quem não responde cai no que o ramo indica: "loja de roupas" é produto, "contabilidade" é serviço. Hora marcada sai
@@ -45,11 +45,13 @@ Em saúde, todos que falam com o paciente recebem a regra de não dar diagnósti
 
 ## Criar uma equipe pelo +
 
-O `+` da lista de bots pergunta: **Um bot** ou **Uma equipe**. A equipe segue três passos:
+O `+` da lista de bots pergunta: **Um bot** ou **Uma equipe**. A equipe segue quatro passos:
 
 1. **Espaço**: um novo, com nome e participantes, ou um de que a pessoa já participa.
-2. **Trabalho**: o que a equipe vai fazer, em texto livre.
-3. **Equipe**: de 1 a 4 bots para aquele trabalho. Dá para tirar os que não servem.
+2. **Empresa**: confere a ficha. Se faltar o que vende, o ramo, os preços ou as regras da agenda, quem administra preenche
+   ali; os outros veem o aviso. É a ficha que decide entre equipe de loja e de serviços.
+3. **Trabalho**: o que a equipe vai fazer, em texto livre.
+4. **Equipe**: de 1 a 4 bots para aquele trabalho. Dá para tirar os que não servem.
 
 A IA usa os papéis prontos quando eles fazem o trabalho, com as regras do ramo e os textos da loja. Quando nenhum
 serve, escreve um bot novo. Essa sugestão gasta os créditos de uma resposta. Sem IA externa, os papéis saem por

@@ -94,7 +94,7 @@ def welcome(conn: Connection, owner: User, bots: list[Bot], goal: str) -> None:
     post(conn, conversation_for(conn, owner, lead.id),
          f"Tudo pronto por aqui!{team} O combinado é: “{agreed}”. Por onde começamos?", lead.name,
          payload={"suggestions": ["O que você precisa de mim para começar?", "Monta um plano para esta semana",
-                                  "O que você já consegue fazer sozinho?"]})
+                                  "O que você faz sem precisar de mim?"]})
 
 
 @router.post("/create", status_code=201)

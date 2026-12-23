@@ -1,15 +1,17 @@
 import { ArrowLeft, ArrowRight, Check, Egg as EggIcon, Plus, UsersRound, X } from 'lucide-react'
 import { useState } from 'react'
 import type { User } from './api'
-import type { TeamSuggestion } from './companyApi'
+import { companyApi } from './companyApi'
+import type { CompanyCard, TeamSuggestion } from './companyApi'
+import { CompanyFields, CompanySummary, companyReady } from './CompanyCard'
 import { Creature } from './Egg'
 import { openSpace } from './openSpace'
 import { SpacePeople, personOf, plural, useSpaces } from './Spaces'
 import { spacesApi } from './spacesApi'
 
-export type CreateStep = 'kind' | 'place' | 'work' | 'team'
-const steps = ['place', 'work', 'team'] as const
-const titles = { place: 'Espaço', work: 'Trabalho', team: 'Equipe' }
+export type CreateStep = 'kind' | 'place' | 'company' | 'work' | 'team'
+const steps = ['place', 'company', 'work', 'team'] as const
+const titles = { place: 'Espaço', company: 'Empresa', work: 'Trabalho', team: 'Equipe' }
 const ideas = [
   'Atender clientes no WhatsApp', 'Recuperar vendas paradas', 'Cuidar dos pedidos e das trocas',
   'Confirmar e remarcar horários', 'Acompanhar serviços em andamento', 'Organizar contas a pagar e a receber', 'Criar posts e campanhas',
@@ -26,6 +28,8 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
   const [name, setName] = useState('')
   const [members, setMembers] = useState([personOf(user)])
   const [goal, setGoal] = useState('')
+  const [company, setCompany] = useState<CompanyCard | null>(null)
+  const [fixing, setFixing] = useState(false)
   const [team, setTeam] = useState<TeamSuggestion[]>([])
   const [visit] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`)
   // Abre já carregando os espaços, sem efeito.
@@ -36,6 +40,22 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
   const place = places.find(space => space.id === spaceId)
   const chosen = team.filter(item => item.picked)
   const back = () => index > 0 ? setStep(steps[index - 1]) : setStep('kind')
+
+  // Os bots nascem do que a ficha diz: sem conferir antes, uma clínica recebia equipe de loja.
+  const openCompany = () => run(async () => {
+    const found = await companyApi.card()
+    setCompany(found)
+    setFixing(found.can_edit && !companyReady(found.profile))
+    setStep('company')
+  })
+
+  const confirmCompany = () => run(async () => {
+    if (company && fixing) {
+      await companyApi.saveCard(company.profile)
+      setFixing(false)
+    }
+    setStep('work')
+  })
 
   const suggest = () => run(async () => {
     setTeam(await spacesApi.planTeam(goal.trim(), spaceId))
@@ -75,7 +95,7 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
           </div>
         </>}
 
-        {step === 'place' && <form onSubmit={event => { event.preventDefault(); setStep('work') }}>
+        {step === 'place' && <form onSubmit={event => { event.preventDefault(); void openCompany() }}>
           <h1>Onde a equipe vai trabalhar?</h1>
           <p>Em um espaço, todos que participam usam os mesmos bots e veem as mesmas conversas.</p>
           {!data ? !error && <p role="status" className="muted">Carregando…</p> : <>
@@ -94,8 +114,21 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
                 <input required maxLength={40} placeholder="Ex.: Atendimento da loja" value={name} onChange={event => setName(event.target.value)} /></label>
               <SpacePeople people={data.people} members={members} me={personOf(user)} locked onChange={setMembers} />
             </>}
-            <div className="hatch-actions"><button className="primary" disabled={!place && !name.trim()}>Continuar <ArrowRight size={16} /></button></div>
+            <div className="hatch-actions"><button className="primary" disabled={busy || (!place && !name.trim())}>Continuar <ArrowRight size={16} /></button></div>
           </>}
+        </form>}
+
+        {step === 'company' && company && <form onSubmit={event => { event.preventDefault(); void confirmCompany() }}>
+          <h1>{fixing ? 'Conte sobre a empresa.' : `A equipe vai atender por ${company.profile.name}.`}</h1>
+          <p>{fixing ? 'É daqui que saem os bots certos e o que eles respondem. Loja e clínica, por exemplo, recebem equipes diferentes.'
+            : 'Confira se está certo: os bots são escolhidos e respondem com estes dados.'}</p>
+          {fixing ? <CompanyFields required value={company.profile} onChange={profile => setCompany({ ...company, profile })} /> : <CompanySummary value={company.profile} />}
+          {!company.can_edit && !companyReady(company.profile) && <p className="company-missing" role="status">
+            A ficha está incompleta. Peça a quem administra para preencher: sem ela, a equipe pode vir errada.</p>}
+          <div className="hatch-actions">
+            <button className="primary" disabled={busy}>{busy ? 'Salvando…' : 'Está certo'} <ArrowRight size={16} /></button>
+            {company.can_edit && !fixing && <button type="button" className="secondary" onClick={() => setFixing(true)}>Corrigir</button>}
+          </div>
         </form>}
 
         {step === 'work' && <form onSubmit={event => { event.preventDefault(); void suggest() }}>

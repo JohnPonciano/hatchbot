@@ -108,6 +108,16 @@ export const skillLabels: Record<string, string> = {
   'escrita-google-segura': 'Escrita no Google segura',
 }
 
+/** O texto do servidor é escrito para a IA; este é para a pessoa. */
+export const skillHints: Record<string, string> = {
+  'verificacao-e-parada': 'Confere o resultado antes de dizer que terminou e para, em vez de insistir ou inventar.',
+  'navegador-eficiente': 'Acha botões e buscas mais rápido em sites, painéis e no WhatsApp.',
+  'triagem-caixa-de-entrada': 'Lê mensagens e e-mails, resume quem chamou e prepara as respostas para você aprovar.',
+  'briefing-diario': 'Resume o dia ou a semana só com o que está conectado e diz o que não conseguiu conferir.',
+  'pesquisa-confiavel': 'Pesquisa na web com link e data de cada fonte.',
+  'escrita-google-segura': 'Escreve no Gmail, na Agenda e no Drive com a sua aprovação. No Gmail, só rascunho.',
+}
+
 /** O que cada nível de autonomia faz sozinho. Pagar e apagar pedem confirmação em todos. */
 export const autonomyLevels: Record<AutonomyLevel, { label: string; hint: string }> = {
   ask: { label: 'Pergunta antes', hint: 'Lê e pesquisa sozinho. Para enviar, alterar ou publicar, mostra um cartão e espera o seu toque.' },

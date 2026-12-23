@@ -38,6 +38,7 @@ module.exports = async (dot, tag, email) => {
   await screen.waitFor()
   await dot.page.getByText('No celular: WhatsApp').waitFor()
   await dot.shot('qr')
+  await dot.button('Deixar para depois').waitFor()
   const banner = dot.page.getByText('Conferindo a conexão…')
   await dot.button('Já li o código').click()
   await banner.waitFor()

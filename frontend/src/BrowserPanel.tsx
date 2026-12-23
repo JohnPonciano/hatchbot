@@ -380,6 +380,7 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
             : 'Aponte a câmera para o código. Ele pode levar até 1 minuto para aparecer, e a tela fica branca enquanto isso.'}</small></div>
         <div className="agent-banner-actions">
           {!confirming && <button className="secondary" onClick={() => void confirmPairing()}><Check size={14} /> Já li o código</button>}
+          {!confirming && <button className="secondary" onClick={onClose}>Deixar para depois</button>}
           <button className="secondary" onClick={() => send({ type: 'reload' })}><RotateCw size={14} /> Recarregar</button>
         </div>
       </div>}

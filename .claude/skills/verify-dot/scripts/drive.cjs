@@ -5,7 +5,7 @@
    drive.cjs login bot               só as indicadas
    drive.cjs run caminho/passos.cjs  um roteiro seu: module.exports = async (dot) => { ... }
 */
-const { arrive, needsName } = require('./arrive.cjs')
+const { arrive, companyStep, needsName } = require('./arrive.cjs')
 const { chromium } = require('playwright')
 const { execFileSync } = require('node:child_process')
 const { mkdirSync, rmSync, writeFileSync } = require('node:fs')
@@ -193,7 +193,7 @@ const journeys = {
     await dot.page.getByRole('textbox', { name: /Com as suas palavras/ }).fill('Instalamos ar-condicionado.\nLimpeza de split R$ 180')
     await dot.button('Preencher ficha').click()
     await dot.page.getByRole('textbox', { name: /Ramo/ }).fill('Ar-condicionado')
-    await dot.page.getByRole('textbox', { name: /Onde atende, pagamento e cancelamento/ }).fill('Até 20 km. Pix ou cartão.')
+    await dot.page.getByRole('textbox', { name: /Onde atende e pagamento/ }).fill('Até 20 km. Pix ou cartão.')
     await dot.page.waitForTimeout(400)
     await dot.shot('ficha')
     await dot.button('Está certo').click()
@@ -300,6 +300,7 @@ const journeys = {
     await dot.page.waitForTimeout(400)
     await dot.shot('espaco')
     await dot.button('Continuar').click()
+    await companyStep(dot)
     await dot.button('Atender clientes no WhatsApp').click()
     await dot.button('Recuperar vendas paradas').click()
     await dot.page.waitForTimeout(400)
@@ -326,6 +327,7 @@ const journeys = {
     await dot.page.waitForTimeout(400)
     await dot.shot('celular-espaco')
     await dot.button('Continuar').click()
+    await companyStep(dot, true)
     await dot.page.getByRole('textbox', { name: 'Trabalho da equipe' }).fill('Organizar as contas a pagar')
     await dot.button('Montar equipe').click()
     await dot.button('Criar 1 bot').click()
