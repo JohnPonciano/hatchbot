@@ -15,7 +15,6 @@ const at = (value: string) => `${new Date(value).toDateString() === new Date().t
 
 const steps = {
   company: { title: 'Complete a ficha da empresa', text: 'Preços, horários e entrega: é o que o cliente mais pergunta.' },
-  agenda: { title: 'Defina os horários da agenda', text: 'Serviços, duração e dias de atendimento. Com isso, o bot só oferece horário livre.' },
   whatsapp: { title: 'Conecte o WhatsApp', text: 'Abra o navegador do bot, toque em WhatsApp e leia o QR code com o celular.' },
   approval: { title: 'Aprove a primeira resposta', text: 'O bot escreve, você confere e aprova.' },
 }
@@ -48,13 +47,13 @@ export function TodayView({ data, user, whatsappBot, refresh, openApprovals, ope
     void run('whatsapp', () => todayApi.follow(whatsappBot))
   }
   const missing = data?.checklist.filter(step => !step.done) ?? []
-  const open = { company: openCompany, agenda: openCompany, whatsapp: connect, approval: openApprovals }
+  const open = { company: openCompany, whatsapp: connect, approval: openApprovals }
   // Conexão caída vem antes de tudo: enquanto isso, ninguém está sendo atendido.
   const broken = data?.connections.some(item => item.status !== 'connected' && item.status !== 'new')
   const checklist = data && missing.length > 0 && <>
     <h2 className="section-title">Para a equipe render mais</h2>
     <ul className="today-list">{data.checklist.map(step => {
-      const locked = (step.id === 'company' || step.id === 'agenda') && user.role !== 'admin'
+      const locked = step.id === 'company' && user.role !== 'admin'
       return <li key={step.id} className={step.done ? 'done' : ''}>
         <span className="today-mark">{step.done && <Check size={14} aria-label="Feito" />}</span>
         <div><strong>{steps[step.id].title}</strong>{!step.done && <small>{locked ? 'Peça a quem administra a empresa.' : steps[step.id].text}</small>}</div>

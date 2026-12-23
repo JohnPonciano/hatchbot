@@ -1,4 +1,4 @@
-import { CalendarClock, Check, Eye, PencilLine, Plug, RefreshCw, ShieldCheck, Sparkles, Trash2, Wrench } from 'lucide-react'
+import { Check, Eye, PencilLine, Plug, RefreshCw, ShieldCheck, Sparkles, Trash2, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
@@ -49,7 +49,6 @@ export function McpCallCard({ payload, approvalId, onChanged, report }: {
       <span className="mcp-server"><Plug size={12} /> {payload.server}</span>
     </div>
     {payload.why && <p className="card-summary">{payload.why}</p>}
-    {payload.notice && <p className="mcp-notice"><CalendarClock size={15} /> {payload.notice}</p>}
     <ToolArguments value={payload.arguments as JsonRecord} />
     {payload.result && <ToolResult text={payload.result} failed={payload.status === 'error'} />}
     {asking ? <>

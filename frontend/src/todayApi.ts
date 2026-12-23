@@ -13,7 +13,7 @@ export interface Today {
   drafts_approved: number
   drafts_edited: number
   connections: Connection[]
-  checklist: { id: 'company' | 'agenda' | 'whatsapp' | 'approval'; done: boolean }[]
+  checklist: { id: 'company' | 'whatsapp' | 'approval'; done: boolean }[]
 }
 
 const path = (item: Connection) => `/connections/${item.bot_id}/${item.app}`

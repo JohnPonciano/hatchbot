@@ -54,11 +54,9 @@ def load_docs(conn: Connection, company_id: UUID, user_id: UUID) -> dict[str, st
 
 
 def company_text(conn: Connection, company_id: UUID) -> str:
-    """A ficha e as regras da agenda, como os bots leem."""
-    from . import agenda, company
+    from . import company
 
-    rules = agenda.load(conn, company_id)
-    return "\n".join(filter(None, (company.text(company.load(conn, company_id)), rules and agenda.text(rules))))
+    return company.text(company.load(conn, company_id))
 
 
 def curated(docs: dict[str, str]) -> str:

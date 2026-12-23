@@ -15,7 +15,7 @@ const baseFields: Field[] = [
   { key: 'services', label: 'Serviços ou produtos, com preço', example: 'Um por linha. Ex.: Vestido midi — R$ 189, do P ao GG', max: 3000, rows: 5 },
   { key: 'hours', label: 'Horário de atendimento', example: 'Ex.: seg. a sex., 9h às 18h; sáb., 9h às 13h', max: 300, rows: 2 },
   { key: 'contact', label: 'Endereço e contato', example: 'Rua, bairro, telefone, Instagram', max: 400, rows: 2 },
-  { key: 'booking', label: 'Combinados da agenda', example: 'Ex.: sessão de 50 min, online ou presencial. Chegar 10 min antes. Dias e horários de marcação ficam em Agenda.', max: 800, rows: 3 },
+  { key: 'booking', label: 'Como funciona a agenda', example: 'Ex.: sessão de 50 min, 10 min de intervalo. Online ou presencial. Marca com 24h de antecedência, no horário de Brasília.', max: 800, rows: 3 },
   { key: 'delivery', label: 'Entrega, pagamento e trocas', example: 'Ex.: entrega no mesmo dia no centro, R$ 10. Pix, cartão em 3x. Troca em 7 dias.', max: 800, rows: 3 },
   { key: 'faq', label: 'Dúvidas que sempre aparecem', example: 'Ex.: Pode provar na loja? Sim. Vende no atacado? Não.', max: 3000, rows: 4 },
   { key: 'tone', label: 'Jeito de falar com o cliente', example: 'Ex.: acolhedor, sem gírias', max: 300 },

@@ -4357,7 +4357,7 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                              "google", f"{data['server']} · {data['tool']}", payload=data)
             else:
                 post(conn, approval["conversation_id"],
-                     f"Combinado, não fiz {data['tool']} no Google." if not data.get("notice") else f"Combinado, não fiz isso. O pedido era: {data['notice']}", data["bot_name"])
+                     f"Combinado, não fiz {data['tool']} no Google.", data["bot_name"])
             jobs.update_card(conn, card_id, "queued" if approved else "rejected", **scope_note)
             return {"id": approval_id, "status": status}
         if approval["action"] == "computer_call":
@@ -5028,7 +5028,6 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
 
 
 # Depois das dependências acima, que estas rotas importam.
-from .agenda_api import router as agenda_router  # noqa: E402
 from .company_api import router as company_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
 from .inbox_api import router as inbox_router  # noqa: E402
@@ -5039,6 +5038,13 @@ from .push_api import router as push_router  # noqa: E402
 from .spaces_api import router as spaces_router  # noqa: E402
 from .team_api import router as team_router  # noqa: E402
 
-for item in (router, plugins_router, files_router, company_router, push_router, inbox_router, today_router, trial_router,
-             spaces_router, team_router, agenda_router):
-    app.include_router(item)
+app.include_router(router)
+app.include_router(plugins_router)
+app.include_router(files_router)
+app.include_router(company_router)
+app.include_router(push_router)
+app.include_router(inbox_router)
+app.include_router(today_router)
+app.include_router(trial_router)
+app.include_router(spaces_router)
+app.include_router(team_router)

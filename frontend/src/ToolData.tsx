@@ -65,7 +65,7 @@ export function DataView({ data, depth = 0 }: { data: JsonRecord | Json[]; depth
   const list = mainList(data)
   if (list) return list.length ? <Records items={list} depth={depth} /> : <p className="muted data-empty">Nada encontrado.</p>
   if (Array.isArray(data)) return <ul className="data-plain">{data.map((item, index) => <li key={index}><Value value={item} depth={depth} /></li>)}</ul>
-  return <dl className="data-fields">{Object.entries(data).filter(([key]) => key !== 'event_id').map(([key, value]) => {
+  return <dl className="data-fields">{Object.entries(data).map(([key, value]) => {
     const wide = typeof value === 'object' && value !== null && !(Array.isArray(value) && value.every(item => !isRecord(item)))
       || typeof value === 'string' && value.length > 90
     return <div key={key} className={wide ? 'wide' : undefined}><dt>{labelOf(key)}</dt><dd><Value value={value} depth={depth} /></dd></div>

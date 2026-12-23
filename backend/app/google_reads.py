@@ -61,19 +61,6 @@ def arguments_ok(name: str, arguments: dict[str, Any]) -> bool:
     return None not in days and (len(days) < 2 or timedelta(0) <= days[1] - days[0] <= timedelta(MAX_DAYS))
 
 
-ANSWERS = {"accepted": "confirmou", "declined": "recusou", "tentative": "talvez", "needsAction": "sem resposta"}
-
-
-def _booking(item: dict[str, Any]) -> dict[str, str]:
-    """Horário de cliente marcado pelo ZaiZai: o id para remarcar, o recado e a resposta ao convite."""
-    if item.get("extendedProperties", {}).get("private", {}).get("zaizai") != "marcacao":
-        return {}
-    answers = [ANSWERS.get(guest.get("responseStatus", ""), "sem resposta")
-               for guest in item.get("attendees", []) if not guest.get("self")]
-    return {"event_id": str(item.get("id", "")), "notes": str(item.get("description", ""))[:200],
-            "convite": ", ".join(answers) or "não enviado"}
-
-
 def _calendar(client: httpx.Client, headers: dict[str, str], arguments: dict[str, Any]) -> Any:
     now = datetime.now(TIMEZONE)
     first, last = _day(arguments.get("inicio")), _day(arguments.get("fim"))
@@ -87,8 +74,7 @@ def _calendar(client: httpx.Client, headers: dict[str, str], arguments: dict[str
         "timeMin": begin.isoformat(), "timeMax": end.isoformat(), "singleEvents": "true",
         "orderBy": "startTime", "maxResults": MAX_ITEMS,
         **({"q": arguments["busca"].strip()} if arguments.get("busca", "").strip() else {}),
-        "fields": "items(id,summary,start,end,location,hangoutLink,htmlLink,description,extendedProperties,"
-                  "attendees(email,self,responseStatus))",
+        "fields": "items(id,summary,start,end,location,hangoutLink,htmlLink)",
     })
     response.raise_for_status()
     return [{
@@ -97,7 +83,6 @@ def _calendar(client: httpx.Client, headers: dict[str, str], arguments: dict[str
         "end": item.get("end", {}).get("dateTime") or item.get("end", {}).get("date", ""),
         **({"location": str(item["location"])[:200]} if item.get("location") else {}),
         **({"meeting": item["hangoutLink"]} if item.get("hangoutLink") else {}),
-        **_booking(item),
         "url": item.get("htmlLink", ""),
     } for item in response.json().get("items", [])[:MAX_ITEMS]]
 

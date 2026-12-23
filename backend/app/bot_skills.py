@@ -104,11 +104,11 @@ SKILLS: tuple[SkillPack, ...] = (
         id="escrita-google-segura",
         description=(
             "Escrever no Google com aprovação: Gmail vira rascunho (nunca envia), Agenda cria "
-            "evento e marca cliente, com convite só se houver e-mail, Drive edita texto e faz upload sem compartilhar/apagar."
+            "evento sem notificar por padrão, Drive edita texto e faz upload sem compartilhar/apagar."
         ),
         body=(
             "Toda escrita pede aprovação explícita com o conteúdo exato. Gmail: só rascunho, "
-            "nunca enviar. Agenda: cliente se marca com agenda_marcar, depois de ver agenda_horarios; compromisso da pessoa, com agenda_criar, sem notificar ninguém. Drive: "
+            "nunca enviar. Agenda: criar sem notificar convidados, salvo pedido contrário. Drive: "
             "editar texto e upload; nunca compartilhar nem apagar."
         ),
         triggers=(

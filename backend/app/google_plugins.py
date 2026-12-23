@@ -14,7 +14,7 @@ from uuid import UUID
 import httpx
 
 from .db import Connection
-from . import agenda, google_reads, google_workspace, office
+from . import google_reads, google_workspace, office
 from .google_reads import CALENDAR_URL, GMAIL_URL
 from .providers import ToolResult, ToolSpec
 from .secret_store import decrypt_key, encrypt_key
@@ -30,7 +30,7 @@ MAX_WRITE_BYTES = 1 * 1024 * 1024
 # Ferramentas que alteram dados: só rodam depois de aprovação explícita da pessoa.
 WRITE_TOOLS = {
     "email_rascunho", "email_organizar", "agenda_criar", "drive_editar", "drive_upload",
-} | google_workspace.WRITE_TOOLS | agenda.WRITE_TOOLS
+} | google_workspace.WRITE_TOOLS
 DRIVE_EXPORTS = {
     "application/vnd.google-apps.document": "text/plain",
     "application/vnd.google-apps.spreadsheet": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -101,7 +101,6 @@ TOOL_PRODUCTS = {
     "drive_buscar": "drive", "drive_ler": "drive", "drive_editar": "drive", "drive_upload": "drive",
     **{name: tool.product for name, tool in google_workspace.TOOLS.items()},
     **{name: tool[0] for name, tool in google_reads.TOOLS.items()},
-    **dict.fromkeys(agenda.TOOLS, "agenda"),
 }
 GMAIL_DRAFTS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
 GMAIL_LABELS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/labels"
@@ -350,16 +349,8 @@ def specs(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> li
         if enabled is None:
             return []
         allowed = set(enabled.get("products") or PRODUCTS)
-        return [spec for spec in _all_specs(conn, company_id, user_id) + _agenda_specs(conn, company_id, user_id)
+        return [spec for spec in _all_specs(conn, company_id, user_id)
                 if TOOL_PRODUCTS.get(spec.name) in allowed]
-
-
-def _agenda_specs(conn: Connection, company_id: UUID, user_id: UUID) -> list[ToolSpec]:
-    """Marcar cliente só existe depois que a empresa define as regras da agenda."""
-    if agenda.load(conn, company_id) is None or not status(conn, company_id, user_id)["products"]["agenda"]:
-        return []
-    return [ToolSpec(server=SERVER, name=name, read_only=name not in agenda.WRITE_TOOLS, description=tool[0],
-                     input_schema=agenda.schema(name)) for name, tool in agenda.TOOLS.items()]
 
 
 def _all_specs(conn: Connection, company_id: UUID, user_id: UUID) -> list[ToolSpec]:
@@ -410,7 +401,7 @@ def _all_specs(conn: Connection, company_id: UUID, user_id: UUID) -> list[ToolSp
                          "remove": {"type": "boolean"},
                      }, "required": ["message_id", "action"], "additionalProperties": False}),
             ToolSpec(server=SERVER, name="agenda_criar", read_only=False,
-                     description="Crie um evento na Agenda Google com título, início e fim (ISO 8601 com fuso). Não convida participantes nem envia notificações. Para cliente, prefira agenda_marcar.",
+                     description="Crie um evento na Agenda Google com título, início e fim (ISO 8601 com fuso). Não convida participantes nem envia notificações.",
                      input_schema={"type": "object", "properties": {
                          "summary": {"type": "string", "minLength": 1, "maxLength": 200},
                          "start": {"type": "string", "minLength": 10, "maxLength": 40},
@@ -478,8 +469,6 @@ def drive_arguments(name: str, arguments: dict) -> bool:
         return google_workspace.arguments_ok(name, arguments)
     if name in google_reads.TOOLS:
         return google_reads.arguments_ok(name, arguments)
-    if name in agenda.TOOLS:
-        return agenda.arguments_ok(name, arguments)
     if name == "drive_buscar":
         return (set(arguments) == {"query"} and isinstance(arguments["query"], str)
                 and 1 <= len(arguments["query"].strip()) <= 100)
@@ -736,33 +725,20 @@ def _access_token(conn: Connection, company_id: UUID, user_id: UUID) -> str:
     return access
 
 
-def authorization(conn: Connection, company_id: UUID, user_id: UUID) -> dict[str, str]:
-    return {"Authorization": f"Bearer {_access_token(conn, company_id, user_id)}"}
-
-
-def prepare(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID, name: str, arguments: dict) -> ToolResult:
-    """O que a pessoa vai aprovar, conferido agora. Horário ocupado volta para o bot sem virar cartão."""
-    if name not in agenda.WRITE_TOOLS:
-        return ToolResult(server=SERVER, tool=name, arguments=arguments, result="")
-    return run(conn, company_id, user_id, bot_id, name, arguments, dry=True)
-
-
 def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
-        name: str, arguments: dict, *, dry: bool = False) -> ToolResult:
+        name: str, arguments: dict) -> ToolResult:
     result = ToolResult(server=SERVER, tool=name, arguments=arguments, result="")
     available = {spec.name for spec in specs(conn, company_id, user_id, bot_id)}
     if name not in available or not drive_arguments(name, arguments):
         return result.model_copy(update={"error": True, "result": "Ferramenta Google não autorizada."})
     try:
         with conn.transaction():
-            headers = authorization(conn, company_id, user_id)
+            token = _access_token(conn, company_id, user_id)
+        headers = {"Authorization": f"Bearer {token}"}
         if name in google_workspace.TOOLS:
             return result.model_copy(update={"result": google_workspace.call(
-                headers["Authorization"].removeprefix("Bearer "), name, arguments)})
+                token, name, arguments)})
         with httpx.Client(timeout=12, trust_env=False, follow_redirects=True, max_redirects=3) as client:
-            if name in agenda.TOOLS:
-                return result.model_copy(update={"result": agenda.call(
-                    conn, company_id, user_id, agenda.Calendar(client, headers), name, arguments, dry=dry)})
             if name == "drive_buscar":
                 return result.model_copy(update={"result": _drive_search(client, headers, arguments["query"])})
             if name == "drive_ler":
@@ -782,8 +758,8 @@ def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
                     client, headers, arguments["name"], arguments["content"])})
             return result.model_copy(update={"result": google_reads.read(client, headers, name, arguments)})
     except (httpx.HTTPError, ValueError, KeyError, GooglePluginError, office.OfficeError,
-            google_workspace.WorkspaceError, agenda.AgendaError) as exc:
+            google_workspace.WorkspaceError) as exc:
         return result.model_copy(update={"error": True,
                                           "result": str(exc) if isinstance(
-                                              exc, (GooglePluginError, google_workspace.WorkspaceError, agenda.AgendaError))
+                                              exc, (GooglePluginError, google_workspace.WorkspaceError))
                                           else "Não consegui falar com o Google agora."})
