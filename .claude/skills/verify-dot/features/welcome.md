@@ -10,6 +10,7 @@ A empresa se apresenta, recebe três bots prontos e vê um deles responder a um 
 - `acesso-convidado`: quem entrou por convite lê a ficha e confirma a empresa, em vez de preencher.
 - `acesso-resposta`: o rascunho usa a ficha e, aprovado, aparece na conversa. Nada é enviado.
 - `acesso-whatsapp`: preparo antes do QR code, aviso com `Já li o código` e `Conectado` depois da conferência. Dá para pular.
+- `acesso-agenda`: no último passo, Google Agenda, Calendly e Cal.com. Entrar abre o login do serviço e volta em Integrações, para escolher os bots. Quem vende só produtos não vê.
 
 ## Como chegar
 

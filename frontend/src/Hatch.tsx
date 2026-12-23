@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Check, Egg as EggIcon, Globe, MessageCircle, X } from 'lucide-react'
 import type { Bot, BotInput, User } from './api'
+import { AgendaApps } from './AgendaApps'
 import { BrowserPanel, useBrowserStatus } from './BrowserPanel'
 import { colorOptions, colors, emptyProfile, focusOptions, focuses, nameIdeas, shapeOptions, shapes, toneOptions, tones } from './catalog'
 import { Creature, Egg } from './Egg'
@@ -207,6 +208,7 @@ export function Hatch({ user, first, save, onFinish, onCancel }: {
           <h1>Conecte {bot.name} aos seus apps.</h1>
           <p>Cada bot tem o próprio navegador. Entre uma vez nas contas que {bot.name} vai usar: os logins ficam lá, separados de você e dos outros bots.</p>
           <ConnectApps bot={bot} />
+          {bot.focus === 'schedule' && <AgendaApps />}
           <div className="hatch-actions">
             <button className="primary" onClick={() => onFinish(bot)}><MessageCircle size={16} /> Conversar com {bot.name}</button>
             <button className="text-button" onClick={() => onFinish(bot)}>Conectar depois</button>

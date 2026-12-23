@@ -15,6 +15,9 @@ de um cadastro próprio: convite dá acesso à **sua** empresa e à ficha dela.
 
 A resposta aprovada na etapa 4 já conta em **Hoje**. Depois disso, o `+` da lista de bots cria um bot ou outra equipe.
 
+No último passo, além do WhatsApp, quem não vende só produtos vê as agendas que o ZaiZai conecta: Google Agenda, Calendly e
+Cal.com. O login é o mesmo de **Integrações**, e na volta a pessoa escolhe quais bots podem usar.
+
 A etapa 1 pergunta também **o que a empresa vende**: produtos, serviços ou os dois. A resposta fica na ficha
 (`sells`), muda as perguntas dela e decide a equipe:
 

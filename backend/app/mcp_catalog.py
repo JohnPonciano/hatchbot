@@ -37,6 +37,8 @@ class App:
 APPS = {app.id: app for app in (
     App("calendly", "Calendly", "agenda", "Consulta horários livres e cria agendamentos. Precisa de conta no Calendly com os tipos de evento prontos.",
         "https://mcp.calendly.com"),
+    App("calcom", "Cal.com", "agenda", "Consulta horários livres e cria agendamentos. Precisa de conta no Cal.com com os tipos de evento prontos.",
+        "https://mcp.cal.com/mcp"),
     App("zoom", "Zoom", "agenda", "Marca reuniões e consulta gravações.",
         "https://mcp.zoom.us/mcp/zoom/streamable", "setup"),
     App("fireflies", "Fireflies", "agenda", "Busca transcrições e resumos das suas reuniões.",

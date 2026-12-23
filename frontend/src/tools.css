@@ -175,3 +175,9 @@
 .tool-actions { margin: 14px 0; font-size: .88rem; }
 .tool-actions summary { cursor: pointer; }
 .tool-dialog .danger-text { margin-top: 10px; color: #ef7f81; }
+/* Agendas no primeiro acesso. */
+.agenda-apps h2 { margin: 18px 0 4px; font-size: 1rem; }
+.agenda-apps p { margin: 0 0 10px; }
+.agenda-apps .tool-logo { width: 32px; height: 32px; margin-bottom: 4px; border-radius: 9px; }
+.agenda-apps .tool-logo img { width: 18px; height: 18px; }
+.agenda-apps .hatch-app:disabled { opacity: 1; }

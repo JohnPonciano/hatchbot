@@ -46,7 +46,7 @@ module.exports = async (dot, tag, email) => {
   await banner.waitFor({ state: 'hidden' })
   await dot.button('Fechar navegador').click()
   await dot.page.locator('.hatch-app.connected', { hasText: 'WhatsApp' }).waitFor()
-  await dot.page.locator('.hatch-app', { hasText: 'Google' }).click()
+  await dot.page.locator('.hatch-app', { hasText: /^Google(?! Agenda)/ }).click()
   await dot.page.getByText('Abrindo Google…').waitFor()
   dot.check(await screen.count() === 0, 'a tela do WhatsApp apareceu ao abrir o Google')
   await dot.shot('trocando')
