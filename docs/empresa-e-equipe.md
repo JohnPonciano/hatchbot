@@ -15,6 +15,10 @@ de um cadastro próprio: convite dá acesso à **sua** empresa e à ficha dela.
 
 A resposta aprovada na etapa 4 já conta em **Hoje**. Depois disso, o `+` da lista de bots cria um bot ou outra equipe.
 
+O **nome da empresa** é obrigatório e já vem do cadastro. Quem administra só pode pular ou criar um bot avulso depois de
+confirmá-lo. É a primeira linha que todo bot lê, mesmo com o resto da ficha vazio, e fica em `companies.name`: mudar na
+ficha muda o nome da empresa em todo o app.
+
 No último passo, além do WhatsApp, quem não vende só produtos vê as agendas que o ZaiZai conecta: Google Agenda, Calendly e
 Cal.com. O login é o mesmo de **Integrações**, e na volta a pessoa escolhe quais bots podem usar.
 

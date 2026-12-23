@@ -56,6 +56,9 @@ def get_profile(conn: DB, user: CurrentUser) -> dict:
 
 @router.put("/profile", status_code=204)
 def save_profile(payload: company.CompanyProfile, conn: DB, user: WorkspaceAdmin) -> Response:
+    # Tela antiga, aberta durante a atualização, não manda o campo: o nome continua como está.
+    if "name" in payload.model_fields_set and not payload.name:
+        raise HTTPException(422, "Diga o nome da empresa.")
     with conn.transaction():
         company.save(conn, user.company_id, user.id, payload)
         audit(conn, user.company_id, user.id, "company.profile", "ficha da empresa")

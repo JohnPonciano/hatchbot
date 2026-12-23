@@ -41,6 +41,8 @@ SOURCE_LIMIT = 8000
 
 class CompanyProfile(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    # Mora em companies.name: é o nome do cadastro, que a ficha mostra e corrige.
+    name: Annotated[str, Field(max_length=100)] = ""
     sells: Sells = ""
     segment: Annotated[str, Field(max_length=LIMITS["segment"])] = ""
     about: Annotated[str, Field(max_length=LIMITS["about"])] = ""
@@ -60,25 +62,28 @@ class CompanyProfile(BaseModel):
 
     @property
     def filled(self) -> bool:
-        return any(self.model_dump().values())
+        return any(self.model_dump(exclude={"name"}).values())
 
     @property
     def completeness(self) -> dict[str, int | list[str]]:
         # Loja não marca horário: o campo da agenda não aparece para ela.
-        values = self.model_dump(exclude={"booking"} if self.sells == "products" else None)
+        values = self.model_dump(exclude={"name", "booking"} if self.sells == "products" else {"name"})
         missing = [key for key, value in values.items() if not value]
         return {"filled": len(values) - len(missing), "total": len(values), "missing": missing}
 
 
 def load(conn: Connection, company_id: UUID) -> CompanyProfile:
     row = conn.execute(
-        f"SELECT {COLUMNS} FROM company_profiles WHERE company_id = %s", (company_id,),
+        f"""SELECT c.name, {COLUMNS} FROM companies c LEFT JOIN company_profiles p ON p.company_id = c.id
+            WHERE c.id = %s""", (company_id,),
     ).fetchone()
-    return CompanyProfile(**row) if row else CompanyProfile()
+    return CompanyProfile(**{key: value for key, value in row.items() if value is not None}) if row else CompanyProfile()
 
 
 def save(conn: Connection, company_id: UUID, user_id: UUID, profile: CompanyProfile) -> None:
-    values = profile.model_dump()
+    values = profile.model_dump(exclude={"name"})
+    if profile.name:
+        conn.execute("UPDATE companies SET name = %s WHERE id = %s AND name <> %s", (profile.name, company_id, profile.name))
     conn.execute(
         f"""INSERT INTO company_profiles (company_id, updated_by, {COLUMNS})
             VALUES (%s, %s, {", ".join(["%s"] * len(values))})
@@ -89,7 +94,7 @@ def save(conn: Connection, company_id: UUID, user_id: UUID, profile: CompanyProf
 
 
 def text(profile: CompanyProfile) -> str:
-    """A ficha como os bots leem. Vazia quando ninguém preencheu nada."""
+    """A ficha como os bots leem. Sem o nome, o bot se apresenta como se fosse do ZaiZai."""
     values = profile.model_dump()
     labels = LABELS | (SERVICE_LABELS if profile.sells == "services" else {})
     if profile.sells == "products":
@@ -97,7 +102,11 @@ def text(profile: CompanyProfile) -> str:
     lines = [f"{label}: {values[key]}" for key, label in labels.items() if values[key]]
     if profile.sells:
         lines.insert(0, f"O que a empresa vende: {SELLS[profile.sells]}.")
-    return "\n".join(lines)
+    if not (profile.sells or profile.segment or profile.about or profile.services):
+        lines.insert(0, "Ninguém contou ainda o que a empresa faz. Não adivinhe: pergunte à pessoa antes de responder a um cliente.")
+    if profile.name:
+        lines.insert(0, f"Nome da empresa: {profile.name}. Com clientes, você fala como equipe dela.")
+    return "\n".join(lines) if profile.name or profile.filled else ""
 
 
 EXTRACT_PROMPT = f"""Você preenche a ficha de uma pequena ou média empresa brasileira a partir do

@@ -5,6 +5,7 @@
    drive.cjs login bot               só as indicadas
    drive.cjs run caminho/passos.cjs  um roteiro seu: module.exports = async (dot) => { ... }
 */
+const { arrive, needsName } = require('./arrive.cjs')
 const { chromium } = require('playwright')
 const { execFileSync } = require('node:child_process')
 const { mkdirSync, rmSync, writeFileSync } = require('node:fs')
@@ -51,9 +52,7 @@ async function session(context, name) {
       await page.getByRole('textbox', { name: 'E-mail' }).fill(email)
       await page.getByRole('textbox', { name: 'Senha' }).fill(password)
       await button('Entrar no ZaiZai').click()
-      // Quem ainda não tem bots cai no primeiro acesso.
-      // Quem já tem vê as novidades, uma vez em cada navegador novo.
-      await button('Pular por agora').or(button('Entendi')).click()
+      await arrive(page)
       await page.getByRole('complementary', { name: 'Bots e atalhos' }).waitFor()
     },
     async send(text) {
@@ -136,6 +135,7 @@ const journeys = {
     await dot.button('Começar').waitFor()
     await dot.shot('chegada')
     await dot.button('Começar').click()
+    await needsName(dot)
     await dot.page.getByRole('textbox', { name: /Com as suas palavras/ })
       .fill('Somos uma clínica de estética no centro.\nLimpeza de pele R$ 180\nPeeling R$ 250\nSeg a sex, 9h às 18h')
     await dot.shot('empresa')
@@ -548,7 +548,7 @@ const journeys = {
     await page.getByRole('textbox', { name: 'E-mail' }).fill('ana@demo.local')
     await page.getByRole('textbox', { name: 'Senha' }).fill('dot-demo-local')
     await page.getByRole('button', { name: 'Entrar no ZaiZai' }).click()
-    await page.getByRole('button', { name: 'Pular por agora' }).or(page.getByRole('button', { name: 'Entendi' })).click()
+    await arrive(page)
     await page.locator('button.rail-user').click()
     await page.getByRole('menuitem', { name: 'Plataforma' }).click()
     await page.getByRole('button', { name: 'Empresas' }).or(page.getByRole('tab', { name: 'Empresas' })).first().click()

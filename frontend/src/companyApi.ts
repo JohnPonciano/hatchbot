@@ -4,7 +4,7 @@ import type { Bot, BotInput } from './api'
 /** Ficha da empresa: o que todos os bots, de todas as pessoas, sabem do negócio. */
 export type Sells = '' | 'products' | 'services' | 'both'
 export interface CompanyProfile {
-  sells: Sells;  segment: string; about: string; hours: string; contact: string; services: string; booking: string; delivery: string; faq: string; tone: string; manager: string
+  name: string; sells: Sells; segment: string; about: string; hours: string; contact: string; services: string; booking: string; delivery: string; faq: string; tone: string; manager: string
 }
 export interface CompanyCard { profile: CompanyProfile; filled: boolean; can_edit: boolean }
 export interface TeamSuggestion { role: string; why: string; picked: boolean; bot: BotInput }

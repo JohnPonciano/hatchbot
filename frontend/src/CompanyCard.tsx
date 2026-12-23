@@ -5,9 +5,9 @@ import { errorMessage } from './api'
 import { companyApi } from './companyApi'
 import type { CompanyProfile, Sells } from './companyApi'
 
-export const emptyCompany: CompanyProfile = { sells: '', segment: '', about: '', hours: '', contact: '', services: '', booking: '', delivery: '', faq: '', tone: '', manager: '' }
+export const emptyCompany: CompanyProfile = { name: '', sells: '', segment: '', about: '', hours: '', contact: '', services: '', booking: '', delivery: '', faq: '', tone: '', manager: '' }
 
-type TextField = Exclude<keyof CompanyProfile, 'sells'>
+type TextField = Exclude<keyof CompanyProfile, 'sells' | 'name'>
 interface Field { key: TextField; label: string; example: string; max: number; rows?: number }
 const baseFields: Field[] = [
   { key: 'segment', label: 'Ramo', example: 'Ex.: loja de roupas femininas', max: 80 },
@@ -44,6 +44,12 @@ export function SellsField({ value, onChange }: { value: Sells; onChange: (value
   </fieldset>
 }
 
+/** Obrigatório: sem ele, o bot não sabe em nome de quem fala. */
+export function CompanyName({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return <label className="hatch-label">Nome da empresa
+    <input required maxLength={100} pattern=".*\S.*" title="Escreva o nome da empresa" autoComplete="organization" placeholder="Como o cliente conhece" value={value} onChange={event => onChange(event.target.value)} /></label>
+}
+
 /** Loja não marca horário: o campo da agenda só aparece para quem presta serviço ou ainda não respondeu. */
 const fieldsOf = (sells: Sells) => baseFields.filter(field => field.key !== 'booking' || sells !== 'products')
   .map(field => ({ ...field, ...wording[sells]?.[field.key] }))
@@ -66,6 +72,7 @@ export function CompanyFields({ value, onChange }: { value: CompanyProfile; onCh
   return <div className="company-fields">
     <label className="company-progress"><span>{filled} de {total} campos preenchidos</span>
       <progress value={filled} max={total} /></label>
+    <CompanyName value={value.name} onChange={name => onChange({ ...value, name })} />
     <SellsField value={value.sells} onChange={sells => onChange({ ...value, sells })} />
     {fields.map(field => <label key={field.key} className="hatch-label">{field.label}
       {field.rows
