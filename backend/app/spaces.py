@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 PERSONAL = (
     "/api/me/password", "/api/push", "/api/workspace", "/api/platform", "/api/spaces", "/api/credits",
-    "/api/desktop", "/api/company/profile", "/api/company-access", "/api/impersonation",
+    "/api/desktop", "/api/company/profile", "/api/company/profiles", "/api/company-access", "/api/impersonation",
     "/api/approvals/inbox", "/api/connections", "/api/dashboard",
 )
 # Afetam todo mundo do espaço: só quem criou o espaço ou administra a empresa.

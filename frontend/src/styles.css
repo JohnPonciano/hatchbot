@@ -758,6 +758,7 @@ h1, h2, p { margin: 0; }
 .meter i { display: block; height: 100%; border-radius: inherit; background: #4fb8a4; transition: width .4s ease-out; }
 .meter.warn i { background: #facc15; }
 .meter.danger i { background: #f97316; }
+.usage-technical > :not(summary) { margin-top: 14px; } .usage-technical summary { padding: 10px 0; cursor: pointer; }
 .usage-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
 .usage-stat { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); min-width: 0; }
 .usage-stat-label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .8rem; }

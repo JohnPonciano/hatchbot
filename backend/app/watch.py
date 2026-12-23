@@ -594,7 +594,7 @@ def triage_one(conn: Connection, demo: bool) -> bool:
                 body=event["body"],
                 received_at=event["received_at"].isoformat(),
             ),
-            company=memory.company_text(conn, event["company_id"]),
+            company=memory.company_text(conn, event["company_id"], event["user_id"]),
             not_urgent_examples=examples,
         )
         build, byok = builder(

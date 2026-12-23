@@ -15,6 +15,13 @@ de um cadastro próprio: convite dá acesso à **sua** empresa e à ficha dela.
 
 A resposta aprovada na etapa 4 já conta em **Hoje**. Depois disso, o `+` da lista de bots cria um bot ou outra equipe.
 
+O **nome da empresa** é obrigatório e já vem do cadastro. Quem administra só pode pular ou criar um bot avulso depois de
+confirmá-lo. É a primeira linha que todo bot lê, mesmo com o resto da ficha vazio, e fica em `companies.name`: mudar na
+ficha muda o nome da empresa em todo o app.
+
+No último passo, além do WhatsApp, quem não vende só produtos vê as agendas que o ZaiZai conecta: Google Agenda, Calendly e
+Cal.com. O login é o mesmo de **Integrações**, e na volta a pessoa escolhe quais bots podem usar.
+
 A etapa 1 pergunta também **o que a empresa vende**: produtos, serviços ou os dois. A resposta fica na ficha
 (`sells`), muda as perguntas dela e decide a equipe:
 
@@ -24,7 +31,7 @@ A etapa 1 pergunta também **o que a empresa vende**: produtos, serviços ou os 
 | Serviços | Lia (atendimento), Téo (orçamentos), Davi (serviços em andamento) |
 | Serviços com hora marcada | Lia (atendimento), Bia (agenda), Nina (financeiro) |
 | Os dois | Lia (atendimento), Téo (vendas), Bia (pedidos e pós-venda) |
-| Os dois, com hora marcada | Lia (atendimento), Bia (agenda), Cora (pedidos e pós-venda) |
+| Os dois, com hora marcada (a Lia atende como serviço) | Lia (atendimento), Bia (agenda), Cora (pedidos e pós-venda) |
 | Não se sabe | Lia (atendimento), Téo (vendas), Nina (financeiro) |
 
 Quem não responde cai no que o ramo indica: "loja de roupas" é produto, "contabilidade" é serviço. Hora marcada sai
@@ -38,11 +45,13 @@ Em saúde, todos que falam com o paciente recebem a regra de não dar diagnósti
 
 ## Criar uma equipe pelo +
 
-O `+` da lista de bots pergunta: **Um bot** ou **Uma equipe**. A equipe segue três passos:
+O `+` da lista de bots pergunta: **Um bot** ou **Uma equipe**. A equipe segue quatro passos:
 
 1. **Espaço**: um novo, com nome e participantes, ou um de que a pessoa já participa.
-2. **Trabalho**: o que a equipe vai fazer, em texto livre.
-3. **Equipe**: de 1 a 4 bots para aquele trabalho. Dá para tirar os que não servem.
+2. **Empresa**: escolhe a ficha, uma pronta ou uma nova. Só pede para preencher quando não há nenhuma pronta. Um espaço
+   que já existe usa a ficha dele e pula este passo. É a ficha que decide entre equipe de loja e de serviços.
+3. **Trabalho**: o que a equipe vai fazer, em texto livre.
+4. **Equipe**: de 1 a 4 bots para aquele trabalho. Dá para tirar os que não servem.
 
 A IA usa os papéis prontos quando eles fazem o trabalho, com as regras do ramo e os textos da loja. Quando nenhum
 serve, escreve um bot novo. Essa sugestão gasta os créditos de uma resposta. Sem IA externa, os papéis saem por
@@ -54,7 +63,7 @@ O código está em `backend/app/team_plan.py` (sugestão) e `backend/app/team_ap
 ## Ficha da empresa
 
 O que vende, ramo, descrição, horários, regras da agenda (duração, intervalo, antecedência, online ou presencial), contato, serviços e preços, entrega e pagamento, dúvidas, jeito de falar
-e quem resolve o que o bot não sabe. A tela mostra quantos campos já têm resposta. Fica em **Empresa → Ficha da empresa**, no menu da conta. Todos leem, só administradores mudam.
+e quem resolve o que o bot não sabe. A tela mostra quantos campos já têm resposta. Fica em **Empresa → Fichas da empresa**, no menu da conta. Todos leem, só administradores mudam.
 
 O que a empresa vende é a primeira linha que todo bot lê, também os que a pessoa criou sozinha. Com só serviços, eles
 falam de orçamento, horário e prazo, e não de estoque, frete ou troca.
@@ -62,6 +71,13 @@ falam de orçamento, horário e prazo, e não de estoque, frete ou troca.
 A ficha entra no contexto na hora da resposta, e não nas instruções de cada bot. Por isso uma
 mudança vale para todos os bots na mensagem seguinte. Campo vazio não entra, e o bot é instruído
 a perguntar em vez de inventar.
+
+### Mais de uma ficha
+
+Quem atende por outra marca ou empresa cria outras fichas, no `+` ou em **Empresa → Fichas da empresa**, que lista todas
+para editar. Cada espaço usa uma (`team_spaces.card_id`). Os bots pessoais e os espaços sem escolha usam a principal.
+Um bot levado para outro espaço passa a usar a ficha de lá. Ficha em uso não é apagada. As extras ficam em
+`company_cards`, e `company.load_for` decide qual vale para cada bot.
 
 ## Espaços de trabalho
 

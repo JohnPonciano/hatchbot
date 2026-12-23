@@ -1,15 +1,17 @@
-import { ArrowLeft, ArrowRight, Check, Egg as EggIcon, Plus, UsersRound, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Building2, Check, Egg as EggIcon, Plus, UsersRound, X } from 'lucide-react'
 import { useState } from 'react'
 import type { User } from './api'
-import type { TeamSuggestion } from './companyApi'
+import { companyApi } from './companyApi'
+import type { CompanyCardItem, CompanyProfile, TeamSuggestion } from './companyApi'
+import { CompanyFields, companyReady, emptyCompany } from './CompanyCard'
 import { Creature } from './Egg'
 import { openSpace } from './openSpace'
 import { SpacePeople, personOf, plural, useSpaces } from './Spaces'
 import { spacesApi } from './spacesApi'
 
-export type CreateStep = 'kind' | 'place' | 'work' | 'team'
-const steps = ['place', 'work', 'team'] as const
-const titles = { place: 'Espaço', work: 'Trabalho', team: 'Equipe' }
+export type CreateStep = 'kind' | 'place' | 'company' | 'work' | 'team'
+const steps = ['place', 'company', 'work', 'team'] as const
+const titles = { place: 'Espaço', company: 'Empresa', work: 'Trabalho', team: 'Equipe' }
 const ideas = [
   'Atender clientes no WhatsApp', 'Recuperar vendas paradas', 'Cuidar dos pedidos e das trocas',
   'Confirmar e remarcar horários', 'Acompanhar serviços em andamento', 'Organizar contas a pagar e a receber', 'Criar posts e campanhas',
@@ -26,6 +28,12 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
   const [name, setName] = useState('')
   const [members, setMembers] = useState([personOf(user)])
   const [goal, setGoal] = useState('')
+  const [cards, setCards] = useState<CompanyCardItem[]>([])
+  const [canEdit, setCanEdit] = useState(false)
+  // Nulo: a ficha principal.
+  const [cardId, setCardId] = useState<string | null>(null)
+  // A ficha aberta para preencher. Pronta, ela só é escolhida.
+  const [draft, setDraft] = useState<{ id: string | null; profile: CompanyProfile } | null>(null)
   const [team, setTeam] = useState<TeamSuggestion[]>([])
   const [visit] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`)
   // Abre já carregando os espaços, sem efeito.
@@ -35,18 +43,51 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
   const places = data?.spaces.filter(space => space.member) ?? []
   const place = places.find(space => space.id === spaceId)
   const chosen = team.filter(item => item.picked)
-  const back = () => index > 0 ? setStep(steps[index - 1]) : setStep('kind')
+  const choosing = !place && cards.some(card => companyReady(card.profile))
+
+  function back() {
+    if (step === 'company' && draft && choosing) setDraft(null)
+    else if (step === 'work' && place) setStep('place')
+    else setStep(index > 0 ? steps[index - 1] : 'kind')
+  }
+
+  // Os bots nascem do que a ficha diz: sem ela, uma clínica recebia equipe de loja.
+  const openCompany = () => run(async () => {
+    const found = await companyApi.cards()
+    setCards(found.cards)
+    setCanEdit(found.can_edit)
+    setDraft(null)
+    // Espaço que já existe usa a ficha dele: só para se ela estiver vazia.
+    const used = found.cards.find(card => card.spaces.some(space => space.id === place?.id)) ?? found.cards[0]
+    const ready = companyReady(used.profile)
+    if (place && (ready || !found.can_edit)) return setStep('work')
+    if (!ready && found.can_edit && (place || !found.cards.some(card => companyReady(card.profile)))) setDraft({ id: used.id, profile: used.profile })
+    setStep('company')
+  })
+
+  const confirmCompany = () => run(async () => {
+    if (draft) {
+      const id = await companyApi.putCard(draft.id, draft.profile)
+      setCards((await companyApi.cards()).cards)
+      setCardId(id)
+      setDraft(null)
+    } else {
+      const picked = cards.find(card => card.id === cardId) ?? cards[0]
+      if (canEdit && !companyReady(picked.profile)) return setDraft({ id: picked.id, profile: picked.profile })
+    }
+    setStep('work')
+  })
 
   const suggest = () => run(async () => {
-    setTeam(await spacesApi.planTeam(goal.trim(), spaceId))
+    setTeam(await spacesApi.planTeam(goal.trim(), spaceId, place ? null : cardId))
     setStep('team')
   })
 
   const create = () => run(async () => {
     const bots = chosen.map(item => item.bot)
-    const where = place ? { space_id: place.id } : { space: { name: name.trim(), members } }
+    const where = place ? { space_id: place.id } : { card_id: cardId, space: { name: name.trim(), members } }
     // Mudou o lugar ou os bots depois de um erro: é outra equipe.
-    const key = [visit, place?.id ?? name.trim(), ...bots.map(bot => bot.name)].join(':').slice(0, 300)
+    const key = [visit, place?.id ?? name.trim(), cardId ?? '', ...bots.map(bot => bot.name)].join(':').slice(0, 300)
     const made = await spacesApi.createTeam({ goal: goal.trim(), bots, idempotency_key: key, ...where })
     openSpace.landing = { space: made.space_id, bot: made.bots[0].id }
     await onCreated()
@@ -75,7 +116,7 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
           </div>
         </>}
 
-        {step === 'place' && <form onSubmit={event => { event.preventDefault(); setStep('work') }}>
+        {step === 'place' && <form onSubmit={event => { event.preventDefault(); void openCompany() }}>
           <h1>Onde a equipe vai trabalhar?</h1>
           <p>Em um espaço, todos que participam usam os mesmos bots e veem as mesmas conversas.</p>
           {!data ? !error && <p role="status" className="muted">Carregando…</p> : <>
@@ -94,8 +135,33 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
                 <input required maxLength={40} placeholder="Ex.: Atendimento da loja" value={name} onChange={event => setName(event.target.value)} /></label>
               <SpacePeople people={data.people} members={members} me={personOf(user)} locked onChange={setMembers} />
             </>}
-            <div className="hatch-actions"><button className="primary" disabled={!place && !name.trim()}>Continuar <ArrowRight size={16} /></button></div>
+            <div className="hatch-actions"><button className="primary" disabled={busy || (!place && !name.trim())}>Continuar <ArrowRight size={16} /></button></div>
           </>}
+        </form>}
+
+        {step === 'company' && <form onSubmit={event => { event.preventDefault(); void confirmCompany() }}>
+          {draft ? <>
+            <h1>{draft.id === 'new' ? 'Nova ficha' : 'Conte sobre a empresa.'}</h1>
+            <p>É daqui que saem os bots certos e o que eles respondem. Dá para editar depois em Empresa.</p>
+            <CompanyFields required value={draft.profile} onChange={profile => setDraft({ ...draft, profile })} />
+          </> : <>
+            <h1>Por qual empresa a equipe atende?</h1>
+            <p>Os bots são escolhidos e respondem com esta ficha.</p>
+            <div className="welcome-team" role="group" aria-label="Ficha da equipe">
+              {cards.map(card => <button key={card.id ?? 'main'} type="button" className="hatch-option" aria-pressed={card.id === cardId} onClick={() => setCardId(card.id)}>
+                <span className="space-icon"><Building2 size={19} /></span>
+                <span className="welcome-member"><strong>{card.profile.name}</strong><span>{companyReady(card.profile) ? card.profile.segment || 'Ficha preenchida' : 'Falta preencher'}</span></span>
+                <span className="welcome-check" aria-hidden="true">{card.id === cardId && <Check size={14} />}</span></button>)}
+              {canEdit && <button type="button" className="hatch-option" onClick={() => setDraft({ id: 'new', profile: emptyCompany })}>
+                <span className="space-icon"><Plus size={19} /></span>
+                <span className="welcome-member"><strong>Nova ficha</strong><span>Para outra empresa, marca ou unidade.</span></span><ArrowRight size={16} /></button>}
+            </div>
+            {!canEdit && !cards.some(card => companyReady(card.profile)) && <p className="company-missing" role="status">
+              A ficha está incompleta. Peça a quem administra para preencher: sem ela, a equipe pode vir errada.</p>}
+          </>}
+          <div className="hatch-actions">
+            <button className="primary" disabled={busy}>{busy ? 'Salvando…' : draft ? 'Salvar e continuar' : 'Continuar'} <ArrowRight size={16} /></button>
+          </div>
         </form>}
 
         {step === 'work' && <form onSubmit={event => { event.preventDefault(); void suggest() }}>

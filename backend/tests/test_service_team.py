@@ -46,8 +46,12 @@ def test_service_company_gets_its_own_texts():
         for key, text in service_team.INSTRUCTIONS.items():
             assert ready[key].bot.instructions == text and "Só envie depois que eu aprovar." in text
             assert ready[key].bot.default_plugins == (["whatsapp"] if key == "service" else [])
-    both = company.ready_team(company.CompanyProfile(sells="both", segment="Pet shop"))
+    both = company.ready_team(company.CompanyProfile(sells="both", segment="Vidraçaria"))
     assert both["service"].bot.instructions == store_team.INSTRUCTIONS["service"] + service_team.ALSO["service"]
+    # Clínica que também vende creme atende como clínica, não como loja.
+    clinic = company.ready_team(company.CompanyProfile(sells="both", segment="Clínica de estética"))["service"].bot.instructions
+    assert clinic.startswith(service_team.INSTRUCTIONS["service"]) and "atendimento da loja" not in clinic
+    assert "também vende produtos" in clinic and "Não dê diagnóstico" in clinic
     assert "jobs" not in company.ready_team(company.CompanyProfile(sells="products"))
 
 
@@ -70,7 +74,7 @@ def test_every_text_has_its_own_routine():
 def test_every_bot_knows_what_the_company_sells():
     text = company.text(company.CompanyProfile(sells="services", services="Limpeza — R$ 180", delivery="Pix"))
     assert text.splitlines()[0].startswith("O que a empresa vende: serviços.")
-    assert "Serviços, com preços: Limpeza" in text and "Onde atende, pagamento e cancelamento: Pix" in text
+    assert "Serviços, com preços: Limpeza" in text and "Onde atende e pagamento: Pix" in text
     assert "Entrega, pagamento e trocas: Pix" in company.text(company.CompanyProfile(sells="products", delivery="Pix"))
     # Quem ainda não respondeu continua com a ficha de antes.
     assert "vende" not in company.text(company.CompanyProfile(delivery="Pix"))

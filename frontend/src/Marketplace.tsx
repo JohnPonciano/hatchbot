@@ -4,7 +4,7 @@ import type { FormEvent, ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import type { Bot, BotInput, SkillInfo, TemplateCatalog, TemplateListing, TemplatePackage } from './api'
 import { Creature } from './Egg'
-import { focuses, modelTiers, tones, skillLabels } from './catalog'
+import { focuses, modelTiers, tones, skillHints, skillLabels } from './catalog'
 import { starterBots } from './starterBots'
 import { SkillPicker } from './Bots'
 
@@ -132,7 +132,7 @@ function SkillInstallDialog({ skill, bots, onClose, onDone, onError }: {
   const [botId, setBotId] = useState(bots[0]?.id ?? '')
   const [name, setName] = useState('')
   const [instructions, setInstructions] = useState(
-    `Trabalhe usando a skill ${skill.id} (${skill.description}). Descreva aqui o trabalho do bot, as fontes e o formato de entrega.`,
+    `Trabalhe usando a habilidade ${skillLabels[skill.id] ?? skill.id}. Descreva aqui o trabalho do bot, as fontes e o formato de entrega.`,
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -156,14 +156,14 @@ function SkillInstallDialog({ skill, bots, onClose, onDone, onError }: {
     }
   }
 
-  return <TemplateDialog title={`Skill: ${skillLabels[skill.id] ?? skill.id}`} close={onClose}>
+  return <TemplateDialog title={`Habilidade: ${skillLabels[skill.id] ?? skill.id}`} close={onClose}>
     <form className="login-form template-form skill-install-dialog" onSubmit={submit}>
-      <p className="template-help">{skill.description}</p>
+      <p className="template-help">{skillHints[skill.id] ?? skill.description}</p>
       <fieldset className="template-tool-picker"><legend>O que você quer fazer?</legend>
         <label><input type="radio" name="skill-mode" checked={mode === 'existing'} disabled={!bots.length}
           onChange={() => setMode('existing')} /> Instalar em um agente que já tenho</label>
         <label><input type="radio" name="skill-mode" checked={mode === 'new'}
-          onChange={() => setMode('new')} /> Criar um agente do zero com esta skill</label>
+          onChange={() => setMode('new')} /> Criar um agente do zero com esta habilidade</label>
       </fieldset>
       {mode === 'existing' ? (bots.length
         ? <fieldset className="template-tool-picker"><legend>Agente</legend>
@@ -171,7 +171,7 @@ function SkillInstallDialog({ skill, bots, onClose, onDone, onError }: {
             <input type="radio" name="skill-bot" checked={botId === bot.id}
               onChange={() => setBotId(bot.id)} />
             {bot.name} · {focuses[bot.focus].label}
-            {!!bot.skills?.length && <> · {bot.skills.join(', ')}</>}
+            {!!bot.skills?.length && <> · {bot.skills.map(id => skillLabels[id] ?? id).join(', ')}</>}
           </label>)}
         </fieldset>
         : <p className="template-help">Você ainda não tem bots. Crie o primeiro do zero.</p>)
@@ -186,7 +186,7 @@ function SkillInstallDialog({ skill, bots, onClose, onDone, onError }: {
         <button type="button" className="text-button" disabled={busy} onClick={onClose}>Cancelar</button>
         <button type="submit" className="primary"
           disabled={busy || (mode === 'existing' ? !botId : !name.trim() || !instructions.trim())}>
-          {busy ? 'Instalando…' : mode === 'existing' ? 'Instalar neste agente' : 'Criar agente com a skill'}
+          {busy ? 'Instalando…' : mode === 'existing' ? 'Instalar neste agente' : 'Criar agente com a habilidade'}
         </button>
       </div>
     </form>
@@ -242,8 +242,8 @@ function TemplateReview({ selection, tools, installed, withdrawn, onError }: {
       </div>
     </div>
     <ToolLabels bot={bot} tools={tools} />
-    {!!bot.skills?.length && <ul className="template-tools" aria-label="Skills incluídas">
-      {bot.skills.map(skill => <li key={skill}><span className="status-pill soon">{skill}</span></li>)}
+    {!!bot.skills?.length && <ul className="template-tools" aria-label="Habilidades incluídas">
+      {bot.skills.map(skill => <li key={skill}><span className="status-pill soon">{skillLabels[skill] ?? skill}</span></li>)}
     </ul>}
     <h3>Instruções do template</h3>
     <p className="template-instructions">{bot.instructions}</p>
@@ -334,7 +334,7 @@ export function Marketplace({ bots, openBot, onExpired }: {
   const source = bots.find(bot => bot.id === sourceId) ?? bots[0]
   return <section className="list-page marketplace">
     <div className="marketplace-heading">
-      <div><h1>Marketplace</h1><p className="page-intro">Agentes prontos para copiar e skills para montar o seu sob medida. Apps e conexões ficam em Integrações.</p></div>
+      <div><h1>Marketplace</h1><p className="page-intro">Agentes prontos para copiar e habilidades para montar o seu sob medida. Apps e conexões ficam em Integrações.</p></div>
       {shelf === 'agentes' && <div className="template-actions">
         <input type="file" hidden ref={picker} accept=".json,application/json" onChange={event => {
           void readFile(event.target.files?.[0])
@@ -350,7 +350,7 @@ export function Marketplace({ bots, openBot, onExpired }: {
     </div>
     <div className="marketplace-tabs marketplace-shelves" role="tablist" aria-label="Prateleiras do marketplace">
       <button type="button" className="secondary" aria-pressed={shelf === 'agentes'} onClick={() => setShelf('agentes')}><BotIcon size={15} /> Agentes</button>
-      <button type="button" className="secondary" aria-pressed={shelf === 'skills'} onClick={() => setShelf('skills')}><Sparkles size={15} /> Skills</button>
+      <button type="button" className="secondary" aria-pressed={shelf === 'skills'} onClick={() => setShelf('skills')}><Sparkles size={15} /> Habilidades</button>
     </div>
     {shelf === 'agentes' && <>
     <div className="marketplace-filters">
@@ -401,22 +401,22 @@ export function Marketplace({ bots, openBot, onExpired }: {
       <button className="secondary" disabled={!catalog?.has_more || page >= 1000} onClick={() => setPage(current => current + 1)}>Próxima</button>
     </div>}
     </>}
-    {shelf === 'skills' && <section aria-label="Skills embutidas">
-      <p className="page-intro">Capacidades prontas que entram no briefing do bot. A universal já vem em todos;
+    {shelf === 'skills' && <section aria-label="Habilidades">
+      <p className="page-intro">O que um bot já sabe fazer bem. A sempre ligada vem em todos;
         as demais você escolhe por bot nas configurações dele — ou monta o agente direto daqui.</p>
-      {!skillCatalog ? <p role="status" className="loading">Carregando skills…</p>
+      {!skillCatalog ? <p role="status" className="loading">Carregando habilidades…</p>
         : <ul className="template-grid">
           {skillCatalog.map(skill => <li className="template-card" key={skill.id}>
             <div className="template-card-heading">
               <span className="plugin-icon"><Sparkles size={20} /></span>
               <div><h3>{skillLabels[skill.id] ?? skill.id}</h3>
-                <p className="template-help">{skill.universal ? 'sempre ligada' : skill.id}</p></div>
+                {skill.universal && <p className="template-help">sempre ligada</p>}</div>
             </div>
-            <p className="template-card-description">{skill.description}</p>
+            <p className="template-card-description">{skillHints[skill.id] ?? skill.description}</p>
             {skill.universal
               ? <small className="template-help">Já embutida em todos os agentes, antigos e novos.</small>
               : <button type="button" className="secondary" onClick={() => setInstallingSkill(skill)}>
-                  <Sparkles size={15} /> Montar agente com esta skill
+                  <Sparkles size={15} /> Montar agente com esta habilidade
                 </button>}
           </li>)}
         </ul>}

@@ -4,14 +4,24 @@ import type { Bot, BotInput } from './api'
 /** Ficha da empresa: o que todos os bots, de todas as pessoas, sabem do negócio. */
 export type Sells = '' | 'products' | 'services' | 'both'
 export interface CompanyProfile {
-  sells: Sells;  segment: string; about: string; hours: string; contact: string; services: string; booking: string; delivery: string; faq: string; tone: string; manager: string
+  name: string; sells: Sells; segment: string; about: string; hours: string; contact: string; services: string; booking: string; delivery: string; faq: string; tone: string; manager: string
 }
 export interface CompanyCard { profile: CompanyProfile; filled: boolean; can_edit: boolean }
+/** Uma das fichas. `id` nulo é a principal, dos bots pessoais e dos espaços sem outra escolha. */
+export interface CompanyCardItem { id: string | null; profile: CompanyProfile; spaces: { id: string; name: string }[] }
 export interface TeamSuggestion { role: string; why: string; picked: boolean; bot: BotInput }
 
 export const companyApi = {
   card: () => request<CompanyCard>('/company/profile'),
   saveCard: (body: CompanyProfile) => request<void>('/company/profile', { method: 'PUT', body }),
+  cards: () => request<{ can_edit: boolean; cards: CompanyCardItem[] }>('/company/profiles'),
+  /** `new` cria outra ficha. Devolve o id dela. */
+  putCard: async (id: string | null, body: CompanyProfile) => {
+    if (id === 'new') return (await request<{ id: string }>('/company/profiles', { method: 'POST', body })).id
+    await request<void>(id ? `/company/profiles/${id}` : '/company/profile', { method: 'PUT', body })
+    return id
+  },
+  removeCard: (id: string) => request<void>(`/company/profiles/${id}`, { method: 'DELETE' }),
   draftCard: (site: string, notes: string, sells: Sells) =>
     request<CompanyProfile>('/company/profile/draft', { method: 'POST', body: { site, notes, sells } }),
   team: () => request<TeamSuggestion[]>('/company/team'),

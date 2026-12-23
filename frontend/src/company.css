@@ -61,3 +61,14 @@
 }
 .plan-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 14px; font-size: .92rem; }
 .plan-line .text-button { padding: 0; text-decoration: underline; text-underline-offset: 3px; }
+/* Fichas em Empresa. */
+.company-cards { display: grid; gap: 8px; margin: 14px 0 6px; padding: 0; list-style: none; }
+.company-cards li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 14px; }
+.company-cards div { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.company-cards span { color: var(--muted); font-size: .84rem; }
+.company-cards strong small { margin-left: 8px; color: var(--muted); font-weight: 500; }
+.company-cards button { flex: none; }
+.company-add { justify-self: start; display: inline-flex; align-items: center; gap: 6px; }
+.company-edit { display: grid; gap: 16px; margin-top: 14px; }
+.company-edit h3 { margin: 0; font-size: 1rem; }
+.company-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

@@ -33,6 +33,15 @@ class PlanInput(Payload):
     goal: Goal
     # Vazio: a equipe vai para um espaço novo.
     space_id: BotId | None = None
+    # A ficha do espaço novo. Vazio: a principal.
+    card_id: BotId | None = None
+
+
+def card_of(conn: Connection, user: User, card_id: UUID | None) -> company.CompanyProfile:
+    card = company.load_card(conn, user.company_id, card_id)
+    if card is None:
+        raise HTTPException(404, "Ficha não encontrada.")
+    return card
 
 
 @router.post("/plan")
@@ -40,10 +49,11 @@ def plan_team(payload: PlanInput, conn: DB, user: CurrentUser) -> list[company.S
     """Sugere os bots para o trabalho descrito. Não cria nada."""
     own_account(user)
     with conn.transaction():
-        profile = company.load(conn, user.company_id)
+        profile = card_of(conn, user, payload.card_id)
         taken: set[str] = set()
         if payload.space_id:
             owner = joined(conn, user, payload.space_id)["owner_id"]
+            profile = company.load_for(conn, user.company_id, owner)
             taken = {row["name"].casefold() for row in conn.execute(
                 "SELECT name FROM bots WHERE company_id = %s AND user_id = %s", (user.company_id, owner)).fetchall()}
     return with_ai(conn, user, "equilibrado", None, "suggest",
@@ -54,6 +64,7 @@ class CreateInput(Payload):
     goal: Goal
     space_id: BotId | None = None
     space: SpaceInput | None = None
+    card_id: BotId | None = None
     bots: Annotated[list[BotInput], Field(min_length=1, max_length=team_plan.TEAM_MAX)]
     # A mesma chave devolve a equipe já criada, em vez de criar outra.
     idempotency_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=300)]
@@ -62,6 +73,8 @@ class CreateInput(Payload):
     def one_place(self) -> Self:
         if (self.space_id is None) == (self.space is None):
             raise ValueError("Escolha um espaço existente ou dê nome a um novo.")
+        if self.space_id and self.card_id:
+            raise ValueError("Um espaço que já existe usa a própria ficha.")
         return self
 
 
@@ -94,7 +107,7 @@ def welcome(conn: Connection, owner: User, bots: list[Bot], goal: str) -> None:
     post(conn, conversation_for(conn, owner, lead.id),
          f"Tudo pronto por aqui!{team} O combinado é: “{agreed}”. Por onde começamos?", lead.name,
          payload={"suggestions": ["O que você precisa de mim para começar?", "Monta um plano para esta semana",
-                                  "O que você já consegue fazer sozinho?"]})
+                                  "O que você faz sem precisar de mim?"]})
 
 
 @router.post("/create", status_code=201)
@@ -114,7 +127,10 @@ def create_team(
                 response.status_code = 200
                 return existing(conn, install)
             if payload.space:
+                card_of(conn, user, payload.card_id)
                 space = make_space(conn, user, payload.space)
+                conn.execute("UPDATE team_spaces SET card_id = %s WHERE id = %s AND company_id = %s",
+                             (payload.card_id, space["id"], user.company_id))
             else:
                 assert payload.space_id
                 space = joined(conn, user, payload.space_id)

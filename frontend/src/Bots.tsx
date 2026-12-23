@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
 import type { AutonomyLevel, Bot, BotInput, ModelTier, SkillInfo } from './api'
-import { autonomyLevels, autonomyOptions, focusOptions, focuses, modelTiers, skillLabels, tierOptions, toneOptions, tones } from './catalog'
+import { autonomyLevels, autonomyOptions, focusOptions, focuses, modelTiers, skillHints, skillLabels, tierOptions, toneOptions, tones } from './catalog'
 import { Creature } from './Egg'
 import { LookPicker } from './Hatch'
 import { BotMcpPicker } from './Mcp'
@@ -59,12 +59,12 @@ export function SkillPicker({ value, onChange }: { value: string[]; onChange: (s
     const next = on ? [...value, id] : value.filter(item => item !== id)
     onChange(next.slice(0, 3))
   }
-  return <fieldset className="settings-block"><legend>Skills</legend>
+  return <fieldset className="settings-block"><legend>Habilidades</legend>
     <p className="settings-hint">Escolha até 3. Sem nenhuma, o ZaiZai combina pelas instruções.</p>
-    {!catalog && <p className="muted">Carregando skills…</p>}
+    {!catalog && <p className="muted">Carregando habilidades…</p>}
     <ul className="settings-list">
       {specifics.map(skill => <li key={skill.id}><label className="plugin-switch-row">
-        <span className="settings-row-text"><strong>{skillLabels[skill.id] ?? skill.id}</strong><small>{skill.description}</small></span>
+        <span className="settings-row-text"><strong>{skillLabels[skill.id] ?? skill.id}</strong><small>{skillHints[skill.id] ?? skill.description}</small></span>
         <input type="checkbox" className="plugin-switch" checked={value.includes(skill.id)} disabled={value.length >= 3 && !value.includes(skill.id)}
           onChange={event => toggle(skill.id, event.target.checked)} />
       </label></li>)}

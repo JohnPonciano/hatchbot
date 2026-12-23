@@ -87,6 +87,11 @@ ROUTINES = {
     )),
 }
 # Quem vende produto e serviço usa os textos da loja com este complemento.
+# Quem vive de hora marcada e também vende produtos: atende como serviço, com este complemento.
+SELLS_TOO = (
+    "\n\nA empresa também vende produtos. Quando a conversa for sobre um produto, fale de preço, estoque, entrega e troca "
+    "só com o que está na ficha."
+)
 ALSO = {
     "service": (
         "\n\nA empresa também presta serviços. Quando a conversa for sobre um serviço, pergunte o que precisa ser "

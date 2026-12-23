@@ -45,7 +45,7 @@ const googleTools: { id: GoogleProduct; name: string; category: Category; logo: 
 const logos = new Set(['notion', 'linear', 'asana', 'jira', 'clickup', 'airtable', 'todoist', 'calendly', 'intercom', 'stripe', 'miro',
   'webflow', 'sentry', 'supabase', 'zoom', 'github', 'hubspot', 'mercadopago', 'paypal', 'wix'])
 // Sem logo de uso livre: letra na cor da marca.
-const colors: Record<string, string> = { canva: '#7d2ae8', slack: '#611f69', monday: '#d83a52', attio: '#2f6bff', granola: '#5d7a2f', fireflies: '#6a3df0' }
+const colors: Record<string, string> = { canva: '#7d2ae8', calcom: '#3f3f46', slack: '#611f69', monday: '#d83a52', attio: '#2f6bff', granola: '#5d7a2f', fireflies: '#6a3df0' }
 
 export function toolsOf(google: GooglePluginStatus, apps: PluginApp[]): Tool[] {
   return [

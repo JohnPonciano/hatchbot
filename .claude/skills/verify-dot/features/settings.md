@@ -5,7 +5,7 @@ Um painel lateral (folha de baixo no celular) com as configurações do bot em q
 ## Partes
 
 - `config-perfil`: nome, carinha e trabalho.
-- `config-instrucoes`: instruções, tom, modelo de IA e até 3 skills.
+- `config-instrucoes`: instruções, tom, modelo de IA e até 3 habilidades.
 - `config-ferramentas`: ferramentas conectadas, servidores MCP e sistemas do computador da pessoa.
 - `config-permissoes`: três níveis de autonomia (`Pergunta antes`, `Faz e me avisa`, `Faz tudo`) e uso do
   computador. As regras de cada nível estão em `backend/app/autonomy.py`.

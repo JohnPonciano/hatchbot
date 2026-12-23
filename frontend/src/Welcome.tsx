@@ -1,3 +1,4 @@
+import { AgendaApps } from './AgendaApps'
 import { ArrowLeft, ArrowRight, Check, Clock, Copy, Egg as EggIcon, MessageCircle, RefreshCw, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
@@ -6,7 +7,7 @@ import type { Bot, User } from './api'
 import { useBrowserStatus } from './BrowserPanel'
 import { companyApi } from './companyApi'
 import type { CompanyProfile, Sells, TeamSuggestion } from './companyApi'
-import { CompanyFields, CompanySummary, SellsField, emptyCompany } from './CompanyCard'
+import { CompanyFields, CompanyName, CompanySummary, SellsField, emptyCompany } from './CompanyCard'
 import { Creature } from './Egg'
 import { ConnectApps } from './Hatch'
 
@@ -42,6 +43,8 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
 }) {
   const [step, setStep] = useState<Step | null>(null)
   const [canEdit, setCanEdit] = useState(false)
+  // Quem administra só sai daqui depois de dizer que empresa é.
+  const [known, setKnown] = useState(user.role !== 'admin')
   const [site, setSite] = useState('')
   const [notes, setNotes] = useState('')
   const [card, setCard] = useState<CompanyProfile>(emptyCompany)
@@ -92,16 +95,18 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
     const found = await companyApi.card()
     setCard(found.profile)
     setCanEdit(found.can_edit)
+    if (found.filled) setKnown(true)
     go(found.filled || !found.can_edit ? 'card' : 'source')
   })
 
   const read = () => run('read', async () => {
-    setCard(await companyApi.draftCard(site.trim(), notes.trim(), card.sells))
+    setCard({ ...await companyApi.draftCard(site.trim(), notes.trim(), card.sells), name: card.name.trim() })
     go('card')
   })
 
   const saveCard = () => run('card', async () => {
     await companyApi.saveCard(card)
+    setKnown(true)
     await openTeam()
   })
 
@@ -139,7 +144,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
       {step ? <ol className="hatch-progress" aria-label={`Etapa ${index + 1} de ${steps.length}: ${titles[step]}`}>
         {steps.map((item, position) => <li key={item} className={position <= index ? 'done' : ''} />)}
       </ol> : <span />}
-      {bots.length === 0 ? <button className="text-button" onClick={skip} disabled={!!busy}>Pular por agora</button> : <span />}
+      {bots.length === 0 && known ? <button className="text-button" onClick={skip} disabled={!!busy}>Pular por agora</button> : <span />}
     </header>
     <div className="welcome-body">
       {error && <p className="feedback" role="alert">{error}</p>}
@@ -152,23 +157,23 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
             : `Você entrou em ${user.company}. Confira os dados da empresa, receba os bots certos para ela e veja um deles responder a um cliente.`}</p>
           <div className="hatch-actions">
             <button className="primary" disabled={!!busy} onClick={() => void start()}>{busy ? 'Abrindo…' : 'Começar'} <ArrowRight size={16} /></button>
-            <button className="text-button" disabled={!!busy} onClick={onSingle}><EggIcon size={15} /> Criar um bot do zero</button>
           </div>
         </>}
 
         {step === 'source' && <form onSubmit={event => { event.preventDefault(); void read() }}>
           <h1>O que a sua empresa faz?</h1>
           <p>Cole o site e a ZaiZai preenche a ficha. Não tem site? Escreva do seu jeito, ou cole a tabela de preços.</p>
+          <CompanyName value={card.name} onChange={name => setCard({ ...card, name })} />
           <SellsField value={card.sells} onChange={sells => setCard({ ...card, sells })} />
           <label className="hatch-label"><span>Site <small>opcional</small></span>
-            <input className="hatch-input" inputMode="url" autoCapitalize="none" placeholder="suaempresa.com.br" maxLength={2000} autoFocus
+            <input className="hatch-input" inputMode="url" autoCapitalize="none" placeholder="suaempresa.com.br" maxLength={2000}
               value={site} onChange={event => setSite(event.target.value)} /></label>
           <label className="hatch-label"><span>Com as suas palavras <small>opcional, se colou o site</small></span>
             <textarea rows={5} maxLength={8000} value={notes} onChange={event => setNotes(event.target.value)}
               placeholder={ownWords[card.sells]} /></label>
           <div className="hatch-actions">
-            <button className="primary" disabled={!!busy || !(site.trim() || notes.trim())}>{busy ? 'Lendo…' : 'Preencher ficha'} <ArrowRight size={16} /></button>
-            <button type="button" className="text-button" disabled={!!busy} onClick={() => go('card')}>Preencher à mão</button>
+            <button className="primary" disabled={!!busy || !card.name.trim() || !(site.trim() || notes.trim())}>{busy ? 'Lendo…' : 'Preencher ficha'} <ArrowRight size={16} /></button>
+            <button type="button" className="text-button" disabled={!!busy || !card.name.trim()} onClick={() => go('card')}>Preencher à mão</button>
           </div>
         </form>}
 
@@ -193,7 +198,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
 
         {step === 'team' && <>
           <h1>Esta é a sua equipe.</h1>
-          <p>Eles usam a ficha de {user.company} e pedem o seu OK antes de enviar qualquer coisa. Dá para mudar tudo depois.</p>
+          <p>Eles usam a ficha de {card.name || user.company} e pedem o seu OK antes de enviar qualquer coisa. Dá para mudar tudo depois.</p>
           <div className="welcome-team" role="group" aria-label="Bots da equipe">
             {team.map(item => <button key={item.bot.name} type="button" className="hatch-option" aria-pressed={item.picked}
               onClick={() => setTeam(team.map(other => other === item ? { ...item, picked: !item.picked } : other))}>
@@ -205,6 +210,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
           <div className="hatch-actions">
             <button className="primary" disabled={!!busy || chosen.length === 0} onClick={() => void createTeam()}>
               {busy ? 'Criando…' : chosen.length === 1 ? 'Criar 1 bot' : `Criar ${chosen.length} bots`} <ArrowRight size={16} /></button>
+            <button className="text-button" disabled={!!busy} onClick={onSingle}><EggIcon size={15} /> Criar um bot do zero</button>
           </div>
         </>}
 
@@ -231,14 +237,14 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
           </div>
         </form>}
 
-        {step === 'connect' && lead && <Connect bot={lead} busy={!!busy} run={run} finish={() => onFinish(lead)} />}
+        {step === 'connect' && lead && <Connect bot={lead} agenda={card.sells !== 'products'} busy={!!busy} run={run} finish={() => onFinish(lead)} />}
       </div>
     </div>
   </div>
 }
 
-function Connect({ bot, busy, run, finish }: {
-  bot: Bot; busy: boolean; run: (label: string, action: () => Promise<void>) => Promise<void>; finish: () => void
+function Connect({ bot, agenda, busy, run, finish }: {
+  bot: Bot; agenda: boolean; busy: boolean; run: (label: string, action: () => Promise<void>) => Promise<void>; finish: () => void
 }): ReactNode {
   const { status } = useBrowserStatus(bot.id)
   const [daily, setDaily] = useState(false)
@@ -246,6 +252,11 @@ function Connect({ bot, busy, run, finish }: {
     <h1>Agora ligue {bot.name} ao trabalho de verdade.</h1>
     <p>Cada bot tem o próprio navegador. Entre uma vez no WhatsApp e {bot.name} passa a ler as mensagens que chegam. Dá para fazer isso depois.</p>
     <ConnectApps bot={bot} />
+    {agenda && <AgendaApps beforeLeaving={async () => {
+      // O login sai desta página: a rotina marcada não pode se perder.
+      if (daily) await companyApi.dailyRoutine(bot.id, MORNING)
+      setDaily(false)
+    }} />}
     {status?.available && <label className="welcome-routine">
       <input type="checkbox" checked={daily} onChange={event => setDaily(event.target.checked)} />
       <span><strong><Clock size={14} /> Todo dia às 8h, me diga quem espera resposta</strong>

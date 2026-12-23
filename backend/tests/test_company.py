@@ -5,6 +5,7 @@ from app.db import connect
 from tests.test_flow import client, login, pytestmark  # noqa: F401
 
 CLINIC = {
+    "name": "Clínica Flor",
     "sells": "services",
     "segment": "Clínica de estética", "about": "Tratamentos faciais.", "hours": "Seg a sex, 9h às 18h",
     "contact": "", "services": "Limpeza de pele — R$ 180\nPeeling — R$ 250", "booking": "", "delivery": "", "faq": "", "tone": "Acolhedor", "manager": "",
@@ -163,3 +164,28 @@ def test_first_reply_uses_the_card_and_is_private(database):
         assert other.get("/api/dashboard/today").json()["drafts_approved"] == 0
         assert other.post("/api/company/first-reply", json=body).status_code == 404
         assert other.post("/api/company/first-reply/keep", json=keep).status_code == 404
+
+
+def test_bots_know_the_company_name_even_with_an_empty_card(database):
+    """Sem o nome, o bot respondia ao cliente como se fosse do próprio ZaiZai."""
+    with client() as browser, client() as other:
+        login(browser)
+        login(other, "bruno@demo.local")
+        me, neighbor = browser.get("/api/me").json(), other.get("/api/me").json()
+        seen = browser.get("/api/company/profile").json()
+        # Só o nome do cadastro não conta como ficha preenchida.
+        assert seen["profile"]["name"] == me["company"] and seen["filled"] is False
+        with connect() as conn:
+            told = memory.company_text(conn, me["company_id"], me["id"])
+        assert f"Nome da empresa: {me['company']}." in told and "Não adivinhe" in told
+        assert browser.put("/api/company/profile", json={**CLINIC, "name": "  "}).status_code == 422
+        assert browser.put("/api/company/profile", json=CLINIC).status_code == 204
+        assert browser.get("/api/me").json()["company"] == "Clínica Flor"
+        assert other.get("/api/me").json()["company"] == neighbor["company"]
+        with connect() as conn:
+            told = memory.company_text(conn, me["company_id"], me["id"])
+        assert told.startswith("Nome da empresa: Clínica Flor.") and "Não adivinhe" not in told
+        # Tela antiga sem o campo não apaga o nome.
+        old = {key: value for key, value in CLINIC.items() if key != "name"}
+        assert browser.put("/api/company/profile", json=old).status_code == 204
+        assert browser.get("/api/company/profile").json()["profile"]["name"] == "Clínica Flor"

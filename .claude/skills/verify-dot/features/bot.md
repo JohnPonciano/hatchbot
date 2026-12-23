@@ -23,7 +23,7 @@ Sem jornada: fixar, apagar, instalar do Marketplace e trocar o nível do modelo.
 
 ## Armadilhas
 
-- Quem ainda não tem bot cai no [primeiro acesso](welcome.md) e escolhe `Criar um bot do zero`.
+- Quem ainda não tem bot cai no [primeiro acesso](welcome.md) e, na etapa da equipe, escolhe `Criar um bot do zero`.
   `hatch` trata os dois casos.
 - `Continuar` fica desativado até haver nome e instruções. `Do meu jeito` começa sem texto.
 - `Conversar com <nome>` também é o rótulo da região da conversa. Procure pelo papel `button`.

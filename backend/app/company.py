@@ -17,7 +17,7 @@ LABELS = {
     "hours": "Horário de atendimento",
     "contact": "Endereço e contato",
     "services": "Serviços ou produtos, com preços",
-    "booking": "Como funciona a agenda",
+    "booking": "Regras da agenda",
     "delivery": "Entrega, pagamento e trocas",
     "faq": "Perguntas frequentes",
     "tone": "Jeito de falar com o cliente",
@@ -34,13 +34,15 @@ SELLS = {
     "both": "produtos e serviços. Se não estiver claro de qual dos dois o cliente fala, pergunte antes de dar preço ou prazo",
 }
 # Quem só presta serviço não tem entrega nem troca: o mesmo campo guarda outra coisa.
-SERVICE_LABELS = {"services": "Serviços, com preços", "delivery": "Onde atende, pagamento e cancelamento"}
+SERVICE_LABELS = {"services": "Serviços, com preços", "delivery": "Onde atende e pagamento"}
 COLUMNS = ", ".join(("sells", *LABELS))
 SOURCE_LIMIT = 8000
 
 
 class CompanyProfile(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    # Mora em companies.name: é o nome do cadastro, que a ficha mostra e corrige.
+    name: Annotated[str, Field(max_length=100)] = ""
     sells: Sells = ""
     segment: Annotated[str, Field(max_length=LIMITS["segment"])] = ""
     about: Annotated[str, Field(max_length=LIMITS["about"])] = ""
@@ -60,25 +62,44 @@ class CompanyProfile(BaseModel):
 
     @property
     def filled(self) -> bool:
-        return any(self.model_dump().values())
+        return any(self.model_dump(exclude={"name"}).values())
 
     @property
     def completeness(self) -> dict[str, int | list[str]]:
         # Loja não marca horário: o campo da agenda não aparece para ela.
-        values = self.model_dump(exclude={"booking"} if self.sells == "products" else None)
+        values = self.model_dump(exclude={"name", "booking"} if self.sells == "products" else {"name"})
         missing = [key for key, value in values.items() if not value]
         return {"filled": len(values) - len(missing), "total": len(values), "missing": missing}
 
 
 def load(conn: Connection, company_id: UUID) -> CompanyProfile:
     row = conn.execute(
-        f"SELECT {COLUMNS} FROM company_profiles WHERE company_id = %s", (company_id,),
+        f"""SELECT c.name, {COLUMNS} FROM companies c LEFT JOIN company_profiles p ON p.company_id = c.id
+            WHERE c.id = %s""", (company_id,),
     ).fetchone()
-    return CompanyProfile(**row) if row else CompanyProfile()
+    return CompanyProfile(**{key: value for key, value in row.items() if value is not None}) if row else CompanyProfile()
+
+
+def load_card(conn: Connection, company_id: UUID, card_id: UUID | None) -> CompanyProfile | None:
+    """Uma ficha da empresa. Sem id, a principal; de outra empresa, nada."""
+    if card_id is None:
+        return load(conn, company_id)
+    row = conn.execute(
+        "SELECT profile FROM company_cards WHERE id = %s AND company_id = %s", (card_id, company_id)).fetchone()
+    return CompanyProfile(**row["profile"]) if row else None
+
+
+def load_for(conn: Connection, company_id: UUID, user_id: UUID) -> CompanyProfile:
+    """A ficha dos bots deste dono: a do espaço, se ele escolheu uma, ou a principal."""
+    row = conn.execute(
+        "SELECT card_id FROM team_spaces WHERE company_id = %s AND owner_id = %s", (company_id, user_id)).fetchone()
+    return (load_card(conn, company_id, row.get("card_id")) if row else None) or load(conn, company_id)
 
 
 def save(conn: Connection, company_id: UUID, user_id: UUID, profile: CompanyProfile) -> None:
-    values = profile.model_dump()
+    values = profile.model_dump(exclude={"name"})
+    if profile.name:
+        conn.execute("UPDATE companies SET name = %s WHERE id = %s AND name <> %s", (profile.name, company_id, profile.name))
     conn.execute(
         f"""INSERT INTO company_profiles (company_id, updated_by, {COLUMNS})
             VALUES (%s, %s, {", ".join(["%s"] * len(values))})
@@ -89,7 +110,7 @@ def save(conn: Connection, company_id: UUID, user_id: UUID, profile: CompanyProf
 
 
 def text(profile: CompanyProfile) -> str:
-    """A ficha como os bots leem. Vazia quando ninguém preencheu nada."""
+    """A ficha como os bots leem. Sem o nome, o bot se apresenta como se fosse do ZaiZai."""
     values = profile.model_dump()
     labels = LABELS | (SERVICE_LABELS if profile.sells == "services" else {})
     if profile.sells == "products":
@@ -97,7 +118,11 @@ def text(profile: CompanyProfile) -> str:
     lines = [f"{label}: {values[key]}" for key, label in labels.items() if values[key]]
     if profile.sells:
         lines.insert(0, f"O que a empresa vende: {SELLS[profile.sells]}.")
-    return "\n".join(lines)
+    if not (profile.sells or profile.segment or profile.about or profile.services):
+        lines.insert(0, "Ninguém contou ainda o que a empresa faz. Não adivinhe: pergunte à pessoa antes de responder a um cliente.")
+    if profile.name:
+        lines.insert(0, f"Nome da empresa: {profile.name}. Com clientes, você fala como equipe dela.")
+    return "\n".join(lines) if profile.name or profile.filled else ""
 
 
 EXTRACT_PROMPT = f"""Você preenche a ficha de uma pequena ou média empresa brasileira a partir do
@@ -107,9 +132,9 @@ Responda somente com um objeto JSON com estes campos, todos texto, em português
 sells: products se vende produtos, services se presta serviços, both se faz os dois. segment: o ramo em até 6 palavras. about: o que a empresa faz, em até 3 frases.
 hours: dias e horários. contact: endereço, telefone e outros canais.
 services: um serviço ou produto por linha, com o preço depois de um travessão quando ele aparecer.
-booking: como marcar horário: duração, intervalo, antecedência, fuso, online ou presencial.
-delivery: para produtos, áreas, prazo e preço de entrega e regra de troca; para serviços, onde atende e regra de
-cancelamento. Nos dois casos, formas de pagamento.
+booking: como marcar horário: duração, intervalo, antecedência, regra de cancelamento, fuso, online ou presencial.
+delivery: para produtos, áreas, prazo e preço de entrega e regra de troca; para serviços, onde
+atende. Nos dois casos, formas de pagamento.
 faq: perguntas e respostas que estejam no texto, uma por linha. tone: como a empresa fala.
 manager: nome e contato de quem resolve exceções, só se o texto disser.
 Use só o que está escrito. Deixe vazio o que não aparecer: preço, horário ou regra inventada
@@ -305,6 +330,8 @@ def ready_team(profile: CompanyProfile) -> dict[str, Suggestion]:
             item.bot.instructions = texts[key] + (service_team.ALSO.get(key, "") if sells == "both" else "")
             # Só a Lia começa no WhatsApp: cada bot pede o próprio QR code e ocupa um aparelho conectado.
             item.bot.default_plugins = ["whatsapp"] if key == "service" else []
+        if sells == "both" and booked and key == "service":
+            item.bot.instructions = service_team.INSTRUCTIONS[key] + service_team.SELLS_TOO
         if sells == "services" and key == "sales":
             item.role, item.why = "Orçamentos", "Mostra o que falta enviar e prepara o retorno para quem não respondeu."
         if health and key != "finance":

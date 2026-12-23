@@ -77,6 +77,7 @@ export function UsageView({ user, openPlan, onExpired }: { user: User; openPlan:
     }}>Tentar novamente</button></div>}
     {!usage ? !error && <p className="loading" role="status">Carregando uso…</p> : <>
       <CreditsPanel user={user} openPlan={openPlan} onExpired={onExpired} />
+      <details className="usage-technical"><summary>Detalhes técnicos</summary>
       <div className="usage-stats">
         <Stat icon={<Activity size={15} />} label="Hoje" value={number.format(usage.today.calls)} note={`${compact.format(usage.today.tokens)} tokens`} />
         <Stat icon={<Gauge size={15} />} label="Últimos 7 dias" value={number.format(usage.week.calls)} note={`${compact.format(usage.week.tokens)} tokens`} />
@@ -112,6 +113,7 @@ export function UsageView({ user, openPlan, onExpired }: { user: User; openPlan:
             </li>
           })}</ul>}
       </div>
+      </details>
     </>}
   </section>
 }

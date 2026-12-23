@@ -5,6 +5,7 @@
    drive.cjs login bot               só as indicadas
    drive.cjs run caminho/passos.cjs  um roteiro seu: module.exports = async (dot) => { ... }
 */
+const { arrive, companyStep, needsName, secondCard } = require('./arrive.cjs')
 const { chromium } = require('playwright')
 const { execFileSync } = require('node:child_process')
 const { mkdirSync, rmSync, writeFileSync } = require('node:fs')
@@ -51,9 +52,7 @@ async function session(context, name) {
       await page.getByRole('textbox', { name: 'E-mail' }).fill(email)
       await page.getByRole('textbox', { name: 'Senha' }).fill(password)
       await button('Entrar no ZaiZai').click()
-      // Quem ainda não tem bots cai no primeiro acesso.
-      // Quem já tem vê as novidades, uma vez em cada navegador novo.
-      await button('Pular por agora').or(button('Entendi')).click()
+      await arrive(page)
       await page.getByRole('complementary', { name: 'Bots e atalhos' }).waitFor()
     },
     async send(text) {
@@ -130,10 +129,13 @@ const journeys = {
     await dot.page.goto(dot.base)
     await dot.page.getByRole('textbox', { name: 'E-mail' }).fill(email)
     await dot.page.getByRole('textbox', { name: 'Senha' }).fill('dot-demo-local')
+    // O Google só aparece com o login configurado no servidor.
+    await dot.page.route('**/api/plugins/google', async route => { const got = await route.fetch(); await route.fulfill({ response: got, json: { ...await got.json(), configured: true } }) })
     await dot.button('Entrar no ZaiZai').click()
     await dot.button('Começar').waitFor()
     await dot.shot('chegada')
     await dot.button('Começar').click()
+    await needsName(dot)
     await dot.page.getByRole('textbox', { name: /Com as suas palavras/ })
       .fill('Somos uma clínica de estética no centro.\nLimpeza de pele R$ 180\nPeeling R$ 250\nSeg a sex, 9h às 18h')
     await dot.shot('empresa')
@@ -155,8 +157,16 @@ const journeys = {
     await dot.shot('resposta')
     await dot.button('Aprovar').click()
     await dot.button('Conversar com Lia').waitFor()
+    for (const name of [/Google Agenda/, /Calendly/, /Cal\.com/]) await dot.page.getByRole('button', { name }).waitFor()
+    await dot.page.waitForTimeout(400)
     await dot.shot('conectar')
-    await dot.button('Conversar com Lia').click()
+    // O login sai do ZaiZai e volta em Integrações, na agenda escolhida.
+    await dot.page.route('**/api/plugins/apps/calendly/connect', route => route.fulfill({ json: { url: `${dot.base}/?plugins=connected&app=calendly` } }))
+    await dot.page.getByRole('button', { name: /Calendly/ }).click()
+    await dot.page.getByRole('dialog', { name: 'Calendly' }).waitFor()
+    await dot.page.goto(dot.base)
+    await dot.button('Entendi').click()
+    await dot.button('Lia').first().click()
     await dot.log.getByText('R$ 250').waitFor()
     await dot.page.reload()
     await dot.button('Chocar novo bot').waitFor()
@@ -183,7 +193,7 @@ const journeys = {
     await dot.page.getByRole('textbox', { name: /Com as suas palavras/ }).fill('Instalamos ar-condicionado.\nLimpeza de split R$ 180')
     await dot.button('Preencher ficha').click()
     await dot.page.getByRole('textbox', { name: /Ramo/ }).fill('Ar-condicionado')
-    await dot.page.getByRole('textbox', { name: /Onde atende, pagamento e cancelamento/ }).fill('Até 20 km. Pix ou cartão.')
+    await dot.page.getByRole('textbox', { name: /Onde atende e pagamento/ }).fill('Até 20 km. Pix ou cartão.')
     await dot.page.waitForTimeout(400)
     await dot.shot('ficha')
     await dot.button('Está certo').click()
@@ -205,7 +215,7 @@ const journeys = {
     await dot.page.setViewportSize({ width: 390, height: 844 })
     await dot.button('Abrir bots e atalhos').click()
     await dot.menu('Empresa')
-    await dot.button('Ver e editar ficha').click()
+    await dot.button(`Editar ficha ${tag}`).click()
     await dot.page.getByText('Os dois', { exact: true }).click()
     await dot.page.getByRole('textbox', { name: /Entrega, pagamento e trocas/ }).waitFor()
     await dot.page.getByRole('group', { name: 'O que a empresa vende?' }).scrollIntoViewIfNeeded()
@@ -290,6 +300,7 @@ const journeys = {
     await dot.page.waitForTimeout(400)
     await dot.shot('espaco')
     await dot.button('Continuar').click()
+    await companyStep(dot)
     await dot.button('Atender clientes no WhatsApp').click()
     await dot.button('Recuperar vendas paradas').click()
     await dot.page.waitForTimeout(400)
@@ -322,6 +333,7 @@ const journeys = {
     await dot.page.getByRole('region', { name: 'Conversa com Nina' }).waitFor()
     await dot.log.getByText('Organizar as contas a pagar').waitFor()
     dot.check(count('team_spaces x') === '1' && count('bots x') === '3', 'a equipe não foi para o espaço existente')
+    await secondCard(dot, `Loja ${tag}`)
   },
 
   async spaces(dot) {
@@ -538,7 +550,7 @@ const journeys = {
     await page.getByRole('textbox', { name: 'E-mail' }).fill('ana@demo.local')
     await page.getByRole('textbox', { name: 'Senha' }).fill('dot-demo-local')
     await page.getByRole('button', { name: 'Entrar no ZaiZai' }).click()
-    await page.getByRole('button', { name: 'Pular por agora' }).or(page.getByRole('button', { name: 'Entendi' })).click()
+    await arrive(page)
     await page.locator('button.rail-user').click()
     await page.getByRole('menuitem', { name: 'Plataforma' }).click()
     await page.getByRole('button', { name: 'Empresas' }).or(page.getByRole('tab', { name: 'Empresas' })).first().click()
