@@ -141,3 +141,18 @@ def test_only_members_of_the_same_company_can_add_a_team(database):  # noqa: F81
         assert create(ana, bots, space={"name": "Loja", "members": [person("bruno@demo.local")]}).status_code == 422
         assert create(ana, bots).status_code == 422  # sem lugar
         assert create(ana, bots, space_id=space, space={"name": "Loja"}).status_code == 422
+
+
+def test_repeating_the_request_after_leaving_the_space_shows_nothing(database):  # noqa: F811
+    member()
+    with client() as ana, client() as colleague:
+        login(ana)
+        login(colleague, "colega@demo.local")
+        bots = plan(colleague)
+        first = create(colleague, bots, space={"name": "Loja", "members": [person("ana@demo.local")]})
+        assert first.status_code == 201, first.text
+        assert create(colleague, bots, space={"name": "Loja"}).json()["bots"] == first.json()["bots"]
+        with database() as conn:
+            conn.execute("DELETE FROM team_space_members WHERE user_id = %s", (person("colega@demo.local"),))
+        again = create(colleague, bots, space={"name": "Loja"})
+        assert again.status_code == 409 and "instructions" not in again.text

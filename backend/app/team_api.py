@@ -71,15 +71,18 @@ class Created(Payload):
 
 
 def existing(conn: Connection, install: tuple) -> Created:
-    rows = conn.execute(
-        f"""SELECT {BOT_COLUMNS} FROM bots WHERE company_id = %s AND id = ANY(
-                SELECT unnest(bots) FROM team_installs WHERE company_id = %s AND user_id = %s AND idempotency_key = %s)
-            ORDER BY created_at, name""", (install[0], *install)).fetchall()
+    """O mesmo pedido de novo: devolve a equipe só se a pessoa ainda participa do espaço dela."""
     space = conn.execute(
-        """SELECT t.id FROM team_spaces t JOIN bots b ON b.user_id = t.owner_id
-           WHERE t.company_id = %s AND b.id = ANY(%s) LIMIT 1""", (install[0], [row["id"] for row in rows])).fetchone()
+        """SELECT t.id, t.owner_id, i.bots FROM team_installs i
+           JOIN bots b ON b.company_id = i.company_id AND b.id = ANY(i.bots)
+           JOIN team_spaces t ON t.company_id = i.company_id AND t.owner_id = b.user_id
+           JOIN team_space_members m ON m.space_id = t.id AND m.user_id = i.user_id
+           WHERE i.company_id = %s AND i.user_id = %s AND i.idempotency_key = %s LIMIT 1""", install).fetchone()
     if space is None:
-        raise HTTPException(409, "Essa equipe já foi criada e depois saiu do espaço. Comece de novo.")
+        raise HTTPException(409, "Essa equipe já foi criada e não está mais em um espaço seu. Comece de novo.")
+    rows = conn.execute(
+        f"SELECT {BOT_COLUMNS} FROM bots WHERE company_id = %s AND user_id = %s AND id = ANY(%s) ORDER BY created_at, name",
+        (install[0], space["owner_id"], space["bots"])).fetchall()
     return Created(space_id=space["id"], bots=[Bot(**row) for row in rows])
 
 
