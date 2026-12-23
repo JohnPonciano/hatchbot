@@ -1,7 +1,7 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
-  ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, Building2, CalendarClock, Check, CircleHelp, Clock3, Crown, Ellipsis, FolderOpen, Gauge, Globe, History, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown,
+  ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, Building2, CalendarClock, Check, CircleHelp, Clock3, Crown, Ellipsis, FolderOpen, Gauge, Globe, History, House, InboxIcon, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown,
   Cpu, Menu, Mic, Phone, Pin, PinOff, Plug, Plus, Radar, Search, ShieldCheck, Sparkles, Square, Store, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
@@ -42,10 +42,10 @@ import { MessageAuthor, SpaceButton, SpacesDialog, TransferDialog } from './Spac
 import { hasNews, markNewsSeen, NewsDialog } from './News'
 import { IntegrationsView } from './Integrations'
 import { NoticesView, routineTitle, TasksView } from './TaskViews'
-import { ApprovalsButton, ApprovalsView } from './Approvals'
+import { ApprovalsView } from './Approvals'
 import { approvalsApi } from './approvalsApi'
 import type { ApprovalPage } from './approvalsApi'
-import { TodayButton, TodayView } from './Today'
+import { TodayView } from './Today'
 import { todayApi } from './todayApi'
 import type { Today } from './todayApi'
 import { BotSuggestion } from './BotSuggestion'
@@ -1114,9 +1114,9 @@ function ModelSwitch({ tier, onChange }: { tier: ModelTier; onChange: (tier: Mod
 }
 
 /** Menu da conta: escondido no rodapé do menu lateral, abre por cima com os atalhos e o Sair. */
-function RailMenu({ page, unread, alerts, user, busy, openPage, openNews, logout }: {
-  page: Page | null; unread: number; alerts: number; user: User; busy: boolean;
-  openPage: (page: Page) => void; openNews: () => void; logout: () => void;
+function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openSpaces, openNews, logout }: {
+  page: Page | null; unread: number; alerts: number; approvals: number; user: User; busy: boolean;
+  openPage: (page: Page) => void; openSpaces: () => void; openNews: () => void; logout: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
@@ -1130,15 +1130,18 @@ function RailMenu({ page, unread, alerts, user, busy, openPage, openNews, logout
   }, [menuOpen])
   const go = (key: Page) => { setMenuOpen(false); openPage(key) }
   const pending = unread + alerts
+  const waiting = approvals > 99 ? '99+' : approvals
   const links = [
-    ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['usage', Gauge],
+    ['today', House], ['approvals', InboxIcon], ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['usage', Gauge],
   ] as const
   return <div className="rail-account" ref={box}>
     {menuOpen && <div className="rail-menu" role="menu" aria-label="Menu da conta">
       <span className="rail-menu-email">{user.email}</span>
+      <SpaceButton user={user} onOpen={() => { setMenuOpen(false); openSpaces() }} />
       {links.map(([key, Icon]) =>
         <button key={key} role="menuitem" className={`rail-link ${page === key ? 'active' : ''}`} onClick={() => go(key)}>
           <Icon size={16} /><span>{pages[key]}</span>{key === 'notifications' && unread > 0 && <span className="count">{unread}</span>}
+          {key === 'approvals' && approvals > 0 && <span className="count waiting-count" aria-label={`${approvals} esperando você`}>{waiting}</span>}
           {key === 'watches' && alerts > 0 && <span className="count alert-count" aria-label={`${alerts} alertas urgentes`}>{alerts}</span>}
         </button>)}
       {(user.role === 'admin' || user.platform_admin) && <hr />}
@@ -1156,7 +1159,8 @@ function RailMenu({ page, unread, alerts, user, busy, openPage, openNews, logout
     </div>}
     <button className={`rail-user ${menuOpen ? 'open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(value => !value)}>
       <span className="avatar">{user.name.slice(0, 2).toUpperCase()}{pending > 0 && <span className="rail-user-dot" aria-label={`${pending} avisos`} />}</span>
-      <span className="rail-user-name" title={user.company}>{user.name}<small>{user.company}</small></span>
+      <span className="rail-user-name" title={user.company}>{user.name}<small>{user.space?.name ?? user.company}</small></span>
+      {approvals > 0 && !menuOpen && <span className="count waiting-count" aria-label={`${approvals} esperando você`}>{waiting}</span>}
       <ChevronUp size={16} className="rail-user-chevron" />
     </button>
   </div>
@@ -1181,9 +1185,6 @@ function BotRail({ bots, active, page, unread, alerts, approvals, user, busy, op
         onClick={() => { setSearching(value => !value); setQuery('') }}><Search size={17} /></button>
       <button className="round-button" title="Chocar novo bot" aria-label="Chocar novo bot" onClick={hatch}><Plus size={18} /></button>
     </div>
-    <SpaceButton user={user} onOpen={openSpaces} />
-    <TodayButton active={page === 'today'} onOpen={() => openPage('today')} />
-    <ApprovalsButton count={approvals} active={page === 'approvals'} onOpen={() => openPage('approvals')} />
     {searching && <input className="rail-search" autoFocus aria-label="Buscar bot" placeholder="Buscar bot" value={query} onChange={event => setQuery(event.target.value)} />}
     {pinned.length > 0 && <div className="rail-pinned">
       {pinned.map(bot => <button key={bot.id} className={`pinned ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)}
@@ -1199,7 +1200,7 @@ function BotRail({ bots, active, page, unread, alerts, approvals, user, busy, op
       </button></li>)}
       {searching && filtered.length === 0 && <li className="rail-empty">Nenhum bot com esse nome.</li>}
     </ul>
-    <RailMenu page={page} unread={unread} alerts={alerts} user={user} busy={busy} openPage={openPage} openNews={openNews} logout={logout} />
+    <RailMenu page={page} unread={unread} alerts={alerts} approvals={approvals} user={user} busy={busy} openPage={openPage} openSpaces={openSpaces} openNews={openNews} logout={logout} />
   </aside>
 }
 

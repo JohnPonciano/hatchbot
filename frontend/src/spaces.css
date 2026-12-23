@@ -1,8 +1,6 @@
 /* Espaços de trabalho e novidades. */
-.space-button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 8px 11px; border: 1px solid #2e2e2e; border-radius: 12px; background: transparent; color: #d4d4d4; font: inherit; font-size: .86rem; text-align: left; cursor: pointer; }
-.space-button:hover { background: #222; color: #fff; }
-.space-button > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.space-button svg { flex: none; color: var(--muted); }
+.space-link > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-link > svg { flex: none; }
 .space-dialog { width: min(480px, calc(100% - 32px)); max-height: min(86dvh, 720px); overflow-y: auto; }
 .space-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .space-dialog header h2 { margin: 0; }
@@ -39,5 +37,4 @@
 .news-dialog section + section { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line-strong); }
 @media (max-width: 760px) {
   .space-dialog { width: 100%; max-height: 88dvh; }
-  .space-button { min-height: 44px; }
 }

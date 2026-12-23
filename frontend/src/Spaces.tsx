@@ -49,10 +49,10 @@ function useSpaces() {
   return { data, busy, error, load, run }
 }
 
-/** Onde a pessoa está: nos próprios bots ou em um espaço da equipe. */
+/** No menu da conta: onde a pessoa está, nos próprios bots ou em um espaço da equipe, e a troca. */
 export function SpaceButton({ user, onOpen }: { user: User; onOpen: () => void }) {
   if (user.company_access || user.impersonated_by) return null
-  return <button className="space-button" aria-haspopup="dialog" onClick={onOpen}>
+  return <button role="menuitem" className="rail-link space-link" aria-haspopup="dialog" onClick={onOpen}>
     {user.space ? <UsersRound size={16} /> : <UserRound size={16} />}
     <span>{user.space?.name ?? 'Meus bots'}</span><ChevronsUpDown size={14} />
   </button>
@@ -181,7 +181,7 @@ export function TransferDialog({ bot, user, onClose, onMoved, onSwitched }: {
       </div>
     </> : !data ? !error && <p role="status" className="muted">Carregando…</p>
       : !chosen ? <>
-        <p>Você ainda não participa de nenhum espaço. Crie um em “Meus bots”, no topo da lista de bots, e volte aqui.</p>
+        <p>Você ainda não participa de nenhum espaço. Crie um em “Meus bots”, no menu do seu nome, e volte aqui.</p>
         <div className="bot-delete-actions"><button type="button" className="primary" onClick={onClose}>Entendi</button></div>
       </> : <>
         <fieldset className="space-people"><legend>Para onde</legend>

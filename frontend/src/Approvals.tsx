@@ -1,4 +1,4 @@
-import { AtSign, Bot as BotIcon, Check, ChevronRight, Copy, InboxIcon, Mail, MessageCircle, Pencil, X } from 'lucide-react'
+import { AtSign, Bot as BotIcon, Check, ChevronRight, Copy, Mail, MessageCircle, Pencil, X } from 'lucide-react'
 import { useState } from 'react'
 import { ApiError, errorMessage } from './api'
 import { approvalsApi } from './approvalsApi'
@@ -20,13 +20,6 @@ function waitingFor(value: string) {
   if (minutes < 1) return 'agora'
   if (minutes < 60) return `há ${minutes} min`
   return minutes < 60 * 24 ? `há ${Math.floor(minutes / 60)} h` : `há ${Math.floor(minutes / 1440)} d`
-}
-
-/** Sempre à vista no topo da lista de bots: é por aqui que o trabalho anda. */
-export function ApprovalsButton({ count, active, onOpen }: { count: number; active: boolean; onOpen: () => void }) {
-  return <button className={`space-button approvals-button ${active ? 'active' : ''}`} onClick={onOpen}>
-    <InboxIcon size={16} /><span>Aprovações</span>{count > 0 && <b aria-label={`${count} esperando você`}>{count > 99 ? '99+' : count}</b>}
-  </button>
 }
 
 /** Fila única do que espera a pessoa: aprovar, editar ou recusar em um toque. */

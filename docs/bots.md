@@ -71,7 +71,7 @@ Colocar um e-mail na lixeira ou no spam conta como apagar. Baixar o nível vale 
 
 ## Painel Hoje
 
-O botão **Hoje**, acima da lista de bots, mostra as conversas não lidas no WhatsApp, os pedidos que esperam o
+A tela **Hoje**, no menu da conta, mostra as conversas não lidas no WhatsApp, os pedidos que esperam o
 OK, as respostas aprovadas no dia e o estado das conexões. É a tela inicial de quem montou a equipe pronta. O que
 ainda não tem fonte confiável (orçamentos parados, pedidos do dia e tempo da primeira resposta) volta vazio na
 API e não aparece.
@@ -86,7 +86,7 @@ queda e volta), sem nenhum trecho de conversa. Rascunhos e alertas são gravados
 
 ## Caixa de aprovações
 
-O botão **Aprovações**, acima da lista de bots, junta em uma fila tudo que espera a pessoa: os pedidos
+A tela **Aprovações**, no menu da conta, junta em uma fila tudo que espera a pessoa: os pedidos
 dos bots dela e os dos [espaços](empresa-e-equipe.md#espaços-de-trabalho) de que ela participa. Os bots
 pessoais de um colega não aparecem. Primeiro vêm os urgentes (bot parado no navegador, pedido de
 acesso e alerta de vigia) e, em cada grupo, quem espera há mais tempo.

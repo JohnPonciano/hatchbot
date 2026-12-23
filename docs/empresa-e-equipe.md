@@ -35,8 +35,8 @@ a perguntar em vez de inventar.
 
 ## Espaços de trabalho
 
-Um espaço reúne bots usados por várias pessoas da mesma empresa. Troque de lugar no botão acima
-da lista de bots (**Meus bots**). Dentro do espaço, todos veem os mesmos bots, conversas, tarefas,
+Um espaço reúne bots usados por várias pessoas da mesma empresa. Troque de lugar no menu da
+conta, no rodapé da lateral (**Meus bots**). Dentro do espaço, todos veem os mesmos bots, conversas, tarefas,
 rotinas e arquivos. Cada mensagem mostra quem escreveu.
 
 Para levar um bot, clique nele com o botão direito → **Levar para um espaço**:
