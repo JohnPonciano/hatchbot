@@ -19,7 +19,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* /root/.cache \
     && groupadd --gid 1001 pwuser && useradd --create-home --uid 1001 --gid 1001 pwuser \
     && mkdir -p /profiles && chown pwuser:pwuser /profiles
-COPY service.py egress.py supervisor.py engine_browser_use.py site_login.py .
+COPY service.py egress.py supervisor.py engine_browser_use.py site_login.py targets.py .
 USER pwuser
 # Ao parar, fecha os navegadores com calma para gravar cookies e logins no volume.
 CMD ["uvicorn", "service:app", "--host", "0.0.0.0", "--port", "9000", "--timeout-graceful-shutdown", "10"]

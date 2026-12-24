@@ -116,6 +116,9 @@ function Item({ item, focused, onSettled, openBot }: {
     {item.arguments && Object.keys(item.arguments).length > 0 && <ToolArguments value={item.arguments} />}
     {editing ? <textarea autoFocus aria-label={`Texto de ${item.bot.name}`} rows={5} maxLength={item.action === 'browse_permission' ? 2000 : 8000} value={text} onChange={event => setText(event.target.value)} />
       : item.body && <p className="approval-body">{item.body}</p>}
+    {item.need === 'permission' && <p className="approval-why">{item.single
+      ? `Vale só para ${item.body ? 'este texto, enviado uma vez' : 'este passo'}.`
+      : `Aprovar deixa ${item.bot.name} escrever, clicar e enviar neste site até terminar o pedido.`}</p>}
     {error && <p className="feedback" role="alert">{error}</p>}
     <div className="approval-actions">
       <button className="primary" disabled={!!busy || (editing && !text.trim())} onClick={() => void decide('approve')}>

@@ -87,7 +87,7 @@ export function BrowsePermissionCard({ payload, onOpen, ...props }: CardProps<Br
     setSending(false)
   }
 
-  const approve = { permission: 'Permitir nesta tarefa', confirm: 'Confirmar e continuar', login: 'Já entrei, continuar' }[payload.need]
+  const approve = { permission: !payload.single ? 'Permitir nesta tarefa' : payload.draft ? 'Aprovar este texto' : 'Permitir só este passo', confirm: 'Confirmar e continuar', login: 'Já entrei, continuar' }[payload.need]
   return <div className={`card approval-card ${payload.status}`}>
     <div className="card-heading"><Globe size={16} /><strong>{browseTitle[payload.need]}</strong>
       <span className="mcp-server">{payload.site}</span></div>
@@ -102,7 +102,9 @@ export function BrowsePermissionCard({ payload, onOpen, ...props }: CardProps<Br
       <button type="button" className="secondary small" disabled={sending || !!busy} onClick={() => setByHand(true)}>Entrar pelo navegador</button>
       <button type="button" className="secondary small" disabled={sending || !!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Parando…' : 'Parar'}</button>
     </SecretForm> : <>
-      {payload.need === 'permission' && <p className="mcp-warning"><ShieldCheck size={14} /> {payload.bot_name} vai poder escrever, clicar e enviar até terminar este pedido. Botões de pagar ou apagar pedem outra confirmação.</p>}
+      {payload.need === 'permission' && <p className="mcp-warning"><ShieldCheck size={14} /> {payload.single
+        ? payload.draft ? 'Vale só para este texto, enviado uma vez. Outro texto pede outra aprovação.' : 'Vale só para este passo. O próximo pede outra aprovação.'
+        : `${payload.bot_name} vai poder escrever, clicar e enviar até terminar este pedido. Botões de pagar ou apagar pedem outra confirmação.`}</p>}
       <div className="card-actions">
         {payload.need === 'login' && <button className="secondary small" onClick={onOpen}><Globe size={15} /> Abrir navegador</button>}
         <button className="primary small" disabled={!!busy} onClick={() => void decide('once')}><Check size={15} /> {busy === 'once' ? 'Continuando…' : approve}</button>
@@ -112,6 +114,6 @@ export function BrowsePermissionCard({ payload, onOpen, ...props }: CardProps<Br
         <button className="secondary small" disabled={!!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Parando…' : 'Parar'}</button>
       </div>
     </> : <Outcome approved={payload.status !== 'rejected'} text={payload.status === 'rejected' ? 'Recusado'
-      : payload.scope === 'bot' ? 'Permitido sempre' : payload.need === 'login' ? 'Continuando' : 'Permitido nesta tarefa'} />}
+      : payload.scope === 'bot' ? 'Permitido sempre' : payload.need === 'login' ? 'Continuando' : payload.single ? 'Aprovado' : 'Permitido nesta tarefa'} />}
   </div>
 }

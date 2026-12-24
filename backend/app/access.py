@@ -8,7 +8,8 @@ Dois pedidos usam o mesmo cartão:
   com as páginas, anotações e créditos já gastos.
 
 Só a pessoa libera, sempre pelo cartão. "Só nesta tarefa" não liga a autonomia do bot e ainda
-pergunta antes de pagar ou apagar.
+pergunta antes de pagar ou apagar. Num app de mensagem, a liberação cobre só o texto ou o passo do
+cartão (`send_guard`).
 """
 
 from collections.abc import Sequence
@@ -154,14 +155,14 @@ def ask_browser(
     }
     ask(conn, conversation_id, "browse_permission", texts[request["need"]], {
         "bot_id": str(bot_id), "bot_name": bot_name, "goal": goal,
-        **{key: request.get(key) for key in ("need", "site", "step", "draft", "form", "retry")},
+        **{key: request.get(key) for key in ("need", "site", "step", "draft", "form", "retry", "single")},
     }, {**data, "browse_checkpoint": checkpoint, "confirm": request.get("confirm"), "field": request.get("field")})
 
 
 def grants(data: dict[str, Any]) -> dict[str, Any]:
     """O que a pessoa liberou só para esta navegação, no formato de `agent.AgentJob`."""
     return {"allowed": data.get("allowed") is True, "confirmed": data.get("confirmed"),
-            "approved_text": data.get("approved_text")}
+            "approved_text": data.get("approved_text"), "approved_step": data.get("approved_step")}
 
 
 def _continue_message(conn: Connection, conversation_id: UUID, text: str) -> int:
@@ -278,6 +279,7 @@ def _approve_browser(
     # Cada confirmação vale para uma ação: a anterior não segue junto.
     resume["confirmed"] = resume.pop("confirm", None)
     need = data["need"]
+    resume["approved_step"] = data.get("step")
     # O texto aprovado vai palavra por palavra: a IA não escreve outro na hora de digitar.
     field = resume.pop("field", None)
     resume["approved_text"] = {"text": data["draft"], "field": field} if data.get("draft") else None
@@ -292,7 +294,8 @@ def _approve_browser(
               f"{bot_name} · {data['site']} · {data.get('step') or ''}"[:300])
     _set_card(conn, approval, True, **({"scope": "bot"} if always else {}))
     text = {"login": "Preenchi o login. Pode continuar." if saved_login else "Já entrei. Pode continuar.", "confirm": "Confirmo. Pode continuar."}.get(
-        need, "Pode continuar, e sempre que precisar." if always else "Pode continuar nesta tarefa.")
+        need, "Pode continuar, e sempre que precisar." if always
+        else "Pode fazer isso." if data.get("single") else "Pode continuar nesta tarefa.")
     resume["request_message_id"] = _continue_message(conn, approval["conversation_id"], text)
     card_id = post(conn, approval["conversation_id"], f"Continuando no navegador: {data['goal']}", bot_name,
                    "browse", {

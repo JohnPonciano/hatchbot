@@ -46,6 +46,8 @@ class Item(BaseModel):
     server: str | None = None
     arguments: dict[str, Any] | None = None
     need: str | None = None
+    # App de mensagem: aprovar libera só este texto ou passo, e não o resto da tarefa.
+    single: bool = False
     service: str | None = None
     customer: str | None = None
     run_at: datetime | None = None
@@ -97,7 +99,7 @@ def item_of(row: dict[str, Any]) -> Item:
             # O bot parou no meio do trabalho: cada minuto aqui é um cliente esperando.
             "urgency": "high", "need": need, "channel": channel_of(site), "body": draft or "",
             "kind": "draft_reply" if draft else "action",
-            "title": {
+            "single": bool(data.get("single")), "title": {
                 "login": f"Entrar na conta em {site}", "confirm": "Confirmar uma ação sem volta",
             }.get(need, f"Enviar esta mensagem em {site}" if draft else f"Continuar em {site}"),
             "why": data["goal"] if draft or need == "login" else data.get("step") or data["goal"],

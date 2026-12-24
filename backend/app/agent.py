@@ -19,7 +19,7 @@ from pydantic import ValidationError
 import re
 from decimal import Decimal
 
-from . import access, attachments, autonomy, browser, connections, credits, memory, site_blocks, site_logins, usage
+from . import access, attachments, autonomy, browser, connections, credits, memory, send_guard, site_blocks, site_logins, usage
 from .actions import post
 from .autonomy import FINAL_WORDS
 from .db import Connection
@@ -93,6 +93,8 @@ class AgentJob:
     confirmed: str | None = None
     # Texto que ela aprovou (ou editou) e o campo dele: {"text", "field"}. Vale uma vez.
     approved_text: dict[str, Any] | None = None
+    # Passo que ela viu no cartão. Num app de mensagem, a permissão cobre só ele (`send_guard`).
+    approved_step: str | None = None
 
 
 def card_payload(job: AgentJob) -> dict[str, Any]:
@@ -284,6 +286,8 @@ class Run:
         self.spent = Decimal(0)
         self.confirmed = job.confirmed
         self.approved_text = job.approved_text
+        self.guard = send_guard.Guard(job.approved_text, job.approved_step)
+        self.failed = False
         # Pedido à pessoa que encerra este trecho, com o ponto de retomada.
         self.request: dict[str, Any] | None = None
         self.waiting: dict[str, Any] = {}
@@ -330,7 +334,7 @@ class Run:
         """Para e pede no chat o que falta. A resposta retoma daqui, com o que já foi feito."""
         if self.job.read_only:
             return "ask", text
-        self.request = {"need": need, "site": host_of(page.url), **request}
+        self.request = {"need": need, "site": host_of(page.url), "single": send_guard.messaging(page.url), **request}
         self.waiting = {**self.snapshot(thought), "steps": self.card["steps"], "url": page.url}
         return "ask", text
 
@@ -403,6 +407,13 @@ class Run:
             return True
         return self.level() != "ask"
 
+    def permitted(self, step: BrowseStep, page: PageSnapshot) -> bool:
+        """Num app de mensagem, o cartão libera só o texto ou o passo que a pessoa viu."""
+        if not self.autonomous():
+            return False
+        return (not send_guard.messaging(page.url) or self.level() != "ask"
+                or self.guard.allows(step, page, describe(step, page)))
+
     def level(self) -> autonomy.Level:
         return autonomy.level(self.conn, self.job.company_id, self.job.user_id, self.job.bot_id)
 
@@ -418,6 +429,7 @@ class Run:
         if result.get("paused"):
             return "paused"
         error = result.get("error")
+        self.failed = bool(error)
         steps = [*self.card["steps"], label + (f" ({error})" if error else "")]
         self.update(steps=steps[-20:])
         return None
@@ -625,16 +637,18 @@ class Run:
             if job.read_only and not isinstance(step, (Scroll, Wait, Look)):
                 return "ask", "Esta leitura precisa de interação. Abra o navegador para continuar."
             # O banco, não o modelo, decide. Releia para captar revogação durante o passo.
-            external = requires_handoff(step, page, False)
+            external = requires_handoff(step, page, False) and not send_guard.searching(step, page)
             if self.approved_text and isinstance(step, TypeText) and field_of(step, page) == self.approved_text["field"]:
                 step = step.model_copy(update={"text": self.approved_text["text"]})
                 self.approved_text = None
-            if external and not self.autonomous():
+            risky = irreversible(step, page)
+            # Numa tarefa já liberada, a confirmação de pagar ou apagar basta: não são dois cartões.
+            asks_anyway = risky is not None and risky != self.confirmed
+            if external and not (self.autonomous() if asks_anyway else self.permitted(step, page)):
                 return self.ask_person("permission", page, thought, "Preciso da sua permissão para continuar.",
                                        step=describe(step, page), draft=getattr(step, "text", None),
                                        field=field_of(step, page) if isinstance(step, TypeText) else None)
             # Pagar e apagar pedem confirmação em qualquer nível de autonomia.
-            risky = irreversible(step, page)
             if risky is not None and risky != self.confirmed:
                 return self.ask_person("confirm", page, thought, "Preciso que você confirme esta ação.",
                                        step=describe(step, page), confirm=risky,
@@ -674,7 +688,13 @@ class Run:
                     "A mesma ação se repetiu sem a página mudar e parei para não ficar em "
                     "loop. Abra o navegador para ver onde parei ou me peça para continuar."
                 ))
-            outcome = self.act(step.model_dump(exclude={"note"}), describe(step, page))
+            action = step.model_dump(exclude={"note"})
+            if isinstance(step, TypeText) and send_guard.messaging(page.url):
+                # Um rascunho esquecido no campo iria junto com o texto aprovado.
+                action["replace"] = True
+            outcome = self.act(action, describe(step, page))
+            if outcome is None:
+                self.guard.done(step, external, not self.failed)
             if outcome == "stopped":
                 return "stopped", ""
             if external and risky is None and outcome is None:

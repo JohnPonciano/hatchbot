@@ -16,6 +16,8 @@ export interface ApprovalItem {
   server: string | null
   arguments: JsonRecord | null
   need: 'permission' | 'confirm' | 'login' | null
+  /** App de mensagem: aprovar libera só este texto ou passo. */
+  single?: boolean
   service: string | null
   customer: string | null
   run_at: string | null
