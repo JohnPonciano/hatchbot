@@ -69,8 +69,8 @@ export function UsageView({ user, openPlan, onExpired }: { user: User; openPlan:
   return <section className="list-page usage-page">
     <h1>Uso e limites</h1>
     <p className="page-intro">{usage?.scope === 'user'
-      ? 'Suas chamadas de IA nos últimos 7 dias. Os créditos são da empresa inteira.'
-      : 'Chamadas de IA da empresa, limites dos provedores e computadores dos bots. Atualiza a cada 30 segundos.'}</p>
+      ? 'Quanto a empresa já usou dos créditos e quanto ainda tem.'
+      : 'Quanto a empresa já usou dos créditos e quanto ainda tem.'}</p>
     {error && <div className="feedback" role="alert">{error}<button className="text-button" onClick={() => {
       setError('')
       setRetry(value => value + 1)

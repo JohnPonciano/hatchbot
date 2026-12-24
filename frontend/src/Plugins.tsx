@@ -6,6 +6,7 @@ import type { Bot } from './api'
 import { Creature } from './Egg'
 import { categories, disconnect, loadTools, openLogin, returnedTool, saveToken, setBot } from './pluginApps'
 import type { Category, Tool } from './pluginApps'
+import { AccountApps, accountMatch } from './AccountApps'
 import { labelOf } from './readable'
 import './tools.css'
 
@@ -67,9 +68,10 @@ function ToolDialog({ tool, bots, allowExternal, close, changed }: {
     </header>
     <p>{tool.detail}</p>
     {!tool.ready ? <div className="tool-note">
-      <strong>Falta um cadastro do administrador</strong>
+      <strong>Ainda não disponível</strong>
       <p>{tool.google ? 'O login do Google ainda não foi configurado neste servidor.'
-        : `O ${tool.name} só aceita aplicativos cadastrados antes. Quem administra o servidor cria o aplicativo no painel do ${tool.name} e preenche MCP_OAUTH_${tool.id.toUpperCase()}_CLIENT_ID e MCP_OAUTH_${tool.id.toUpperCase()}_CLIENT_SECRET.`}</p>
+        : `O ${tool.name} só aceita aplicativos cadastrados antes.`}</p>
+      {!tool.google && <details><summary>Para quem administra o servidor</summary><p>{`Crie o aplicativo no painel do ${tool.name} e preencha MCP_OAUTH_${tool.id.toUpperCase()}_CLIENT_ID e MCP_OAUTH_${tool.id.toUpperCase()}_CLIENT_SECRET.`}</p></details>}
     </div> : <>
       {tool.login === 'token' && (!tool.connected || tool.error) && <form className="tool-token" onSubmit={submitToken}>
         <label>Chave de acesso
@@ -109,12 +111,12 @@ function ToolCard({ tool, open }: { tool: Tool; open: () => void }) {
   return <li><button type="button" className="tool-card" onClick={open} aria-label={`${tool.connected ? 'Gerenciar' : 'Conectar'} ${tool.name}`}>
     <Logo tool={tool} />
     <span className="tool-card-text"><strong>{tool.name}</strong><span>{tool.detail}</span><State tool={tool} /></span>
-    {!tool.connected && <span className={`tool-card-action${tool.ready ? '' : ' muted'}`}>{tool.ready ? 'Conectar' : 'Configurar'}</span>}
+    {!tool.connected && <span className={`tool-card-action${tool.ready ? '' : ' muted'}`}>{tool.ready ? 'Conectar' : 'Em breve'}</span>}
   </button></li>
 }
 
 /** Catálogo de ferramentas da tela de Integrações. */
-export function PluginsSection({ allowExternal, returned }: { allowExternal: boolean; returned: boolean }) {
+export function PluginsSection({ allowExternal, returned, browse }: { allowExternal: boolean; returned: boolean; browse: (target: { id: string; app: string }) => void }) {
   const [data, setData] = useState<{ tools: Tool[]; bots: Bot[] } | null>(null)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
@@ -148,9 +150,10 @@ export function PluginsSection({ allowExternal, returned }: { allowExternal: boo
         <input type="search" aria-label="Buscar ferramentas" placeholder="Buscar ferramentas" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} /></label>
     </div>
     {!allowExternal && <p className="tool-note">O administrador desligou as integrações externas nesta empresa.</p>}
+    {!category && <AccountApps bots={data.bots} search={plain(search.trim())} browse={browse} />}
     {connected.length > 0 && <section className="tool-group"><h2>Conectadas</h2>{grid(connected)}</section>}
     {groups.map(group => <section key={group.id} className="tool-group"><h2>{group.label}</h2>{grid(group.tools)}</section>)}
-    {found.length === 0 && <p className="template-empty">Nenhuma ferramenta com esse nome. Em Avançado você conecta qualquer servidor MCP pelo endereço.</p>}
+    {found.length === 0 && !accountMatch(plain(search.trim())) && <p className="template-empty">Nenhuma ferramenta com esse nome. Em Avançado você conecta qualquer servidor MCP pelo endereço.</p>}
     {tool && <ToolDialog key={tool.id} tool={tool} bots={data.bots} allowExternal={allowExternal} close={() => setSelected(null)}
       changed={async () => setData(await loadTools())} />}
   </>

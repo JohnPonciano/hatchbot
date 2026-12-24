@@ -1719,7 +1719,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       {page === 'watches' && <WatchesView bots={bots ?? []} onExpired={onLogout} openBot={openBot} onChange={setAlerts} />}
       {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
       {page === 'biblioteca' && <LibraryView onExpired={onLogout} />}
-      {page === 'integrations' && <IntegrationsView onExpired={onLogout} googleReturn={googleReturn} googleReason={googleReason} />}
+      {page === 'integrations' && <IntegrationsView browse={openBrowser} onExpired={onLogout} googleReturn={googleReturn} googleReason={googleReason} />}
       {page === 'usage' && <UsageView user={user} openPlan={() => setPlan(true)} onExpired={onLogout} />}
       {page === 'profile' && <ProfileView user={user} onUser={onUser} onExpired={onLogout} />}
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user.person_id ? { ...user, id: user.person_id } : user} onExpired={onLogout} />}

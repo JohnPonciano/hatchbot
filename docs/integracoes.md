@@ -10,6 +10,11 @@ Os escopos solicitados são `openid`, `email`, `gmail.modify`, `gmail.compose`, 
 
 Docs, Sheets, Slides e Tarefas usam os [servidores MCP oficiais do Google Workspace](https://developers.google.com/workspace/guides/configure-mcp-servers) (`docsmcp`, `sheetsmcp`, `slidesmcp` e `tasksmcp` em `googleapis.com/mcp/v1`) com o mesmo login: o token de acesso da pessoa vai no cabeçalho `Authorization` de cada chamada `tools/call` e nunca entra no contexto do modelo. Para habilitar, ative no mesmo projeto do Google Cloud as APIs **Google Docs**, **Google Sheets**, **Google Slides** e **Google Tasks** e também os serviços MCP correspondentes (`docsmcp.googleapis.com`, `sheetsmcp.googleapis.com`, `slidesmcp.googleapis.com` e `tasksmcp.googleapis.com`). Docs, Sheets e Slides aceitam o escopo `drive` já concedido; Tarefas pede o escopo `tasks`, então quem conectou antes precisa reconectar uma vez. As ferramentas são fixas e estreitas (ler documento, trocar ou acrescentar texto, ler e escrever intervalos de planilha, ler e trocar texto em slides, listar, criar e concluir tarefas); ficam atrás de `search_tools` para não lotar o prompt, e as alterações também seguem o nível de autonomia.
 
+## WhatsApp e Instagram
+
+No topo de **Integrações → Ferramentas**. A pessoa escolhe o bot e entra uma vez no navegador dele: o WhatsApp pelo QR code,
+o Instagram pelo login. Não é uma conexão por aplicativo, então vale para aquele bot.
+
 ## Catálogo de ferramentas
 
 Em **Integrações → Ferramentas**, a pessoa conecta 42 serviços além do Google, como Notion, Trello, Pipedrive,

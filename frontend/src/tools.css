@@ -197,3 +197,6 @@
   .first-steps > div { align-items: start; }
   .first-steps > div .card-actions { grid-column: 2 / -1; }
 }
+.account-bot { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 4px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.account-bot:hover { color: var(--text); background: #ffffff0a; }
+.account-bot small { margin-left: auto; color: #7fd39a; }

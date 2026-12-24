@@ -60,6 +60,18 @@ module.exports = async dot => {
   dot.check(dot.sql(`SELECT count(*) FROM site_logins WHERE bot_id = ${bot} AND encrypted_password NOT LIKE '%${secret}%'`) === '1', 'o login não foi guardado')
   dot.check(dot.sql(`SELECT count(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.bot_id = ${bot} AND m::text LIKE '%${secret}%'`) === '0', 'a senha foi para as mensagens')
 
+  // O mesmo caminho por Integrações.
+  await dot.menu('Integrações')
+  const apps = dot.page.locator('.tool-group', { hasText: 'Conversas com clientes' })
+  await apps.getByText(lia).waitFor()
+  await dot.page.waitForTimeout(400)
+  await dot.shot('integracoes')
+  await dot.button('Conectar Instagram').click()
+  await dot.page.getByRole('dialog', { name: 'Qual bot vai usar o Instagram?' }).getByRole('button', { name: lia }).waitFor()
+  await dot.page.waitForTimeout(300)
+  await dot.shot('qual-bot')
+  await dot.page.keyboard.press('Escape')
+
   await born(dot, teo, 'schedule')
   await card.getByRole('button', { name: 'Calendly' }).waitFor()
   await card.getByRole('button', { name: 'Cal.com' }).waitFor()

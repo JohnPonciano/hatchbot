@@ -793,8 +793,19 @@ def test_bot_created_with_explicit_skills(database):
         assert created.status_code == 201, created.text
         bot = created.json()
         assert bot["skills"] == ["pesquisa-confiavel"]
-        assert "pesquisa-confiavel" in bot["instructions"]
-        assert "triagem-caixa-de-entrada" not in bot["instructions"]
+        # A tela mostra só o que a pessoa escreveu; as skills ficam no texto guardado.
+        assert bot["instructions"] == "Leia o WhatsApp e resuma quem chamou."
+        stored = "SELECT instructions FROM bots WHERE id = %s"
+        with database() as conn:
+            text = conn.execute(stored, (bot["id"],)).fetchone()["instructions"]
+        assert "pesquisa-confiavel" in text and "triagem-caixa-de-entrada" not in text
+        # Salvar o texto limpo não perde a escolha.
+        saved = browser.post(f"/api/bots/{bot['id']}", json={
+            "name": "Montado à mão", "focus": "messages", "instructions": "Só resuma.", "skills": bot["skills"]})
+        assert saved.json()["instructions"] == "Só resuma."
+        with database() as conn:
+            text = conn.execute(stored, (bot["id"],)).fetchone()["instructions"]
+        assert text.startswith("Só resuma.") and "pesquisa-confiavel" in text
         assert browser.get("/api/skills").json()["skills"]
         invalid = browser.post("/api/bots", json={
             "name": "Inválido", "focus": "custom", "instructions": "faz algo",
@@ -817,8 +828,7 @@ def test_install_skill_on_existing_bot(database):
         assert installed.status_code == 200, installed.text
         body = installed.json()
         assert body["skills"] == ["pesquisa-confiavel"]
-        assert "pesquisa-confiavel" in body["instructions"]
-        assert "Skills embutidas" in body["instructions"]
+        assert body["instructions"] == "Leia o WhatsApp e resuma quem chamou."
         # Idempotente e universal recusada.
         again = browser.post(f"/api/bots/{bot_id}/skills", json={"skill_id": "pesquisa-confiavel"})
         assert again.json()["skills"] == ["pesquisa-confiavel"]

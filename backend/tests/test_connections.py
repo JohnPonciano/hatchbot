@@ -111,6 +111,9 @@ def test_reading_the_qr_code_by_hand_starts_the_watch(database):  # noqa: F811
     # Pedir de novo não apaga o que já se sabe.
     ana.put(f"/api/connections/{bot}/whatsapp")
     assert today(ana)["connections"][0]["status"] == "connected"
+    # Caiu: o passo volta a pedir, em vez de aparecer como feito.
+    check(database, bot, status="needs_login")
+    assert today(ana)["checklist"][1]["done"] is False
 
 
 def test_whatsapp_shows_connected_only_after_the_check(database, monkeypatch):  # noqa: F811

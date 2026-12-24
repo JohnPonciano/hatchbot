@@ -270,6 +270,7 @@ class AgentCommand(Payload):
 
 class Bot(BotProfile):
     id: UUID
+    instructions: Annotated[str, AfterValidator(bot_skills.plain)]
     skills: list[str] = Field(default_factory=list)
     autonomy: Level = "ask"
     computer_enabled: bool = True
@@ -1654,7 +1655,8 @@ def update_bot(bot_id: UUID, payload: BotInput, conn: DB, user: CurrentUser) -> 
                    RETURNING {BOT_COLUMNS}""",
                 (
                     payload.name,
-                    payload.instructions,
+                    bot_skills.stored_instructions(payload.name, bot_skills.plain(payload.instructions),
+                                                   payload.focus, list(payload.skills) or None),
                     payload.focus,
                     payload.tone,
                     payload.color,

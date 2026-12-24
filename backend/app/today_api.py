@@ -109,7 +109,7 @@ def today(conn: DB, user: CurrentUser) -> dict:
         "connections": connections,
         "checklist": [
             {"id": "company", "done": all(card[key] for key in ESSENTIAL)},
-            {"id": "whatsapp", "done": any(row["app"] == "whatsapp" and row["status"] != "new" for row in connections)},
+            {"id": "whatsapp", "done": any(row["app"] == "whatsapp" and row["status"] == "connected" for row in connections)},
             {"id": "approval", "done": done["ever"]},
         ],
     }

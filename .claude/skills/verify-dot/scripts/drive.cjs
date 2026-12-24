@@ -698,7 +698,7 @@ const journeys = { start: require('./start.cjs'),
       SELECT company_id, id, 'Notion', 'https://mcp.example.test/mcp', 'notion', '[]' ${owner}`)
     await dot.menu('Integrações')
     await dot.button('Conectar Slack').click()
-    await dot.page.getByRole('dialog').getByText('MCP_OAUTH_SLACK_CLIENT_ID').waitFor()
+    await dot.page.getByRole('dialog').getByText('Ainda não disponível').waitFor()
     await dot.page.goto(`${dot.base}/?plugins=connected&app=notion`)
     const access = dot.page.getByRole('checkbox', { name: `Permitir Notion para ${name}` })
     await access.check()

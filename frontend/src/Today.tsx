@@ -68,7 +68,7 @@ export function TodayView({ data, user, whatsappBot, refresh, openApprovals, ope
       const working = busy === `${item.bot_id}${item.app}` || item.asked
       return <li key={`${item.bot_id}${item.app}`} className={`connection ${item.status}`}>
         <span className="today-mark">{item.status === 'connected' ? <Plug size={14} /> : <TriangleAlert size={14} />}</span>
-        <div><strong>{item.name} · {item.bot_name}</strong><small>{
+        <div><strong>{item.name} · {item.bot_name}{!here && ` · ${item.space ?? 'Meus bots'}`}</strong><small>{
           item.status === 'connected' ? `Conectado · conferido ${at(item.checked_at)}`
             : item.status === 'new' ? 'Ainda não conectado. No navegador do bot, toque em WhatsApp e leia o QR code.'
             : item.status === 'down' ? `Fora do ar desde ${clock(item.since)}. O navegador do bot não responde.`
