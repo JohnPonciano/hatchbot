@@ -1121,10 +1121,8 @@ function ModelSwitch({ tier, onChange }: { tier: ModelTier; onChange: (tier: Mod
 }
 
 /** Menu da conta: escondido no rodapé do menu lateral, abre por cima com os atalhos e o Sair. */
-const mainPages = [['today', House], ['approvals', InboxIcon], ['tasks', ListChecks], ['integrations', Plug]] as const
-
-function RailMenu({ page, unread, alerts, user, busy, openPage, openSpaces, openNews, logout }: {
-  page: Page | null; unread: number; alerts: number; user: User; busy: boolean;
+function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openSpaces, openNews, logout }: {
+  page: Page | null; unread: number; alerts: number; approvals: number; user: User; busy: boolean;
   openPage: (page: Page) => void; openSpaces: () => void; openNews: () => void; logout: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -1139,8 +1137,9 @@ function RailMenu({ page, unread, alerts, user, busy, openPage, openSpaces, open
   }, [menuOpen])
   const go = (key: Page) => { setMenuOpen(false); openPage(key) }
   const pending = unread + alerts
+  const waiting = approvals > 99 ? '99+' : approvals
   const links = [
-    ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['notifications', Bell], ['watches', Radar], ['usage', Gauge],
+    ['today', House], ['approvals', InboxIcon], ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['usage', Gauge],
   ] as const
   return <div className="rail-account" ref={box}>
     {menuOpen && <div className="rail-menu" role="menu" aria-label="Menu da conta">
@@ -1149,6 +1148,7 @@ function RailMenu({ page, unread, alerts, user, busy, openPage, openSpaces, open
       {links.map(([key, Icon]) =>
         <button key={key} role="menuitem" className={`rail-link ${page === key ? 'active' : ''}`} onClick={() => go(key)}>
           <Icon size={16} /><span>{pages[key]}</span>{key === 'notifications' && unread > 0 && <span className="count">{unread}</span>}
+          {key === 'approvals' && approvals > 0 && <span className="count waiting-count" aria-label={`${approvals} esperando você`}>{waiting}</span>}
           {key === 'watches' && alerts > 0 && <span className="count alert-count" aria-label={`${alerts} alertas urgentes`}>{alerts}</span>}
         </button>)}
       {(user.role === 'admin' || user.platform_admin) && <hr />}
@@ -1167,6 +1167,7 @@ function RailMenu({ page, unread, alerts, user, busy, openPage, openSpaces, open
     <button className={`rail-user ${menuOpen ? 'open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(value => !value)}>
       <span className="avatar">{user.name.slice(0, 2).toUpperCase()}{pending > 0 && <span className="rail-user-dot" aria-label={`${pending} avisos`} />}</span>
       <span className="rail-user-name" title={user.company}>{user.name}<small>{user.space?.name ?? user.company}</small></span>
+      {approvals > 0 && !menuOpen && <span className="count waiting-count" aria-label={`${approvals} esperando você`}>{waiting}</span>}
       <ChevronUp size={16} className="rail-user-chevron" />
     </button>
   </div>
@@ -1192,11 +1193,6 @@ function BotRail({ bots, active, page, unread, alerts, approvals, user, busy, op
       <button className="round-button" title="Chocar novo bot" aria-label="Chocar novo bot" onClick={hatch}><Plus size={18} /></button>
     </div>
     {searching && <input className="rail-search" autoFocus aria-label="Buscar bot" placeholder="Buscar bot" value={query} onChange={event => setQuery(event.target.value)} />}
-    {!searching && <nav className="rail-nav" aria-label="Principal">{mainPages.map(([key, Icon]) =>
-      <button key={key} className={`rail-link ${page === key ? 'active' : ''}`} aria-current={page === key ? 'page' : undefined} onClick={() => openPage(key)}>
-        <Icon size={16} /><span>{pages[key]}</span>
-        {key === 'approvals' && approvals > 0 && <span className="count waiting-count" aria-label={`${approvals} esperando você`}>{approvals > 99 ? '99+' : approvals}</span>}
-      </button>)}</nav>}
     {pinned.length > 0 && <div className="rail-pinned">
       {pinned.map(bot => <button key={bot.id} className={`pinned ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)}
         title={statusLabel(bot) ?? bot.name} onContextMenu={event => openActions(event, bot)}>
@@ -1211,7 +1207,7 @@ function BotRail({ bots, active, page, unread, alerts, approvals, user, busy, op
       </button></li>)}
       {searching && filtered.length === 0 && <li className="rail-empty">Nenhum bot com esse nome.</li>}
     </ul>
-    <RailMenu page={page} unread={unread} alerts={alerts} user={user} busy={busy} openPage={openPage} openSpaces={openSpaces} openNews={openNews} logout={logout} />
+    <RailMenu page={page} unread={unread} alerts={alerts} approvals={approvals} user={user} busy={busy} openPage={openPage} openSpaces={openSpaces} openNews={openNews} logout={logout} />
   </aside>
 }
 
