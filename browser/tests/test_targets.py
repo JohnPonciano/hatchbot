@@ -117,6 +117,27 @@ def test_field_that_refuses_part_of_the_text_does_not_send():
     drive(scenario)
 
 
+def test_price_that_loses_the_dot_does_not_send():
+    async def scenario(page, session):
+        await open_chat(page, session)
+        await page.evaluate("""() => { const box = document.getElementById('box')
+          box.oninput = () => { if (/[.]/.test(box.innerText)) box.textContent = box.innerText.replace(/[.]/g, '') } }""")
+        box = await index(session, "Digite uma mensagem")
+        step = {"do": "type", "index": box, "text": "Total: 10.00", "submit": True, "replace": True}
+        assert await service.act(session, step) == targets.INCOMPLETE
+        assert await page.evaluate("sent") == []
+
+    drive(scenario)
+
+
+def test_only_emoji_and_spacing_may_differ():
+    same, text = targets.content, "Oi, João! 😀\nR$ 1.234,56 às 10:30 👍🏽"
+    assert same("Oi, João!\u00a0\n\nR$ 1.234,56 às 10:30") == same(text)
+    for other in ("Oi João!\nR$ 1.234,56 às 10:30", "Oi, João!\nR$ 123456 às 10:30", "Oi, Joao!\nR$ 1.234,56 às 10:30",
+                  "Oi, João!\nR$ 1.234,56 às 1030", "Oi, João!\n1.234,56 às 10:30"):
+        assert same(other) != same(text)
+
+
 def test_equal_buttons_are_told_apart_by_their_row():
     html = """<ul><li>Ana <button>Abrir</button></li><li>Bia <button>Abrir</button></li></ul>
       <script>window.hit = null; const wire = () => document.querySelectorAll('button').forEach(

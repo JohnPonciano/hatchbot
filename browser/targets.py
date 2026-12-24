@@ -8,6 +8,8 @@ falha e ele lê a página de novo, em vez de clicar em quem ficou no lugar.
 import asyncio
 import contextlib
 import random
+import re
+import unicodedata
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -116,9 +118,14 @@ async def aim(
     return "O elemento não parou no lugar. Espere a página terminar de mudar."
 
 
-def letters(text: str) -> str:
-    """Só letras e números: o editor pode trocar emoji por imagem e mexer em espaços."""
-    return "".join(char for char in text if char.isalnum())
+# Símbolos desenhados, tons de pele e os caracteres invisíveis que juntam um emoji.
+EMOJI = re.compile("[\u200d\ufe0e\ufe0f\u20e3\u2190-\u21ff\u2300-\u27bf\u2900-\u297f\u2b00-\u2bff\U0001f000-\U0001faff]")
+
+
+def content(text: str) -> str:
+    """O texto como a pessoa lê. O editor pode trocar emoji por imagem e mexer em espaços, e mais nada:
+    "10.00" não pode virar "1000"."""
+    return " ".join(EMOJI.sub(" ", unicodedata.normalize("NFC", text)).split())
 
 
 async def write(page: Page, target: Locator, text: str, *, replace: bool) -> str | None:
@@ -146,7 +153,7 @@ async def write(page: Page, target: Locator, text: str, *, replace: bool) -> str
     if not replace:
         return None
     for _ in range(5):
-        if letters(str(await target.evaluate(CONTENT_JS))) == letters(text):
+        if content(str(await target.evaluate(CONTENT_JS))) == content(text):
             return None
         await asyncio.sleep(0.2)
     return INCOMPLETE
