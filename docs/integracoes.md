@@ -12,17 +12,19 @@ Docs, Sheets, Slides e Tarefas usam os [servidores MCP oficiais do Google Worksp
 
 ## Catálogo de ferramentas
 
-Em **Integrações → Ferramentas**, a pessoa conecta 26 serviços além do Google, como Notion, Linear, Jira,
-Todoist, Canva, Stripe e Mercado Pago. O login usa o MCP oficial de cada serviço com OAuth 2.1 e PKCE: o ZaiZai
+Em **Integrações → Ferramentas**, a pessoa conecta 42 serviços além do Google, como Notion, Trello, Pipedrive,
+Omie, Brevo, Zapier, Canva e Mercado Pago. O login usa o MCP oficial de cada serviço com OAuth 2.1 e PKCE: o ZaiZai
 se registra sozinho, guarda o token criptografado e o renova. Depois, a pessoa escolhe os bots.
 
 - **GitHub** usa um token de acesso colado na tela.
 - **Slack, HubSpot, Asana e Zoom** exigem um aplicativo cadastrado antes. Crie o aplicativo no painel do serviço, com
   o retorno `https://SEU-DOMINIO/api/plugins/apps/callback`, e preencha `MCP_OAUTH_<SERVIÇO>_CLIENT_ID` e
   `MCP_OAUTH_<SERVIÇO>_CLIENT_SECRET`.
-- Em **Mercado Pago, Stripe, PayPal e Supabase**, alterar algo sempre pede aprovação, em qualquer nível de autonomia.
+- **Zapier** só oferece as ações que a pessoa liberar na conta dela.
+- Em **Mercado Pago, Stripe, PayPal, Omie e Supabase**, alterar algo sempre pede aprovação, em qualquer nível de autonomia.
 
-Os serviços ficam em `backend/app/mcp_catalog.py`.
+Os serviços ficam em `backend/app/mcp_catalog.py`. Só entra como `auto` o servidor oficial que publica o registro
+automático (`registration_endpoint` ou `client_id_metadata_document_supported`): confira com `mcp_oauth.discover(url)`.
 
 ## Outros servidores MCP
 

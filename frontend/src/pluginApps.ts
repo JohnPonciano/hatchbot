@@ -43,9 +43,11 @@ const googleTools: { id: GoogleProduct; name: string; category: Category; logo: 
 ]
 
 const logos = new Set(['notion', 'linear', 'asana', 'jira', 'clickup', 'airtable', 'todoist', 'calendly', 'intercom', 'stripe', 'miro',
-  'webflow', 'sentry', 'supabase', 'zoom', 'github', 'hubspot', 'mercadopago', 'paypal', 'wix'])
+  'webflow', 'sentry', 'supabase', 'zoom', 'github', 'hubspot', 'mercadopago', 'paypal', 'wix',
+  'trello', 'zapier', 'make', 'brevo', 'typeform'])
 // Sem logo de uso livre: letra na cor da marca.
-const colors: Record<string, string> = { canva: '#7d2ae8', calcom: '#3f3f46', slack: '#611f69', monday: '#d83a52', attio: '#2f6bff', granola: '#5d7a2f', fireflies: '#6a3df0' }
+const colors: Record<string, string> = { canva: '#7d2ae8', calcom: '#3f3f46', slack: '#611f69', monday: '#d83a52', attio: '#2f6bff', granola: '#5d7a2f', fireflies: '#6a3df0',
+  fathom: '#0f766e', otter: '#1d6fe0', readai: '#4c43d8', tldv: '#4b5563', jotform: '#c2570c', pipedrive: '#15803d', omie: '#0b7285', klaviyo: '#8a4b3a', metricool: '#a21caf', gamma: '#7c3aed' }
 
 export function toolsOf(google: GooglePluginStatus, apps: PluginApp[]): Tool[] {
   return [

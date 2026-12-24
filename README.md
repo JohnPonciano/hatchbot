@@ -10,7 +10,7 @@ No código e nas variáveis de ambiente, o produto ainda aparece como **Dot**, o
 - **Conversa e entrega.** Responde ao vivo, pesquisa na web com fontes, roda Python e gera Word, Excel, PowerPoint e PDF.
 - **Navega.** Cada bot tem um navegador próprio, que guarda os logins. Também pode usar o navegador do seu computador, pelo
   [app desktop](docs/app-desktop.md).
-- **Usa suas ferramentas.** Gmail, Agenda, Drive, Docs, Planilhas e outros 26 serviços, como Notion, Todoist, HubSpot e
+- **Usa suas ferramentas.** Gmail, Agenda, Drive, Docs, Planilhas e outros 42 serviços, como Notion, Trello, Pipedrive e
   Mercado Pago, além de qualquer servidor MCP.
 - **Trabalha sozinho.** Rotinas com hora marcada, vigias que chamam quando algo é urgente e tarefas delegadas entre bots.
 - **Fala.** Mensagens de voz e ligações com o bot.

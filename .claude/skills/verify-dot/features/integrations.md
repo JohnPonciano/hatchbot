@@ -1,6 +1,6 @@
 # Conectar ferramentas
 
-Um catálogo com os serviços do Google e mais 26 ferramentas. A pessoa conecta e escolhe os bots.
+Um catálogo com os serviços do Google e mais 42 ferramentas. A pessoa conecta e escolhe os bots.
 
 ## Partes
 

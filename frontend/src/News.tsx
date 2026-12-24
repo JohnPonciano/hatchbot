@@ -1,4 +1,4 @@
-import { BellRing, Building2, House, InboxIcon, ListChecks, LockKeyhole, Plug, MessageCircle, Sparkles, UsersRound, X } from 'lucide-react'
+import { Blocks, BellRing, Building2, House, InboxIcon, ListChecks, LockKeyhole, Plug, MessageCircle, Sparkles, UsersRound, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { User } from './api'
 import { Modal } from './Spaces'
@@ -17,6 +17,7 @@ export const editions: Edition[] = [
     items: [
       { icon: ListChecks, title: 'O bot diz o que precisa', text: 'Ao nascer, ele pede na conversa o que falta para trabalhar, como o WhatsApp, a agenda ou os preços. É só tocar.' },
       { icon: LockKeyhole, title: 'Senha fora da conversa', text: 'Quando um site pede login, aparece um cartão seguro. A senha fica criptografada, e só aquele bot a usa, só naquele site.' },
+      { icon: Blocks, title: 'Mais 15 ferramentas', text: 'Trello, Pipedrive, Omie, Brevo, Klaviyo, Metricool, Zapier, Make e outras. Você entra com a sua conta, sem criar chave.' },
     ],
   },
   {
