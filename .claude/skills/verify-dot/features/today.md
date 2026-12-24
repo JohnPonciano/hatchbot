@@ -11,7 +11,7 @@ apps dos bots seguem conectados. É a tela inicial de quem criou a equipe pronta
 
 ## Como chegar
 
-- Lateral → `Hoje`. Mostra só o espaço aberto; queda em outro espaço chega pelo aviso.
+- Menu da conta, no rodapé da lateral → `Hoje`. Mostra só o espaço aberto; queda em outro espaço chega pelo aviso.
 - Entrar no app com a equipe pronta já criada.
 
 ## Como verificar

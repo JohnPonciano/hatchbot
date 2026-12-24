@@ -61,7 +61,6 @@ async function session(context, name) {
       await log.getByText(text).last().waitFor()
     },
     async menu(name) {
-      if (['Hoje', 'Aprovações', 'Tarefas', 'Integrações'].includes(name)) return page.getByRole('navigation', { name: 'Principal' }).getByRole('button', { name }).click()
       await page.locator('button.rail-user').click()
       await page.getByRole('menuitem', { name }).click()
     },
