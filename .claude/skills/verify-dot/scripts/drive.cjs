@@ -5,7 +5,7 @@
    drive.cjs login bot               só as indicadas
    drive.cjs run caminho/passos.cjs  um roteiro seu: module.exports = async (dot) => { ... }
 */
-const { arrive, companyStep, needsName, confirmCard, testCustomer, secondCard } = require('./arrive.cjs')
+const { arrive, companyStep, needsName, confirmCard, shopCards, testCustomer, secondCard } = require('./arrive.cjs')
 const { chromium } = require('playwright')
 const { execFileSync } = require('node:child_process')
 const { mkdirSync, rmSync, writeFileSync } = require('node:fs')
@@ -267,9 +267,9 @@ const journeys = { start: require('./start.cjs'),
     await dot.page.waitForTimeout(300)
     await dot.shot('niveis')
     await dot.page.keyboard.press('Escape')
+    await shopCards(dot)
     await dot.menu('Uso e limites')
     await dot.page.getByText('respostas, mais ou menos').waitFor()
-    await dot.shot('plano')
     await dot.page.getByText('Ver todos os limites').click()
     await dot.page.getByText('Avançado automático no mês').waitFor()
     await dot.shot('limites')

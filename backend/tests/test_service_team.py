@@ -132,7 +132,7 @@ def test_tools_follow_the_segment(database):  # noqa: F811
         return company.suggest_tools(company.CompanyProfile(**card))
 
     assert tools(segment="Clínica de psicologia")[:2] == ["google-agenda", "calendly"]
-    assert tools(segment="Loja de roupas")[0] == "mercadopago" and "google-agenda" not in tools(segment="Loja de roupas")
+    assert tools(segment="Loja de roupas")[:3] == ["nuvemshop", "mercadolivre", "mercadopago"] and "google-agenda" not in tools(segment="Loja de roupas")
     with client() as browser:
         login(browser)
         browser.put("/api/company/profile", json={"name": "Sol", "sells": "services", "segment": "Barbearia"})

@@ -107,3 +107,18 @@ exports.testCustomer = async dot => {
   await dot.page.waitForTimeout(400)
   await dot.shot('cliente-de-teste')
 }
+
+/** Loja vê as plataformas de venda no topo, e a agenda não é sugerida. */
+exports.shopCards = async dot => {
+  await dot.menu('Integrações')
+  const shop = dot.page.locator('.tool-group', { hasText: 'Sua loja online' })
+  await shop.getByRole('button', { name: 'Conectar Mercado Livre' }).waitFor()
+  const fit = dot.page.locator('.tool-group', { hasText: 'Sugeridas para a sua empresa' })
+  await fit.getByText('Mercado Pago', { exact: true }).waitFor()
+  dot.check(await fit.getByText('Google Agenda').count() === 0, 'sugeriu agenda para uma loja')
+  await dot.page.waitForTimeout(400)
+  await dot.shot('ferramentas-da-loja')
+  await shop.getByRole('button', { name: 'Conectar Nuvemshop' }).click()
+  await dot.page.getByRole('dialog', { name: 'Qual bot vai usar: Nuvemshop?' }).getByRole('button', { name: 'Lia' }).waitFor()
+  await dot.page.keyboard.press('Escape')
+}

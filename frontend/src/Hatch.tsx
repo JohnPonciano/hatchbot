@@ -38,13 +38,15 @@ export function LookPicker({ value, onChange }: {
   </div>
 }
 
-export function ConnectApps({ bot }: { bot: Bot }) {
+const shops = ['nuvemshop', 'mercadolivre']
+
+export function ConnectApps({ bot, shop = true }: { bot: Bot; shop?: boolean }) {
   const { status } = useBrowserStatus(bot.id)
   const [open, setOpen] = useState<string | null>(null)
   const [preparing, setPreparing] = useState(false)
   return <>
     <div className="hatch-apps">
-      {(status?.apps ?? []).map(app => <button key={app.id} type="button" className={`hatch-app ${app.connected ? 'connected' : ''}`} onClick={() => app.id === 'whatsapp' && !app.connected ? setPreparing(true) : setOpen(app.id)}>
+      {(status?.apps ?? []).filter(app => shop || !shops.includes(app.id)).map(app => <button key={app.id} type="button" className={`hatch-app ${app.connected ? 'connected' : ''}`} onClick={() => app.id === 'whatsapp' && !app.connected ? setPreparing(true) : setOpen(app.id)}>
         <strong>{app.name}</strong>
         <small>{app.connected ? <><Check size={13} /> Conectado</> : 'Entrar'}</small>
       </button>)}

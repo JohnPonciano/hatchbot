@@ -155,7 +155,7 @@ export function PluginsSection({ allowExternal, returned, browse }: { allowExter
         <input type="search" aria-label="Buscar ferramentas" placeholder="Buscar ferramentas" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} /></label>
     </div>
     {!allowExternal && <p className="tool-note">O administrador desligou as integrações externas nesta empresa.</p>}
-    {!category && <AccountApps bots={data.bots} search={plain(search.trim())} browse={browse} />}
+    {!category && <AccountApps bots={data.bots} search={plain(search.trim())} fit={fit} browse={browse} />}
     {suggested.length > 0 && <section className="tool-group"><h2>Sugeridas para a sua empresa</h2>{grid(suggested)}</section>}
     {connected.length > 0 && <section className="tool-group"><h2>Conectadas</h2>{grid(connected)}</section>}
     {groups.map(group => <section key={group.id} className="tool-group"><h2>{group.label}</h2>{grid(group.tools)}</section>)}

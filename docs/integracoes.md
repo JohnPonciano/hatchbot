@@ -15,9 +15,12 @@ Docs, Sheets, Slides e Tarefas usam os [servidores MCP oficiais do Google Worksp
 No topo de **Integrações → Ferramentas**. A pessoa escolhe o bot e entra uma vez no navegador dele: o WhatsApp pelo QR code,
 o Instagram pelo login. Não é uma conexão por aplicativo, então vale para aquele bot.
 
+Quem vende produtos vê também **Nuvemshop** e **Mercado Livre**, do mesmo jeito: a pessoa entra pelo navegador do bot. O app
+não confere se essas contas seguem conectadas, e o Mercado Livre pode pedir uma verificação no primeiro acesso.
+
 ## Sugeridas para a empresa
 
-A lista abre com até quatro ferramentas para o ramo da ficha do espaço (`company.suggest_tools`): agenda e pagamento
+A lista abre com as ferramentas do ramo da ficha do espaço (`company.suggest_tools`): agenda e pagamento
 para quem marca horário, pagamento e planilha para loja. É regra fixa e não gasta créditos.
 
 ## Catálogo de ferramentas

@@ -67,7 +67,7 @@ module.exports = async dot => {
   await dot.page.waitForTimeout(400)
   await dot.shot('integracoes')
   await dot.button('Conectar Instagram').click()
-  await dot.page.getByRole('dialog', { name: 'Qual bot vai usar o Instagram?' }).getByRole('button', { name: lia }).waitFor()
+  await dot.page.getByRole('dialog', { name: 'Qual bot vai usar: Instagram?' }).getByRole('button', { name: lia }).waitFor()
   await dot.page.waitForTimeout(300)
   await dot.shot('qual-bot')
   await dot.page.keyboard.press('Escape')

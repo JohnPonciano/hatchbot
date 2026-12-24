@@ -75,6 +75,9 @@ APPS = (
         "google.com",
         frozenset({"SID", "__Secure-1PSID"}),
     ),
+    # Sem cookie de sessão conferido: abrem para a pessoa entrar, mas não aparecem como conectados.
+    App("nuvemshop", "Nuvemshop", "https://www.nuvemshop.com.br/login", "nuvemshop.com.br", frozenset()),
+    App("mercadolivre", "Mercado Livre", "https://www.mercadolivre.com.br/", "mercadolivre.com.br", frozenset()),
 )
 
 

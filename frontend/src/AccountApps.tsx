@@ -13,9 +13,15 @@ const apps = [
   { id: 'whatsapp', name: 'WhatsApp', detail: 'Lê as conversas e prepara as respostas. Você conecta pelo QR code.' },
   { id: 'instagram', name: 'Instagram', detail: 'Lê as mensagens e comentários da conta em que você entrar.' },
 ]
-export const accountMatch = (search: string) => apps.some(app => app.name.toLowerCase().includes(search))
+/** Só para quem vende produtos, ou para quem busca pelo nome. */
+const shops: typeof apps = [
+  { id: 'nuvemshop', name: 'Nuvemshop', detail: 'Consulta pedidos e produtos da sua loja. Você entra uma vez no navegador do bot.' },
+  { id: 'mercadolivre', name: 'Mercado Livre', detail: 'Consulta vendas e perguntas da sua conta. Você entra uma vez no navegador do bot.' },
+]
+const logos = new Set(['whatsapp', 'instagram'])
+export const accountMatch = (search: string) => [...apps, ...shops].some(app => app.name.toLowerCase().includes(search))
 
-export function AccountApps({ bots, search, browse }: { bots: Bot[]; search: string; browse: (target: { id: string; app: string }) => void }) {
+export function AccountApps({ bots, search, fit, browse }: { bots: Bot[]; search: string; fit: string[]; browse: (target: { id: string; app: string }) => void }) {
   const [links, setLinks] = useState<Connection[]>([])
   const [picking, setPicking] = useState<typeof apps[number] | null>(null)
   const [preparing, setPreparing] = useState<Bot | null>(null)
@@ -31,20 +37,24 @@ export function AccountApps({ bots, search, browse }: { bots: Bot[]; search: str
     else browse({ id: bot.id, app })
   }
 
-  const shown = apps.filter(app => app.name.toLowerCase().includes(search))
-  if (!shown.length) return null
-  return <section className="tool-group" ref={loader}><h2>Conversas com clientes</h2>
-    <ul className="tool-grid">{shown.map(app => {
+  const groups = [
+    { title: 'Conversas com clientes', shown: apps },
+    { title: 'Sua loja online', shown: search ? shops : shops.filter(app => fit.includes(app.id)) },
+  ].map(group => ({ ...group, shown: group.shown.filter(app => app.name.toLowerCase().includes(search)) })).filter(group => group.shown.length)
+  if (!groups.length) return null
+  return <div className="account-apps" ref={loader}>
+    {groups.map(group => <section key={group.title} className="tool-group"><h2>{group.title}</h2><ul className="tool-grid">{group.shown.map(app => {
       const users = linked(app.id)
       return <li key={app.id}><button type="button" className="tool-card" aria-label={`Conectar ${app.name}`} onClick={() => setPicking(app)}>
-        <span className="tool-logo"><img src={`/icons/plugins/${app.id}.svg`} alt="" width={24} height={24} /></span>
+        {logos.has(app.id) ? <span className="tool-logo"><img src={`/icons/plugins/${app.id}.svg`} alt="" width={24} height={24} /></span>
+          : <span className="tool-logo letter" style={{ background: '#1d4ed8' }} aria-hidden="true">{app.name[0]}</span>}
         <span className="tool-card-text"><strong>{app.name}</strong><span>{app.detail}</span>
           {users.length > 0 && <span className="tool-state ok"><CircleCheck size={14} /> {users.map(bot => bot.name).join(', ')}</span>}</span>
         {!users.length && <span className="tool-card-action">Conectar</span>}
       </button></li>
-    })}</ul>
-    {picking && <Modal label={`Qual bot vai usar o ${picking.name}?`} onClose={() => setPicking(null)}>
-      <header><h2>Qual bot vai usar o {picking.name}?</h2></header>
+    })}</ul></section>)}
+    {picking && <Modal label={`Qual bot vai usar: ${picking.name}?`} onClose={() => setPicking(null)}>
+      <header><h2>Qual bot vai usar: {picking.name}?</h2></header>
       {bots.length === 0 ? <p>Você ainda não tem bots aqui. Crie um pelo + da lateral e volte.</p>
         : <ul className="tool-bots">{bots.map(bot => <li key={bot.id}><button type="button" className="account-bot" onClick={() => choose(picking.id, bot)}>
           <Creature shape={bot.shape} color={bot.color} size={28} /> <span>{bot.name}</span>
@@ -56,5 +66,5 @@ export function AccountApps({ bots, search, browse }: { bots: Bot[]; search: str
       browse({ id: preparing.id, app: 'whatsapp' })
       void todayApi.follow(preparing.id).catch(() => undefined)
     }} />}
-  </section>
+  </div>
 }

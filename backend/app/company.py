@@ -362,13 +362,18 @@ def suggest_team(profile: CompanyProfile, taken: set[str]) -> list[Suggestion]:
     return [item for item in list(ready_team(profile).values())[:4] if item.bot.name.casefold() not in taken]
 
 
+# Usadas pelo navegador do bot (browser.APPS): não têm conexão por aplicativo.
+SHOPS = ("nuvemshop", "mercadolivre")
+
+
 def suggest_tools(profile: CompanyProfile) -> list[str]:
     """As ferramentas do catálogo que mais servem ao ramo, na ordem em que a tela mostra."""
     sells = trade(profile)
     if sells == "products":
-        return ["mercadopago", "google-sheets", "google-gmail", "brevo"]
+        return [*SHOPS, "mercadopago", "google-sheets", "google-gmail"]
+    shops = SHOPS if sells == "both" else ()
     if sells and (is_health(profile) or is_booked(profile)):
-        return ["google-agenda", "calendly", "calcom", "mercadopago"]
+        return ["google-agenda", "calendly", "calcom", "mercadopago", *shops]
     if sells:
-        return ["google-agenda", "google-gmail", "google-sheets", "mercadopago"]
+        return ["google-agenda", "google-gmail", "google-sheets", "mercadopago", *shops]
     return ["google-agenda", "google-gmail", "google-sheets"]

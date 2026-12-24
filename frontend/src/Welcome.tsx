@@ -263,21 +263,21 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
           </div>
         </form>}
 
-        {step === 'connect' && lead && <Connect bot={lead} agenda={card.sells !== 'products'} busy={!!busy} run={run} finish={() => onFinish(lead)} />}
+        {step === 'connect' && lead && <Connect bot={lead} shop={card.sells !== 'services'} agenda={card.sells !== 'products'} busy={!!busy} run={run} finish={() => onFinish(lead)} />}
       </div>
     </div>
   </div>
 }
 
-function Connect({ bot, agenda, busy, run, finish }: {
-  bot: Bot; agenda: boolean; busy: boolean; run: (label: string, action: () => Promise<void>) => Promise<void>; finish: () => void
+function Connect({ bot, shop, agenda, busy, run, finish }: {
+  bot: Bot; shop: boolean; agenda: boolean; busy: boolean; run: (label: string, action: () => Promise<void>) => Promise<void>; finish: () => void
 }): ReactNode {
   const { status } = useBrowserStatus(bot.id)
   const [daily, setDaily] = useState(false)
   return <>
     <h1>Agora conecte o WhatsApp.</h1>
     <p>Cada bot tem o próprio navegador. Entre uma vez no WhatsApp e {bot.name} passa a ler as mensagens que chegam. Dá para fazer isso depois.</p>
-    <ConnectApps bot={bot} />
+    <ConnectApps bot={bot} shop={shop} />
     {agenda && <AgendaApps beforeLeaving={async () => {
       // O login sai desta página: a rotina marcada não pode se perder.
       if (daily) await companyApi.dailyRoutine(bot.id, MORNING)
