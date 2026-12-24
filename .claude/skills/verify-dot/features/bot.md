@@ -6,6 +6,7 @@ A pessoa cria um bot da equipe com nome, trabalho, tom e aparência, e conversa 
 
 - `bot-criar`: seis etapas, do nome à conexão de apps.
 - `bot-conversa`: o bot responde com o próprio nome.
+- `bot-inicio`: conforme o trabalho, a conversa já abre com o [pedido inicial](access.md).
 - `bot-persistencia`: depois de recarregar, continua na lista e com a conversa.
 
 ## Como chegar

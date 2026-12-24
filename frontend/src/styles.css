@@ -1593,11 +1593,11 @@ button, a, summary, select { touch-action: manipulation; }
 :is(.pinned, .rail-row, .rail-link):active { transform: scale(.98); }
 
 /* Campos sem classe própria (formulários de páginas e gavetas) ganham o mesmo acabamento. */
-:where(.list-page, .drawer-body) :where(input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file]), select, textarea) {
+:where(.list-page, .drawer-body, .secret-form, .secret-field) :where(input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file]), select, textarea) {
   padding: 10px 13px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised);
   color: var(--text); font: inherit; font-size: .88rem; transition: border-color .15s, box-shadow .15s;
 }
-:where(.list-page, .drawer-body) :where(input, select, textarea):focus { outline: none; border-color: #5a5a5a; box-shadow: 0 0 0 3px #ffffff12; }
+:where(.list-page, .drawer-body, .secret-form, .secret-field) :where(input, select, textarea):focus { outline: none; border-color: #5a5a5a; box-shadow: 0 0 0 3px #ffffff12; }
 
 /* Entradas suaves: páginas, mensagens, cartões, avisos e diálogos. */
 @keyframes page-in { from { opacity: 0; transform: translateY(10px); } }

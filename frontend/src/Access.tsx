@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { SecretForm } from './SecretForm'
+import { siteLogins } from './siteLogins'
 import { Check, Globe, Plug, ShieldCheck, X } from 'lucide-react'
 import { ToolResult } from './ToolData'
 import { api } from './api'
@@ -12,10 +14,11 @@ type CardProps<T> = {
 function useDecision({ approvalId, onChanged, report }: Omit<CardProps<unknown>, 'payload'>) {
   const [busy, setBusy] = useState<'once' | 'bot' | 'reject' | null>(null)
 
-  async function decide(choice: 'once' | 'bot' | 'reject') {
+  async function decide(choice: 'once' | 'bot' | 'reject', before?: () => Promise<unknown>) {
     if (!approvalId) return
     setBusy(choice)
     try {
+      await before?.()
       const result = await api.decide(approvalId, choice === 'reject' ? 'reject' : 'approve', undefined, choice === 'bot' ? 'bot' : 'once')
       if (result.connect) {
         // Falta o login: vai ao serviço e, na volta, a tarefa deste cartão continua.
@@ -46,11 +49,15 @@ export function AccessCard({ payload, ...props }: CardProps<AccessPayload>) {
     <div className="card-heading"><Plug size={16} /><strong>{payload.bot_name} precisa do {payload.service_name}</strong></div>
     {payload.why && <p className="card-summary">{payload.why}</p>}
     {payload.status === 'review' ? <>
-      <p className="mcp-warning"><ShieldCheck size={14} /> Só {payload.bot_name} recebe este acesso. Você pode tirar quando quiser nas configurações dele.</p>
+      {payload.token_help ? <SecretForm secret={`Chave do ${payload.service_name}`} action="Conectar e continuar" busy={busy === 'once'}
+        note={`${payload.token_help} A chave fica criptografada e não aparece no chat.`}
+        onSubmit={token => void decide('once', () => siteLogins.appToken(payload.service, token.trim()))}>
+        <button type="button" className="secondary small" disabled={!!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Recusando…' : 'Agora não'}</button>
+      </SecretForm> : <><p className="mcp-warning"><ShieldCheck size={14} /> Só {payload.bot_name} recebe este acesso. Você pode tirar quando quiser nas configurações dele.</p>
       <div className="card-actions">
         <button className="primary small" disabled={!!busy} onClick={() => void decide('once')}><Check size={15} /> {busy === 'once' ? 'Conectando…' : 'Conectar e continuar'}</button>
         <button className="secondary small" disabled={!!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Recusando…' : 'Agora não'}</button>
-      </div>
+      </div></>}
     </> : <Outcome approved={payload.status !== 'rejected'} text={payload.status === 'rejected' ? 'Não liberado' : 'Liberado'} />}
   </div>
 }
@@ -64,15 +71,37 @@ const browseTitle = {
 /** O navegador parou numa ação externa, numa ação sem volta ou num login. */
 export function BrowsePermissionCard({ payload, onOpen, ...props }: CardProps<BrowsePermissionPayload> & { onOpen: () => void }) {
   const { busy, decide } = useDecision(props)
+  const [byHand, setByHand] = useState(false)
+  const [sending, setSending] = useState(false)
+  const form = payload.need === 'login' && !!payload.form && !byHand
+
+  async function fill(password: string, username: string) {
+    if (!props.approvalId) return
+    setSending(true)
+    try {
+      await siteLogins.fill(props.approvalId, username, password)
+      props.onChanged()
+    } catch (error) {
+      props.report(error)
+    }
+    setSending(false)
+  }
+
   const approve = { permission: 'Permitir nesta tarefa', confirm: 'Confirmar e continuar', login: 'Já entrei, continuar' }[payload.need]
   return <div className={`card approval-card ${payload.status}`}>
     <div className="card-heading"><Globe size={16} /><strong>{browseTitle[payload.need]}</strong>
       <span className="mcp-server">{payload.site}</span></div>
-    <p className="card-summary">{payload.need === 'login'
-      ? `Abra o navegador de ${payload.bot_name}, entre na conta e volte aqui.`
+    <p className="card-summary">{form && payload.status === 'review'
+      ? payload.retry ? 'O site não aceitou o login guardado. Confira e tente de novo.' : `Preencha aqui, e não na conversa. ${payload.bot_name} entra e continua a tarefa.`
+      : payload.need === 'login' ? payload.status !== 'review' ? 'Para continuar, precisei entrar neste site.' : `Abra o navegador de ${payload.bot_name}, entre na conta e volte aqui.`
       : `Próximo passo: ${payload.step ?? payload.goal}`}</p>
     {payload.draft && <ToolResult text={payload.draft} failed={false} />}
-    {payload.status === 'review' ? <>
+    {payload.status === 'review' ? form ? <SecretForm withUser secret="Senha" action="Entrar e continuar" busy={sending}
+      note={`Fica criptografado e não aparece no chat nem para a IA. Só ${payload.bot_name} usa, e só em ${payload.site}.`}
+      onSubmit={(password, username) => void fill(password, username)}>
+      <button type="button" className="secondary small" disabled={sending || !!busy} onClick={() => setByHand(true)}>Entrar pelo navegador</button>
+      <button type="button" className="secondary small" disabled={sending || !!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Parando…' : 'Parar'}</button>
+    </SecretForm> : <>
       {payload.need === 'permission' && <p className="mcp-warning"><ShieldCheck size={14} /> {payload.bot_name} vai poder escrever, clicar e enviar até terminar este pedido. Botões de pagar ou apagar pedem outra confirmação.</p>}
       <div className="card-actions">
         {payload.need === 'login' && <button className="secondary small" onClick={onOpen}><Globe size={15} /> Abrir navegador</button>}

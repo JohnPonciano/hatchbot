@@ -85,8 +85,9 @@ def test_team_is_born_with_the_new_space_and_opens_it(database):  # noqa: F811
         assert made.status_code == 201, made.text
         assert ana.get("/api/me").json()["space"]["id"] == made.json()["space_id"]
         assert names(ana) == ["Lia", "Téo"]
-        [hello] = ana.get("/api/chat", params={"bot_id": made.json()["bots"][0]["id"]}).json()
+        hello, steps = ana.get("/api/chat", params={"bot_id": made.json()["bots"][0]["id"]}).json()
         assert "“Atender clientes no WhatsApp; Recuperar vendas paradas”" in hello["content"] and "Téo" in hello["content"] and len(hello["payload"]["suggestions"]) == 3
+        assert steps["payload"]["action"] == "first_steps" and steps["content"].startswith("Para começar")
         # A colega participa, mas continua onde estava até abrir o espaço.
         assert names(colleague) == [] and enter(colleague, made.json()["space_id"]) == 204
         assert names(colleague) == ["Lia", "Téo"]

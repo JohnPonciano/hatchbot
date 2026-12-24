@@ -8,7 +8,7 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field, StringConstraints
 
-from . import company, credits, events, public_pages, usage
+from . import company, credits, events, first_steps, public_pages, usage
 from .api import BOT_COLUMNS, DB, Bot, BotId, CurrentUser, Payload, User, WorkspaceAdmin, conversation_for, insert_bot, post
 from .db import Connection
 from .enterprise import audit
@@ -127,7 +127,7 @@ def create_team(payload: TeamInput, conn: DB, user: CurrentUser, response: Respo
                             SELECT unnest(bots) FROM team_installs
                             WHERE company_id = %s AND user_id = %s AND idempotency_key = %s)
                         ORDER BY created_at, name""", (user.company_id, user.id, *install)).fetchall()]
-        bots = [insert_bot(item, conn, user) for item in payload.bots]
+        bots = [first_steps.greet(conn, insert_bot(item, conn, user)) for item in payload.bots]
         if payload.idempotency_key:
             conn.execute(
                 """UPDATE team_installs SET bots = %s

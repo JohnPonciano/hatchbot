@@ -150,10 +150,12 @@ def test_first_reply_uses_the_card_and_is_private(database):
         reply = browser.post("/api/company/first-reply", json=body)
         assert reply.status_code == 200, reply.text
         assert "R$ 250" in reply.json()["draft"]
-        assert browser.get(f"/api/chat?bot_id={bot['id']}").json() == []
+        # Só o pedido inicial do bot: o rascunho não entra na conversa antes do OK.
+        [first] = browser.get(f"/api/chat?bot_id={bot['id']}").json()
+        assert first["payload"]["action"] == "first_steps"
         keep = {**body, "draft": reply.json()["draft"]}
         assert browser.post("/api/company/first-reply/keep", json=keep).status_code == 204
-        assert [item["role"] for item in browser.get(f"/api/chat?bot_id={bot['id']}").json()] == ["user", "assistant"]
+        assert [item["role"] for item in browser.get(f"/api/chat?bot_id={bot['id']}").json()] == ["assistant", "user", "assistant"]
         # A aprovação do primeiro acesso conta no Hoje, com ou sem ajuste da pessoa.
         assert browser.post("/api/company/first-reply/keep", json={**keep, "edited": True}).status_code == 204
         seen = browser.get("/api/dashboard/today").json()

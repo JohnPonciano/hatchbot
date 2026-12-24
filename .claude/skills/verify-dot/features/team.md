@@ -8,7 +8,7 @@ O `+` da lateral pergunta se é um bot ou uma equipe. A equipe nasce em um espa�
 - `equipe-empresa`: escolhe a ficha: uma pronta ou uma nova. Só pede para preencher quando não há nenhuma pronta. Espaço que já existe usa a dele e pula a etapa.
 - `equipe-trabalho`: o que a equipe vai fazer, em texto livre, com ideias para tocar.
 - `equipe-bots`: os bots sugeridos, que dá para tirar.
-- `equipe-pronta`: o espaço abre na conversa do primeiro bot, com o combinado.
+- `equipe-pronta`: o espaço abre na conversa do primeiro bot, com o combinado e o [pedido inicial](access.md).
 
 ## Como chegar
 

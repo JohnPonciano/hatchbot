@@ -40,6 +40,7 @@ from playwright.async_api import (
 )
 from playwright.async_api import Error as PlaywrightError
 
+import site_login
 from egress import public_ip, start as start_egress
 
 logger = logging.getLogger("browser")
@@ -414,7 +415,7 @@ SNAPSHOT_JS = """() => {
     const style = getComputedStyle(el)
     if (style.visibility === 'hidden' || style.display === 'none' || el.disabled) continue
     const type = (el.getAttribute('type') || '').toLowerCase()
-    const secret = type === 'password'
+    const secret = type === 'password' || el.hasAttribute('data-zz-secret')
     const raw = el.getAttribute('aria-label') || (secret ? '' : el.innerText || el.value) ||
       el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') ||
       el.getAttribute('name') || (secret ? 'senha' : '')
@@ -581,7 +582,7 @@ HEAL_JS = """(target) => {
     const style = getComputedStyle(el)
     if (style.visibility === 'hidden' || style.display === 'none' || el.disabled) return
     const type = (el.getAttribute('type') || '').toLowerCase()
-    const secret = type === 'password'
+    const secret = type === 'password' || el.hasAttribute('data-zz-secret')
     const raw = el.getAttribute('aria-label') || (secret ? '' : el.innerText || el.value) ||
       el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') ||
       el.getAttribute('name') || ''
@@ -741,6 +742,9 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
             for part in (0.5, 0.3, 0.2):
                 await page.mouse.wheel(0, total * part)
                 await asyncio.sleep(random.uniform(0.12, 0.3))
+        elif kind == "login":
+            if problem := await site_login.login(page, step):
+                return problem
         elif kind == "wait":
             await asyncio.sleep(random.uniform(1.5, 2.5))
         else:

@@ -19,7 +19,7 @@ from pydantic import ValidationError
 import re
 from decimal import Decimal
 
-from . import access, attachments, autonomy, browser, connections, credits, memory, site_blocks, usage
+from . import access, attachments, autonomy, browser, connections, credits, memory, site_blocks, site_logins, usage
 from .actions import post
 from .autonomy import FINAL_WORDS
 from .db import Connection
@@ -34,6 +34,7 @@ from .providers import (
     Finish,
     GoTo,
     LLMProvider,
+    Login,
     Look,
     PageSnapshot,
     Press,
@@ -230,6 +231,8 @@ def describe(step: BrowseStep, page: PageSnapshot) -> str:
         return f"Clicando na tela ({step.x:.0%}, {step.y:.0%})"
     if isinstance(step, Look):
         return "Olhando a tela…"
+    if isinstance(step, Login):
+        return f"Entrando na conta em {host_of(page.url)}"
     if isinstance(step, TypeText):
         text = step.text if len(step.text) <= 40 else step.text[:40] + "…"
         return f"Escrevendo “{text}”" + (" e enviando" if step.submit else "")
@@ -243,6 +246,16 @@ def describe(step: BrowseStep, page: PageSnapshot) -> str:
 def field_of(step: TypeText, page: PageSnapshot) -> str | None:
     """Nome do campo em que o bot escreve: separa a mensagem da busca de contatos."""
     return next((element.label for element in page.elements if element.index == step.index), None)
+
+
+ACCOUNT_WORDS = re.compile(r"\b(login|logar|senha|conta|entrar|entre|acesso|usuario|credenciais)\b")
+
+
+def needs_login(step: BrowseStep, page: PageSnapshot) -> bool:
+    """O bot quer entrar numa conta, mesmo quando a IA tenta escrever a senha ou pergunta por ela."""
+    secret = {element.index for element in page.elements if element.kind == "password"}
+    return (isinstance(step, Login) or isinstance(step, TypeText) and step.index in secret
+            or isinstance(step, AskUser) and bool(secret) and bool(ACCOUNT_WORDS.search(normalize(step.question))))
 
 
 def collected_excerpt(reason: str, url: str, excerpt: str, notes: Sequence[str] = ()) -> str:
@@ -275,6 +288,8 @@ class Run:
         self.request: dict[str, Any] | None = None
         self.waiting: dict[str, Any] = {}
         self.app_state: str | None = None
+        # Sites em que o login guardado já foi usado agora: se pedir de novo, não serviu.
+        self.logged: set[str] = set()
 
     def note_connection(self, page: PageSnapshot) -> None:
         """O bot está vendo o app: é a prova mais fresca de que a conta segue ligada ou caiu."""
@@ -406,6 +421,24 @@ class Run:
         steps = [*self.card["steps"], label + (f" ({error})" if error else "")]
         self.update(steps=steps[-20:])
         return None
+
+    def login(self, page: PageSnapshot, thought: int) -> tuple[str, str] | None:
+        """Digita o login guardado deste site, ou pede num cartão. None quando a navegação segue."""
+        job, host = self.job, host_of(page.url)
+        # No computador da pessoa, quem entra é ela: a senha não sai do servidor para lá.
+        site = None if browser.on_computer(job.bot_id) else site_logins.site_of(page.url)
+        with self.conn.transaction():
+            saved = site_logins.find(self.conn, job.company_id, job.user_id, job.bot_id, site) if site else None
+        if saved and host not in self.logged and not job.read_only:
+            label = f"Entrando na conta em {host}"
+            outcome = self.act({"do": "login", "site": site, "username": saved[0], "password": saved[1]}, label)
+            # Uma tentativa por tarefa: se não deu, o próximo pedido vai para a pessoa.
+            self.logged.add(host)
+            if outcome is None:
+                self.acted = [*self.acted, label][-MAX_ACTED:]
+            return ("stopped", "") if outcome == "stopped" else None
+        return self.ask_person("login", page, thought, f"Entre na sua conta em {host} para eu continuar.",
+                               form=site is not None, retry=saved is not None)
 
     def collected(self, reason: str, *, url: str | None = None) -> tuple[str, str] | None:
         """O parcial com o que já foi lido, ou None quando nenhuma página trouxe texto."""
@@ -581,9 +614,13 @@ class Run:
                 continue
             if isinstance(step, Finish):
                 return "done", step.summary
+            if needs_login(step, page) and page.app_state != "login_required":
+                if (asked := self.login(page, thought)) is not None:
+                    return asked
+                continue
             if isinstance(step, AskUser):
                 return "ask", step.question
-            if page.app_state == "login_required" and isinstance(step, (TypeText, Click, Press)):
+            if page.app_state == "login_required" and isinstance(step, (TypeText, Click, Press, Login)):
                 return self.ask_person("login", page, thought, "Entre na sua conta pelo navegador para eu continuar.")
             if job.read_only and not isinstance(step, (Scroll, Wait, Look)):
                 return "ask", "Esta leitura precisa de interação. Abra o navegador para continuar."

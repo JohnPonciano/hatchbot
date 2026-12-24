@@ -15,6 +15,7 @@ import type { AlertPayload, Attachment, VoiceConfig, Bot, BotColor, BotInput, Bo
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { RoutineCard, RoutineDialog } from './Routines'
 import { AccessCard, BrowsePermissionCard } from './Access'
+import { FirstSteps } from './FirstSteps'
 import { InstallMcpCard, McpCallCard } from './Mcp'
 import { LibraryView } from './Library'
 import { DevCard } from './Dev'
@@ -384,7 +385,7 @@ function gapSeparator(previous: Message | undefined, current: Message) {
   return Date.parse(current.created_at) - Date.parse(previous.created_at) > 30 * 60 * 1000
 }
 
-export type BrowseTarget = { id: string; takeOver?: boolean }
+export type BrowseTarget = { id: string; takeOver?: boolean; app?: string }
 
 function AgentBrowserButton({ botId, onOpen }: { botId: string; onOpen: () => void }) {
   const { status } = useBrowserStatus(botId)
@@ -396,9 +397,9 @@ function AgentBrowserButton({ botId, onOpen }: { botId: string; onOpen: () => vo
   </button>
 }
 
-function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot, railOpen, voice, step, stream }: {
+function BotChat({ user, bot, team, report, onSent, browse, openCompany, pulse, onBotCreated, openBot, railOpen, voice, step, stream }: {
   voice: VoiceConfig | null; step?: string; stream?: string;
-  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; pulse: number;
+  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; openCompany: () => void; pulse: number;
   onBotCreated: (bot: Bot) => void; openBot: (id: string) => void; railOpen: boolean;
 }) {
   const [picked, setPicked] = useState(0)
@@ -809,6 +810,9 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                       ? <BrowsePermissionCard payload={message.payload} approvalId={message.approval_id}
                         report={report} onChanged={() => { void refresh(); onSent() }}
                         onOpen={() => { const { payload } = message; if (payload && 'need' in payload) browse({ id: payload.bot_id, takeOver: true }) }} />
+                    : message.payload?.action === 'first_steps'
+                      ? <div className="bubble-stack"><div className="bubble">{message.content}</div>
+                        <FirstSteps key={messages.length} bot={bot} user={user} browse={browse} openCompany={openCompany} onChanged={() => { void refresh(); onSent() }} /></div>
                     : message.payload?.action === 'delegate' && message.approval_id
                       ? <DelegationCard payload={message.payload} approvalId={message.approval_id}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
@@ -1686,7 +1690,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         if (bots === null) void loadBots().catch(report)
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
       {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
-      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={openBrowser}
+      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={openBrowser} openCompany={() => setPage('workspace')}
         onSent={refreshList} pulse={pulse + calls} voice={voice} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen}
         step={liveSteps[active]} stream={liveText[active]} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
@@ -1768,7 +1772,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     {browsers.map(entry => {
       const entryBot = availableBots.find(item => item.id === entry.id)
       return entryBot && entryBot.id !== HANNI.id ? <div key={entry.id} hidden={entry.id !== shownBrowserId}>
-        <BrowserPanel bot={entryBot} takeOver={entry.takeOver} onClose={() => closeBrowser(entry.id)} />
+        <BrowserPanel bot={entryBot} initialApp={entry.app} takeOver={entry.takeOver} onClose={() => closeBrowser(entry.id)} />
       </div> : null
     })}
   </div>

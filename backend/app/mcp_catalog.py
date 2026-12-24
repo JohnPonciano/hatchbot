@@ -101,6 +101,12 @@ def ready(app: App) -> bool:
     return app.login != "setup" or mcp_oauth.configured_client(app.id) is not None
 
 
+def token_help(service: str) -> str | None:
+    """Onde criar a chave, para as ferramentas que conectam por uma. None nas que abrem um login."""
+    app = APPS.get(service.removeprefix(PREFIX)) if service.startswith(PREFIX) else None
+    return app.token_help if app is not None and app.login == "token" else None
+
+
 def protected(app_id: str | None) -> bool:
     return app_id in APPS and APPS[app_id].protected
 
@@ -115,13 +121,13 @@ def listing(conn: Connection, owner: IntegrationOwner) -> list[dict[str, Any]]:
 
 
 def suggestions(conn: Connection, owner: IntegrationOwner) -> dict[str, str]:
-    """Ferramentas ainda não conectadas que um login resolve, para o bot pedir no chat."""
+    """Ferramentas ainda não conectadas que um login ou uma chave resolve, para o bot pedir no chat."""
     linked = {row["app"] for row in conn.execute(
         "SELECT app FROM mcp_servers WHERE company_id = %s AND user_id = %s AND app IS NOT NULL",
         (owner.company_id, owner.user_id),
     ).fetchall()}
     return {PREFIX + app.id: app.name for app in APPS.values()
-            if app.id not in linked and app.login != "token" and ready(app)}
+            if app.id not in linked and ready(app)}
 
 
 def connect(

@@ -36,12 +36,12 @@ from fastapi import (
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from starlette.requests import Request
 
 from . import (
     access,
-    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, connections, cost_guard, credits, desktop, enterprise, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
+    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, connections, cost_guard, credits, desktop, enterprise, first_steps, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
     signups, spaces,
     password_recovery,
     templates, trial, usage, voice, watch, workstation,
@@ -144,7 +144,7 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
             content={"detail": "Confira o provedor, o modelo e o formato da chave."},
         )
     if (
-        request.url.path.startswith(("/api/auth/invitations", "/api/auth/registration"))
+        request.url.path.startswith(("/api/auth/invitations", "/api/auth/registration", "/api/logins"))
         or request.url.path == "/api/login"
     ):
         return JSONResponse(
@@ -303,6 +303,8 @@ class Decision(Payload):
     option: Literal["base", "branch"] = "base"
     # Aprovação de ferramenta: só esta vez, nesta conversa ou sempre para este agente.
     scope: Literal["once", "conversation", "bot"] = "once"
+    # Chave de um servidor MCP, digitada no cartão.
+    token: Annotated[SecretStr | None, AfterValidator(mcp.clean_token)] = Field(default=None, max_length=4096)
 
 
 class RoutineInput(Payload):
@@ -1438,9 +1440,9 @@ def insert_bot(payload: BotInput, conn: Connection, user: User) -> Bot:
 
 
 @router.post("/bots", status_code=201)
-def create_bot(payload: BotInput, conn: DB, user: CurrentUser) -> Bot:
+def create_bot(payload: BotInput, conn: DB, user: CurrentUser, greet: bool = False) -> Bot:
     with conn.transaction():
-        return insert_bot(payload, conn, user)
+        return first_steps.greet(conn, insert_bot(payload, conn, user)) if greet else insert_bot(payload, conn, user)
 
 
 @router.post("/bot-suggestions/{message_id}/create", status_code=201)
@@ -1467,7 +1469,7 @@ def create_suggested_bot(
             if not row:
                 raise HTTPException(409, "Esta sugestão já foi usada.")
             return Bot(**row)
-        bot = insert_bot(payload, conn, user)
+        bot = first_steps.greet(conn, insert_bot(payload, conn, user))
         conn.execute(
             """UPDATE messages SET payload = jsonb_set(payload, '{created_bot_id}', to_jsonb(%s::text))
                WHERE id = %s""",
@@ -4324,7 +4326,7 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                 saved = mcp.save(
                     conn, IntegrationOwner(user.company_id, user.id),
                     mcp.ServerInput(name=data["name"], url=data["url"],
-                                    token_header=data.get("token_header") or "Authorization"),
+                                    token_header=data.get("token_header") or "Authorization", token=payload.token),
                     user.allow_external_ai,
                 )
             except (mcp.McpError, LookupError) as exc:
@@ -5031,14 +5033,16 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
 from .company_api import router as company_router  # noqa: E402
 from .company_cards_api import router as cards_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
+from .first_steps_api import router as first_steps_router  # noqa: E402
 from .inbox_api import router as inbox_router  # noqa: E402
 from .today_api import router as today_router  # noqa: E402
 from .trial_api import router as trial_router  # noqa: E402
 from .plugins_api import router as plugins_router  # noqa: E402
 from .push_api import router as push_router  # noqa: E402
+from .site_logins_api import router as logins_router  # noqa: E402
 from .spaces_api import router as spaces_router  # noqa: E402
 from .team_api import router as team_router  # noqa: E402
 
 for item in (router, plugins_router, files_router, company_router, cards_router, push_router, inbox_router, today_router,
-             trial_router, spaces_router, team_router):
+             trial_router, spaces_router, team_router, logins_router, first_steps_router):
     app.include_router(item)

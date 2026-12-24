@@ -76,7 +76,7 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | MemoryProposalPayload | ShowCardPayload | AccessPayload | BrowsePermissionPayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | MemoryProposalPayload | ShowCardPayload | AccessPayload | BrowsePermissionPayload | { action: 'first_steps'; bot_id: string } | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
@@ -406,13 +406,13 @@ interface AccessCardBase {
 
 export interface AccessPayload extends AccessCardBase {
   action: 'access_request'
-  service_name: string
+  service_name: string; service: string; token_help?: string | null
   why: string
 }
 
 export interface BrowsePermissionPayload extends AccessCardBase {
   action: 'browse_permission'
-  need: 'permission' | 'confirm' | 'login'
+  need: 'permission' | 'confirm' | 'login'; form?: boolean | null; retry?: boolean | null
   goal: string
   site: string
   step: string | null
@@ -1279,7 +1279,7 @@ export const api = {
     request<Array<{ id: number; tool: string; target: string; result_summary: string; bot_name: string | null; created_at: string }>>(
       '/desktop/activity', { signal }),
   saveBot: (input: BotInput, id?: string) =>
-    request<Bot>(id ? `/bots/${id}` : '/bots', { method: 'POST', body: input }),
+    request<Bot>(id ? `/bots/${id}` : '/bots?greet=true', { method: 'POST', body: input }),
   installBotSkill: (botId: string, skillId: string) =>
     request<Bot>(`/bots/${botId}/skills`, { method: 'POST', body: { skill_id: skillId } }),
   createSuggestedBot: (messageId: number, input: BotInput) =>
@@ -1287,8 +1287,8 @@ export const api = {
   browser: (id: string, signal?: AbortSignal) => request<BrowserStatus>(`/bots/${id}/browser`, { signal }),
   resetBrowser: (id: string) => request<void>(`/bots/${id}/browser/reset`, { method: 'POST' }),
   markRead: (botId?: string) => request<void>('/chat/read', { method: 'POST', body: { bot_id: botId } }),
-  decide: (id: string, decision: 'approve' | 'reject', option?: 'base' | 'branch', scope?: 'once' | 'conversation' | 'bot') =>
-    request<{ id: string; status: ApprovalStatus; connect?: GoogleProduct | `app:${string}` }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision, option: option ?? 'base', scope: scope ?? 'once' } }),
+  decide: (id: string, decision: 'approve' | 'reject', option?: 'base' | 'branch', scope?: 'once' | 'conversation' | 'bot', token?: string) =>
+    request<{ id: string; status: ApprovalStatus; connect?: GoogleProduct | `app:${string}` }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision, option: option ?? 'base', scope: scope ?? 'once', ...(token ? { token } : {}) } }),
   approvalRules: (signal?: AbortSignal) => request<ApprovalRule[]>('/approval-rules', { signal }),
   deleteApprovalRule: (id: string) => request<void>(`/approval-rules/${id}`, { method: 'DELETE' }),
   reviewMemory: (memoryId: string, approve: boolean) =>

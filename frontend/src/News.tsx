@@ -1,4 +1,4 @@
-import { BellRing, Building2, House, InboxIcon, Plug, MessageCircle, Sparkles, UsersRound, X } from 'lucide-react'
+import { BellRing, Building2, House, InboxIcon, ListChecks, LockKeyhole, Plug, MessageCircle, Sparkles, UsersRound, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { User } from './api'
 import { Modal } from './Spaces'
@@ -13,7 +13,14 @@ interface Edition { id: string; date: string; items: Item[] }
  */
 export const editions: Edition[] = [
   {
-    id: '2026-12-equipe-no-mais', date: 'Dezembro de 2026',
+    id: '2026-12-cofre', date: 'Dezembro de 2026',
+    items: [
+      { icon: ListChecks, title: 'O bot diz o que precisa', text: 'Ao nascer, ele pede na conversa o que falta para trabalhar, como o WhatsApp, a agenda ou os preços. É só tocar.' },
+      { icon: LockKeyhole, title: 'Senha fora da conversa', text: 'Quando um site pede login, aparece um cartão seguro. A senha fica criptografada, e só aquele bot a usa, só naquele site.' },
+    ],
+  },
+  {
+    id: '2026-12-equipe-no-mais', date: 'Também em dezembro',
     items: [
       { icon: UsersRound, title: 'Crie uma equipe inteira pelo +', text: 'Escolha um espaço, conte o que a equipe vai fazer e receba os bots prontos para aquele trabalho.', action: 'team', label: 'Criar equipe' },
       { icon: Building2, title: 'Produto, serviço ou os dois', text: 'Diga na ficha o que a empresa vende. Os bots falam de orçamento e horário com quem presta serviço, e de entrega e troca com quem vende produto.', action: 'card', label: 'Abrir ficha', adminOnly: true },

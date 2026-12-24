@@ -8,7 +8,7 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field, StringConstraints, model_validator
 
-from . import company, events, spaces, team_plan
+from . import company, events, first_steps, spaces, team_plan
 from .actions import post
 from .api import BOT_COLUMNS, DB, Bot, BotId, CurrentUser, Payload, SessionToken, User, conversation_for, insert_bot
 from .company_api import with_ai
@@ -143,6 +143,8 @@ def create_team(
                 "UPDATE team_installs SET bots = %s WHERE company_id = %s AND user_id = %s AND idempotency_key = %s",
                 ([bot.id for bot in bots], *install))
             welcome(conn, owner, bots, payload.goal)
+            for bot in bots:
+                first_steps.greet(conn, bot)
             activate(conn, user, dot_session, space["id"])
             events.emit(conn, user.company_id, user.id, "team_hatched", bots=len(bots))
             audit(conn, user.company_id, user.id, "space.team_created", ", ".join(bot.name for bot in bots))

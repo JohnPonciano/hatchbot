@@ -103,15 +103,17 @@ def specs(conn: Connection, owner: IntegrationOwner, bot_id: UUID | None) -> lis
     )]
 
 
-def _ask(conn: Connection, conversation_id: UUID, action: str, text: str, card: dict[str, Any],
-         resume: dict[str, Any]) -> None:
+def ask(conn: Connection, conversation_id: UUID, action: str, text: str, card: dict[str, Any],
+        resume: dict[str, Any]) -> UUID:
     """O cartão leva só o que a pessoa vê; o trabalho parado fica na aprovação."""
     card = {"action": action, "status": "review", **card}
     message_id = post(conn, conversation_id, text, card["bot_name"], "approval", card)
-    conn.execute(
-        "INSERT INTO approvals (conversation_id, message_id, action, payload) VALUES (%s, %s, %s, %s)",
+    row = conn.execute(
+        "INSERT INTO approvals (conversation_id, message_id, action, payload) VALUES (%s, %s, %s, %s) RETURNING id",
         (conversation_id, message_id, action, Jsonb({**card, "resume": resume})),
-    )
+    ).fetchone()
+    assert row is not None
+    return row["id"]
 
 
 def ask_service(
@@ -130,9 +132,9 @@ def ask_service(
             (chat_turn.message_id, chat_turn.conversation_id),
         ).fetchone()
         files = [item["id"] for item in (sent["files"] if sent else None) or []]
-        _ask(conn, chat_turn.conversation_id, "access_request", f"Preciso do {name} para continuar.", {
+        ask(conn, chat_turn.conversation_id, "access_request", f"Preciso do {name} para continuar.", {
             "bot_id": str(bot_id), "bot_name": bot_name, "service": service, "service_name": name,
-            "why": str(arguments.get("why") or "")[:300],
+            "why": str(arguments.get("why") or "")[:300], "token_help": mcp_catalog.token_help(service),
         }, turn_payload(context, steps, files, chat_turn))
     return True
 
@@ -145,13 +147,14 @@ def ask_browser(
     row = conn.execute("SELECT payload FROM agent_jobs WHERE id = %s", (job_id,)).fetchone()
     data = {key: value for key, value in ((row and row["payload"]) or {}).items() if key != "result"}
     texts = {
-        "login": f"Entre na sua conta em {request['site']} para eu continuar.",
+        "login": f"O login de {request['site']} não funcionou. Confira os dados." if request.get("retry")
+        else f"Entre na sua conta em {request['site']} para eu continuar.",
         "confirm": "Esta ação pode não ter volta. Confirma?",
         "permission": f"Posso continuar em {request['site']}?",
     }
-    _ask(conn, conversation_id, "browse_permission", texts[request["need"]], {
+    ask(conn, conversation_id, "browse_permission", texts[request["need"]], {
         "bot_id": str(bot_id), "bot_name": bot_name, "goal": goal,
-        **{key: request.get(key) for key in ("need", "site", "step", "draft")},
+        **{key: request.get(key) for key in ("need", "site", "step", "draft", "form", "retry")},
     }, {**data, "browse_checkpoint": checkpoint, "confirm": request.get("confirm"), "field": request.get("field")})
 
 
@@ -209,7 +212,7 @@ def _link(conn: Connection, owner: IntegrationOwner, bot_id: UUID, service: str)
 
 def decide(
     conn: Connection, owner: IntegrationOwner, approval: dict[str, Any], approved: bool, scope: str,
-    allow_external_ai: bool,
+    allow_external_ai: bool, *, saved_login: bool = False,
 ) -> str:
     """Aplica a escolha e devolve o trabalho para a fila. Roda na transação de quem trancou a
     aprovação; levanta sem mudar nada quando ainda falta conectar a conta."""
@@ -231,7 +234,7 @@ def decide(
     if approval["action"] == "access_request":
         _approve_service(conn, owner, approval, bot_id, bot["name"], allow_external_ai)
     else:
-        _approve_browser(conn, owner, approval, bot_id, bot["name"], scope)
+        _approve_browser(conn, owner, approval, bot_id, bot["name"], scope, saved_login)
     return "approved"
 
 
@@ -248,6 +251,10 @@ def _approve_service(
     _link(conn, owner, bot_id, data["service"])
     audit(conn, owner.company_id, owner.user_id, "bot.access_granted", f"{bot_name} · {name}")
     _set_card(conn, approval, True)
+    if not data["resume"]:
+        # Pedido da configuração inicial: não há tarefa parada para continuar.
+        post(conn, approval["conversation_id"], f"Pronto, já consigo usar o {name}.", bot_name)
+        return
     message_id = _continue_message(conn, approval["conversation_id"], f"Liberei o {name}. Pode continuar.")
     result = ToolResult(
         server=SERVER, tool=TOOL, arguments={"service": data["service"]},
@@ -262,7 +269,7 @@ def _approve_service(
 
 def _approve_browser(
     conn: Connection, owner: IntegrationOwner, approval: dict[str, Any], bot_id: UUID, bot_name: str,
-    scope: str,
+    scope: str, saved_login: bool = False,
 ) -> None:
     from .jobs import enqueue
 
@@ -284,7 +291,7 @@ def _approve_browser(
         audit(conn, owner.company_id, owner.user_id, "bot.action_allowed",
               f"{bot_name} · {data['site']} · {data.get('step') or ''}"[:300])
     _set_card(conn, approval, True, **({"scope": "bot"} if always else {}))
-    text = {"login": "Já entrei. Pode continuar.", "confirm": "Confirmo. Pode continuar."}.get(
+    text = {"login": "Preenchi o login. Pode continuar." if saved_login else "Já entrei. Pode continuar.", "confirm": "Confirmo. Pode continuar."}.get(
         need, "Pode continuar, e sempre que precisar." if always else "Pode continuar nesta tarefa.")
     resume["request_message_id"] = _continue_message(conn, approval["conversation_id"], text)
     card_id = post(conn, approval["conversation_id"], f"Continuando no navegador: {data['goal']}", bot_name,

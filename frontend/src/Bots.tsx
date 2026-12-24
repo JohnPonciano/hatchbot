@@ -8,6 +8,7 @@ import { Creature } from './Egg'
 import { LookPicker } from './Hatch'
 import { BotMcpPicker } from './Mcp'
 import { Logo } from './Plugins'
+import { SiteLogins } from './SiteLogins'
 import { loadTools, setBot } from './pluginApps'
 import type { Tool } from './pluginApps'
 import './settings.css'
@@ -317,6 +318,7 @@ export function BotSettings({ bot, saving, save, close, openIntegrations, onAuto
         {section === 'tools' && <>
           <BotToolsPanel bot={bot} openIntegrations={() => leave(openIntegrations)} />
           <BotMcpPicker botId={bot.id} botName={bot.name} />
+          <SiteLogins bot={bot} />
           <BotSystemsPanel bot={bot} />
         </>}
         {section === 'permissions' && <>
