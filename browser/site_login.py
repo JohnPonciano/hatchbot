@@ -27,6 +27,12 @@ async def visible(page: Page, selector: str) -> list[ElementHandle]:
     return [field for field in await page.query_selector_all(selector) if await field.is_visible()]
 
 
+async def screenshot(page: Page, **options: Any) -> bytes:
+    """Captura para a IA ou para a conversa, com as senhas cobertas mesmo que o site as mostre."""
+    masks = [frame.locator(f"{PASSWORD}, [data-zz-secret]") for frame in page.frames]
+    return await page.screenshot(mask=masks, mask_color="#000000", **options)
+
+
 async def fill_password(field: ElementHandle, password: str) -> None:
     # A marca esconde o valor do bot mesmo se o site trocar o campo para texto ("mostrar senha").
     await field.evaluate("el => el.setAttribute('data-zz-secret', '')")

@@ -123,7 +123,7 @@ continua sozinho depois do toque, sem a pessoa repetir o pedido (`app/access.py`
   tarefa**, **Sempre permitir** ou **Parar**. A navegação volta da mesma página, com o que já leu e os créditos já gastos.
 - **Login de um site.** O cartão tem campos de usuário e senha, e o bot entra e continua. O login fica cifrado em
   `site_logins`, com a chave de `integration-secrets`, e vale só para aquele bot e aquele endereço exato em HTTPS. A
-  senha não vai para a conversa, para a IA nem para a auditoria (`app/site_logins.py`, `browser/site_login.py`). O bot
+  senha não vai para a conversa, para a IA (nem nas capturas de tela, que cobrem o campo) nem para a auditoria (`app/site_logins.py`, `browser/site_login.py`). O bot
   tenta uma vez por tarefa; se o site recusar, pede de novo. Quem prefere, ou precisa de código por SMS, toca em
   **Entrar pelo navegador**. No computador da pessoa, só existe esse caminho. Para apagar: **Configurações do bot →
   Ferramentas → Logins guardados**.

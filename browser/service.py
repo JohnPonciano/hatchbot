@@ -512,7 +512,7 @@ async def snapshot(session: Session) -> dict[str, Any]:
                 if session.want_look:
                     session.want_look = False
                     with contextlib.suppress(PlaywrightError, TimeoutError):
-                        shot = await page.screenshot(type="jpeg", quality=55, timeout=10_000)
+                        shot = await site_login.screenshot(page, type="jpeg", quality=55, timeout=10_000)
                         result["screenshot"] = base64.b64encode(shot).decode()
                 return result
         await asyncio.sleep(1)
@@ -1422,7 +1422,8 @@ async def agent_screenshot(bot_id: UUID, x_browser_token: str | None = Header(No
         }""")
         if pixels > CAPTURE_MAX_PIXELS:
             raise HTTPException(413, "A página é grande demais para uma captura inteira.")
-        image = await page.screenshot(full_page=True, scale="css", animations="disabled", timeout=12_000)
+        image = await site_login.screenshot(
+            page, full_page=True, scale="css", animations="disabled", timeout=12_000)
     except PlaywrightError as exc:
         raise HTTPException(502, "Não consegui capturar a página inteira.") from exc
     if state.get("paused") or state.get("stopped"):

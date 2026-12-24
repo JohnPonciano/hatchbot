@@ -59,6 +59,28 @@ def test_password_on_the_next_screen():
     assert problem is None and state["password"] == "segredo-1" and "segredo-1" not in seen
 
 
+def test_screenshots_cover_a_password_the_site_shows():
+    async def scenario():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as playwright:
+            options = {"executable_path": CHROMIUM} if Path(CHROMIUM).exists() else {}
+            browser = await playwright.chromium.launch(**options)
+            page = await browser.new_page()
+            shots = []
+            for secret in ("segredo-1", "outra-senha"):
+                await page.set_content("<input id='p' type='password' style='caret-color:transparent'>")
+                await site_login.fill_password(await page.query_selector("#p"), secret)
+                await page.evaluate("() => { document.querySelector('#p').type = 'text' }")
+                shots.append((await site_login.screenshot(page), await page.screenshot()))
+            await browser.close()
+            return shots
+
+    (covered, shown), (other_covered, other_shown) = asyncio.run(scenario())
+    # Senhas diferentes: a captura comum muda, a coberta não.
+    assert shown != other_shown and covered == other_covered
+
+
 @pytest.mark.parametrize(("html", "url"), [
     (LONELY, "https://loja.example/conta"), (SIGN_UP, "https://loja.example/cadastro"),
     (FORM, "https://loja.example.golpe.net/entrar"), (FORM, "http://loja.example/entrar"),
