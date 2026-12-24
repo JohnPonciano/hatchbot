@@ -6,6 +6,7 @@ A pessoa pergunta à ZaiZai sobre leads e recebe uma tabela com o que falta no C
 
 - `chat-leads`: compara formulários e CRM e mostra os que faltam.
 - `chat-persistencia`: a conversa continua lá depois de recarregar.
+- `chat-teclado`: no celular, a tela encolhe com o teclado e volta inteira quando ele fecha.
 - `chat-isolamento`: só aparecem leads da empresa da pessoa.
 
 ## Como chegar
@@ -18,6 +19,9 @@ A pessoa pergunta à ZaiZai sobre leads e recebe uma tabela com o que falta no C
 
 - A tabela `Leads fora do CRM` traz `FORM-102` e `FORM-103`.
 - Não traz `FORM-101`, que já está no CRM, nem `FORM-2xx`, do Horizonte.
+
+`drive.cjs keyboard` simula o teclado de um iPhone que fecha sem avisar. O Chromium não tem o teclado do iOS: confira num
+aparelho quando mexer em `frontend/src/viewport.ts`.
 
 Sem jornada: anexos, voz, `Pensar`, `Buscar na web`, `Pesquisa profunda`, `Compactar`,
 `Limpar chat` e edição de mensagem.

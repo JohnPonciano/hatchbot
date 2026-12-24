@@ -60,6 +60,7 @@ import { AuthModes, ConfirmRegistration, InviteOnlyRegistration, RequestAccess, 
 import { UsageView } from './Usage'
 import { Marketplace } from './Marketplace'
 import type { SignupMode } from './CompanyRegistration'
+import { followKeyboard, mobileLayout } from './viewport'
 import { browserSubscription } from './PushSettings'
 
 const dateFormat = new Intl.DateTimeFormat('pt-BR', {
@@ -71,7 +72,6 @@ const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
 const pages = { today: 'Hoje', approvals: 'Aprovações', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Empresa', platform: 'Plataforma' }
 type Page = keyof typeof pages
-const mobileLayout = '(max-width: 760px)'
 const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 
 function pushDestination(search: string) {
@@ -1281,38 +1281,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const activeRef = useRef<string | null>(null)
   useEffect(() => { activeRef.current = active }, [active])
 
-  useEffect(() => {
-    const viewport = window.visualViewport
-    if (!viewport) return
-    // Teclado no celular: o app acompanha a área visível. No iOS o Safari ainda rola a página
-    // inteira para cima ao abrir o teclado; o app fica preso ao topo da área visível (offsetTop)
-    // e a rolagem do documento volta para zero, então nada sobe nem sai da tela.
-    const root = document.documentElement
-    function resize() {
-      if (!viewport) return
-      const mobile = matchMedia(mobileLayout).matches
-      if (mobile && viewport.scale <= 1.01) {
-        root.style.setProperty('--workspace-height', `${Math.round(viewport.height)}px`)
-        root.style.setProperty('--workspace-top', `${Math.round(viewport.offsetTop)}px`)
-        root.classList.toggle('keyboard-open', window.innerHeight - viewport.height > 120)
-        if (window.scrollY !== 0 && viewport.offsetTop === 0) window.scrollTo(0, 0)
-      } else {
-        root.style.removeProperty('--workspace-height')
-        root.style.removeProperty('--workspace-top')
-        root.classList.remove('keyboard-open')
-      }
-    }
-    resize()
-    viewport.addEventListener('resize', resize)
-    viewport.addEventListener('scroll', resize)
-    return () => {
-      viewport.removeEventListener('resize', resize)
-      viewport.removeEventListener('scroll', resize)
-      root.style.removeProperty('--workspace-height')
-      root.style.removeProperty('--workspace-top')
-      root.classList.remove('keyboard-open')
-    }
-  }, [])
+  useEffect(followKeyboard, [])
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return

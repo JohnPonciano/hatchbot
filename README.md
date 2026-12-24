@@ -97,7 +97,7 @@ Antes de abrir um PR:
 ```sh
 python3 .claude/skills/verify-dot/scripts/dot.py test
 (cd backend && ruff check app tests)
-(cd frontend && npm run lint && npm run build)
+(cd frontend && npm run lint && npm test && npm run build)
 python3 .github/ratchet.py
 ```
 
