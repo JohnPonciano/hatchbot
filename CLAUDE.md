@@ -13,7 +13,7 @@ Código, commits e interface em português.
 
 1. Use a skill `verify-dot`: suba o app, use a tela que mudou e confira o `doctor`.
 2. Rode `python3 .claude/skills/verify-dot/scripts/dot.py test`, `ruff check app tests` em
-   `backend`, e `npm run lint` e `npm run build` em `frontend`.
+   `backend`, e `npm run lint`, `npm test` e `npm run build` em `frontend`.
 3. Mudou uma tela mapeada em `verify-dot/features`? Atualize o mapa no mesmo PR.
 
 Para tarefas grandes, o plugin `pstack` oferece `/pstack:poteto-mode`.
@@ -25,6 +25,7 @@ Para tarefas grandes, o plugin `pstack` oferece `/pstack:poteto-mode`.
 | Job e turno de chat não terminam com transação aberta. Todo `SELECT` neles fica em `with conn.transaction()` | `backend/tests/conftest.py`, em todos os testes |
 | Arquivo novo tem até 800 linhas. Os que já passaram não crescem além do teto | `.github/ratchet.py` no CI |
 | Sem `useEffect` novo | `.github/ratchet.py` no CI |
+| Tela do celular volta inteira quando o teclado fecha | `frontend/tests/viewport.test.ts` no CI |
 | Sem resíduo de conflito do git | `.github/ratchet.py` no CI |
 | Nada externo é criado, enviado ou apagado sem confirmação ou autonomia ligada | testes de `agent_autonomy`, `autonomy_levels` e `flow`. Ao criar uma ação, escreva o teste dela |
 | Toda consulta filtra por `company_id` e `user_id` | nada automático: confira na revisão |
