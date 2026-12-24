@@ -7,6 +7,7 @@ import { Creature } from './Egg'
 import { categories, disconnect, loadTools, openLogin, returnedTool, saveToken, setBot } from './pluginApps'
 import type { Category, Tool } from './pluginApps'
 import { AccountApps, accountMatch } from './AccountApps'
+import { companyApi } from './companyApi'
 import { labelOf } from './readable'
 import './tools.css'
 
@@ -118,6 +119,7 @@ function ToolCard({ tool, open }: { tool: Tool; open: () => void }) {
 /** Catálogo de ferramentas da tela de Integrações. */
 export function PluginsSection({ allowExternal, returned, browse }: { allowExternal: boolean; returned: boolean; browse: (target: { id: string; app: string }) => void }) {
   const [data, setData] = useState<{ tools: Tool[]; bots: Bot[] } | null>(null)
+  const [fit, setFit] = useState<string[]>([])
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState<Category | null>(null)
@@ -125,6 +127,7 @@ export function PluginsSection({ allowExternal, returned, browse }: { allowExter
 
   useEffect(() => {
     const controller = new AbortController()
+    companyApi.tools().then(ids => { if (!controller.signal.aborted) setFit(ids) }).catch(() => undefined)
     loadTools(controller.signal).then(result => { if (!controller.signal.aborted) setData(result) })
       .catch(failure => { if (!controller.signal.aborted) setError(errorMessage(failure)) })
     return () => controller.abort()
@@ -135,7 +138,9 @@ export function PluginsSection({ allowExternal, returned, browse }: { allowExter
   const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
   const found = data.tools.filter(tool => (!category || tool.category === category) && plain(`${tool.name} ${tool.detail}`).includes(plain(search.trim())))
   const connected = found.filter(tool => tool.connected)
-  const groups = categories.map(([id, label]) => ({ id, label, tools: found.filter(tool => tool.category === id && !tool.connected).sort((one, other) => Number(other.ready) - Number(one.ready)) }))
+  // Só na lista inteira: quem filtra ou busca já sabe o que quer.
+  const suggested = category || search.trim() ? [] : fit.flatMap(id => found.filter(tool => tool.id === id && tool.ready && !tool.connected))
+  const groups = categories.map(([id, label]) => ({ id, label, tools: found.filter(tool => tool.category === id && !tool.connected && !suggested.includes(tool)).sort((one, other) => Number(other.ready) - Number(one.ready)) }))
     .filter(group => group.tools.length)
   const tool = data.tools.find(item => item.id === selected)
   const grid = (tools: Tool[]) => <ul className="tool-grid">{tools.map(item => <ToolCard key={item.id} tool={item} open={() => setSelected(item.id)} />)}</ul>
@@ -151,6 +156,7 @@ export function PluginsSection({ allowExternal, returned, browse }: { allowExter
     </div>
     {!allowExternal && <p className="tool-note">O administrador desligou as integrações externas nesta empresa.</p>}
     {!category && <AccountApps bots={data.bots} search={plain(search.trim())} browse={browse} />}
+    {suggested.length > 0 && <section className="tool-group"><h2>Sugeridas para a sua empresa</h2>{grid(suggested)}</section>}
     {connected.length > 0 && <section className="tool-group"><h2>Conectadas</h2>{grid(connected)}</section>}
     {groups.map(group => <section key={group.id} className="tool-group"><h2>{group.label}</h2>{grid(group.tools)}</section>)}
     {found.length === 0 && !accountMatch(plain(search.trim())) && <p className="template-empty">Nenhuma ferramenta com esse nome. Em Avançado você conecta qualquer servidor MCP pelo endereço.</p>}

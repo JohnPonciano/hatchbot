@@ -120,4 +120,20 @@ def test_booking_rules_are_only_for_who_books():
     assert rules in company.text(company.CompanyProfile(sells="services", booking=rules))
     shop = company.CompanyProfile(sells="products", booking=rules)
     assert rules not in company.text(shop) and "booking" not in shop.completeness["missing"]
-    assert shop.completeness["total"] == company.CompanyProfile(sells="services").completeness["total"] - 1
+    assert shop.completeness["total"] == company.CompanyProfile(sells="services").completeness["total"] - 4
+    timed = company.CompanyProfile(sells="services", visit_length="50 minutos", visit_place="both", cancel_rule="Até 24 horas antes")
+    known = company.text(timed)
+    assert "50 minutos" in known and "online ou presencial" in known and "Até 24 horas antes" in known
+    assert company.text(timed.model_copy(update={"sells": "products"})).count("\n") == 0
+
+
+def test_tools_follow_the_segment(database):  # noqa: F811
+    def tools(**card):
+        return company.suggest_tools(company.CompanyProfile(**card))
+
+    assert tools(segment="Clínica de psicologia")[:2] == ["google-agenda", "calendly"]
+    assert tools(segment="Loja de roupas")[0] == "mercadopago" and "google-agenda" not in tools(segment="Loja de roupas")
+    with client() as browser:
+        login(browser)
+        browser.put("/api/company/profile", json={"name": "Sol", "sells": "services", "segment": "Barbearia"})
+        assert browser.get("/api/company/tools").json()[0] == "google-agenda"

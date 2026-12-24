@@ -24,8 +24,6 @@ module.exports = async (dot, tag, email) => {
   await dot.shot('convidado')
   await dot.button('É esta empresa').click()
   await dot.button('Criar 3 bots').click()
-  await dot.button('Não tenho uma agora, usar um exemplo').click()
-  await dot.button('Ver resposta').click()
   await dot.button('Aprovar').click()
   await dot.button(/^WhatsApp/).click()
   await dot.page.getByRole('dialog', { name: 'Antes de conectar o WhatsApp' }).waitFor()

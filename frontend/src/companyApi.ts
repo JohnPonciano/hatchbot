@@ -3,8 +3,9 @@ import type { Bot, BotInput } from './api'
 
 /** Ficha da empresa: o que todos os bots, de todas as pessoas, sabem do negócio. */
 export type Sells = '' | 'products' | 'services' | 'both'
+export type Place = '' | 'online' | 'onsite' | 'both'
 export interface CompanyProfile {
-  name: string; sells: Sells; segment: string; about: string; hours: string; contact: string; services: string; booking: string; delivery: string; faq: string; tone: string; manager: string
+  name: string; sells: Sells; segment: string; about: string; hours: string; contact: string; services: string; visit_length: string; visit_place: Place; cancel_rule: string; booking: string; delivery: string; faq: string; tone: string; manager: string
 }
 export interface CompanyCard { profile: CompanyProfile; filled: boolean; can_edit: boolean }
 /** Uma das fichas. `id` nulo é a principal, dos bots pessoais e dos espaços sem outra escolha. */
@@ -24,6 +25,8 @@ export const companyApi = {
   removeCard: (id: string) => request<void>(`/company/profiles/${id}`, { method: 'DELETE' }),
   draftCard: (site: string, notes: string, sells: Sells) =>
     request<CompanyProfile>('/company/profile/draft', { method: 'POST', body: { site, notes, sells } }),
+  /** Ferramentas do catálogo que mais servem ao ramo, da mais útil para a menos. */
+  tools: () => request<string[]>('/company/tools'),
   team: () => request<TeamSuggestion[]>('/company/team'),
   /** A mesma `key` devolve a equipe já criada: clique duplo ou conexão que caiu não duplica. */
   createTeam: (bots: BotInput[], key: string) =>

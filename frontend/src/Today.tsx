@@ -19,7 +19,7 @@ const steps = {
   approval: { title: 'Aprove a primeira resposta', text: 'O bot escreve, você confere e aprova.' },
 }
 
-/** O dia da loja em uma tela: quem espera, o que a equipe fez e se os apps seguem conectados. */
+/** O dia do espaço aberto em uma tela: quem espera, o que a equipe fez e se os apps seguem conectados. */
 export function TodayView({ data, user, whatsappBot, refresh, openApprovals, openCompany, openBrowser, hatch }: {
   data: Today | null; user: User; whatsappBot: string | undefined; refresh: () => Promise<void>
   openApprovals: () => void; openCompany: () => void; openBrowser: (botId: string) => void; hatch: () => void
@@ -64,18 +64,17 @@ export function TodayView({ data, user, whatsappBot, refresh, openApprovals, ope
   const connections = data && data.connections.length > 0 && <>
     <h2 className="section-title">Conexões</h2>
     <ul className="today-list">{data.connections.map(item => {
-      const here = (item.space_id ?? null) === (user.space?.id ?? null)
       const working = busy === `${item.bot_id}${item.app}` || item.asked
       return <li key={`${item.bot_id}${item.app}`} className={`connection ${item.status}`}>
         <span className="today-mark">{item.status === 'connected' ? <Plug size={14} /> : <TriangleAlert size={14} />}</span>
-        <div><strong>{item.name} · {item.bot_name}{!here && ` · ${item.space ?? 'Meus bots'}`}</strong><small>{
+        <div><strong>{item.name} · {item.bot_name}</strong><small>{
           item.status === 'connected' ? `Conectado · conferido ${at(item.checked_at)}`
             : item.status === 'new' ? 'Ainda não conectado. No navegador do bot, toque em WhatsApp e leia o QR code.'
             : item.status === 'down' ? `Fora do ar desde ${clock(item.since)}. O navegador do bot não responde.`
-              : `Desconectado desde ${clock(item.since)}. ${here ? 'Entre de novo no navegador do bot.' : item.space ? `Abra o espaço ${item.space} para reconectar.` : 'Volte para Meus bots para reconectar.'}`
+              : `Desconectado desde ${clock(item.since)}. Entre de novo no navegador do bot.`
         }</small></div>
         <div className="today-actions">
-          {(item.status === 'needs_login' || item.status === 'new') && here && <button className="primary small" onClick={() => openBrowser(item.bot_id)}>{item.status === 'new' ? 'Abrir navegador' : 'Reconectar'}</button>}
+          {(item.status === 'needs_login' || item.status === 'new') && <button className="primary small" onClick={() => openBrowser(item.bot_id)}>{item.status === 'new' ? 'Abrir navegador' : 'Reconectar'}</button>}
           <button className="secondary small" disabled={working} onClick={() => void act(item, todayApi.checkNow)}><RefreshCw size={14} /> {working ? 'Conferindo…' : 'Conferir agora'}</button>
           {item.status !== 'connected' && <button className="text-button today-forget" disabled={!!busy} onClick={() => void act(item, todayApi.forget)}>Parar de acompanhar</button>}
         </div>
@@ -85,7 +84,7 @@ export function TodayView({ data, user, whatsappBot, refresh, openApprovals, ope
   </>
   return <section className="list-page today-page">
     <h1>Hoje</h1>
-    <p className="page-intro">O que espera você e o que a equipe já fez.</p>
+    <p className="page-intro">O que espera você e o que a equipe já fez{user.space ? ` em ${user.space.name}` : ''}.</p>
     {error && <p className="feedback" role="alert">{error}</p>}
     {!data ? <p className="loading" role="status">Carregando o dia…</p> : <>
       <div className="today-numbers">

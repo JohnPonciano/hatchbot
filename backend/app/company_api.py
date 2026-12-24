@@ -104,6 +104,13 @@ def suggested_team(conn: DB, user: CurrentUser) -> list[company.Suggestion]:
         return company.suggest_team(company.load(conn, user.company_id), taken)
 
 
+@router.get("/tools")
+def suggested_tools(conn: DB, user: CurrentUser) -> list[str]:
+    """Pela ficha do espaço aberto, que pode ser de outro ramo."""
+    with conn.transaction():
+        return company.suggest_tools(company.load_for(conn, user.company_id, user.id))
+
+
 class TeamInput(Payload):
     bots: Annotated[list[BotInput], Field(min_length=1, max_length=TEAM_MAX)]
     # A mesma chave devolve a equipe já criada, em vez de criar outra.

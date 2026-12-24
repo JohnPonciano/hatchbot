@@ -7,7 +7,7 @@ import type { Bot, User } from './api'
 import { useBrowserStatus } from './BrowserPanel'
 import { companyApi } from './companyApi'
 import type { CompanyProfile, Sells, TeamSuggestion } from './companyApi'
-import { CompanyFields, CompanyName, CompanySummary, SellsField, emptyCompany } from './CompanyCard'
+import { CompanyFields, CompanyName, CompanySummary, SellsField, caring, companyReady, emptyCompany } from './CompanyCard'
 import { Creature } from './Egg'
 import { ConnectApps } from './Hatch'
 
@@ -19,16 +19,24 @@ const MORNING = 'Abra o WhatsApp e me diga quem está esperando resposta e o que
   + 'Rascunhe as respostas com a ficha da empresa. Não envie nada.'
 
 const ownWords: Record<Sells, string> = {
-  '': 'Somos uma clínica de estética no centro.\nLimpeza de pele R$ 180\nSeg a sex, 9h às 18h',
+  '': 'O que vocês fazem e para quem.\nPreços, um por linha\nDias e horários',
   products: 'Vendemos roupas femininas pelo WhatsApp.\nVestido midi R$ 159\nEntrega no centro R$ 12\nSeg a sáb, 9h às 18h',
   services: 'Instalamos e limpamos ar-condicionado.\nLimpeza de split R$ 180\nInstalação sob orçamento\nSeg a sex, 8h às 18h',
   both: 'Temos um pet shop com banho e tosa.\nBanho R$ 60\nRação 10 kg R$ 149\nSeg a sáb, 9h às 18h',
 }
+const careWords = 'Somos uma clínica de psicologia no centro, presencial e online.\nSessão de 50 minutos R$ 200\nSeg a sex, 9h às 18h'
 const customerAsks: Record<Sells, string> = {
   '': 'Oi! Quanto custa e tem horário amanhã?',
   products: 'Oi! Tem no tamanho M? Quanto fica com a entrega?',
   services: 'Oi! Quanto fica o serviço e quando vocês conseguem vir?',
   both: 'Oi! Quanto custa e tem horário amanhã?',
+}
+
+/** O cliente de teste pergunta por algo que a própria empresa vende. */
+function customerAsk(card: CompanyProfile) {
+  const item = card.services.split('\n').find(line => line.includes('R$'))?.split(/\s*(?:—|–|-|:|R\$)\s*/)[0].trim().toLowerCase()
+  if (!item || item.length > 60) return customerAsks[card.sells]
+  return `Oi! Queria saber o preço de ${item}. ${card.sells === 'products' ? 'Ainda tem?' : 'Tem horário esta semana?'}`
 }
 
 const skippedKey = (user: User) => `zaizai-boas-vindas:${user.id}`
@@ -56,6 +64,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
   const [edited, setEdited] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [fixing, setFixing] = useState(false)
   const [copied, setCopied] = useState(false)
   const [visit] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`)
 
@@ -101,6 +110,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
 
   const read = () => run('read', async () => {
     setCard({ ...await companyApi.draftCard(site.trim(), notes.trim(), card.sells), name: card.name.trim() })
+    setFixing(false)
     go('card')
   })
 
@@ -114,7 +124,13 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
     const created = await companyApi.createTeam(chosen.map(item => item.bot), [visit, ...chosen.map(item => item.bot.name)].join(':'))
     setBots(created)
     onTeam(created)
+    // A primeira resposta já chega pronta: a pessoa vê o trabalho antes de conectar qualquer conta.
+    const ask = customerAsk(card)
+    setMessage(ask)
     go('reply')
+    setBusy('reply')
+    const first = created.find(bot => bot.focus === 'messages') ?? created[0]
+    setDraft((await companyApi.firstReply(first.id, ask, '')).draft)
   })
 
   const answer = () => run('reply', async () => {
@@ -170,10 +186,10 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
               value={site} onChange={event => setSite(event.target.value)} /></label>
           <label className="hatch-label"><span>Com as suas palavras <small>opcional, se colou o site</small></span>
             <textarea rows={5} maxLength={8000} value={notes} onChange={event => setNotes(event.target.value)}
-              placeholder={ownWords[card.sells]} /></label>
+              placeholder={card.sells !== 'products' && caring(card) ? careWords : ownWords[card.sells]} /></label>
           <div className="hatch-actions">
             <button className="primary" disabled={!!busy || !card.name.trim() || !(site.trim() || notes.trim())}>{busy ? 'Lendo…' : 'Preencher ficha'} <ArrowRight size={16} /></button>
-            <button type="button" className="text-button" disabled={!!busy || !card.name.trim()} onClick={() => go('card')}>Preencher à mão</button>
+            <button type="button" className="text-button" disabled={!!busy || !card.name.trim()} onClick={() => { setFixing(true); go('card') }}>Preencher à mão</button>
           </div>
         </form>}
 
@@ -187,7 +203,17 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
           </div>
         </>}
 
-        {step === 'card' && canEdit && <form onSubmit={event => { event.preventDefault(); void saveCard() }}>
+        {step === 'card' && canEdit && !fixing && companyReady(card) && <>
+          <h1>Entendi certo?</h1>
+          <p>É assim que os bots vão falar de {card.name} com os clientes.</p>
+          <CompanySummary value={card} />
+          <div className="hatch-actions">
+            <button className="primary" disabled={!!busy} onClick={() => void saveCard()}>{busy ? 'Salvando…' : 'Está certo'} <ArrowRight size={16} /></button>
+            <button type="button" className="secondary" disabled={!!busy} onClick={() => setFixing(true)}>Corrigir ou completar</button>
+          </div>
+        </>}
+
+        {step === 'card' && canEdit && (fixing || !companyReady(card)) && <form onSubmit={event => { event.preventDefault(); void saveCard() }}>
           <h1>Confira a ficha da empresa.</h1>
           <p>Os bots respondem aos clientes com isto. Corrija o que estiver errado e complete o que souber: o resto pode ficar para depois.</p>
           <CompanyFields value={card} onChange={setCard} />
@@ -215,12 +241,12 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
         </>}
 
         {step === 'reply' && lead && <form onSubmit={event => { event.preventDefault(); void answer() }}>
-          <h1>Mostre uma mensagem de cliente para {lead.name}.</h1>
-          <p>Cole uma que você recebeu de verdade. {lead.name} escreve a resposta aqui, e nada é enviado.</p>
+          <h1>Chegou um cliente de teste.</h1>
+          <p>{lead.name} já responde com os dados da sua empresa. Aprove, corrija ou troque pela mensagem de um cliente de verdade. Nada é enviado.</p>
           <label className="hatch-label">Mensagem do cliente
-            <textarea rows={3} maxLength={2000} autoFocus required value={message} placeholder={customerAsks[card.sells]}
+            <textarea rows={3} maxLength={2000} required readOnly={!!busy} value={message} placeholder={customerAsks[card.sells]}
               onChange={event => { setMessage(event.target.value); setDraft('') }} /></label>
-          {!message && <button type="button" className="text-button" onClick={() => setMessage(customerAsks[card.sells])}>Não tenho uma agora, usar um exemplo</button>}
+          {busy === 'reply' && !draft && <p className="loading" role="status">{lead.name} está escrevendo…</p>}
           {draft && <>
             <label className="hatch-label"><span>Resposta de {lead.name} <small>pode editar</small></span>
               <textarea className="welcome-draft" rows={5} maxLength={2000} value={draft} onChange={event => { setDraft(event.target.value); setEdited(true); setCopied(false) }} /></label>
@@ -249,7 +275,7 @@ function Connect({ bot, agenda, busy, run, finish }: {
   const { status } = useBrowserStatus(bot.id)
   const [daily, setDaily] = useState(false)
   return <>
-    <h1>Agora ligue {bot.name} ao trabalho de verdade.</h1>
+    <h1>Agora conecte o WhatsApp.</h1>
     <p>Cada bot tem o próprio navegador. Entre uma vez no WhatsApp e {bot.name} passa a ler as mensagens que chegam. Dá para fazer isso depois.</p>
     <ConnectApps bot={bot} />
     {agenda && <AgendaApps beforeLeaving={async () => {

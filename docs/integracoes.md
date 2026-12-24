@@ -15,6 +15,11 @@ Docs, Sheets, Slides e Tarefas usam os [servidores MCP oficiais do Google Worksp
 No topo de **Integrações → Ferramentas**. A pessoa escolhe o bot e entra uma vez no navegador dele: o WhatsApp pelo QR code,
 o Instagram pelo login. Não é uma conexão por aplicativo, então vale para aquele bot.
 
+## Sugeridas para a empresa
+
+A lista abre com até quatro ferramentas para o ramo da ficha do espaço (`company.suggest_tools`): agenda e pagamento
+para quem marca horário, pagamento e planilha para loja. É regra fixa e não gasta créditos.
+
 ## Catálogo de ferramentas
 
 Em **Integrações → Ferramentas**, a pessoa conecta 42 serviços além do Google, como Notion, Trello, Pipedrive,
