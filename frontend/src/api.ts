@@ -415,7 +415,7 @@ export interface BrowsePermissionPayload extends AccessCardBase {
   need: 'permission' | 'confirm' | 'login'; form?: boolean | null; retry?: boolean | null
   goal: string
   site: string
-  step: string | null
+  step: string | null; single?: boolean | null
   draft: string | null
   scope?: 'bot'
 }

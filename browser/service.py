@@ -24,6 +24,7 @@ import zlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -41,6 +42,7 @@ from playwright.async_api import (
 from playwright.async_api import Error as PlaywrightError
 
 import site_login
+import targets
 from egress import public_ip, start as start_egress
 
 logger = logging.getLogger("browser")
@@ -419,11 +421,14 @@ SNAPSHOT_JS = """() => {
     const raw = el.getAttribute('aria-label') || (secret ? '' : el.innerText || el.value) ||
       el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') ||
       el.getAttribute('name') || (secret ? 'senha' : '')
+    // A linha de lista em volta separa botões iguais de pessoas diferentes (`targets.FIND_JS`).
+    const row = el.closest('[role=row],[role=listitem],[role=option],[role=article],[role=treeitem],li,tr')
     index += 1
     el.setAttribute('data-zz', String(index))
     elements.push({
       index, tag: el.tagName.toLowerCase(), kind: type || el.getAttribute('role') || null,
       label: String(raw).replace(/\\s+/g, ' ').trim().slice(0, 80),
+      within: row && row !== el ? row.innerText.replace(/\\s+/g, ' ').trim().slice(0, 120) : '',
       visible: box.top >= 0 && box.bottom <= innerHeight,
       cx: Math.round((box.left + box.width / 2) / Math.max(1, innerWidth) * 1000) / 1000,
       cy: Math.round((box.top + box.height / 2) / Math.max(1, innerHeight) * 1000) / 1000,
@@ -509,6 +514,9 @@ async def snapshot(session: Session) -> dict[str, Any]:
                 if state:
                     result["app_state"] = state
                 session.last_elements = result.get("elements") or []
+                # `within` só serve para reencontrar o alvo: a IA não precisa dele.
+                result["elements"] = [{key: value for key, value in item.items() if key != "within"}
+                                      for item in session.last_elements]
                 if session.want_look:
                     session.want_look = False
                     with contextlib.suppress(PlaywrightError, TimeoutError):
@@ -566,92 +574,6 @@ async def human_move(page: Page, session: "Session", x: float, y: float) -> None
     await asyncio.sleep(random.uniform(0.09, 0.22))
 
 
-HEAL_JS = """(target) => {
-  const selector = 'a[href],button,input:not([type=hidden]),textarea,select,summary,' +
-    '[role=button],[role=link],[role=textbox],[role=tab],[role=menuitem],[role=option],' +
-    '[role=checkbox],[role=combobox],[role=searchbox],[contenteditable=""],[contenteditable=true],' +
-    '[role=listitem],[role=row],[role=gridcell],[role=treeitem],[role=article]'
-  const norm = (value) => String(value || '').replace(/\\s+/g, ' ').trim().toLowerCase()
-  const wanted = norm(target.label)
-  const head = wanted.slice(0, 30)
-  let best = null
-  let bestScore = 0
-  const consider = (el) => {
-    const box = el.getBoundingClientRect()
-    if (box.width < 2 || box.height < 2) return
-    const style = getComputedStyle(el)
-    if (style.visibility === 'hidden' || style.display === 'none' || el.disabled) return
-    const type = (el.getAttribute('type') || '').toLowerCase()
-    const secret = type === 'password' || el.hasAttribute('data-zz-secret')
-    const raw = el.getAttribute('aria-label') || (secret ? '' : el.innerText || el.value) ||
-      el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') ||
-      el.getAttribute('name') || ''
-    const label = norm(raw)
-    let score = 0
-    if (wanted && label === wanted) score = 4
-    else if (wanted && head && label.startsWith(head)) score = 3
-    else if (wanted && head && label.includes(head)) score = 2
-    else if (wanted && wanted.includes(label) && label.length >= 8) score = 1
-    if (score === 0) return
-    if (target.tag && el.tagName.toLowerCase() === target.tag) score += 0.5
-    const kind = type || el.getAttribute('role') || ''
-    if (target.kind && kind === target.kind) score += 0.5
-    const visible = box.top >= 0 && box.bottom <= innerHeight ? 0.5 : 0
-    if (score + visible > bestScore) { bestScore = score + visible; best = el }
-  }
-  const collect = (root) => {
-    for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot) collect(el.shadowRoot)
-      if (el.matches(selector)) consider(el)
-    }
-  }
-  collect(document)
-  if (!best) return false
-  for (const old of document.querySelectorAll('[data-zz="' + target.index + '"]')) {
-    if (old !== best) old.removeAttribute('data-zz')
-  }
-  best.setAttribute('data-zz', String(target.index))
-  return true
-}"""
-
-
-async def resolve_target(session: Session, page: Page, index: int):
-    """Localiza o alvo do passo autocurando pelo rótulo do snapshot (índice sozinho é frágil:
-    listas virtualizadas re-renderizam entre o snapshot e o clique)."""
-    expected = None
-    if 0 < index <= len(session.last_elements):
-        candidate = session.last_elements[index - 1]
-        if int(candidate.get("index", -1)) == index:
-            expected = candidate
-    if expected is not None:
-        with contextlib.suppress(PlaywrightError, TimeoutError):
-            await page.evaluate(HEAL_JS, {
-                "index": index,
-                "tag": str(expected.get("tag") or ""),
-                "kind": str(expected.get("kind") or ""),
-                "label": str(expected.get("label") or ""),
-            })
-    locator = page.locator(f'[data-zz="{index}"]').first
-    if await locator.count() == 0:
-        return None
-    with contextlib.suppress(PlaywrightError, TimeoutError):
-        await locator.wait_for(state="visible", timeout=5_000)
-    return locator
-
-
-async def visible_box(locator) -> dict[str, float] | None:
-    """Auto-wait à la Playwright: espera o elemento ficar visível/estável antes de agir."""
-    for _ in range(4):
-        with contextlib.suppress(PlaywrightError, TimeoutError):
-            await locator.scroll_into_view_if_needed(timeout=1_500)
-        with contextlib.suppress(PlaywrightError, TimeoutError):
-            box = await locator.bounding_box(timeout=1_500)
-            if box is not None and box["width"] >= 2 and box["height"] >= 2:
-                return box
-        await asyncio.sleep(0.3)
-    return None
-
-
 async def page_fingerprint(page: Page) -> str:
     with contextlib.suppress(PlaywrightError, TimeoutError):
         text = await page.evaluate("() => (document.body ? document.body.innerText.slice(0, 6000) : '')")
@@ -682,16 +604,10 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
             await page.goto(url, wait_until="commit", timeout=25_000)
         elif kind == "click":
             index = int(number(step.get("index"), 1, 500))
-            target = await resolve_target(session, page, index)
-            if target is None:
-                return "Não encontrei o elemento na tela."
-            box = await visible_box(target)
-            if box is None:
-                return "O elemento não está visível."
             before = await page_fingerprint(page)
-            x = box["x"] + box["width"] / 2 + random.uniform(-2, 2)
-            y = box["y"] + box["height"] / 2 + random.uniform(-2, 2)
-            await human_move(page, session, x, y)
+            target = await targets.aim(session, page, index, partial(human_move, page, session))
+            if isinstance(target, str):
+                return target
             await page.mouse.down()
             await asyncio.sleep(random.uniform(0.05, 0.12))
             await page.mouse.up()
@@ -709,22 +625,15 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
             session.want_look = True
         elif kind == "type":
             index = int(number(step.get("index"), 1, 500))
-            target = await resolve_target(session, page, index)
-            if target is None:
-                return "Não encontrei o campo na tela."
-            box = await visible_box(target)
-            if box is not None:
-                await human_move(page, session, box["x"] + box["width"] / 2,
-                                 box["y"] + box["height"] / 2)
-                await page.mouse.down()
-                await asyncio.sleep(random.uniform(0.04, 0.09))
-                await page.mouse.up()
+            target = await targets.aim(session, page, index, partial(human_move, page, session))
+            if isinstance(target, str):
+                return target
+            await page.mouse.down()
+            await asyncio.sleep(random.uniform(0.04, 0.09))
+            await page.mouse.up()
             text = str(step.get("text", ""))[:4000]
-            if len(text) > 300:
-                # Texto longo entra de uma vez (como colar), sem Enter acidental nem minutos de tecla a tecla.
-                await page.keyboard.insert_text(text)
-            else:
-                await page.keyboard.type(text, delay=random.uniform(45, 95))
+            if problem := await targets.write(page, target, text, replace=step.get("replace") is True):
+                return problem
             if step.get("submit"):
                 await asyncio.sleep(random.uniform(0.2, 0.4))
                 await page.keyboard.press("Enter")

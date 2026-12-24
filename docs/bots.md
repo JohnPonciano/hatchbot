@@ -131,6 +131,10 @@ continua sozinho depois do toque, sem a pessoa repetir o pedido (`app/access.py`
 - **Pagar e apagar.** Nenhuma permissão cobre essas ações: cada uma pede a própria confirmação.
   **Sempre permitir** muda o bot para o nível **Faz e me avisa**.
 
+**Num app de mensagem** (WhatsApp, Instagram, Messenger, Telegram, Gmail, LinkedIn, X, TikTok), a aprovação vale só para o
+texto ou o passo do cartão, uma vez. Outro texto, outra conversa ou um segundo envio pede outro cartão. Procurar uma conversa
+na busca não pede. Nos outros sites, **Permitir nesta tarefa** vale até o fim do pedido (`app/send_guard.py`).
+
 O bot só pede. Quem libera é a pessoa dona da conversa, e cada liberação fica na auditoria do
 workspace. Rotinas e tarefas em segundo plano ainda não usam estes cartões.
 
@@ -143,6 +147,10 @@ conversa aberta e sugere uma resposta para você enviar.
 Quando um site recusa o navegador da nuvem ("Access Denied", comum em portais com proteção contra
 robôs), o bot para e indica o app do computador, que usa o navegador da própria pessoa
 (`app/site_blocks.py`). O ZaiZai não disfarça o navegador para passar pela proteção.
+
+O bot só clica no que leu. Se a lista andou ou o alvo mudou entre a leitura e o clique, ele não clica e lê a página de novo.
+Ao escrever, quebra de linha nunca aperta Enter. Num app de mensagem ele troca o que havia no campo e confere o texto antes de
+enviar (`browser/targets.py`).
 
 ### Como funciona
 
