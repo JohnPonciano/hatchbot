@@ -6,10 +6,11 @@ A empresa se apresenta, recebe três bots prontos e vê um deles responder a um 
 
 - `acesso-nome`: o nome da empresa vem do cadastro e é obrigatório. Quem administra só vê `Pular por agora` e `Criar um bot do zero` depois de confirmar a ficha.
 - `acesso-vende`: produtos, serviços ou os dois. Muda os exemplos, as perguntas da ficha e a equipe.
-- `acesso-ficha`: o texto colado vira a ficha, com os preços.
+- `acesso-ficha`: o texto colado vira um resumo, `Entendi certo?`, com os preços. `Corrigir ou completar` abre os campos.
+- `acesso-agenda`: duração, online ou presencial e cancelamento têm campo próprio. Loja não vê.
 - `acesso-equipe`: os três bots nascem juntos.
 - `acesso-convidado`: quem entrou por convite lê a ficha e confirma a empresa, em vez de preencher.
-- `acesso-resposta`: o rascunho usa a ficha e, aprovado, aparece na conversa. Nada é enviado.
+- `acesso-resposta`: um cliente de teste pergunta por algo da ficha e a resposta já vem pronta. O rascunho usa a ficha e, aprovado, aparece na conversa. Nada é enviado.
 - `acesso-whatsapp`: preparo antes do QR code, aviso com `Já li o código` e `Conectado` depois da conferência. Dá para pular.
 - `acesso-agenda`: no último passo, Google Agenda, Calendly e Cal.com. Entrar abre o login do serviço e volta em Integrações, para escolher os bots. Quem vende só produtos não vê.
 

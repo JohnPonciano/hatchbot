@@ -68,12 +68,13 @@ export function InstallMcpCard({ payload, approvalId, onChanged, report }: {
   payload: InstallMcpPayload; approvalId?: string | null; onChanged: () => void; report: (error: unknown) => void;
 }) {
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null)
+  const [token, setToken] = useState('')
 
   async function decide(decision: 'approve' | 'reject') {
     if (!approvalId) return
     setBusy(decision)
     try {
-      await api.decide(approvalId, decision)
+      await api.decide(approvalId, decision, undefined, undefined, decision === 'approve' ? token.trim() : undefined)
       onChanged()
     } catch (error) {
       report(error)
@@ -99,6 +100,8 @@ export function InstallMcpCard({ payload, approvalId, onChanged, report }: {
     </dl>
     {payload.result && <ToolResult text={payload.result} failed={payload.status === 'error'} />}
     {asking ? <>
+      <label className="secret-field">Token, se o servidor exigir<input type="password" value={token} maxLength={4096} autoComplete="new-password" onChange={event => setToken(event.target.value)} />
+        <small>Fica criptografado e não aparece no chat.</small></label>
       <p className="mcp-warning"><ShieldCheck size={14} /> Instalar conecta o servidor à sua conta. As ferramentas dele de leitura rodam direto; as que alteram algo pedem aprovação a cada uso.</p>
       <div className="card-actions">
         <button className="primary small" disabled={!!busy} onClick={() => void decide('approve')}><Check size={15} /> {busy === 'approve' ? 'Instalando…' : 'Aprovar e instalar'}</button>

@@ -17,7 +17,9 @@ LABELS = {
     "hours": "Horário de atendimento",
     "contact": "Endereço e contato",
     "services": "Serviços ou produtos, com preços",
-    "booking": "Regras da agenda",
+    "visit_length": "Duração de cada atendimento",
+    "cancel_rule": "Cancelamento e remarcação",
+    "booking": "Outras regras da agenda",
     "delivery": "Entrega, pagamento e trocas",
     "faq": "Perguntas frequentes",
     "tone": "Jeito de falar com o cliente",
@@ -25,7 +27,7 @@ LABELS = {
 }
 LIMITS = {
     "segment": 80, "about": 600, "hours": 300, "contact": 400, "services": 3000,
-    "booking": 800, "delivery": 800, "faq": 3000, "tone": 300, "manager": 200,
+    "visit_length": 100, "cancel_rule": 200, "booking": 800, "delivery": 800, "faq": 3000, "tone": 300, "manager": 200,
 }
 Sells = Literal["", "products", "services", "both"]
 SELLS = {
@@ -35,7 +37,11 @@ SELLS = {
 }
 # Quem só presta serviço não tem entrega nem troca: o mesmo campo guarda outra coisa.
 SERVICE_LABELS = {"services": "Serviços, com preços", "delivery": "Onde atende e pagamento"}
-COLUMNS = ", ".join(("sells", *LABELS))
+Place = Literal["", "online", "onsite", "both"]
+PLACES = {"online": "online", "onsite": "presencial", "both": "online ou presencial. Pergunte qual o cliente prefere antes de marcar"}
+# Loja não marca horário: nada disto aparece para ela.
+BOOKING = ("visit_length", "visit_place", "cancel_rule", "booking")
+COLUMNS = ", ".join(("sells", "visit_place", *LABELS))
 SOURCE_LIMIT = 8000
 
 
@@ -49,6 +55,9 @@ class CompanyProfile(BaseModel):
     hours: Annotated[str, Field(max_length=LIMITS["hours"])] = ""
     contact: Annotated[str, Field(max_length=LIMITS["contact"])] = ""
     services: Annotated[str, Field(max_length=LIMITS["services"])] = ""
+    visit_length: Annotated[str, Field(max_length=LIMITS["visit_length"])] = ""
+    visit_place: Place = ""
+    cancel_rule: Annotated[str, Field(max_length=LIMITS["cancel_rule"])] = ""
     booking: Annotated[str, Field(max_length=LIMITS["booking"])] = ""
     delivery: Annotated[str, Field(max_length=LIMITS["delivery"])] = ""
     faq: Annotated[str, Field(max_length=LIMITS["faq"])] = ""
@@ -66,8 +75,7 @@ class CompanyProfile(BaseModel):
 
     @property
     def completeness(self) -> dict[str, int | list[str]]:
-        # Loja não marca horário: o campo da agenda não aparece para ela.
-        values = self.model_dump(exclude={"name", "booking"} if self.sells == "products" else {"name"})
+        values = self.model_dump(exclude={"name", *BOOKING} if self.sells == "products" else {"name"})
         missing = [key for key, value in values.items() if not value]
         return {"filled": len(values) - len(missing), "total": len(values), "missing": missing}
 
@@ -114,8 +122,10 @@ def text(profile: CompanyProfile) -> str:
     values = profile.model_dump()
     labels = LABELS | (SERVICE_LABELS if profile.sells == "services" else {})
     if profile.sells == "products":
-        labels.pop("booking")
+        labels = {key: label for key, label in labels.items() if key not in BOOKING}
     lines = [f"{label}: {values[key]}" for key, label in labels.items() if values[key]]
+    if profile.visit_place and profile.sells != "products":
+        lines.append(f"Como é o atendimento: {PLACES[profile.visit_place]}.")
     if profile.sells:
         lines.insert(0, f"O que a empresa vende: {SELLS[profile.sells]}.")
     if not (profile.sells or profile.segment or profile.about or profile.services):
@@ -128,11 +138,13 @@ def text(profile: CompanyProfile) -> str:
 EXTRACT_PROMPT = f"""Você preenche a ficha de uma pequena ou média empresa brasileira a partir do
 site dela e do que a pessoa escreveu. Os bots da empresa vão atender clientes com esta ficha.
 Responda somente com um objeto JSON com estes campos, todos texto, em português brasileiro:
-{{"sells":"","segment":"","about":"","hours":"","contact":"","services":"","booking":"","delivery":"","faq":"","tone":"","manager":""}}
+{{"sells":"","segment":"","about":"","hours":"","contact":"","services":"","visit_length":"","visit_place":"","cancel_rule":"","booking":"","delivery":"","faq":"","tone":"","manager":""}}
 sells: products se vende produtos, services se presta serviços, both se faz os dois. segment: o ramo em até 6 palavras. about: o que a empresa faz, em até 3 frases.
 hours: dias e horários. contact: endereço, telefone e outros canais.
 services: um serviço ou produto por linha, com o preço depois de um travessão quando ele aparecer.
-booking: como marcar horário: duração, intervalo, antecedência, regra de cancelamento, fuso, online ou presencial.
+visit_length: quanto dura cada atendimento. visit_place: online, onsite se é presencial, both se faz os dois.
+cancel_rule: até quando dá para cancelar ou remarcar e o que é cobrado.
+booking: outras regras para marcar horário: intervalo, antecedência, fuso.
 delivery: para produtos, áreas, prazo e preço de entrega e regra de troca; para serviços, onde
 atende. Nos dois casos, formas de pagamento.
 faq: perguntas e respostas que estejam no texto, uma por linha. tone: como a empresa fala.
@@ -194,7 +206,9 @@ def read_card(provider: LLMProvider, source: str, sells: Sells) -> CompanyProfil
         if not isinstance(data, dict):
             raise ValueError
         fields = {key: as_text(data.get(key))[:limit] for key, limit in LIMITS.items()}
-        return CompanyProfile(**fields, sells=data["sells"] if data.get("sells") in get_args(Sells) else "")
+        return CompanyProfile(
+            **fields, sells=data["sells"] if data.get("sells") in get_args(Sells) else "",
+            visit_place=data["visit_place"] if data.get("visit_place") in get_args(Place) else "")
     except (ValueError, ValidationError) as exc:
         raise ProviderError("A IA não conseguiu montar a ficha. Tente de novo ou preencha à mão.") from exc
 
@@ -346,3 +360,20 @@ def ready_team(profile: CompanyProfile) -> dict[str, Suggestion]:
 def suggest_team(profile: CompanyProfile, taken: set[str]) -> list[Suggestion]:
     """Três papéis para o ramo, mais um opcional. Regra fixa: igual para todos e sem gastar créditos."""
     return [item for item in list(ready_team(profile).values())[:4] if item.bot.name.casefold() not in taken]
+
+
+# Usadas pelo navegador do bot (browser.APPS): não têm conexão por aplicativo.
+SHOPS = ("nuvemshop", "mercadolivre")
+
+
+def suggest_tools(profile: CompanyProfile) -> list[str]:
+    """As ferramentas do catálogo que mais servem ao ramo, na ordem em que a tela mostra."""
+    sells = trade(profile)
+    if sells == "products":
+        return [*SHOPS, "mercadopago", "google-sheets", "google-gmail"]
+    shops = SHOPS if sells == "both" else ()
+    if sells and (is_health(profile) or is_booked(profile)):
+        return ["google-agenda", "calendly", "calcom", "mercadopago", *shops]
+    if sells:
+        return ["google-agenda", "google-gmail", "google-sheets", "mercadopago", *shops]
+    return ["google-agenda", "google-gmail", "google-sheets"]

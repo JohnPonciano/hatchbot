@@ -267,7 +267,7 @@ const tabs = [
   { id: 'advanced', label: 'Avançado', icon: Cable },
 ] as const
 
-export function IntegrationsView({ onExpired, googleReturn, googleReason }: { onExpired: () => void; googleReturn: string | null; googleReason?: string | null }) {
+export function IntegrationsView({ onExpired, googleReturn, googleReason, browse }: { onExpired: () => void; browse: (target: { id: string; app: string }) => void; googleReturn: string | null; googleReason?: string | null }) {
   const [tab, setTab] = useState<typeof tabs[number]['id']>('tools')
   const [active, setActive] = useState<IntegrationStatus | null>(null)
   const [allowExternal, setAllowExternal] = useState<boolean | null>(null)
@@ -305,7 +305,7 @@ export function IntegrationsView({ onExpired, googleReturn, googleReason }: { on
     }}>Tentar novamente</button></div>}
     {tab === 'tools' && <>
       {googleReturn === 'failed' && <p className="feedback" role="alert">{(googleReason && FAILURES[googleReason]) || 'Não foi possível concluir a conexão. Tente de novo.'}</p>}
-      <PluginsSection allowExternal={allowExternal !== false} returned={googleReturn === 'connected'} />
+      <PluginsSection allowExternal={allowExternal !== false} returned={googleReturn === 'connected'} browse={browse} />
     </>}
     {tab === 'model' && <>
       <p className="page-intro">Escolha qual API de IA responde no chat e nos seus bots.</p>

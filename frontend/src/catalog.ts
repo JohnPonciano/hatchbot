@@ -120,8 +120,8 @@ export const skillHints: Record<string, string> = {
 
 /** O que cada nível de autonomia faz sozinho. Pagar e apagar pedem confirmação em todos. */
 export const autonomyLevels: Record<AutonomyLevel, { label: string; hint: string }> = {
-  ask: { label: 'Pergunta antes', hint: 'Lê e pesquisa sozinho. Para enviar, alterar ou publicar, mostra um cartão e espera o seu toque.' },
-  notify: { label: 'Faz e me avisa', hint: 'Envia e altera sozinho e conta no chat o que fez. Só pergunta antes de publicar código.' },
-  full: { label: 'Faz tudo', hint: 'Envia, altera e publica sozinho, sem aviso a cada ação.' },
+  ask: { label: 'Pergunta antes', hint: 'Lê e pesquisa por conta própria. Para enviar, alterar ou publicar, mostra um cartão e espera o seu toque.' },
+  notify: { label: 'Faz e me avisa', hint: 'Envia e altera por conta própria e conta no chat o que fez. Só pergunta antes de publicar código.' },
+  full: { label: 'Faz tudo', hint: 'Envia, altera e publica por conta própria, sem aviso a cada ação.' },
 }
 export const autonomyOptions: AutonomyLevel[] = ['ask', 'notify', 'full']

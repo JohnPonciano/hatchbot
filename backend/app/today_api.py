@@ -10,7 +10,7 @@ from .api import DB, CurrentUser, User
 from .computer import label
 from .db import Connection
 
-# Em spaces.PERSONAL: o painel é da pessoa e junta os espaços dela.
+# As conexões são da pessoa (spaces.PERSONAL). O painel é só do espaço aberto.
 router = APIRouter(prefix="/api")
 ESSENTIAL = ("services", "hours", "delivery")
 
@@ -83,19 +83,21 @@ def forget(bot_id: UUID, app: str, conn: DB, user: CurrentUser) -> Response:
 def today(conn: DB, user: CurrentUser) -> dict:
     with conn.transaction():
         done = conn.execute(
-            f"""SELECT count(*) FILTER (WHERE c.type IN ('draft_approved', 'draft_edited') AND c.today) AS approved,
+            """SELECT count(*) FILTER (WHERE c.type IN ('draft_approved', 'draft_edited') AND c.today) AS approved,
                        count(*) FILTER (WHERE c.type = 'draft_edited' AND c.today) AS edited,
                        coalesce(bool_or(c.type IN ('draft_approved', 'draft_edited')), false) AS ever
                 FROM (SELECT type, user_id, company_id, (created_at AT TIME ZONE %(tz)s)::date
                              = (clock_timestamp() AT TIME ZONE %(tz)s)::date AS today FROM product_events
                       WHERE company_id = %(company)s) c
-                WHERE {inbox.OWNERS}""",
+                WHERE c.user_id = %(person)s""",
             {**scope(user), "tz": usage.TIMEZONE},
         ).fetchone()
         assert done is not None
-        connections = connections_of(conn, user)
-        pending = len(inbox.pending(conn, user.company_id, user.id))
-        card = company.load(conn, user.company_id).model_dump()
+        # Em "Meus bots", a pessoa também alcança os espaços dela: aqui ficam de fora.
+        here = user.space["id"] if user.space else None
+        connections = [row for row in connections_of(conn, user) if (str(row["space_id"]) if row["space_id"] else None) == here]
+        pending = sum(1 for item in inbox.pending(conn, user.company_id, user.id) if user.space or item.space is None)
+        card = company.load_for(conn, user.company_id, user.id).model_dump()
     counted = [row for row in connections if row["app"] == "whatsapp" and row["status"] == "connected"
                and row["waiting"] is not None]
     return {
@@ -109,7 +111,7 @@ def today(conn: DB, user: CurrentUser) -> dict:
         "connections": connections,
         "checklist": [
             {"id": "company", "done": all(card[key] for key in ESSENTIAL)},
-            {"id": "whatsapp", "done": any(row["app"] == "whatsapp" and row["status"] != "new" for row in connections)},
+            {"id": "whatsapp", "done": any(row["app"] == "whatsapp" and row["status"] == "connected" for row in connections)},
             {"id": "approval", "done": done["ever"]},
         ],
     }

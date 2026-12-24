@@ -40,6 +40,7 @@ from playwright.async_api import (
 )
 from playwright.async_api import Error as PlaywrightError
 
+import site_login
 from egress import public_ip, start as start_egress
 
 logger = logging.getLogger("browser")
@@ -414,7 +415,7 @@ SNAPSHOT_JS = """() => {
     const style = getComputedStyle(el)
     if (style.visibility === 'hidden' || style.display === 'none' || el.disabled) continue
     const type = (el.getAttribute('type') || '').toLowerCase()
-    const secret = type === 'password'
+    const secret = type === 'password' || el.hasAttribute('data-zz-secret')
     const raw = el.getAttribute('aria-label') || (secret ? '' : el.innerText || el.value) ||
       el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') ||
       el.getAttribute('name') || (secret ? 'senha' : '')
@@ -511,7 +512,7 @@ async def snapshot(session: Session) -> dict[str, Any]:
                 if session.want_look:
                     session.want_look = False
                     with contextlib.suppress(PlaywrightError, TimeoutError):
-                        shot = await page.screenshot(type="jpeg", quality=55, timeout=10_000)
+                        shot = await site_login.screenshot(page, type="jpeg", quality=55, timeout=10_000)
                         result["screenshot"] = base64.b64encode(shot).decode()
                 return result
         await asyncio.sleep(1)
@@ -581,7 +582,7 @@ HEAL_JS = """(target) => {
     const style = getComputedStyle(el)
     if (style.visibility === 'hidden' || style.display === 'none' || el.disabled) return
     const type = (el.getAttribute('type') || '').toLowerCase()
-    const secret = type === 'password'
+    const secret = type === 'password' || el.hasAttribute('data-zz-secret')
     const raw = el.getAttribute('aria-label') || (secret ? '' : el.innerText || el.value) ||
       el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') ||
       el.getAttribute('name') || ''
@@ -741,6 +742,9 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
             for part in (0.5, 0.3, 0.2):
                 await page.mouse.wheel(0, total * part)
                 await asyncio.sleep(random.uniform(0.12, 0.3))
+        elif kind == "login":
+            if problem := await site_login.login(page, step):
+                return problem
         elif kind == "wait":
             await asyncio.sleep(random.uniform(1.5, 2.5))
         else:
@@ -1418,7 +1422,8 @@ async def agent_screenshot(bot_id: UUID, x_browser_token: str | None = Header(No
         }""")
         if pixels > CAPTURE_MAX_PIXELS:
             raise HTTPException(413, "A página é grande demais para uma captura inteira.")
-        image = await page.screenshot(full_page=True, scale="css", animations="disabled", timeout=12_000)
+        image = await site_login.screenshot(
+            page, full_page=True, scale="css", animations="disabled", timeout=12_000)
     except PlaywrightError as exc:
         raise HTTPException(502, "Não consegui capturar a página inteira.") from exc
     if state.get("paused") or state.get("stopped"):

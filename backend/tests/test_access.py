@@ -177,7 +177,7 @@ def test_mcp_server_is_linked_to_this_bot_only(database, monkeypatch):  # noqa: 
     with database() as conn:
         # Sem nada conectado, o bot já pode oferecer o catálogo; o que exige cadastro prévio fica de fora.
         offered = access.missing(conn, owner, UUID(bot_id))
-        assert offered["app:notion"] == "Notion" and "app:slack" not in offered and "app:github" not in offered
+        assert offered["app:notion"] == "Notion" and "app:slack" not in offered and offered["app:github"] == "GitHub"
         server = conn.execute(
             """INSERT INTO mcp_servers (company_id, user_id, name, url, tools)
                VALUES (%s, %s, 'Loja', 'https://loja.example/mcp', '[]') RETURNING id""", (company, user),

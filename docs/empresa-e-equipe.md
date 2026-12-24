@@ -5,9 +5,9 @@
 Quem entra sem nenhum bot passa por cinco etapas, e pode pular a qualquer momento:
 
 1. **Empresa**: cola o site ou descreve o negócio. A IA preenche só o que está escrito.
-2. **Ficha**: confere e corrige.
+2. **Ficha**: lê o que o ZaiZai entendeu e confirma, corrige ou completa.
 3. **Equipe**: três bots escolhidos pelo ramo, criados todos de uma vez ou nenhum. Clique duplo ou conexão que cai no meio não cria a equipe duas vezes.
-4. **Primeira resposta**: cola a mensagem de um cliente e vê o rascunho. Nada é enviado.
+4. **Primeira resposta**: um cliente de teste pergunta por algo da ficha, e a resposta já aparece pronta. Dá para trocar pela mensagem de um cliente de verdade. Nada é enviado.
 5. **Conectar**: WhatsApp e, se quiser, um resumo diário às 8h. Antes do QR code, o app explica qual número usar, o que ter na mão e o que a IA lê. Dá para deixar para depois.
 
 Quem não administra a empresa começa lendo a ficha e confirma que é a empresa certa. Um cliente com outra empresa precisa
@@ -62,7 +62,7 @@ O código está em `backend/app/team_plan.py` (sugestão) e `backend/app/team_ap
 
 ## Ficha da empresa
 
-O que vende, ramo, descrição, horários, regras da agenda (duração, intervalo, antecedência, online ou presencial), contato, serviços e preços, entrega e pagamento, dúvidas, jeito de falar
+O que vende, ramo, descrição, horários, agenda (duração, online ou presencial e cancelamento em campos próprios, e outras regras em texto), contato, serviços e preços, entrega e pagamento, dúvidas, jeito de falar
 e quem resolve o que o bot não sabe. A tela mostra quantos campos já têm resposta. Fica em **Empresa → Fichas da empresa**, no menu da conta. Todos leem, só administradores mudam.
 
 O que a empresa vende é a primeira linha que todo bot lê, também os que a pessoa criou sozinha. Com só serviços, eles

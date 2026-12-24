@@ -134,7 +134,9 @@ def discover(server_url: str) -> dict[str, Any]:
     meta: dict[str, Any] = {}
     openid = issuer.rstrip("/") + "/.well-known/openid-configuration"
     for url in [*_well_known(issuer, "oauth-authorization-server"),
-                *_well_known(issuer, "openid-configuration"), openid]:
+                *_well_known(issuer, "openid-configuration"), openid,
+                # A Omie só responde com a barra no fim, e aqui não se segue redirecionamento.
+                issuer.rstrip("/") + "/.well-known/oauth-authorization-server/"]:
         found = _document(url)
         if found and str(found.get("issuer") or "").rstrip("/") == issuer.rstrip("/"):
             meta = found

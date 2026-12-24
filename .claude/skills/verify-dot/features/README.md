@@ -21,17 +21,17 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 | Primeiro acesso | entrar sem ter bots | [Primeiro acesso](welcome.md) |
 | Espaços e Novidades | menu da conta | [Espaços de trabalho](spaces.md) |
 | Conversa com a ZaiZai | tela inicial depois de entrar | [Perguntar no chat](chat.md) |
-| Hoje | menu da conta; tela inicial de quem montou a equipe pronta | [Painel Hoje](today.md) |
+| Hoje | lateral; tela inicial de quem montou a equipe pronta | [Painel Hoje](today.md) |
 | Teste e pagamento | faixa no topo, ou sozinha quando o teste acaba | [Fim do teste](trial.md) |
-| Aprovações | menu da conta | [Caixa de aprovações](approvals.md) |
-| Tarefas | menu da conta → `Tarefas` | [Agendar uma checagem](tasks.md) |
+| Aprovações | lateral | [Caixa de aprovações](approvals.md) |
+| Tarefas | lateral | [Agendar uma checagem](tasks.md) |
 | Criação de bot | `Chocar novo bot`, o `+` da lateral → `Um bot` | [Criar um bot](bot.md) |
 | Criação de equipe | `+` da lateral → `Uma equipe` | [Criar uma equipe](team.md) |
 | Configurações do bot | nome do bot, no topo da conversa | [Configurar um bot](settings.md) |
 | Subagentes | conversa de um bot | [Dividir uma pesquisa](subagents.md) |
 | Pedido de acesso | conversa de um bot | [Conectar e autorizar no chat](access.md) |
 | Arquivos | arquivo da conversa ou da Biblioteca | [Painel lateral](files.md) |
-| Integrações | menu da conta | [Conectar ferramentas](integrations.md) |
+| Integrações | lateral | [Conectar ferramentas](integrations.md) |
 | Navegador do bot | conversa do bot → `Abrir navegador` | [Modo agente](agent.md) |
 | Perfil, Marketplace, Biblioteca, Notificações, Vigias, Uso e limites | menu da conta | sem mapa |
 | Empresa: ficha, convites e plano | menu da conta, só administrador | sem mapa |

@@ -181,3 +181,22 @@
 .agenda-apps .tool-logo { width: 32px; height: 32px; margin-bottom: 4px; border-radius: 9px; }
 .agenda-apps .tool-logo img { width: 18px; height: 18px; }
 .agenda-apps .hatch-app:disabled { opacity: 1; }
+/* Cartões que recebem senha ou chave, e os primeiros passos do bot. */
+.secret-form { display: grid; gap: 10px; }
+.secret-form label, .secret-field { display: grid; gap: 6px; font-size: .86rem; font-weight: 500; }
+.secret-field small { color: var(--muted); font-weight: 400; }
+.site-login { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.first-steps { display: grid; gap: 12px; }
+.first-steps > div { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.first-steps > div > svg { color: var(--muted); }
+.first-steps > div.done > svg { color: #7fd39a; }
+.first-steps > div p { display: grid; gap: 2px; margin: 0; }
+.first-steps > div span { color: var(--muted); font-size: .84rem; }
+.first-steps > .card-summary { margin: 0; }
+@media (max-width: 560px) {
+  .first-steps > div { align-items: start; }
+  .first-steps > div .card-actions { grid-column: 2 / -1; }
+}
+.account-bot { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 4px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.account-bot:hover { color: var(--text); background: #ffffff0a; }
+.account-bot small { margin-left: auto; color: #7fd39a; }

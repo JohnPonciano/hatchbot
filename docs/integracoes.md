@@ -10,19 +10,34 @@ Os escopos solicitados são `openid`, `email`, `gmail.modify`, `gmail.compose`, 
 
 Docs, Sheets, Slides e Tarefas usam os [servidores MCP oficiais do Google Workspace](https://developers.google.com/workspace/guides/configure-mcp-servers) (`docsmcp`, `sheetsmcp`, `slidesmcp` e `tasksmcp` em `googleapis.com/mcp/v1`) com o mesmo login: o token de acesso da pessoa vai no cabeçalho `Authorization` de cada chamada `tools/call` e nunca entra no contexto do modelo. Para habilitar, ative no mesmo projeto do Google Cloud as APIs **Google Docs**, **Google Sheets**, **Google Slides** e **Google Tasks** e também os serviços MCP correspondentes (`docsmcp.googleapis.com`, `sheetsmcp.googleapis.com`, `slidesmcp.googleapis.com` e `tasksmcp.googleapis.com`). Docs, Sheets e Slides aceitam o escopo `drive` já concedido; Tarefas pede o escopo `tasks`, então quem conectou antes precisa reconectar uma vez. As ferramentas são fixas e estreitas (ler documento, trocar ou acrescentar texto, ler e escrever intervalos de planilha, ler e trocar texto em slides, listar, criar e concluir tarefas); ficam atrás de `search_tools` para não lotar o prompt, e as alterações também seguem o nível de autonomia.
 
+## WhatsApp e Instagram
+
+No topo de **Integrações → Ferramentas**. A pessoa escolhe o bot e entra uma vez no navegador dele: o WhatsApp pelo QR code,
+o Instagram pelo login. Não é uma conexão por aplicativo, então vale para aquele bot.
+
+Quem vende produtos vê também **Nuvemshop** e **Mercado Livre**, do mesmo jeito: a pessoa entra pelo navegador do bot. O app
+não confere se essas contas seguem conectadas, e o Mercado Livre pode pedir uma verificação no primeiro acesso.
+
+## Sugeridas para a empresa
+
+A lista abre com as ferramentas do ramo da ficha do espaço (`company.suggest_tools`): agenda e pagamento
+para quem marca horário, pagamento e planilha para loja. É regra fixa e não gasta créditos.
+
 ## Catálogo de ferramentas
 
-Em **Integrações → Ferramentas**, a pessoa conecta 26 serviços além do Google, como Notion, Linear, Jira,
-Todoist, Canva, Stripe e Mercado Pago. O login usa o MCP oficial de cada serviço com OAuth 2.1 e PKCE: o ZaiZai
+Em **Integrações → Ferramentas**, a pessoa conecta 42 serviços além do Google, como Notion, Trello, Pipedrive,
+Omie, Brevo, Zapier, Canva e Mercado Pago. O login usa o MCP oficial de cada serviço com OAuth 2.1 e PKCE: o ZaiZai
 se registra sozinho, guarda o token criptografado e o renova. Depois, a pessoa escolhe os bots.
 
 - **GitHub** usa um token de acesso colado na tela.
 - **Slack, HubSpot, Asana e Zoom** exigem um aplicativo cadastrado antes. Crie o aplicativo no painel do serviço, com
   o retorno `https://SEU-DOMINIO/api/plugins/apps/callback`, e preencha `MCP_OAUTH_<SERVIÇO>_CLIENT_ID` e
   `MCP_OAUTH_<SERVIÇO>_CLIENT_SECRET`.
-- Em **Mercado Pago, Stripe, PayPal e Supabase**, alterar algo sempre pede aprovação, em qualquer nível de autonomia.
+- **Zapier** só oferece as ações que a pessoa liberar na conta dela.
+- Em **Mercado Pago, Stripe, PayPal, Omie e Supabase**, alterar algo sempre pede aprovação, em qualquer nível de autonomia.
 
-Os serviços ficam em `backend/app/mcp_catalog.py`.
+Os serviços ficam em `backend/app/mcp_catalog.py`. Só entra como `auto` o servidor oficial que publica o registro
+automático (`registration_endpoint` ou `client_id_metadata_document_supported`): confira com `mcp_oauth.discover(url)`.
 
 ## Outros servidores MCP
 

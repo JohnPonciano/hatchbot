@@ -5,7 +5,7 @@
    drive.cjs login bot               só as indicadas
    drive.cjs run caminho/passos.cjs  um roteiro seu: module.exports = async (dot) => { ... }
 */
-const { arrive, companyStep, needsName, secondCard } = require('./arrive.cjs')
+const { arrive, companyStep, needsName, confirmCard, shopCards, testCustomer, secondCard } = require('./arrive.cjs')
 const { chromium } = require('playwright')
 const { execFileSync } = require('node:child_process')
 const { mkdirSync, rmSync, writeFileSync } = require('node:fs')
@@ -61,6 +61,7 @@ async function session(context, name) {
       await log.getByText(text).last().waitFor()
     },
     async menu(name) {
+      if (['Hoje', 'Aprovações', 'Tarefas', 'Integrações'].includes(name)) return page.getByRole('navigation', { name: 'Principal' }).getByRole('button', { name }).click()
       await page.locator('button.rail-user').click()
       await page.getByRole('menuitem', { name }).click()
     },
@@ -86,7 +87,7 @@ async function session(context, name) {
 
 const unique = prefix => `${prefix}${Date.now().toString(36).slice(-5)}`
 
-const journeys = {
+const journeys = { start: require('./start.cjs'),
   async login(dot) {
     await dot.page.goto(dot.base)
     await dot.page.getByRole('textbox', { name: 'E-mail' }).fill('bruno@demo.local')
@@ -140,15 +141,12 @@ const journeys = {
       .fill('Somos uma clínica de estética no centro.\nLimpeza de pele R$ 180\nPeeling R$ 250\nSeg a sex, 9h às 18h')
     await dot.shot('empresa')
     await dot.button('Preencher ficha').click()
-    const services = dot.page.getByRole('textbox', { name: /Serviços, com preço/ })
-    await services.waitFor()
-    dot.check((await services.inputValue()).includes('R$ 180'), 'a ficha não trouxe os preços')
-    dot.check(await dot.page.getByRole('radio', { name: 'Serviços' }).isChecked(), 'a clínica deveria sair como serviço')
-    await dot.shot('ficha')
+    await confirmCard(dot)
     await dot.button('Está certo').click()
     await dot.page.getByRole('group', { name: 'Bots da equipe' }).waitFor()
     await dot.shot('equipe')
     await dot.button('Criar 3 bots').click()
+    await testCustomer(dot)
     await dot.page.getByRole('textbox', { name: 'Mensagem do cliente' }).fill('Oi! Quanto custa o peeling?')
     await dot.button('Ver resposta').click()
     const draft = dot.page.getByRole('textbox', { name: /Resposta de Lia/ })
@@ -192,6 +190,7 @@ const journeys = {
     await dot.shot('empresa')
     await dot.page.getByRole('textbox', { name: /Com as suas palavras/ }).fill('Instalamos ar-condicionado.\nLimpeza de split R$ 180')
     await dot.button('Preencher ficha').click()
+    await dot.button('Corrigir ou completar').click()
     await dot.page.getByRole('textbox', { name: /Ramo/ }).fill('Ar-condicionado')
     await dot.page.getByRole('textbox', { name: /Onde atende e pagamento/ }).fill('Até 20 km. Pix ou cartão.')
     await dot.page.waitForTimeout(400)
@@ -245,6 +244,7 @@ const journeys = {
     await dot.page.getByText('Produtos', { exact: true }).click()
     await dot.page.getByRole('textbox', { name: /Com as suas palavras/ }).fill('Vendemos vestidos pelo WhatsApp.\nVestido midi R$ 159')
     await dot.button('Preencher ficha').click()
+    await dot.button('Corrigir ou completar').click()
     await dot.page.getByRole('textbox', { name: /Ramo/ }).fill('Moda feminina')
     await dot.button('Está certo').click()
     await dot.page.getByRole('group', { name: 'Bots da equipe' }).getByText('Bia').waitFor()
@@ -267,7 +267,10 @@ const journeys = {
     await dot.page.waitForTimeout(300)
     await dot.shot('niveis')
     await dot.page.keyboard.press('Escape')
+    await shopCards(dot)
     await dot.menu('Uso e limites')
+    await dot.page.getByText('respostas, mais ou menos').waitFor()
+    await dot.page.getByText('Ver todos os limites').click()
     await dot.page.getByText('Avançado automático no mês').waitFor()
     await dot.shot('limites')
     await dot.button('Ajustar limites').click()
@@ -439,10 +442,7 @@ const journeys = {
     await dot.page.getByLabel('4 esperando você').waitFor()
     await dot.page.waitForTimeout(400)
     await dot.shot('menu')
-    await dot.page.locator('button.rail-user').click()
-    await dot.page.waitForTimeout(300)
-    await dot.shot('menu-aberto')
-    await dot.page.getByRole('menuitem', { name: /^Aprovações/ }).click()
+    await dot.menu('Aprovações')
     const card = text => dot.page.locator('.approval-item', { hasText: text })
     await card('Maria').waitFor()
     dot.check((await dot.page.locator('.approval-item').first().innerText()).includes('Maria'), 'quem espera há mais tempo não veio primeiro')
@@ -698,7 +698,7 @@ const journeys = {
       SELECT company_id, id, 'Notion', 'https://mcp.example.test/mcp', 'notion', '[]' ${owner}`)
     await dot.menu('Integrações')
     await dot.button('Conectar Slack').click()
-    await dot.page.getByRole('dialog').getByText('MCP_OAUTH_SLACK_CLIENT_ID').waitFor()
+    await dot.page.getByRole('dialog').getByText('Ainda não disponível').waitFor()
     await dot.page.goto(`${dot.base}/?plugins=connected&app=notion`)
     const access = dot.page.getByRole('checkbox', { name: `Permitir Notion para ${name}` })
     await access.check()

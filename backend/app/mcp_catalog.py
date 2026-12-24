@@ -45,14 +45,28 @@ APPS = {app.id: app for app in (
         "https://api.fireflies.ai/mcp"),
     App("granola", "Granola", "agenda", "Consulta as anotações das suas reuniões.",
         "https://mcp.granola.ai/mcp"),
+    App("fathom", "Fathom", "agenda", "Busca resumos, transcrições e pendências das suas reuniões.",
+        "https://api.fathom.ai/mcp"),
+    App("otter", "Otter", "agenda", "Busca transcrições e resumos das suas conversas gravadas.",
+        "https://mcp.otter.ai/mcp"),
+    App("readai", "Read AI", "agenda", "Consulta resumos e transcrições das suas reuniões.",
+        "https://api.read.ai/mcp"),
+    App("tldv", "tl;dv", "agenda", "Consulta gravações, transcrições e anotações das suas reuniões.",
+        "https://mcp.tldv.io/mcp"),
     App("notion", "Notion", "docs", "Busca, lê e edita páginas e bases de dados.",
         "https://mcp.notion.com/mcp"),
     App("airtable", "Airtable", "docs", "Lê e atualiza registros das suas bases.",
         "https://mcp.airtable.com/mcp"),
+    App("typeform", "Typeform", "docs", "Cria formulários e lê as respostas.",
+        "https://api.typeform.com/mcp"),
+    App("jotform", "Jotform", "docs", "Cria formulários e lê as respostas.",
+        "https://mcp.jotform.com"),
     App("slack", "Slack", "projetos", "Busca conversas e envia mensagens nos canais.",
         "https://mcp.slack.com/mcp", "setup"),
     App("linear", "Linear", "projetos", "Cria e acompanha tarefas, projetos e ciclos.",
         "https://mcp.linear.app/mcp"),
+    App("trello", "Trello", "projetos", "Cria e atualiza cartões e consulta seus quadros.",
+        "https://mcp.trello.com/v1"),
     App("jira", "Jira e Confluence", "projetos", "Cria e atualiza tarefas do Jira e lê o Confluence.",
         "https://mcp.atlassian.com/v1/mcp"),
     App("asana", "Asana", "projetos", "Cria e acompanha tarefas e projetos.",
@@ -63,10 +77,22 @@ APPS = {app.id: app for app in (
         "https://mcp.clickup.com/mcp"),
     App("todoist", "Todoist", "projetos", "Cria, organiza e conclui suas tarefas.",
         "https://ai.todoist.net/mcp"),
+    App("zapier", "Zapier", "projetos", "Usa as ações que você liberar no Zapier, em milhares de aplicativos.",
+        "https://mcp.zapier.com/api/v1/connect"),
+    App("make", "Make", "projetos", "Roda e consulta seus cenários de automação do Make.",
+        "https://mcp.make.com"),
     App("hubspot", "HubSpot", "vendas", "Consulta contatos, empresas e negócios do CRM.",
         "https://mcp.hubspot.com", "setup"),
     App("attio", "Attio", "vendas", "Consulta e atualiza contatos e negócios do CRM.",
         "https://mcp.attio.com/mcp"),
+    App("pipedrive", "Pipedrive", "vendas", "Consulta e atualiza contatos, negócios e atividades do CRM.",
+        "https://mcp.pipedrive.ai/mcp"),
+    App("omie", "Omie", "vendas", "Consulta e registra dados do seu ERP: clientes, pedidos e financeiro.",
+        "https://api.omie.com.br/mcp", protected=True),
+    App("brevo", "Brevo", "vendas", "Cuida de contatos, listas e campanhas de e-mail.",
+        "https://mcp.brevo.com/v1/brevo/mcp"),
+    App("klaviyo", "Klaviyo", "vendas", "Consulta clientes e campanhas e prepara e-mails da loja.",
+        "https://mcp.klaviyo.com/mcp"),
     App("intercom", "Intercom", "vendas", "Busca conversas e contatos do atendimento.",
         "https://mcp.intercom.com/mcp"),
     App("mercadopago", "Mercado Pago", "vendas", "Consulta e gerencia sua conta de pagamentos.",
@@ -75,6 +101,10 @@ APPS = {app.id: app for app in (
         "https://mcp.stripe.com/", protected=True),
     App("paypal", "PayPal", "vendas", "Consulta transações e gerencia faturas.",
         "https://mcp.paypal.com/mcp", protected=True),
+    App("metricool", "Metricool", "criacao", "Agenda posts e consulta os números das suas redes sociais.",
+        "https://ai.metricool.com/mcp"),
+    App("gamma", "Gamma", "criacao", "Cria apresentações, documentos e páginas.",
+        "https://mcp.gamma.app/mcp"),
     App("canva", "Canva", "criacao", "Busca, cria e exporta designs.", "https://mcp.canva.com/mcp"),
     App("miro", "Miro", "criacao", "Lê e cria conteúdo nos seus quadros.", "https://mcp.miro.com/"),
     App("webflow", "Webflow", "criacao", "Edita páginas e conteúdo do seu site.",
@@ -101,6 +131,12 @@ def ready(app: App) -> bool:
     return app.login != "setup" or mcp_oauth.configured_client(app.id) is not None
 
 
+def token_help(service: str) -> str | None:
+    """Onde criar a chave, para as ferramentas que conectam por uma. None nas que abrem um login."""
+    app = APPS.get(service.removeprefix(PREFIX)) if service.startswith(PREFIX) else None
+    return app.token_help if app is not None and app.login == "token" else None
+
+
 def protected(app_id: str | None) -> bool:
     return app_id in APPS and APPS[app_id].protected
 
@@ -115,13 +151,13 @@ def listing(conn: Connection, owner: IntegrationOwner) -> list[dict[str, Any]]:
 
 
 def suggestions(conn: Connection, owner: IntegrationOwner) -> dict[str, str]:
-    """Ferramentas ainda não conectadas que um login resolve, para o bot pedir no chat."""
+    """Ferramentas ainda não conectadas que um login ou uma chave resolve, para o bot pedir no chat."""
     linked = {row["app"] for row in conn.execute(
         "SELECT app FROM mcp_servers WHERE company_id = %s AND user_id = %s AND app IS NOT NULL",
         (owner.company_id, owner.user_id),
     ).fetchall()}
     return {PREFIX + app.id: app.name for app in APPS.values()
-            if app.id not in linked and app.login != "token" and ready(app)}
+            if app.id not in linked and ready(app)}
 
 
 def connect(

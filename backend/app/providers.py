@@ -742,6 +742,10 @@ class Finish(Step):
     summary: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
 
 
+class Login(Step):
+    do: Literal["login"]
+
+
 class AskUser(Step):
     do: Literal["ask"]
     question: Annotated[
@@ -750,7 +754,7 @@ class AskUser(Step):
 
 
 BrowseStep = Annotated[
-    GoTo | Click | ClickAt | TypeText | Scroll | Press | Wait | Look | Finish | AskUser,
+    GoTo | Click | ClickAt | TypeText | Scroll | Press | Wait | Look | Login | Finish | AskUser,
     Field(discriminator="do"),
 ]
 step_adapter: TypeAdapter[BrowseStep] = TypeAdapter(BrowseStep)
@@ -801,7 +805,7 @@ STEP_ALIASES = {
     "open_url": "navigate", "finish": "done", "complete": "done", "final": "done", "answer": "done",
     "reply": "done", "respond": "done", "stop": "done", "question": "ask", "ask_user": "ask",
     "press": "key", "keypress": "key", "press_key": "key", "type_text": "type", "input": "type",
-    "fill": "type", "sleep": "wait", "scroll_down": "scroll", "scroll_up": "scroll",
+    "fill": "type", "sleep": "wait", "scroll_down": "scroll", "scroll_up": "scroll", "sign_in": "login",
 }
 TEXT_KEYS = ("text", "message", "content", "answer", "response", "reply")
 
@@ -888,7 +892,7 @@ def repair_action(data: dict[str, Any]) -> dict[str, Any]:
     if do == "scroll":
         direction = str(data.get("direction") or "down").lower()
         return {"do": do, "direction": "up" if direction == "up" else "down"}
-    if do == "wait":
+    if do in {"wait", "login"}:
         return {"do": do}
     return {"do": do, **data}
 
@@ -1937,8 +1941,8 @@ items com label/value/delta). Use só com números reais que você já buscou; d
 comente os destaques em texto na resposta final sem repetir a tabela inteira.
 {"action":"install_mcp","name":"Nome curto","url":"https://exemplo.com/mcp","why":"Para que ele serve"}
 quando a pessoa pedir para adicionar/instalar um servidor MCP novo (nome e URL que ela deu).
-A pessoa aprova no cartão antes de instalar; token/segredo nunca vai na proposta — se o servidor
-exigir um, peça para ela colar na tela Integrações depois de instalar. Sem URL completa, pergunte.
+A pessoa aprova no cartão antes de instalar; token/segredo nunca vai na proposta nem no chat: o
+cartão tem um campo seguro para ele. Sem URL completa, pergunte.
 {"action":"develop","goal":"Descrição completa do trabalho"} quando dev_repo estiver preenchido
 e a pessoa pedir para programar, corrigir ou implementar algo num projeto de código (código,
 scripts, páginas de um site). dev_repo é um repositório do GitHub ou a pasta de trabalho da empresa,
@@ -1959,7 +1963,8 @@ baixar. Planilha do Google ou do Sheets é xlsx. Você não edita o arquivo orig
 versão nova com as mudanças.
 {"action":"read_page","url":"https://example.org/guia"} quando a pessoa mandar um link público
 e pedir para ler ou resumir a página ou um vídeo. O resultado volta em tool_results com a fonte.
-Use browse só para páginas que exigem interação ou login e com modo agente ligado.
+Use browse só para páginas que exigem interação ou login e com modo agente ligado. Nunca peça senha ou
+token no chat: para entrar num site, use browse, que mostra um cartão seguro para o usuário e a senha.
 {"action":"builtin_tool","tool":"code_interpreter","task":"Somar as vendas por mês da planilha e
 dizer qual mês vendeu mais"} só com uma ferramenta listada em builtin_tools. O resultado volta em
 tool_results e você responde com reply (as imagens, o código e as fontes já aparecem para a

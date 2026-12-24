@@ -32,10 +32,14 @@ function Limit({ icon, label, window, note, unit = 'créditos' }: {
   </div>
 }
 
+/** Quantas respostas comuns ainda cabem neste limite. */
+function repliesLeft(status: CreditStatus, window: CreditWindow) {
+  const cost = status.tiers.find(tier => tier.id === 'equilibrado')?.per_reply || 1
+  return Math.floor(Math.max(0, window.limit - window.used) / cost)
+}
+
 /** Frase do topo: de onde está saindo o gasto agora. */
 export function modeText(status: CreditStatus) {
-  const balanced = status.tiers.find(tier => tier.id === 'equilibrado')?.per_reply ?? 1
-  const left = Math.max(0, status.month.limit - status.month.used)
   switch (status.mode) {
     case 'byok':
       return 'Você usa a sua própria chave de IA: nada sai da franquia. O extrato registra o gasto só para consulta.'
@@ -46,7 +50,7 @@ export function modeText(status: CreditStatus) {
     case 'blocked':
       return `A IA parou: ${status.reason} e o modo econômico de hoje também acabou. Ela volta quando o limite renovar ou com créditos extras.`
     default:
-      return `Dá para cerca de ${number.format(left / balanced)} respostas neste mês. Tarefas longas e o nível Avançado gastam mais.`
+      return 'Conta por respostas comuns. Tarefas longas e o nível Avançado gastam mais.'
   }
 }
 
@@ -90,12 +94,17 @@ function SettingsForm({ status, onSaved }: { status: CreditStatus; onSaved: () =
   </form>
 }
 
+function daysLeft(end: string) {
+  const days = Math.ceil((new Date(end).getTime() - Date.now()) / 86400000)
+  return days <= 0 ? 'acabou' : days === 1 ? 'falta 1 dia' : `faltam ${days} dias`
+}
+
 /** Em qual plano a empresa está e até quando vai o teste, para qualquer pessoa. */
 function PlanLine({ user, plan, openPlan }: { user: User; plan: string | undefined; openPlan: () => void }) {
   if (!plan) return null
   const trial = user.plan_status === 'trial' && user.trial_ends_at
   return <p className="plan-line"><strong>Plano {plan}</strong>
-    {trial && <span>Teste grátis até {date.format(new Date(trial))}</span>}
+    {trial && <span>Teste grátis até {date.format(new Date(trial))} · {daysLeft(trial)}</span>}
     {user.plan_status === 'past_due' && <span>Pagamento atrasado</span>}
     {user.role === 'admin' && user.plan_status !== 'active' && <button type="button" className="text-button" onClick={openPlan}>Ver pagamento</button>}
   </p>
@@ -146,12 +155,16 @@ export function CreditsPanel({ user, openPlan, onExpired }: { user: User; openPl
   return <section className={`credits-panel mode-${status.mode}`} aria-label="Créditos de IA">
     <PlanLine user={user} plan={status.plan} openPlan={openPlan} />
     <div className="usage-credits-head">
-      <div><span>Créditos deste mês</span>
-        <strong>{decimal.format(status.month.used)}<small> de {number.format(status.month.limit)}</small></strong></div>
+      <div><span>{byok ? 'Créditos deste mês' : 'Ainda dá para este mês'}</span>
+        {byok ? <strong>{decimal.format(status.month.used)}</strong>
+          : <strong>{number.format(repliesLeft(status, status.month))}<small> respostas, mais ou menos</small></strong>}</div>
       <p>{modeText(status)}</p>
     </div>
     <Meter window={status.month} label="Créditos usados no mês" />
 
+    {!byok && <p className="usage-empty">Hoje você ainda pode pedir cerca de {number.format(Math.min(repliesLeft(status, status.day), repliesLeft(status, status.person_day), repliesLeft(status, status.month)))}. Foram usados {decimal.format(status.month.used)} de {number.format(status.month.limit)} créditos no mês.</p>}
+
+    <details className="usage-technical"><summary>Ver todos os limites</summary>
     {!byok && <div className="credit-limits">
       <Limit icon={<CalendarDays size={15} />} label="Hoje, empresa" window={status.day} />
       <Limit icon={<CalendarDays size={15} />} label="Esta semana" window={status.week} note="Renova na segunda-feira" />
@@ -172,6 +185,7 @@ export function CreditsPanel({ user, openPlan, onExpired }: { user: User; openPl
       </li>)}</ul>
       <p className="usage-empty">No Automático, o ZaiZai escolhe o nível a cada mensagem. Você também pode fixar um nível nas configurações do bot. O modo agente usa no mínimo o Equilibrado.</p>
     </div>
+    </details>
 
     {!byok && <div className="credit-packs">
       <h2><Coins size={16} /> Créditos extras</h2>

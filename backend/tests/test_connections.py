@@ -12,7 +12,7 @@ from tests.test_flow import client, database, login  # noqa: F401
 from tests.test_flow import pytestmark  # noqa: F401
 from tests.test_inbox import decide, delegate, inbox, waiting  # noqa: F401
 from tests.test_access import ask, drain, shop  # noqa: F401
-from tests.test_spaces import new_space, transfer
+from tests.test_spaces import enter, new_space, transfer
 
 OPEN = datetime(2026, 12, 22, 10, tzinfo=ZoneInfo("America/Sao_Paulo"))
 NIGHT = OPEN.replace(hour=22)
@@ -111,6 +111,9 @@ def test_reading_the_qr_code_by_hand_starts_the_watch(database):  # noqa: F811
     # Pedir de novo não apaga o que já se sabe.
     ana.put(f"/api/connections/{bot}/whatsapp")
     assert today(ana)["connections"][0]["status"] == "connected"
+    # Caiu: o passo volta a pedir, em vez de aparecer como feito.
+    check(database, bot, status="needs_login")
+    assert today(ana)["checklist"][1]["done"] is False
 
 
 def test_whatsapp_shows_connected_only_after_the_check(database, monkeypatch):  # noqa: F811
@@ -176,8 +179,15 @@ def test_another_person_cannot_see_or_touch(database):  # noqa: F811
         assert colleague.post(f"{path}/check").status_code == colleague.delete(path).status_code == 404
         space = new_space(ana, "colega@demo.local")
         transfer(ana, bot, space, "move")
+        # Fora do espaço, o painel não mostra o que é dele, nem conta o passo como feito.
+        for person in (ana, colleague):
+            seen = today(person)
+            assert seen["connections"] == [] and seen["waiting_conversations"] is None
+            assert seen["checklist"][1]["done"] is False
+            assert enter(person, space) == 204
         # No espaço, os dois veem.
         assert today(colleague)["connections"][0]["space"] == "Atendimento"
+        assert today(colleague)["checklist"][1]["done"] is True
         assert today(colleague)["waiting_conversations"] == today(ana)["waiting_conversations"] == 4
 
 

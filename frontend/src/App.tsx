@@ -15,6 +15,7 @@ import type { AlertPayload, Attachment, VoiceConfig, Bot, BotColor, BotInput, Bo
 import { AlertCard, WatchesView, WatchProposalCard } from './Watches'
 import { RoutineCard, RoutineDialog } from './Routines'
 import { AccessCard, BrowsePermissionCard } from './Access'
+import { FirstSteps } from './FirstSteps'
 import { InstallMcpCard, McpCallCard } from './Mcp'
 import { LibraryView } from './Library'
 import { DevCard } from './Dev'
@@ -384,7 +385,7 @@ function gapSeparator(previous: Message | undefined, current: Message) {
   return Date.parse(current.created_at) - Date.parse(previous.created_at) > 30 * 60 * 1000
 }
 
-export type BrowseTarget = { id: string; takeOver?: boolean }
+export type BrowseTarget = { id: string; takeOver?: boolean; app?: string }
 
 function AgentBrowserButton({ botId, onOpen }: { botId: string; onOpen: () => void }) {
   const { status } = useBrowserStatus(botId)
@@ -396,9 +397,9 @@ function AgentBrowserButton({ botId, onOpen }: { botId: string; onOpen: () => vo
   </button>
 }
 
-function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated, openBot, railOpen, voice, step, stream }: {
+function BotChat({ user, bot, team, report, onSent, browse, openCompany, pulse, onBotCreated, openBot, railOpen, voice, step, stream }: {
   voice: VoiceConfig | null; step?: string; stream?: string;
-  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; pulse: number;
+  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; openCompany: () => void; pulse: number;
   onBotCreated: (bot: Bot) => void; openBot: (id: string) => void; railOpen: boolean;
 }) {
   const [picked, setPicked] = useState(0)
@@ -809,6 +810,9 @@ function BotChat({ user, bot, team, report, onSent, browse, pulse, onBotCreated,
                       ? <BrowsePermissionCard payload={message.payload} approvalId={message.approval_id}
                         report={report} onChanged={() => { void refresh(); onSent() }}
                         onOpen={() => { const { payload } = message; if (payload && 'need' in payload) browse({ id: payload.bot_id, takeOver: true }) }} />
+                    : message.payload?.action === 'first_steps'
+                      ? <div className="bubble-stack"><div className="bubble">{message.content}</div>
+                        <FirstSteps key={messages.length} bot={bot} user={user} browse={browse} openCompany={openCompany} onChanged={() => { void refresh(); onSent() }} /></div>
                     : message.payload?.action === 'delegate' && message.approval_id
                       ? <DelegationCard payload={message.payload} approvalId={message.approval_id}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
@@ -1117,8 +1121,10 @@ function ModelSwitch({ tier, onChange }: { tier: ModelTier; onChange: (tier: Mod
 }
 
 /** Menu da conta: escondido no rodapé do menu lateral, abre por cima com os atalhos e o Sair. */
-function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openSpaces, openNews, logout }: {
-  page: Page | null; unread: number; alerts: number; approvals: number; user: User; busy: boolean;
+const mainPages = [['today', House], ['approvals', InboxIcon], ['tasks', ListChecks], ['integrations', Plug]] as const
+
+function RailMenu({ page, unread, alerts, user, busy, openPage, openSpaces, openNews, logout }: {
+  page: Page | null; unread: number; alerts: number; user: User; busy: boolean;
   openPage: (page: Page) => void; openSpaces: () => void; openNews: () => void; logout: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -1133,9 +1139,8 @@ function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openS
   }, [menuOpen])
   const go = (key: Page) => { setMenuOpen(false); openPage(key) }
   const pending = unread + alerts
-  const waiting = approvals > 99 ? '99+' : approvals
   const links = [
-    ['today', House], ['approvals', InboxIcon], ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['usage', Gauge],
+    ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['notifications', Bell], ['watches', Radar], ['usage', Gauge],
   ] as const
   return <div className="rail-account" ref={box}>
     {menuOpen && <div className="rail-menu" role="menu" aria-label="Menu da conta">
@@ -1144,7 +1149,6 @@ function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openS
       {links.map(([key, Icon]) =>
         <button key={key} role="menuitem" className={`rail-link ${page === key ? 'active' : ''}`} onClick={() => go(key)}>
           <Icon size={16} /><span>{pages[key]}</span>{key === 'notifications' && unread > 0 && <span className="count">{unread}</span>}
-          {key === 'approvals' && approvals > 0 && <span className="count waiting-count" aria-label={`${approvals} esperando você`}>{waiting}</span>}
           {key === 'watches' && alerts > 0 && <span className="count alert-count" aria-label={`${alerts} alertas urgentes`}>{alerts}</span>}
         </button>)}
       {(user.role === 'admin' || user.platform_admin) && <hr />}
@@ -1163,7 +1167,6 @@ function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openS
     <button className={`rail-user ${menuOpen ? 'open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(value => !value)}>
       <span className="avatar">{user.name.slice(0, 2).toUpperCase()}{pending > 0 && <span className="rail-user-dot" aria-label={`${pending} avisos`} />}</span>
       <span className="rail-user-name" title={user.company}>{user.name}<small>{user.space?.name ?? user.company}</small></span>
-      {approvals > 0 && !menuOpen && <span className="count waiting-count" aria-label={`${approvals} esperando você`}>{waiting}</span>}
       <ChevronUp size={16} className="rail-user-chevron" />
     </button>
   </div>
@@ -1189,6 +1192,11 @@ function BotRail({ bots, active, page, unread, alerts, approvals, user, busy, op
       <button className="round-button" title="Chocar novo bot" aria-label="Chocar novo bot" onClick={hatch}><Plus size={18} /></button>
     </div>
     {searching && <input className="rail-search" autoFocus aria-label="Buscar bot" placeholder="Buscar bot" value={query} onChange={event => setQuery(event.target.value)} />}
+    {!searching && <nav className="rail-nav" aria-label="Principal">{mainPages.map(([key, Icon]) =>
+      <button key={key} className={`rail-link ${page === key ? 'active' : ''}`} aria-current={page === key ? 'page' : undefined} onClick={() => openPage(key)}>
+        <Icon size={16} /><span>{pages[key]}</span>
+        {key === 'approvals' && approvals > 0 && <span className="count waiting-count" aria-label={`${approvals} esperando você`}>{approvals > 99 ? '99+' : approvals}</span>}
+      </button>)}</nav>}
     {pinned.length > 0 && <div className="rail-pinned">
       {pinned.map(bot => <button key={bot.id} className={`pinned ${active === bot.id && !page ? 'active' : ''}`} onClick={() => open(bot.id)}
         title={statusLabel(bot) ?? bot.name} onContextMenu={event => openActions(event, bot)}>
@@ -1203,7 +1211,7 @@ function BotRail({ bots, active, page, unread, alerts, approvals, user, busy, op
       </button></li>)}
       {searching && filtered.length === 0 && <li className="rail-empty">Nenhum bot com esse nome.</li>}
     </ul>
-    <RailMenu page={page} unread={unread} alerts={alerts} approvals={approvals} user={user} busy={busy} openPage={openPage} openSpaces={openSpaces} openNews={openNews} logout={logout} />
+    <RailMenu page={page} unread={unread} alerts={alerts} user={user} busy={busy} openPage={openPage} openSpaces={openSpaces} openNews={openNews} logout={logout} />
   </aside>
 }
 
@@ -1686,7 +1694,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         if (bots === null) void loadBots().catch(report)
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
       {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
-      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={openBrowser}
+      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={openBrowser} openCompany={() => setPage('workspace')}
         onSent={refreshList} pulse={pulse + calls} voice={voice} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen}
         step={liveSteps[active]} stream={liveText[active]} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
@@ -1715,7 +1723,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       {page === 'watches' && <WatchesView bots={bots ?? []} onExpired={onLogout} openBot={openBot} onChange={setAlerts} />}
       {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
       {page === 'biblioteca' && <LibraryView onExpired={onLogout} />}
-      {page === 'integrations' && <IntegrationsView onExpired={onLogout} googleReturn={googleReturn} googleReason={googleReason} />}
+      {page === 'integrations' && <IntegrationsView browse={openBrowser} onExpired={onLogout} googleReturn={googleReturn} googleReason={googleReason} />}
       {page === 'usage' && <UsageView user={user} openPlan={() => setPlan(true)} onExpired={onLogout} />}
       {page === 'profile' && <ProfileView user={user} onUser={onUser} onExpired={onLogout} />}
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user.person_id ? { ...user, id: user.person_id } : user} onExpired={onLogout} />}
@@ -1768,7 +1776,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     {browsers.map(entry => {
       const entryBot = availableBots.find(item => item.id === entry.id)
       return entryBot && entryBot.id !== HANNI.id ? <div key={entry.id} hidden={entry.id !== shownBrowserId}>
-        <BrowserPanel bot={entryBot} takeOver={entry.takeOver} onClose={() => closeBrowser(entry.id)} />
+        <BrowserPanel bot={entryBot} initialApp={entry.app} takeOver={entry.takeOver} onClose={() => closeBrowser(entry.id)} />
       </div> : null
     })}
   </div>

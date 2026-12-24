@@ -8,7 +8,8 @@ CLINIC = {
     "name": "Clínica Flor",
     "sells": "services",
     "segment": "Clínica de estética", "about": "Tratamentos faciais.", "hours": "Seg a sex, 9h às 18h",
-    "contact": "", "services": "Limpeza de pele — R$ 180\nPeeling — R$ 250", "booking": "", "delivery": "", "faq": "", "tone": "Acolhedor", "manager": "",
+    "contact": "", "services": "Limpeza de pele — R$ 180\nPeeling — R$ 250",
+    "visit_length": "50 minutos", "visit_place": "onsite", "cancel_rule": "", "booking": "", "delivery": "", "faq": "", "tone": "Acolhedor", "manager": "",
 }
 
 
@@ -31,7 +32,7 @@ def test_admin_fills_the_card_for_everyone_and_nobody_else(database):
         seen = colleague.get("/api/company/profile").json()
         assert (seen["profile"], seen["can_edit"]) == (CLINIC, False)
         assert seen["completeness"] == {
-            "filled": 6, "total": 11, "missing": ["contact", "booking", "delivery", "faq", "manager"]}
+            "filled": 8, "total": 14, "missing": ["contact", "cancel_rule", "booking", "delivery", "faq", "manager"]}
         assert colleague.put("/api/company/profile", json={**CLINIC, "hours": "24h"}).status_code == 403
         assert colleague.post("/api/company/profile/draft", json={"notes": "oi"}).status_code == 403
     with client() as other:
@@ -150,10 +151,12 @@ def test_first_reply_uses_the_card_and_is_private(database):
         reply = browser.post("/api/company/first-reply", json=body)
         assert reply.status_code == 200, reply.text
         assert "R$ 250" in reply.json()["draft"]
-        assert browser.get(f"/api/chat?bot_id={bot['id']}").json() == []
+        # Só o pedido inicial do bot: o rascunho não entra na conversa antes do OK.
+        [first] = browser.get(f"/api/chat?bot_id={bot['id']}").json()
+        assert first["payload"]["action"] == "first_steps"
         keep = {**body, "draft": reply.json()["draft"]}
         assert browser.post("/api/company/first-reply/keep", json=keep).status_code == 204
-        assert [item["role"] for item in browser.get(f"/api/chat?bot_id={bot['id']}").json()] == ["user", "assistant"]
+        assert [item["role"] for item in browser.get(f"/api/chat?bot_id={bot['id']}").json()] == ["assistant", "user", "assistant"]
         # A aprovação do primeiro acesso conta no Hoje, com ou sem ajuste da pessoa.
         assert browser.post("/api/company/first-reply/keep", json={**keep, "edited": True}).status_code == 204
         seen = browser.get("/api/dashboard/today").json()

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 PERSONAL = (
     "/api/me/password", "/api/push", "/api/workspace", "/api/platform", "/api/spaces", "/api/credits",
     "/api/desktop", "/api/company/profile", "/api/company/profiles", "/api/company-access", "/api/impersonation",
-    "/api/approvals/inbox", "/api/connections", "/api/dashboard",
+    "/api/approvals/inbox", "/api/connections",
 )
 # Afetam todo mundo do espaço: só quem criou o espaço ou administra a empresa.
 MANAGERS_ONLY = re.compile(
@@ -94,7 +94,7 @@ def move_bot(conn: Connection, bot: dict[str, Any], owner_id: UUID) -> None:
         "UPDATE bots SET user_id = %s, name = %s, autonomy = 'ask', pinned_at = NULL, computer_enabled = false WHERE id = %s",
         (owner_id, free_name(conn, company_id, owner_id, bot["name"]), bot["id"]),
     )
-    for table in ("google_bot_access", "approval_rules", "bot_mcp_servers", "browser_run_routes"):
+    for table in ("google_bot_access", "approval_rules", "bot_mcp_servers", "browser_run_routes", "site_logins"):
         conn.execute(f"DELETE FROM {table} WHERE bot_id = %s", (bot["id"],))
     conn.execute("UPDATE bot_systems SET user_id = %s WHERE bot_id = %s", (owner_id, bot["id"]))
     if chat:

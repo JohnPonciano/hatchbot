@@ -36,13 +36,14 @@ class FakeService(FakeMcp):
     refresh = ""
     exchanges: list[dict] = []
     lifetime = 3600
+    slash = ""
 
     def do_GET(self):
         cls = FakeService
         if self.path == "/.well-known/oauth-protected-resource/mcp":
             return self.reply(200, {"resource": f"{cls.base}/mcp", "authorization_servers": [cls.base],
                                     "scopes_supported": ["read", "write"]})
-        if self.path == "/.well-known/oauth-authorization-server":
+        if self.path == "/.well-known/oauth-authorization-server" + cls.slash:
             return self.reply(200, {
                 "issuer": cls.issuer or cls.base, "authorization_endpoint": f"{cls.base}/authorize?via=mcp",
                 "token_endpoint": f"{cls.base}/token", "revocation_endpoint": f"{cls.base}/revoke",
@@ -100,7 +101,7 @@ def service(monkeypatch, tmp_path):
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
     for key, value in {"base": base, "methods": ["none"], "registration": True, "issuer": "",
                        "registered": [], "codes": {}, "valid": set(), "refresh": "", "exchanges": [],
-                       "lifetime": 3600}.items():
+                       "lifetime": 3600, "slash": ""}.items():
         setattr(FakeService, key, value)
     FakeMcp.calls = []
     for app in ("notion", "stripe", "slack", "github"):
@@ -299,6 +300,12 @@ def test_money_apps_always_ask_even_with_autonomy(database, service, monkeypatch
     drain(database)
     assert bool(cards(ana, bot, "mcp_call")) is asks
     assert bool(FakeMcp.calls) is not asks
+
+
+def test_login_address_published_with_a_final_slash(database, service):  # noqa: F811
+    """A Omie redireciona o endereço do padrão para o mesmo com barra."""
+    service.slash = "/"
+    connect(login(client()), service)
 
 
 def test_public_registration_document(database, service):  # noqa: F811

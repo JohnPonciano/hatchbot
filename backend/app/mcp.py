@@ -57,6 +57,15 @@ class McpAuthError(McpError):
     """O servidor recusou a credencial (401), antes de executar qualquer coisa."""
 
 
+def clean_token(value: SecretStr | None) -> SecretStr | None:
+    token = value.get_secret_value().strip() if value is not None else ""
+    if not token:
+        return None
+    if any(not 32 <= ord(char) <= 126 for char in token):
+        raise ValueError("O token deve ser uma única linha.")
+    return SecretStr(token)
+
+
 class ServerInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
@@ -76,14 +85,7 @@ class ServerInput(BaseModel):
     @field_validator("token")
     @classmethod
     def valid_token(cls, value: SecretStr | None) -> SecretStr | None:
-        if value is None:
-            return None
-        token = value.get_secret_value().strip()
-        if not token:
-            return None
-        if any(not 32 <= ord(char) <= 126 for char in token):
-            raise ValueError("O token deve ser uma única linha.")
-        return SecretStr(token)
+        return clean_token(value)
 
 
 # ---------------------------------------------------------------- rede

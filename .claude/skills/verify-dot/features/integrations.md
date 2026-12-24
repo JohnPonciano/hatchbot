@@ -1,12 +1,15 @@
 # Conectar ferramentas
 
-Um catálogo com os serviços do Google e mais 26 ferramentas. A pessoa conecta e escolhe os bots.
+Um catálogo com os serviços do Google e mais 42 ferramentas. A pessoa conecta e escolhe os bots.
 
 ## Partes
 
 - `ferramentas-catalogo`: categorias, busca e o grupo `Conectadas` no topo.
+- `ferramentas-conversas`: WhatsApp e Instagram no topo. A pessoa escolhe o bot e entra no navegador dele.
+- `ferramentas-loja`: Nuvemshop e Mercado Livre, só para quem vende produtos ou busca pelo nome.
+- `ferramentas-sugeridas`: pelo ramo da ficha. Somem da categoria enquanto estão no topo.
 - `ferramentas-bots`: abrir uma ferramenta conectada, liberar ou tirar de cada bot e desconectar.
-- `ferramentas-configurar`: Slack, HubSpot, Asana e Zoom explicam qual cadastro falta.
+- `ferramentas-configurar`: Slack, HubSpot, Asana e Zoom aparecem como `Em breve` até o cadastro existir; os nomes das variáveis ficam recolhidos.
 - `ferramentas-chave`: o GitHub pede um token.
 
 ## Como chegar
@@ -17,6 +20,8 @@ Um catálogo com os serviços do Google e mais 26 ferramentas. A pessoa conecta 
 
 `drive.cjs integrations` grava o Notion como conectado no banco, libera um bot, confere o acesso no
 banco e desconecta. Também confere o aviso do Slack e a volta do login (`/?plugins=connected&app=notion`).
+
+`drive.cjs start` abre o WhatsApp por aqui.
 
 ## Armadilhas
 

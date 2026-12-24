@@ -71,7 +71,7 @@ Colocar um e-mail na lixeira ou no spam conta como apagar. Baixar o nível vale 
 
 ## Painel Hoje
 
-A tela **Hoje**, no menu da conta, mostra as conversas não lidas no WhatsApp, os pedidos que esperam o
+A tela **Hoje**, na lateral, mostra só o espaço aberto: as conversas não lidas no WhatsApp, os pedidos que esperam o
 OK, as respostas aprovadas no dia e o estado das conexões. É a tela inicial de quem montou a equipe pronta. O que
 ainda não tem fonte confiável (orçamentos parados, pedidos do dia e tempo da primeira resposta) volta vazio na
 API e não aparece.
@@ -86,7 +86,7 @@ queda e volta), sem nenhum trecho de conversa. Rascunhos e alertas são gravados
 
 ## Caixa de aprovações
 
-A tela **Aprovações**, no menu da conta, junta em uma fila tudo que espera a pessoa: os pedidos
+A tela **Aprovações**, na lateral, junta em uma fila tudo que espera a pessoa: os pedidos
 dos bots dela e os dos [espaços](empresa-e-equipe.md#espaços-de-trabalho) de que ela participa. Os bots
 pessoais de um colega não aparecem. Primeiro vêm os urgentes (bot parado no navegador, pedido de
 acesso e alerta de vigia) e, em cada grupo, quem espera há mais tempo.
@@ -103,6 +103,13 @@ acesso e alerta de vigia) e, em cada grupo, quem espera há mais tempo.
 No celular, bot parado avisa na hora, e o toque abre no pedido. O que pode esperar sai no máximo a cada
 30 minutos por aparelho, com a contagem. As regras estão em `inbox.py`, `inbox_api.py` e `push.py`.
 
+## Primeiros passos
+
+O bot criado pela tela, por uma sugestão da ZaiZai, em uma equipe ou no primeiro acesso já abre a conversa pedindo o que
+falta para o trabalho dele (`app/first_steps.py`). Quem cuida de mensagens pede o WhatsApp e a ficha com preços e
+horários; quem cuida da agenda pede Google Agenda, Calendly ou Cal.com; quem analisa números pede as planilhas. O
+cartão marca sozinho o que já foi feito em outra tela, e nada impede a pessoa de conversar antes.
+
 ## Pedir acesso no chat
 
 Quando um pedido depende de algo que o bot ainda não tem, ele mostra um cartão na conversa e
@@ -113,8 +120,14 @@ continua sozinho depois do toque, sem a pessoa repetir o pedido (`app/access.py`
   abre o login do Google e a volta cai na conversa, com a tarefa andando. Reconectar a mesma
   conta mantém os acessos que os outros bots já tinham; trocar de conta tira todos.
 - **Navegador parado.** Antes de escrever, enviar ou publicar, o bot pergunta **Permitir nesta
-  tarefa**, **Sempre permitir** ou **Parar**. No login de um site, o botão é **Já entrei,
-  continuar**. A navegação volta da mesma página, com o que já leu e os créditos já gastos.
+  tarefa**, **Sempre permitir** ou **Parar**. A navegação volta da mesma página, com o que já leu e os créditos já gastos.
+- **Login de um site.** O cartão tem campos de usuário e senha, e o bot entra e continua. O login fica cifrado em
+  `site_logins`, com a chave de `integration-secrets`, e vale só para aquele bot e aquele endereço exato em HTTPS. A
+  senha não vai para a conversa, para a IA (nem nas capturas de tela, que cobrem o campo) nem para a auditoria (`app/site_logins.py`, `browser/site_login.py`). O bot
+  tenta uma vez por tarefa; se o site recusar, pede de novo. Quem prefere, ou precisa de código por SMS, toca em
+  **Entrar pelo navegador**. No computador da pessoa, só existe esse caminho. Para apagar: **Configurações do bot →
+  Ferramentas → Logins guardados**.
+- **Chave de ferramenta.** O GitHub e um servidor MCP novo recebem a chave no próprio cartão.
 - **Pagar e apagar.** Nenhuma permissão cobre essas ações: cada uma pede a própria confirmação.
   **Sempre permitir** muda o bot para o nível **Faz e me avisa**.
 

@@ -8,6 +8,7 @@ import { Creature } from './Egg'
 import { LookPicker } from './Hatch'
 import { BotMcpPicker } from './Mcp'
 import { Logo } from './Plugins'
+import { SiteLogins } from './SiteLogins'
 import { loadTools, setBot } from './pluginApps'
 import type { Tool } from './pluginApps'
 import './settings.css'
@@ -317,6 +318,7 @@ export function BotSettings({ bot, saving, save, close, openIntegrations, onAuto
         {section === 'tools' && <>
           <BotToolsPanel bot={bot} openIntegrations={() => leave(openIntegrations)} />
           <BotMcpPicker botId={bot.id} botName={bot.name} />
+          <SiteLogins bot={bot} />
           <BotSystemsPanel bot={bot} />
         </>}
         {section === 'permissions' && <>
@@ -331,7 +333,7 @@ export function BotSettings({ bot, saving, save, close, openIntegrations, onAuto
           </fieldset>
           <section className="settings-block"><h3>Seu computador</h3>
             <ul className="settings-list"><li><label className="plugin-switch-row">
-              <span className="settings-row-text"><strong>Usar o meu computador</strong><small>Navegador local, pastas liberadas e sistemas daqui, pelo app desktop. O que ele lê passa pela IA na nuvem.</small></span>
+              <span className="settings-row-text"><strong>Usar o meu computador</strong><small>Navegador local, pastas liberadas e sistemas daqui, pelo app desktop. O que for lido passa pela IA na nuvem.</small></span>
               <input type="checkbox" className="plugin-switch" checked={computerAccess} disabled={computerBusy} onChange={event => void chooseComputerAccess(event.target.checked)} />
             </label></li></ul>
             {computerError && <p role="alert" className="form-error">{computerError}</p>}

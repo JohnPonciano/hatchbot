@@ -28,6 +28,8 @@ export const actions: Record<string, string> = {
   'user.platform_member': 'Tirou o super admin',
   'user.sessions_ended': 'Desconectou o usuário',
   'user.impersonated': 'Entrou como o usuário',
+  'bot.login_saved': 'Guardou um login de site',
+  'bot.login_deleted': 'Apagou um login de site',
   'signup.approved': 'Aprovou o cadastro',
   'signup.rejected': 'Recusou o cadastro',
   'announcement.created': 'Publicou um aviso',

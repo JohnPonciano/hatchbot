@@ -37,7 +37,7 @@ exports.companyStep = async dot => {
   await button(dot.page, 'Salvar e continuar').click()
   dot.check(await dot.page.getByRole('radio', { name: 'Serviços' }).evaluate(input => !input.checkValidity()), 'passou sem dizer o que a empresa vende')
   await dot.page.getByText('Serviços', { exact: true }).click()
-  await dot.page.getByRole('textbox', { name: /Regras da agenda/ }).waitFor()
+  await dot.page.getByRole('textbox', { name: /Outras regras da agenda/ }).waitFor()
   await dot.page.waitForTimeout(400)
   await dot.shot('empresa')
   await dot.page.getByText('Produtos', { exact: true }).click()
@@ -79,4 +79,46 @@ exports.secondCard = async (dot, main) => {
   await dot.page.getByRole('textbox', { name: 'Horário de atendimento' }).fill('Seg a sex, 9h às 18h')
   await button(dot.page, 'Salvar ficha').click()
   await dot.page.getByText('Salvo. Os bots já usam na próxima mensagem.').waitFor()
+}
+
+/** A ficha volta como resumo para confirmar. A duração e o jeito do atendimento são campos próprios. */
+exports.confirmCard = async dot => {
+  await dot.page.getByRole('heading', { name: 'Entendi certo?' }).waitFor()
+  dot.check(await dot.page.getByText('R$ 180').first().isVisible(), 'a ficha não trouxe os preços')
+  await dot.page.waitForTimeout(400)
+  await dot.shot('entendi')
+  await button(dot.page, 'Corrigir ou completar').click()
+  dot.check(await dot.page.getByRole('radio', { name: 'Serviços' }).isChecked(), 'a clínica deveria sair como serviço')
+  dot.check(await dot.page.getByPlaceholder(/Vestido|ar-condicionado/).count() === 0, 'exemplo de outro ramo na ficha da clínica')
+  await dot.page.getByRole('combobox', { name: 'Quanto dura cada atendimento' }).fill('50 minutos')
+  await dot.page.getByRole('combobox', { name: /cancelar ou remarcar/ }).fill('Até 24 horas antes')
+  await dot.page.getByText('Presencial', { exact: true }).click()
+  await dot.page.getByRole('group', { name: 'Como é o atendimento?' }).scrollIntoViewIfNeeded()
+  await dot.page.waitForTimeout(400)
+  await dot.shot('ficha')
+}
+
+/** A primeira resposta chega pronta, com um cliente de teste que pergunta pelo que a empresa vende. */
+exports.testCustomer = async dot => {
+  const draft = dot.page.getByRole('textbox', { name: /Resposta de Lia/ })
+  await draft.waitFor()
+  dot.check((await dot.page.getByRole('textbox', { name: 'Mensagem do cliente' }).inputValue()).includes('limpeza de pele'), 'o cliente de teste não falou do serviço da empresa')
+  dot.check((await draft.inputValue()).includes('R$ 180'), 'a primeira resposta não usou a ficha')
+  await dot.page.waitForTimeout(400)
+  await dot.shot('cliente-de-teste')
+}
+
+/** Loja vê as plataformas de venda no topo, e a agenda não é sugerida. */
+exports.shopCards = async dot => {
+  await dot.menu('Integrações')
+  const shop = dot.page.locator('.tool-group', { hasText: 'Sua loja online' })
+  await shop.getByRole('button', { name: 'Conectar Mercado Livre' }).waitFor()
+  const fit = dot.page.locator('.tool-group', { hasText: 'Sugeridas para a sua empresa' })
+  await fit.getByText('Mercado Pago', { exact: true }).waitFor()
+  dot.check(await fit.getByText('Google Agenda').count() === 0, 'sugeriu agenda para uma loja')
+  await dot.page.waitForTimeout(400)
+  await dot.shot('ferramentas-da-loja')
+  await shop.getByRole('button', { name: 'Conectar Nuvemshop' }).click()
+  await dot.page.getByRole('dialog', { name: 'Qual bot vai usar: Nuvemshop?' }).getByRole('button', { name: 'Lia' }).waitFor()
+  await dot.page.keyboard.press('Escape')
 }

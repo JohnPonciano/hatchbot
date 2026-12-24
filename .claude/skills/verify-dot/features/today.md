@@ -1,6 +1,6 @@
 # Painel Hoje
 
-O dia em uma tela: conversas esperando no WhatsApp, pedidos esperando o OK, respostas aprovadas e se os
+O dia do espaço aberto em uma tela: conversas esperando no WhatsApp, pedidos esperando o OK, respostas aprovadas e se os
 apps dos bots seguem conectados. É a tela inicial de quem criou a equipe pronta.
 
 ## Partes
@@ -11,7 +11,7 @@ apps dos bots seguem conectados. É a tela inicial de quem criou a equipe pronta
 
 ## Como chegar
 
-- Menu da conta, no rodapé da lateral → `Hoje`.
+- Lateral → `Hoje`. Mostra só o espaço aberto; queda em outro espaço chega pelo aviso.
 - Entrar no app com a equipe pronta já criada.
 
 ## Como verificar
@@ -24,4 +24,3 @@ cobre as regras.
 ## Armadilhas
 
 - A contagem de conversas é da última conferência, e não de agora. O horário aparece no cartão.
-- Reconectar um bot de um espaço exige abrir o espaço antes.
