@@ -59,6 +59,7 @@ import { focuses, modelTiers, tierOptions } from './catalog'
 import { AuthModes, ConfirmRegistration, InviteOnlyRegistration, RequestAccess, RequestRegistration, RequestPasswordRecovery, ResetPassword } from './CompanyRegistration'
 import { UsageView } from './Usage'
 import { Marketplace } from './Marketplace'
+import { followKeyboard } from './viewport'
 import type { SignupMode } from './CompanyRegistration'
 import { browserSubscription } from './PushSettings'
 
@@ -547,7 +548,8 @@ function BotChat({ user, bot, team, report, onSent, browse, openCompany, pulse, 
     }
   }, [bot.id])
   useEffect(() => {
-    if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
+    // Sem mensagens, a boas-vindas começa do topo.
+    if (scroll.current && latest) scroll.current.scrollTop = scroll.current.scrollHeight
   }, [latest, working, ready, railOpen, stream])
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 1000)
@@ -979,7 +981,7 @@ function BotChat({ user, bot, team, report, onSent, browse, openCompany, pulse, 
       save={content => resend(editing.id, content)} />}
     {clearOpen && <ClearContextDialog close={() => setClearOpen(false)} clear={clearContext} />}
     <div className="composer-area">
-      {context && <ContextMeter context={context} disabled={working === 'send'} clear={() => setClearOpen(true)}
+      {context && messages.length > 0 && <ContextMeter context={context} disabled={working === 'send'} clear={() => setClearOpen(true)}
         compact={() => void compactContext()} />}
       {copied && <p className="chat-copy-feedback" role="status">Texto copiado</p>}
       {creditNotice && creditHidden !== creditNotice && <div className={`credit-banner mode-${credit?.mode}`} role="status">
@@ -1045,12 +1047,12 @@ function BotChat({ user, bot, team, report, onSent, browse, openCompany, pulse, 
             <Brain size={16} aria-hidden="true" /> Pensar
           </button>
           <button type="button" aria-pressed={searchMode === 'web'} disabled={working === 'send'}
-            title="Pesquisar na web antes de responder" onClick={() => setSearchMode(value => value === 'web' ? undefined : 'web')}>
-            <Globe size={16} aria-hidden="true" /> Buscar na web
+            aria-label="Buscar na web" title="Pesquisar na web antes de responder" onClick={() => setSearchMode(value => value === 'web' ? undefined : 'web')}>
+            <Globe size={16} aria-hidden="true" /> <span className="long">Buscar na web</span><span className="short">Web</span>
           </button>
           <button type="button" aria-pressed={searchMode === 'research'} disabled={working === 'send'}
-            title="Investigar em várias fontes e gerar um relatório" onClick={() => setSearchMode(value => value === 'research' ? undefined : 'research')}>
-            <Search size={16} aria-hidden="true" /> Pesquisa profunda
+            aria-label="Pesquisa profunda" title="Investigar em várias fontes e gerar um relatório" onClick={() => setSearchMode(value => value === 'research' ? undefined : 'research')}>
+            <Search size={16} aria-hidden="true" /> <span className="long">Pesquisa profunda</span><span className="short">Pesquisa</span>
           </button>
         </div>
       </form>
@@ -1285,38 +1287,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const activeRef = useRef<string | null>(null)
   useEffect(() => { activeRef.current = active }, [active])
 
-  useEffect(() => {
-    const viewport = window.visualViewport
-    if (!viewport) return
-    // Teclado no celular: o app acompanha a área visível. No iOS o Safari ainda rola a página
-    // inteira para cima ao abrir o teclado; o app fica preso ao topo da área visível (offsetTop)
-    // e a rolagem do documento volta para zero, então nada sobe nem sai da tela.
-    const root = document.documentElement
-    function resize() {
-      if (!viewport) return
-      const mobile = matchMedia(mobileLayout).matches
-      if (mobile && viewport.scale <= 1.01) {
-        root.style.setProperty('--workspace-height', `${Math.round(viewport.height)}px`)
-        root.style.setProperty('--workspace-top', `${Math.round(viewport.offsetTop)}px`)
-        root.classList.toggle('keyboard-open', window.innerHeight - viewport.height > 120)
-        if (window.scrollY !== 0 && viewport.offsetTop === 0) window.scrollTo(0, 0)
-      } else {
-        root.style.removeProperty('--workspace-height')
-        root.style.removeProperty('--workspace-top')
-        root.classList.remove('keyboard-open')
-      }
-    }
-    resize()
-    viewport.addEventListener('resize', resize)
-    viewport.addEventListener('scroll', resize)
-    return () => {
-      viewport.removeEventListener('resize', resize)
-      viewport.removeEventListener('scroll', resize)
-      root.style.removeProperty('--workspace-height')
-      root.style.removeProperty('--workspace-top')
-      root.classList.remove('keyboard-open')
-    }
-  }, [])
+  useEffect(() => followKeyboard(mobileLayout), [])
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return
@@ -1679,7 +1650,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         {!page && !isPrimary ? <div className="stage-actions">
           <ModelSwitch tier={bot.model_tier ?? 'auto'} onChange={tier => void chooseTier(tier)} />
           {voice?.enabled && <button className="icon-button call-button" onClick={() => setCalling(true)} aria-label={`Ligar para ${bot.name}`} title="Ligar por voz"><Phone size={17} /></button>}
-          <button className="icon-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}
+          <button className="icon-button pin-button" onClick={() => void togglePin(bot)} disabled={busy === 'pin'}
             aria-pressed={!!bot.pinned} aria-label={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}
             title={bot.pinned ? 'Desafixar do topo' : 'Fixar no topo'}>{bot.pinned ? <PinOff size={17} /> : <Pin size={17} />}</button>
           <AgentBrowserButton key={bot.id} botId={bot.id} onOpen={() => openBrowser({ id: bot.id })} />
@@ -1734,6 +1705,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       onClose={saved => { setCalling(false); if (saved) { setCalls(value => value + 1); refreshList() } }} />}
     {botMenu && <BotActionsMenu anchor={botMenu} dismiss={dismissBotMenu}
       settings={() => { openBot(botMenu.bot.id); setSettings(true); dismissBotMenu() }}
+      togglePin={() => { void togglePin(botMenu.bot); dismissBotMenu() }}
       moveTargets={availableBots.filter(item => item.id !== botMenu.bot.id && item.id !== HANNI.id)}
       onMove={target => {
         const from = botMenu.bot

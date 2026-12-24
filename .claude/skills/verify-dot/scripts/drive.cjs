@@ -87,7 +87,7 @@ async function session(context, name) {
 
 const unique = prefix => `${prefix}${Date.now().toString(36).slice(-5)}`
 
-const journeys = { start: require('./start.cjs'),
+const journeys = { start: require('./start.cjs'), mobile: require('./mobile.cjs'),
   async login(dot) {
     await dot.page.goto(dot.base)
     await dot.page.getByRole('textbox', { name: 'E-mail' }).fill('bruno@demo.local')

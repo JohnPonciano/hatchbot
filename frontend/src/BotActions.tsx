@@ -1,12 +1,12 @@
-import { MoveRight, Settings2, Trash2, UsersRound } from 'lucide-react'
+import { MoveRight, Pin, PinOff, Settings2, Trash2, UsersRound } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { api, errorMessage } from './api'
 import type { Bot, BrowserStatus } from './api'
 
 export type BotMenuAnchor = { bot: Bot; x: number; y: number; trigger: HTMLButtonElement }
 
-export function BotActionsMenu({ anchor, dismiss, settings, remove, moveTargets, onMove, onTransfer }: {
-  anchor: BotMenuAnchor; dismiss: () => void; settings: () => void; remove?: () => void; onTransfer?: () => void;
+export function BotActionsMenu({ anchor, dismiss, settings, togglePin, remove, moveTargets, onMove, onTransfer }: {
+  anchor: BotMenuAnchor; dismiss: () => void; settings: () => void; togglePin: () => void; remove?: () => void; onTransfer?: () => void;
   moveTargets?: Bot[]; onMove?: (target: Bot) => void;
 }) {
   const menu = useRef<HTMLDivElement>(null)
@@ -21,7 +21,7 @@ export function BotActionsMenu({ anchor, dismiss, settings, remove, moveTargets,
   }, [anchor, dismiss])
 
   return <div ref={menu} className="bot-context-menu" role="menu" aria-label={`Opções de ${anchor.bot.name}`}
-    style={{ left: Math.max(8, Math.min(anchor.x, innerWidth - 220)), top: Math.max(8, Math.min(anchor.y, innerHeight - 340)) }}
+    style={{ left: Math.max(8, Math.min(anchor.x, innerWidth - 220)), top: Math.max(8, Math.min(anchor.y, innerHeight - 384)) }}
     onBlur={event => {
       if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) dismiss()
     }}
@@ -38,6 +38,8 @@ export function BotActionsMenu({ anchor, dismiss, settings, remove, moveTargets,
       }
     }}>
     <button type="button" role="menuitem" onClick={settings}><Settings2 size={17} /> Configurações</button>
+    <button type="button" role="menuitem" onClick={togglePin}>{anchor.bot.pinned
+      ? <><PinOff size={17} /> Desafixar do topo</> : <><Pin size={17} /> Fixar no topo</>}</button>
     {onTransfer && <button type="button" role="menuitem" onClick={onTransfer}><UsersRound size={17} /> Levar para um espaço</button>}
     {moveTargets && onMove && moveTargets.length > 0 && <>
       <div className="bot-menu-label">Mover conversa para</div>

@@ -1,0 +1,95 @@
+/* Ajustes de celular e de leitura. Vem por último: vale sobre os outros arquivos. */
+
+/* Textos de apoio: #5c5c5c sobre o fundo do app dava 2,5:1. A WCAG AA pede 4,5:1. */
+:root { --faint: #8f8f8f; }
+
+/* O fundo atrás do app tem a cor da tela: se o iOS deixar uma sobra, ela não aparece preta. */
+html:has(.messenger), html:has(.messenger) body { background: #1e1e1e; }
+html:has(.messenger.rail-open), html:has(.messenger.rail-open) body { background: #171717; }
+
+.messenger .welcome > .creature { margin-inline: auto; }
+.day-separator { text-transform: none; }
+.day-separator::first-letter { text-transform: uppercase; }
+.result-row .pill { justify-self: end; }
+
+/* Título de cartão com ícone: alinhado e com respiro. */
+.admin-page h2:has(> svg) { display: flex; align-items: center; gap: 8px; }
+.admin-page h2 > svg { flex: none; }
+.admin-page .bot-editor > h2 { margin-bottom: 10px; }
+.messenger .composer textarea::placeholder { white-space: nowrap; }
+
+.composer-modes .short { display: none; }
+
+@media (max-width: 760px) {
+  /* Altura pelo CSS. O valor medido só entra com o teclado aberto (viewport.ts). */
+  .messenger { top: 0; bottom: 0; height: auto; overflow: clip; }
+  .keyboard-open .messenger { top: var(--workspace-top, 0px); bottom: auto; height: var(--workspace-height, 100dvh); }
+  .keyboard-open .messenger :is(.chat-context, .magic-chips) { display: none; }
+
+  /* Topo da conversa: botões iguais, nome no centro. */
+  .stage-header { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .stage-header:has(.stage-actions > :nth-child(4)) { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .stage-actions .pin-button { display: none; }
+  .stage-actions .model-chip, .stage-actions:has(.icon-button) .model-chip {
+    width: 44px; height: 44px; min-height: 44px; padding: 0; justify-content: center; border-color: transparent; background: transparent;
+  }
+  .stage-actions .model-chip span { display: none; }
+  .stage-actions .model-chip svg:first-child { width: 18px; height: 18px; }
+  .stage-actions .model-chip[aria-expanded=true] { background: #2a2a2a; }
+  .bot-pill { min-height: 40px; }
+
+  /* Menu lateral. */
+  .round-button { width: 44px; height: 44px; }
+  .rail-nav { border-top: 0; padding-top: 0; }
+  .rail-link { min-height: 46px; font-size: .95rem; gap: 12px; }
+  .rail-link svg { width: 18px; height: 18px; }
+  .rail-row { min-height: 60px; }
+  .rail-row strong { font-size: .95rem; }
+  .rail-row small { font-size: .82rem; }
+  .pinned { font-size: .8rem; }
+  /* Um bot fixado só: linha inteira, em vez de um cartão solto num terço da tela. */
+  .rail-pinned .pinned:only-child {
+    flex: 1 1 100%; display: flex; align-items: center; gap: 14px; padding: 10px 12px; font-size: 1rem; font-weight: 600; text-align: left;
+  }
+  .rail-account { position: sticky; bottom: 0; background: var(--rail); }
+
+  /* Boas-vindas. */
+  .messenger .welcome { padding: 16px 0 20px; }
+  .messenger .welcome h1 { font-size: clamp(1.6rem, 7.2vw, 2rem); text-wrap: balance; }
+  .messenger .welcome p { text-wrap: pretty; }
+  .messenger .prompts { margin-top: 22px; }
+
+  /* Opções da mensagem: as três cabem sem cortar. */
+  .composer-modes { overflow: visible; padding: 2px 0 0; }
+  .composer-modes button { flex: 1 1 0; min-width: 0; justify-content: center; padding: 0 6px; min-height: 40px; }
+  .composer-modes .short { display: inline; }
+  .composer-modes .long { display: none; }
+  .magic-chips { margin-inline: -12px; padding-inline: 12px; }
+
+  /* Toque: nada com menos de 40px de altura. */
+  .list-page :is(.secondary, .primary, .text-button), .messenger .chat-context-clear, .messenger .card .text-button,
+  .platform-tabs button, .plus-menu > button, .login-shell .text-button { min-height: 40px; }
+  .messenger .message-more { min-width: 40px; min-height: 40px; }
+
+  /* Faixas de botões que rolam para o lado vão até a borda da tela. */
+  .list-page .marketplace-tabs {
+    flex-wrap: nowrap; overflow-x: auto; margin-inline: -16px; padding-inline: 16px; scroll-padding-inline: 16px; scrollbar-width: none;
+  }
+  .list-page .marketplace-tabs > * { flex: none; }
+  .platform-tabs { scroll-padding-inline: 16px; }
+  .marketplace-shelves { margin-top: 14px; }
+
+  .list-page { overflow-x: clip; }
+  .platform-kpis .usage-stat strong { white-space: normal; overflow-wrap: anywhere; }
+
+  /* Login: sem a emenda de cor no fim do formulário. */
+  .login-shell .login-card { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
+}
+@media (max-width: 760px) {
+  .messenger .marketplace { padding-top: 4px; }
+  .messenger .marketplace h1 { margin-top: 0; }
+}
+@media (max-width: 380px) {
+  .chat-context-meter > span { display: none; }
+  .composer-modes button { gap: 4px; padding: 0 4px; font-size: .76rem; }
+}
