@@ -19,9 +19,10 @@ from pydantic import ValidationError
 import re
 from decimal import Decimal
 
-from . import access, attachments, autonomy, browser, connections, credits, memory, send_guard, site_blocks, site_logins, usage
+from . import access, attachments, autonomy, browser, connections, credits, memory, send_guard, site_blocks, site_logins, usage, whatsapp
 from .actions import post
 from .autonomy import FINAL_WORDS
+from .browse_steps import Message, OpenChat
 from .db import Connection
 from .providers import (
     AskUser,
@@ -288,6 +289,10 @@ class Run:
         self.approved_text = job.approved_text
         self.guard = send_guard.Guard(job.approved_text, job.approved_step)
         self.failed = False
+        # Resposta do último passo, mensagens [conversa, texto] que já saíram e tropeços no WhatsApp.
+        self.result: dict[str, Any] = {}
+        self.sent: list[list[str]] = []
+        self.stumbles = 0
         # Pedido à pessoa que encerra este trecho, com o ponto de retomada.
         self.request: dict[str, Any] | None = None
         self.waiting: dict[str, Any] = {}
@@ -319,6 +324,7 @@ class Run:
             self.visited = {item["url"]: VisitedPage.model_validate(item) for item in self.checkpoint["pages"]}
             self.notes = list(self.checkpoint.get("notes") or [])
             self.acted = list(self.checkpoint.get("acted") or [])
+            self.sent = list(self.checkpoint.get("sent") or [])
             self.spent = Decimal(self.checkpoint["spent"])
             self.card["steps"] = list(self.checkpoint.get("steps") or [])
             if self.approved_text:
@@ -328,6 +334,7 @@ class Run:
         return {
             "pages": [page.model_dump() for page in self.visited.values()],
             "thought": thought, "spent": str(self.spent), "notes": self.notes, "acted": self.acted,
+            "sent": self.sent,
         }
 
     def ask_person(self, need: str, page: PageSnapshot, thought: int, text: str, **request: Any) -> tuple[str, str]:
@@ -423,7 +430,7 @@ class Run:
         # Não segure a trava da conversa durante a chamada ao navegador: a pessoa
         # precisa conseguir parar ou assumir o controle enquanto ela está em curso.
         self.conn.commit()
-        result = browser.agent_act(self.job.bot_id, step, label)
+        result = self.result = browser.agent_act(self.job.bot_id, step, label)
         if result.get("stopped") or result.get("gone"):
             return "stopped"
         if result.get("paused"):
@@ -501,6 +508,8 @@ class Run:
             if self.act({"do": "navigate", "url": resume_url}, f"Voltando para {host_of(resume_url)}") == "stopped":
                 return "stopped", ""
         thought = self.checkpoint.get("thought", 0)
+        if (ended := whatsapp.resume(self, thought)) is not None:
+            return ended
         misses = 0
         last_scroll = None
         blocked_scroll = None
@@ -598,6 +607,7 @@ class Run:
                                 unavailable_scroll=unavailable,
                                 capture_page=job.capture_page,
                                 external_autonomy=free,
+                                messenger=whatsapp.available(self, page),
                                 company=card,
                             )
                         )
@@ -632,10 +642,12 @@ class Run:
                 continue
             if isinstance(step, AskUser):
                 return "ask", step.question
-            if page.app_state == "login_required" and isinstance(step, (TypeText, Click, Press, Login)):
+            if page.app_state == "login_required" and isinstance(
+                    step, (TypeText, Click, Press, Login, OpenChat, Message)):
                 return self.ask_person("login", page, thought, "Entre na sua conta pelo navegador para eu continuar.")
             if job.read_only and not isinstance(step, (Scroll, Wait, Look)):
                 return "ask", "Esta leitura precisa de interação. Abra o navegador para continuar."
+            step = whatsapp.translate(self, step, page)
             # O banco, não o modelo, decide. Releia para captar revogação durante o passo.
             external = requires_handoff(step, page, False) and not send_guard.searching(step, page)
             if self.approved_text and isinstance(step, TypeText) and field_of(step, page) == self.approved_text["field"]:
@@ -688,6 +700,10 @@ class Run:
                     "A mesma ação se repetiu sem a página mudar e parei para não ficar em "
                     "loop. Abra o navegador para ver onde parei ou me peça para continuar."
                 ))
+            if isinstance(step, (OpenChat, Message)):
+                if (ended := whatsapp.handle(self, step, page, thought)) is not None:
+                    return ended
+                continue
             action = step.model_dump(exclude={"note"})
             if isinstance(step, TypeText) and send_guard.messaging(page.url):
                 # Um rascunho esquecido no campo iria junto com o texto aprovado.

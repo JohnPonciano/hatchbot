@@ -152,6 +152,24 @@ O bot só clica no que leu. Se a lista andou ou o alvo mudou entre a leitura e o
 Ao escrever, quebra de linha nunca aperta Enter. Num app de mensagem ele troca o que havia no campo e confere o texto antes de
 enviar (`browser/targets.py`).
 
+### Mensagem pelo WhatsApp
+
+No WhatsApp Web da nuvem, a IA só diz para quem e o quê. O caminho na tela é código (`browser/whatsapp.py`), conferido a cada
+etapa: deslogado, carregando, lista, conversa, campo, escrito, enviado, confirmado.
+
+- **Quem recebe.** Procura pela busca e confere o nome no topo da conversa. Se mais de uma pessoa serve, ou nenhuma, o bot
+  mostra os nomes e pergunta. Um nome só parecido sempre pede aprovação, mesmo com a autonomia ligada.
+- **Aprovação.** O cartão mostra o nome da conversa e o texto. Aprovado, o servidor envia exatamente aquele texto, sem passar
+  pela IA de novo (`app/whatsapp.py`).
+- **Envio.** Uma vez só. "Enviado" aparece depois que o balão novo surge na conversa e o campo esvazia. Sem isso, o bot diz que
+  não conseguiu confirmar, anexa a tela e não reenvia. Dentro da mesma tarefa, o mesmo texto não vai duas vezes para a mesma
+  conversa.
+- **Quando para.** QR code, WhatsApp aberto em outra janela, aviso na frente, conversa sem campo de mensagem ou mudança no
+  WhatsApp Web têm mensagem própria. As falhas de tela levam uma captura para a conversa, nunca para a IA.
+
+No navegador do computador da pessoa vale o caminho comum, com clique e digitação. Para conferir com uma conta de verdade, siga
+o [roteiro do teste real](whatsapp-teste-real.md).
+
 ### Como funciona
 
 - **Máquina própria.** Cada bot roda num contêiner separado, ligado pelo `browser-supervisor`. Ele dorme

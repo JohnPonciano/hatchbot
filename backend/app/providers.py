@@ -18,10 +18,11 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
 
 from . import alibaba_tools, bot_skills, fallback, public_pages, public_search, python_sandbox, tool_catalog
 from .browse_prompt import BROWSE_PROMPT as BROWSE_PROMPT
+from .browse_steps import Message, OpenChat, Step
 from .db import Connection
 from .retry import RetryableFailure, delay_for, retry_after_seconds, should_retry
 from .usage import TIMEZONE, Timer, UsageEvent, rate_limits, read_tokens, record
@@ -633,6 +634,8 @@ class BrowseContext(BaseModel):
     unavailable_scroll: list[Literal["up", "down"]] = Field(default_factory=list)
     capture_page: bool = False
     external_autonomy: bool = False
+    # WhatsApp Web aberto na nuvem: os passos open_chat e message funcionam.
+    messenger: bool = False
     company: str = ""
 
 
@@ -684,14 +687,6 @@ class Alert(BaseModel):
     summary: Annotated[str, Field(min_length=1, max_length=600)]
     why: Annotated[str, Field(max_length=400)] = ""
     draft: Annotated[str, Field(max_length=2000)] = ""
-
-
-class Step(BaseModel):
-    # Modelos costumam mandar um campo "reason" junto: ignorado em vez de recusar o passo.
-    model_config = ConfigDict(extra="ignore")
-    # Anotação que o bot leva para os próximos passos. Longa demais é cortada, não recusada.
-    note: Annotated[str, BeforeValidator(
-        lambda value: " ".join(value.split())[:300] if isinstance(value, str) else "")] = ""
 
 
 class GoTo(Step):
@@ -754,7 +749,8 @@ class AskUser(Step):
 
 
 BrowseStep = Annotated[
-    GoTo | Click | ClickAt | TypeText | Scroll | Press | Wait | Look | Login | Finish | AskUser,
+    GoTo | Click | ClickAt | TypeText | Scroll | Press | Wait | Look | Login | Finish | AskUser
+    | OpenChat | Message,
     Field(discriminator="do"),
 ]
 step_adapter: TypeAdapter[BrowseStep] = TypeAdapter(BrowseStep)
@@ -806,6 +802,7 @@ STEP_ALIASES = {
     "reply": "done", "respond": "done", "stop": "done", "question": "ask", "ask_user": "ask",
     "press": "key", "keypress": "key", "press_key": "key", "type_text": "type", "input": "type",
     "fill": "type", "sleep": "wait", "scroll_down": "scroll", "scroll_up": "scroll", "sign_in": "login",
+    "send_message": "message",
 }
 TEXT_KEYS = ("text", "message", "content", "answer", "response", "reply")
 

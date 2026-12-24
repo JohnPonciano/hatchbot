@@ -9,11 +9,12 @@ from tests.test_access import ask, decide, drain, last_card
 from tests.test_agent import FakeBrowser, needs_database, new_bot
 from tests.test_flow import client, database, login  # noqa: F401
 
-WHATSAPP = "https://web.whatsapp.com/"
+# No WhatsApp da nuvem quem envia é o adaptador (`test_whatsapp_send.py`). Aqui é o caminho dos outros apps.
+DIRECT = "https://www.instagram.com/direct/t/1/"
 FIELD = "Digite uma mensagem para Maria"
 
 
-def page(url=WHATSAPP, field=FIELD):
+def page(url=DIRECT, field=FIELD):
     return {"url": url, "title": "WhatsApp", "text": "x", "app_state": "logged_in", "elements": [
         {"index": 1, "tag": "div", "kind": "textbox", "label": "Pesquisar ou começar uma nova conversa"},
         {"index": 2, "tag": "div", "kind": "listitem", "label": "Maria: pode enviar?"},
@@ -31,7 +32,7 @@ def whatsapp(monkeypatch):
     fake = FakeBrowser()
     fake.install(monkeypatch)
     fake.sent = []
-    fake.site = WHATSAPP
+    fake.site = DIRECT
     act = fake.act
     monkeypatch.setattr("app.browser.agent_snapshot", lambda bot_id: page(fake.site))
     monkeypatch.setattr("app.browser.agent_act", lambda bot_id, step, label: (

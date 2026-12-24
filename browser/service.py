@@ -43,6 +43,7 @@ from playwright.async_api import Error as PlaywrightError
 
 import site_login
 import targets
+import whatsapp
 from egress import public_ip, start as start_egress
 
 logger = logging.getLogger("browser")
@@ -440,14 +441,7 @@ SNAPSHOT_JS = """() => {
   const textLimit = 12000
   const textTruncated = text.length > textLimit
   // A roda atua no centro da tela. Um painel sob o cursor pode rolar no lugar do documento.
-  const root = document.scrollingElement || document.documentElement
-  let scrollTarget = document.elementFromPoint(innerWidth / 2, innerHeight / 2)
-  while (scrollTarget && scrollTarget !== root) {
-    if (/^(auto|scroll)$/.test(getComputedStyle(scrollTarget).overflowY) &&
-        scrollTarget.scrollHeight > scrollTarget.clientHeight) break
-    scrollTarget = scrollTarget.parentElement
-  }
-  scrollTarget ||= root
+  const scrollTarget = (__SCROLLER__)()
   let viewportText = ''
   if (textTruncated && document.body) {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
@@ -480,7 +474,7 @@ SNAPSHOT_JS = """() => {
     scroll_y: Math.max(0, Math.round(scrollTarget.scrollTop)),
     scroll_max_y: Math.max(0, scrollTarget.scrollHeight - scrollTarget.clientHeight),
   }
-}"""
+}""".replace("__SCROLLER__", targets.SCROLLER_JS)
 
 async def settle(page: Page) -> None:
     with contextlib.suppress(PlaywrightError, TimeoutError):
@@ -644,7 +638,7 @@ async def act(session: Session, step: dict[str, Any]) -> str | None:
             await asyncio.sleep(random.uniform(0.08, 0.2))
             await page.keyboard.press(key)
         elif kind == "scroll":
-            cx, cy = VIEWPORT["width"] / 2, VIEWPORT["height"] / 2
+            cx, cy = await page.evaluate(targets.WHEEL_JS) or (VIEWPORT["width"] / 2, VIEWPORT["height"] / 2)
             await page.mouse.move(cx, cy)
             session.mouse = (cx, cy)
             total = -650 if step.get("direction") == "up" else 650
@@ -1354,6 +1348,8 @@ async def agent_act(
         return {"ok": False, "paused": True}
     agent["step"] = str(body.get("label", ""))[:160] or "Trabalhando…"
     await session.publish()
+    if body.get("do") in whatsapp.STEPS:
+        return await whatsapp.run(session, body)
     error = await act(session, body)
     return {"ok": error is None, "error": error}
 
