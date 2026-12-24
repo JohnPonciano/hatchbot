@@ -188,7 +188,8 @@ class Flow:
 
 
 def key(name: str) -> str:
-    return targets.content(name).casefold()
+    """Quem é a pessoa. O emoji conta: "Maria 🔴" e "Maria 🟢" são duas. Só o seletor invisível de estilo sai."""
+    return " ".join(re.sub("[\ufe0e\ufe0f]", "", unicodedata.normalize("NFC", name)).split()).casefold()
 
 
 def words(name: str) -> list[str]:

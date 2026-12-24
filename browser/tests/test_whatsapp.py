@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_targets import drive, service, targets  # noqa: E402
+from test_targets import drive, service  # noqa: E402
 
 whatsapp = importlib.import_module("whatsapp")
 TEXT = "Oi Maria! Seu *pedido* chegou 😀\nTotal: R$ 10.00\n- retirar hoje"
@@ -83,6 +83,16 @@ def test_partial_name_opens_but_says_it_is_not_exact_and_never_sends():
     (opened, sending), sent, _, _ = play({"do": "open_chat", "to": "Aurora"}, send("Aurora"))
     assert opened["chat"] == "Padaria Aurora" and opened["exact"] is False
     assert sending["status"] == "changed" and sent == []
+
+
+def test_names_that_differ_only_by_emoji_are_different_people():
+    setup = "chats[2].name = 'Maria Silva 🔴'; chats[3].name = 'Maria Silva 🟢'"
+    # A outra Maria está aberta quando o envio aprovado volta.
+    (green, red), sent, opened, _ = play({"do": "open_chat", "to": "Maria Silva 🟢"}, send("Maria Silva 🔴"), setup=setup)
+    assert green["chat"] == "Maria Silva 🟢" and red["ok"] and opened == "Maria Silva 🔴"
+    assert [item["to"] for item in sent] == ["Maria Silva 🔴"]
+    (plain, swapped), sent, _, _ = play(send(), send("Maria Silva 🔴"), setup=setup + "; mode.wrong = 'Maria Silva 🟢'")
+    assert plain["status"] == "ambiguous" and swapped["status"] == "changed" and sent == []
 
 
 def test_header_of_someone_else_blocks_the_message():
@@ -166,7 +176,7 @@ def test_bubble_text_ignores_only_what_whatsapp_changes():
     assert whatsapp.same_text("Oi10:30", "Oi")
     assert not whatsapp.same_text("Oi Maria", "Oi")
     assert not whatsapp.same_text("Total 10", "Total 100")
-    assert whatsapp.key("Maria 😀") == targets.content("maria")
+    assert whatsapp.key("Maria  ❤️") == whatsapp.key("maria ❤") != whatsapp.key("Maria")
 
 
 def test_the_service_sends_these_steps_to_the_adapter(monkeypatch):
