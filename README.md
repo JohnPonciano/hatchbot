@@ -111,6 +111,7 @@ As regras do projeto estão no [CLAUDE.md](CLAUDE.md). **Push na `main` publica 
 | Provedores, níveis de modelo, créditos e avaliação | [Modelos de IA e créditos](docs/modelos-de-ia.md) |
 | Primeiro acesso, ficha da empresa e espaços | [Empresa, equipe e espaços](docs/empresa-e-equipe.md) |
 | Capacidades, autonomia, navegador, rotinas e vigias | [Bots](docs/bots.md) |
+| Envio pelo WhatsApp com uma conta de verdade | [Roteiro do teste](docs/whatsapp-teste-real.md) |
 | Google, catálogo de serviços e MCP | [Integrações](docs/integracoes.md) |
 | Ler, gerar e pré-visualizar | [Arquivos](docs/arquivos.md) |
 | Mensagens de voz e ligações | [Voz](docs/voz.md) |

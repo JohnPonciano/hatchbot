@@ -1,22 +1,45 @@
 <!doctype html>
-<!-- Imita o WhatsApp Web no que quebra o bot: lista que reaproveita nós, campo editável e Enter que envia. Não é uma cópia da página real. -->
-<html lang="pt-BR"><title>WhatsApp</title><style>body{margin:0;font:14px sans-serif}#app{display:flex;height:100vh}#left{width:30%;display:flex;flex-direction:column}#pane-side{flex:1;overflow-y:auto;position:relative}.row{position:absolute;left:0;right:0;height:72px}#main{flex:1;display:flex;flex-direction:column}#msgs{flex:1;overflow-y:auto}footer{display:flex}[contenteditable]{flex:1;min-height:24px;white-space:pre-wrap;border:1px solid}</style>
-<div id="app"><div id="left"><header id="top"></header>
-<div contenteditable="true" role="textbox" aria-label="Caixa de texto de pesquisa" id="search"></div>
+<!-- Imita o WhatsApp Web no que quebra o bot: lista que reaproveita nós, busca com seções, campo editável,
+     Enter que envia e balão que confirma. Os data-testid são os do código público (dez/2026). Não é uma
+     cópia da página real. `mode` liga as falhas que os testes provocam. -->
+<html lang="pt-BR"><title>WhatsApp</title><style>body{margin:0;font:14px sans-serif}#app{display:flex;height:100vh}#side{width:30%;display:flex;flex-direction:column}#pane-side{flex:1;overflow-y:auto;position:relative}.row,.section{position:absolute;left:0;right:0;height:72px}#main{flex:1;display:flex;flex-direction:column;min-width:0}#msgs{flex:1;overflow-y:auto}footer{display:flex}[contenteditable]{flex:1;min-height:24px;white-space:pre-wrap;border:1px solid}[role=dialog]{position:fixed;inset:30%;background:#fff;border:1px solid;z-index:9}</style>
+<div id="app"><div id="side"><header id="top"></header>
+<div data-testid="chat-list-search-container"><div contenteditable="true" role="textbox" aria-label="Pesquisar ou começar uma nova conversa" id="search"></div></div>
 <div id="pane-side"><div role="grid" id="grid" style="position:relative"></div></div></div>
 <div id="main"></div></div><script>
-for(const n of ['Conversas','Status','Canais','Comunidades','Configurações','Perfil','Nova conversa','Menu','Todas','Não lidas','Favoritas','Grupos'])top.document.getElementById('top').insertAdjacentHTML('beforeend',`<button aria-label="${n}">•</button>`)
+for(const n of ['Conversas','Status','Canais','Comunidades','Configurações','Perfil','Nova conversa','Menu','Todas','Não lidas','Favoritas','Grupos'])document.getElementById('top').insertAdjacentHTML('beforeend',`<button aria-label="${n}">•</button>`)
 window.sent=[];window.opened=null
+window.mode={send:'ok',wrong:null,noTitle:false,noBox:false,swap:null}
 window.chats=Array.from({length:200},(_,i)=>({name:'Cliente '+String(i+1).padStart(3,'0'),time:'10:'+String(i%60).padStart(2,'0'),last:'mensagem '+i}))
 chats[2].name='Maria Silva';chats[3].name='Maria Souza';chats[150].name='Padaria Aurora'
-const pane=document.getElementById('pane-side'),grid=document.getElementById('grid'),nodes=[]
-function list(){const q=document.getElementById('search').innerText.trim().toLowerCase();return chats.filter(c=>c.name.toLowerCase().includes(q))}
+const pane=document.getElementById('pane-side'),grid=document.getElementById('grid'),nodes=[],main=document.getElementById('main')
+// Buscando, a lista vira "Conversas" e depois "Mensagens", em que a mesma conversa aparece de novo.
+function list(){const q=document.getElementById('search').innerText.trim().toLowerCase();if(!q)return chats
+ const found=chats.filter(c=>c.name.toLowerCase().includes(q)),said=chats.filter(c=>c.last.toLowerCase().includes(q))
+ return [...(found.length?[{section:'Conversas'},...found]:[]),...(said.length?[{section:'Mensagens'},...said]:[])]}
 window.render=()=>{const l=list();grid.style.height=l.length*72+'px';const first=Math.max(0,Math.floor(pane.scrollTop/72)-2),count=Math.ceil(pane.clientHeight/72)+4
- for(let i=0;i<count;i++){let n=nodes[i];if(!n){n=document.createElement('div');n.className='row';n.setAttribute('role','listitem');n.innerHTML='<div role="gridcell"><span class="n"></span> <span class="t"></span></div><div role="gridcell" class="l"></div>';n.onclick=()=>open(n.chat);grid.append(n);nodes[i]=n}
- const c=l[first+i];n.style.display=c?'':'none';if(!c)continue;n.chat=c;n.style.top=(first+i)*72+'px';n.querySelector('.n').textContent=c.name;n.querySelector('.n').title=c.name;n.querySelector('.t').textContent=c.time;n.querySelector('.l').textContent=c.last}}
-function open(c){window.opened=c.name;main.innerHTML=`<header><span title="${c.name}">${c.name}</span></header><div id="msgs"></div><footer><button aria-label="Anexar">+</button><div contenteditable="true" role="textbox" id="box" aria-label="Digite uma mensagem para ${c.name}"></div><button id="send" aria-label="Enviar">➤</button></footer>`
- const m=document.getElementById('msgs'),b=document.getElementById('box');for(let i=0;i<8;i++)m.insertAdjacentHTML('beforeend',`<div role="row">msg ${i}</div>`)
- const go=()=>{const t=b.innerText.replace(/\n$/,'');if(!t.trim())return;sent.push({to:c.name,text:t});const d=document.createElement('div');d.setAttribute('role','row');d.className='out';d.textContent=t;m.append(d);b.textContent=''}
- b.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();go()}};document.getElementById('send').onclick=go}
-document.getElementById('search').oninput=()=>{pane.scrollTop=0;render()};pane.onscroll=render;const main=document.getElementById('main');main.innerHTML='<h1>WhatsApp Web</h1>';render()
+ document.querySelectorAll('.section,.none').forEach(n=>n.remove())
+ if(!l.length)pane.insertAdjacentHTML('beforeend','<div class="none" data-testid="search-no-chats-or-contacts-container">Nenhuma conversa</div>')
+ for(let i=0;i<Math.max(count,nodes.length);i++){let n=nodes[i];if(!n){n=document.createElement('div');n.className='row';n.setAttribute('role','listitem');n.innerHTML='<div data-testid="cell-frame-container"><div data-testid="cell-frame-title" role="gridcell"><span class="n"></span> <span class="t"></span></div><div class="l"></div></div>';n.onclick=()=>open(n.chat);grid.append(n);nodes[i]=n}
+ const c=i<count?l[first+i]:null;n.style.display=c&&!c.section?'':'none';if(!c)continue
+ if(c.section){grid.insertAdjacentHTML('beforeend',`<div class="section" data-testid="section-header" style="top:${(first+i)*72}px">${c.section}</div>`);continue}
+ n.chat=c;n.style.top=(first+i)*72+'px';n.querySelector('.n').textContent=c.name;n.querySelector('.n').title=c.name;n.querySelector('.t').textContent=c.time;n.querySelector('.l').textContent=c.last}}
+let count=0
+function bubble(box,text,mine,icon){const id=`${mine}_55119${++count}@c.us_3EB0${count}`,d=document.createElement('div');d.setAttribute('role','row')
+ d.innerHTML=`<div data-id="${id}" data-testid="conv-msg-${id}"><div data-testid="msg-container"><span data-testid="selectable-text" class="selectable-text"></span><span>10:30</span>${icon?`<span data-icon="${icon}" data-testid="${icon}"></span>`:''}</div></div>`
+ // O balão troca emoji por imagem e *negrito* por <strong>.
+ d.querySelector('.selectable-text').innerHTML=text.replace(/</g,'&lt;').replace(/\*([^*]+)\*/g,'<strong>$1</strong>').replace(/😀/g,'<img alt="😀">').replace(/\n/g,'<br>')
+ if(mine)d.className='out';box.append(d);return d}
+function open(c){const name=mode.wrong||c.name;window.opened=c.name
+ main.innerHTML=`<header data-testid="conversation-info-header"><span ${mode.noTitle?'':`data-testid="conversation-info-header-chat-title" title="${name}"`}>${name}</span></header><div id="msgs" data-testid="conversation-panel-messages"></div>`+(mode.noBox?'':`<footer><button aria-label="Anexar">+</button><div contenteditable="true" role="textbox" id="box" data-testid="conversation-compose-box-input" aria-label="Digite uma mensagem para ${name}"></div><button id="send" data-testid="compose-btn-send" aria-label="Enviar">➤</button></footer>`)
+ const m=document.getElementById('msgs'),b=document.getElementById('box');for(let i=0;i<7;i++)bubble(m,`msg ${i}`,false);bubble(m,'Oi',true,'msg-dblcheck');if(!b)return
+ const go=()=>{const t=b.innerText.replace(/\n$/,'');if(!t.trim()||mode.send==='dead')return;b.textContent='';if(mode.send==='lost')return
+  sent.push({to:name,text:t});const d=bubble(m,t,true,mode.send==='error'?'msg-error':'wds-ic-status-pending')
+  if(mode.send==='ok')setTimeout(()=>{const i=d.querySelector('[data-icon]');i.dataset.icon=i.dataset.testid='msg-check'},600)}
+ b.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();go()}};document.getElementById('send').onclick=go
+ // Alguém abre outra conversa enquanto o bot escreve.
+ b.oninput=()=>{if(mode.swap){const other=mode.swap;mode.swap=null;open({name:other})}}}
+document.getElementById('search').oninput=()=>{pane.scrollTop=0;render()};pane.onscroll=render;main.innerHTML='<h1>WhatsApp Web</h1>';render()
+window.dialog=(text,closes)=>{const d=document.createElement('div');d.setAttribute('role','dialog');d.textContent=text;document.body.append(d);if(closes)addEventListener('keydown',e=>{if(e.key==='Escape')d.remove()})}
+window.logout=()=>{document.getElementById('app').innerHTML='<div data-testid="link-device-qr-code"><canvas aria-label="Scan this QR code to link a device" width="200" height="200"></canvas></div>'}
 </script></html>

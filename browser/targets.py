@@ -21,6 +21,8 @@ UNFOCUSED = "O campo não aceitou o foco e nada foi escrito."
 INCOMPLETE = "O texto não entrou inteiro no campo e não foi enviado."
 # Quanto o alvo pode se mexer enquanto o mouse chega nele, em pixels.
 DRIFT = 3
+# Espera por um campo que sumiu da página, em milissegundos.
+GONE = 2_000
 # Acima disto o texto entra de uma vez, como colar.
 TYPED_LIMIT = 300
 
@@ -69,6 +71,33 @@ FOCUS_JS = """(el) => {
 }"""
 
 CONTENT_JS = "(el) => 'value' in el && el.value !== undefined ? String(el.value) : el.innerText"
+
+
+# O que a roda do mouse move: o painel no centro da tela ou, se ali nada rola (WhatsApp sem conversa
+# aberta), a maior lista visível.
+SCROLLER_JS = """() => {
+  const rolls = el => /^(auto|scroll)$/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight
+  const root = document.scrollingElement || document.documentElement
+  let target = document.elementFromPoint(innerWidth / 2, innerHeight / 2)
+  while (target && target !== root && !rolls(target)) target = target.parentElement
+  if (target && target !== root || root.scrollHeight > root.clientHeight + 1) return target || root
+  let best = root, size = 0
+  for (const el of document.querySelectorAll('div, main, section, ul, nav, aside')) {
+    if (el.clientHeight < 150 || el.clientWidth < 100 || el.scrollHeight <= el.clientHeight + 1 || !rolls(el)) continue
+    const area = el.clientHeight * el.clientWidth
+    if (area > size) { best = el; size = area }
+  }
+  return best
+}"""
+# Onde pôr o mouse, em pixels.
+WHEEL_JS = f"""() => {{
+  const el = ({SCROLLER_JS})()
+  if (el === (document.scrollingElement || document.documentElement)) return null
+  const box = el.getBoundingClientRect(), x = innerWidth / 2, y = innerHeight / 2
+  if (x > box.left && x < box.right && y > box.top && y < box.bottom) return null
+  return [(Math.max(0, box.left) + Math.min(innerWidth, box.right)) / 2,
+          (Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2]
+}}"""
 
 
 async def find(session: Any, page: Page, index: int) -> Locator | None:
@@ -130,12 +159,12 @@ def content(text: str) -> str:
 
 async def write(page: Page, target: Locator, text: str, *, replace: bool) -> str | None:
     """Escreve sem apertar Enter. Com `replace`, troca o que havia no campo e confere o resultado."""
-    if not await target.evaluate(FOCUS_JS):
+    if not await target.evaluate(FOCUS_JS, timeout=GONE):
         return UNFOCUSED
     if replace:
         await page.keyboard.press("ControlOrMeta+A")
         await page.keyboard.press("Backspace")
-    tag = await target.evaluate("(el) => el.tagName.toLowerCase()")
+    tag = await target.evaluate("(el) => el.tagName.toLowerCase()", timeout=GONE)
     lines = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ").split("\n")
     if tag == "input":
         lines = [" ".join(line for line in lines if line)]
@@ -153,7 +182,7 @@ async def write(page: Page, target: Locator, text: str, *, replace: bool) -> str
     if not replace:
         return None
     for _ in range(5):
-        if content(str(await target.evaluate(CONTENT_JS))) == content(text):
+        if content(str(await target.evaluate(CONTENT_JS, timeout=GONE))) == content(text):
             return None
         await asyncio.sleep(0.2)
     return INCOMPLETE

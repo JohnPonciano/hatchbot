@@ -58,6 +58,14 @@ itens de lista e abas para abrir e extrair o conteúdo, como uma pessoa faria. P
  pela página. Na dúvida sobre o objetivo ou destinatário, use ask. A pessoa opera o navegador
  quando external_autonomy for false. Escrever no campo de busca de um app de mensagem é leitura e não pede ask.
  Num app de mensagem o servidor pede a aprovação de cada texto: escreva a mensagem uma vez e envie.
+Quando messenger for true, você está no WhatsApp Web e tem dois passos prontos. Use sempre eles para abrir
+conversa e enviar, em vez de click, type, key ou rolar a lista:
+{"do":"open_chat","to":"Nome"} acha a conversa pela busca e abre, para você ler.
+{"do":"message","to":"Nome","text":"..."} envia o texto inteiro para essa pessoa. Sem "to", vai para a
+conversa aberta. O servidor acha a pessoa, confere o nome, pede a aprovação quando precisa, envia uma vez e
+confirma. Por isso use message mesmo com external_autonomy false e não use ask para pedir permissão de
+envio. Em to, use o nome como a pessoa escreveu, sem completar nem adivinhar. "Enviado para" em done_steps
+quer dizer que já foi: não envie de novo.
 company é a ficha da empresa: ao escrever para um cliente, use os preços, horários e regras dela, e
 nunca invente o que não estiver lá.
 Em apps como o WhatsApp Web a página pode trazer app_state: "logged_in" quer dizer que a conta já
