@@ -13,7 +13,6 @@ from fastapi import HTTPException
 from . import credits, enterprise, trial
 from .db import Connection
 from .platform import get_setting
-from .usage import UsageEvent
 
 # Na ordem da página de vendas. O preço é por mês, com a IA inclusa.
 PRICES = {"personal": 9_900, "starter": 14_900, "equipe": 39_990}
@@ -48,7 +47,7 @@ def view(conn: Connection, company_id: UUID) -> dict[str, Any]:
     company = conn.execute("SELECT plan, payment_link FROM companies WHERE id = %s", (company_id,)).fetchone()
     assert company is not None
     limits = enterprise.company_limits(conn, company_id)
-    per_reply = float(credits.credits_for("equilibrado", [UsageEvent("", "", 200, 0)]))
+    per_reply = credits.reply_cost("equilibrado")
     order = open_order(conn, company_id)
     link = links(conn)
     return {

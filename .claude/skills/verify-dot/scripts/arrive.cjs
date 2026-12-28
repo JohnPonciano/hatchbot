@@ -86,6 +86,8 @@ exports.secondCard = async (dot, main) => {
   const lia = dot.sql(`SELECT count(*) FROM bots b JOIN team_spaces t ON t.owner_id = b.user_id JOIN company_cards k ON k.id = t.card_id
     JOIN companies c ON c.id = t.company_id WHERE c.name = '${main}' AND k.profile->>'name' = 'Clínica Sol' AND b.instructions NOT LIKE '%da loja%'`)
   dot.check(lia === '1', 'a Lia da clínica nasceu com outra ficha ou com texto de loja')
+  // Ficha de antes dos campos de agenda: a tela Empresa abre do mesmo jeito.
+  dot.sql(`UPDATE company_cards SET profile = profile - 'visit_length' - 'cancel_rule' - 'visit_place' WHERE profile->>'name' = 'Clínica Sol'`)
   await button(dot.page, 'Abrir bots e atalhos').click()
   await dot.menu('Empresa')
   await dot.button(`Editar ficha ${main}`).waitFor()

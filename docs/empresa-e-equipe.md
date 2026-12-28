@@ -85,7 +85,8 @@ a perguntar em vez de inventar.
 Quem atende por outra marca ou empresa cria outras fichas, no `+` ou em **Empresa → Fichas da empresa**, que lista todas
 para editar. Cada espaço usa uma (`team_spaces.card_id`). Os bots pessoais e os espaços sem escolha usam a principal.
 Um bot levado para outro espaço passa a usar a ficha de lá. Ficha em uso não é apagada. As extras ficam em
-`company_cards`, e `company.load_for` decide qual vale para cada bot.
+`company_cards`, e `company.load_for` decide qual vale para cada bot. O conteúdo é JSON:
+uma ficha antiga não tem os campos criados depois, então leia sempre por `company.CompanyProfile`.
 
 ## Espaços de trabalho
 

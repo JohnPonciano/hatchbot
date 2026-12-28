@@ -30,6 +30,8 @@ def test_plans_match_the_sales_page(database):  # noqa: F811
     assert view["order"] is None and view["current"]["for_sale"] is False
     for plan in view["plans"]:
         assert plan["replies"] == int(plan["monthly_credits"] / view["per_reply"])
+    # A promessa segue o gasto medido, e não o valor cobrado quando o provedor não conta tokens.
+    assert [plan["replies"] for plan in view["plans"]] == [200, 600, 2000]
 
 
 def test_order_changes_the_plan_only_when_paid(database, monkeypatch):  # noqa: F811

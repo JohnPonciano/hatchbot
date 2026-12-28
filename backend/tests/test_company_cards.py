@@ -1,6 +1,6 @@
 """Mais de uma ficha: cada espaço atende com a sua, e a principal segue com os bots pessoais."""
 
-from app import memory
+from app import company, memory
 from app.db import connect
 from tests.test_company import CLINIC, member
 from tests.test_flow import client, database, login  # noqa: F401
@@ -66,3 +66,14 @@ def test_cards_stay_inside_the_company_and_only_admins_change_them(database):  #
         assert team(other, shop).status_code == 404
         assert other.post("/api/spaces/team/plan", json={"goal": "Atender", "card_id": shop}).status_code == 404
         assert other.get("/api/spaces").json()["spaces"] == []
+
+
+def test_card_saved_before_the_new_fields_comes_complete(database):  # noqa: F811
+    with client() as ana:
+        login(ana)
+        shop = ana.post("/api/company/profiles", json=SHOP).json()["id"]
+        with database() as conn:
+            conn.execute("UPDATE company_cards SET profile = profile - 'visit_length' - 'cancel_rule' - 'visit_place' WHERE id = %s", (shop,))
+        [card] = [card for card in ana.get("/api/company/profiles").json()["cards"] if card["id"] == shop]
+        # A tela Empresa conta todos os campos: faltando um, ela não abria.
+        assert set(card["profile"]) == set(company.CompanyProfile.model_fields) and card["profile"]["cancel_rule"] == ""

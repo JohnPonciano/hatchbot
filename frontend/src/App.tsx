@@ -1,10 +1,11 @@
-import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, Building2, CalendarClock, Check, CircleHelp, Clock3, Crown, Ellipsis, FolderOpen, CreditCard, Gauge, Globe, History, House, InboxIcon, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown,
   Cpu, Menu, Mic, Phone, Pin, PinOff, Plug, Plus, Radar, Search, ShieldCheck, Sparkles, Square, Store, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
+import { MessageBoundary, PageBoundary } from './Boundary'
 import { Markdown } from './Markdown'
 import { ReplyText } from './ToolData'
 import { FilePreview } from './FilePreview'
@@ -358,18 +359,6 @@ function turnStepsOf(message: Message): [string, boolean][] {
     .filter((item): item is [string, boolean] =>
       Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'boolean')
     .slice(0, 50)
-}
-
-/** Uma mensagem com payload inesperado vira um aviso inline — nunca a tela toda. */
-class MessageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-  static getDerivedStateFromError() { return { failed: true } }
-  componentDidCatch(error: unknown) { console.error('Mensagem não pôde ser exibida', error) }
-  render() {
-    return this.state.failed
-      ? <div className="message-error">Esta mensagem não pôde ser exibida aqui.</div>
-      : this.props.children
-  }
 }
 
 function TurnSteps({ steps }: { steps: [string, boolean][] }) {
@@ -1682,6 +1671,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         setSyncError('')
         if (bots === null) void loadBots().catch(report)
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
+      <PageBoundary key={page ?? active}>
       {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
       {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={openBrowser} openCompany={() => setPage('workspace')} practise={practise}
         onSent={refreshList} pulse={pulse + calls} voice={voice} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen}
@@ -1718,6 +1708,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       {page === 'profile' && <ProfileView user={user} onUser={onUser} onExpired={onLogout} />}
       {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user.person_id ? { ...user, id: user.person_id } : user} openPlans={openPlan} onExpired={onLogout} />}
       {page === 'platform' && user.platform_admin && <PlatformView user={user} onExpired={onLogout} />}
+      </PageBoundary>
     </main>
     {calling && voice && <VoiceCall config={voice} botId={isPrimary ? undefined : bot.id} botName={isPrimary ? HANNI.name : bot.name}
       avatar={<Creature shape={bot.shape} color={bot.color} size={96} mood="awake" />}

@@ -60,6 +60,9 @@ CACHE_READ = 0.1
 CACHE_WRITE = 1.25
 # Quando o provedor não informa tokens (modo simulado), cobra um uso típico.
 TYPICAL_REPLY = (3000, 400)
+# Só para a estimativa das telas, nunca para cobrar: a média medida numa resposta comum, com as
+# instruções, as ações do bot e o começo da conversa.
+MEASURED_REPLY = (6950, 110)
 TYPICAL_STEP = (3500, 80)
 TYPICAL_SUGGEST = (2500, 250)
 # Triagem de um evento do vigia: curta, no nível Rápido.
@@ -159,6 +162,11 @@ def credits_for(
         return Decimal(0)
     value = Decimal(str(usd / credit_unit_usd())).quantize(Decimal("0.01"), rounding=ROUND_UP)
     return max(value, Decimal("0.01"))
+
+
+def reply_cost(tier: Tier) -> float:
+    """Quantos créditos uma resposta comum costuma gastar. É o que as telas prometem."""
+    return float(credits_for(tier, [UsageEvent("", "", 200, 0)], MEASURED_REPLY))
 
 
 class LimitReached(Exception):
@@ -550,7 +558,7 @@ def public_status(conn: Connection, company_id: UUID, user_id: UUID, byok: bool)
             {
                 "id": tier,
                 "label": TIER_LABELS[tier],
-                "per_reply": float(credits_for(tier, [UsageEvent("", "", 200, 0)])),
+                "per_reply": reply_cost(tier),
             }
             for tier in TIERS
         ],
