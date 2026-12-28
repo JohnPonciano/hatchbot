@@ -68,7 +68,7 @@ function ToolDialog({ tool, bots, allowExternal, close, changed }: {
       <button type="button" className="icon-button" onClick={close} aria-label="Fechar"><X size={20} /></button>
     </header>
     <p>{tool.detail}</p>
-    {!tool.ready ? <div className="tool-note">
+    {tool.soon ? <div className="tool-note"><strong>Em breve</strong><p>{tool.soon}</p></div> : !tool.ready ? <div className="tool-note">
       <strong>Ainda não disponível</strong>
       <p>{tool.google ? 'O login do Google ainda não foi configurado neste servidor.'
         : `O ${tool.name} só aceita aplicativos cadastrados antes.`}</p>
@@ -109,7 +109,7 @@ function ToolDialog({ tool, bots, allowExternal, close, changed }: {
 }
 
 function ToolCard({ tool, open }: { tool: Tool; open: () => void }) {
-  return <li><button type="button" className="tool-card" onClick={open} aria-label={`${tool.connected ? 'Gerenciar' : 'Conectar'} ${tool.name}`}>
+  return <li><button type="button" className="tool-card" onClick={open} aria-label={`${tool.connected ? 'Gerenciar' : tool.ready ? 'Conectar' : 'Ver'} ${tool.name}`}>
     <Logo tool={tool} />
     <span className="tool-card-text"><strong>{tool.name}</strong><span>{tool.detail}</span><State tool={tool} /></span>
     {!tool.connected && <span className={`tool-card-action${tool.ready ? '' : ' muted'}`}>{tool.ready ? 'Conectar' : 'Em breve'}</span>}
@@ -135,7 +135,7 @@ export function PluginsSection({ allowExternal, returned, browse }: { allowExter
 
   if (error) return <p className="feedback" role="alert">{error}</p>
   if (!data) return <p className="loading" role="status">Carregando ferramentas…</p>
-  const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const plain = (text: string) => text.normalize('NFD').replace(/[\p{M}.]/gu, '').toLowerCase()
   const found = data.tools.filter(tool => (!category || tool.category === category) && plain(`${tool.name} ${tool.detail}`).includes(plain(search.trim())))
   const connected = found.filter(tool => tool.connected)
   // Só na lista inteira: quem filtra ou busca já sabe o que quer.
@@ -145,7 +145,7 @@ export function PluginsSection({ allowExternal, returned, browse }: { allowExter
   const tool = data.tools.find(item => item.id === selected)
   const grid = (tools: Tool[]) => <ul className="tool-grid">{tools.map(item => <ToolCard key={item.id} tool={item} open={() => setSelected(item.id)} />)}</ul>
   return <>
-    {returned && <p className="feedback" role="status">{tool ? `${tool.name} conectado. Escolha quais bots podem usar.` : 'Conta conectada.'}</p>}
+    {returned && <p className="integration-success" role="status"><CircleCheck size={16} /> {tool ? `${tool.name} conectado. Escolha quais bots podem usar.` : 'Conta conectada.'}</p>}
     <div className="marketplace-filters">
       <div className="marketplace-tabs" role="group" aria-label="Categorias">
         <button type="button" className="secondary" aria-pressed={!category} onClick={() => setCategory(null)}>Todas</button>
@@ -155,7 +155,7 @@ export function PluginsSection({ allowExternal, returned, browse }: { allowExter
         <input type="search" aria-label="Buscar ferramentas" placeholder="Buscar ferramentas" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} /></label>
     </div>
     {!allowExternal && <p className="tool-note">O administrador desligou as integrações externas nesta empresa.</p>}
-    {!category && <AccountApps bots={data.bots} search={plain(search.trim())} fit={fit} browse={browse} />}
+    {(!category || search.trim()) && <AccountApps bots={data.bots} search={plain(search.trim())} fit={fit} browse={browse} />}
     {suggested.length > 0 && <section className="tool-group"><h2>Sugeridas para a sua empresa</h2>{grid(suggested)}</section>}
     {connected.length > 0 && <section className="tool-group"><h2>Conectadas</h2>{grid(connected)}</section>}
     {groups.map(group => <section key={group.id} className="tool-group"><h2>{group.label}</h2>{grid(group.tools)}</section>)}

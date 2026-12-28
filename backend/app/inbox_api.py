@@ -51,6 +51,8 @@ def decide_item(
                 raise HTTPException(422, "Este pedido não tem texto para editar.")
             approved = payload.decision == "approve"
             return (decide_recheck if item_id.startswith(inbox.RECHECK) else decide_card)(conn, user, item_id, approved)
+        if item_id.startswith(inbox.PRACTICE):
+            return decide_practice(conn, user, item_id, payload)
         try:
             approval_id = UUID(item_id)
         except ValueError as exc:
@@ -97,6 +99,16 @@ def decide_alert(conn: Connection, user: User, event: str, payload: InboxDecisio
     status = "dismissed" if payload.decision == "reject" else "resolved"
     watch_call(lambda: watch.resolve(conn, user.company_id, row["user_id"], row["id"], status))
     return {"id": f"{inbox.ALERT}{row['id']}", "status": status}
+
+
+def decide_practice(conn: Connection, user: User, item_id: str, payload: InboxDecision) -> dict:
+    from . import practice_api
+
+    try:
+        practice_id = UUID(item_id.removeprefix(inbox.PRACTICE))
+    except ValueError as exc:
+        raise HTTPException(404, "Pedido não encontrado.") from exc
+    return practice_api.decide(conn, user, practice_id, payload.decision, payload.edited_body)
 
 
 def decide_card(conn: Connection, user: User, item_id: str, approved: bool) -> dict:

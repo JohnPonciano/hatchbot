@@ -79,7 +79,19 @@ def audit(
     )
 
 
+PlanId = Literal["personal", "starter", "equipe", "essencial", "profissional", "escala"]
 PLANS = {
+    # Os três à venda têm os mesmos limites de xunseen.com (planos.js). Mudou lá, mude aqui.
+    "personal": {
+        "label": "Personal", "monthly_credits": 1_000, "bots": 3, "users": 1, "machines": 1,
+    },
+    "starter": {
+        "label": "Starter", "monthly_credits": 3_000, "bots": 3, "users": 2, "machines": 1,
+    },
+    "equipe": {
+        "label": "Equipe", "monthly_credits": 10_000, "bots": 3, "users": 10, "machines": 1,
+    },
+    # Combinados antes da página de vendas. Só a Plataforma coloca uma empresa neles.
     "essencial": {
         "label": "Essencial", "monthly_credits": 2_000, "bots": 10, "users": 5, "machines": 2,
     },

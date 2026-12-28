@@ -16,13 +16,13 @@ const at = (value: string) => `${new Date(value).toDateString() === new Date().t
 const steps = {
   company: { title: 'Complete a ficha da empresa', text: 'Preços, horários e entrega: é o que o cliente mais pergunta.' },
   whatsapp: { title: 'Conecte o WhatsApp', text: 'Abra o navegador do bot, toque em WhatsApp e leia o QR code com o celular.' },
-  approval: { title: 'Aprove a primeira resposta', text: 'O bot escreve, você confere e aprova.' },
+  approval: { title: 'Aprove a primeira resposta', text: 'Um cliente de teste pergunta, o bot escreve e você aprova. Nada é enviado.' },
 }
 
 /** O dia do espaço aberto em uma tela: quem espera, o que a equipe fez e se os apps seguem conectados. */
-export function TodayView({ data, user, whatsappBot, refresh, openApprovals, openCompany, openBrowser, hatch }: {
+export function TodayView({ data, user, whatsappBot, refresh, openApprovals, openCompany, openBrowser, hatch, practise }: {
   data: Today | null; user: User; whatsappBot: string | undefined; refresh: () => Promise<void>
-  openApprovals: () => void; openCompany: () => void; openBrowser: (botId: string) => void; hatch: () => void
+  openApprovals: () => void; openCompany: () => void; openBrowser: (botId: string) => void; hatch: () => void; practise: () => Promise<void>
 }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
@@ -47,7 +47,7 @@ export function TodayView({ data, user, whatsappBot, refresh, openApprovals, ope
     void run('whatsapp', () => todayApi.follow(whatsappBot))
   }
   const missing = data?.checklist.filter(step => !step.done) ?? []
-  const open = { company: openCompany, whatsapp: connect, approval: openApprovals }
+  const open = { company: openCompany, whatsapp: connect, approval: () => data?.pending_approvals ? openApprovals() : void run('practice', () => practise()) }
   // Conexão caída vem antes de tudo: enquanto isso, ninguém está sendo atendido.
   const broken = data?.connections.some(item => item.status !== 'connected' && item.status !== 'new')
   const checklist = data && missing.length > 0 && <>
@@ -57,7 +57,7 @@ export function TodayView({ data, user, whatsappBot, refresh, openApprovals, ope
       return <li key={step.id} className={step.done ? 'done' : ''}>
         <span className="today-mark">{step.done && <Check size={14} aria-label="Feito" />}</span>
         <div><strong>{steps[step.id].title}</strong>{!step.done && <small>{locked ? 'Peça a quem administra a empresa.' : steps[step.id].text}</small>}</div>
-        {!step.done && !locked && <button className="secondary small" onClick={open[step.id]}>Abrir <ChevronRight size={14} /></button>}
+        {!step.done && !locked && <button className="secondary small" disabled={busy === 'practice'} onClick={open[step.id]}>{busy === 'practice' && step.id === 'approval' ? 'Preparando…' : <>Abrir <ChevronRight size={14} /></>}</button>}
       </li>
     })}</ul>
   </>

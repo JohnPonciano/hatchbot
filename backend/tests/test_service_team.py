@@ -124,7 +124,8 @@ def test_booking_rules_are_only_for_who_books():
     timed = company.CompanyProfile(sells="services", visit_length="50 minutos", visit_place="both", cancel_rule="Até 24 horas antes")
     known = company.text(timed)
     assert "50 minutos" in known and "online ou presencial" in known and "Até 24 horas antes" in known
-    assert company.text(timed.model_copy(update={"sells": "products"})).count("\n") == 0
+    shop_text = company.text(timed.model_copy(update={"sells": "products"}))
+    assert "50 minutos" not in shop_text and "online" not in shop_text and "24 horas" not in shop_text
 
 
 def test_tools_follow_the_segment(database):  # noqa: F811

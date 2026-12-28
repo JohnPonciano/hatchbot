@@ -10,6 +10,7 @@ Um catálogo com os serviços do Google e mais 42 ferramentas. A pessoa conecta 
 - `ferramentas-sugeridas`: pelo ramo da ficha. Somem da categoria enquanto estão no topo.
 - `ferramentas-bots`: abrir uma ferramenta conectada, liberar ou tirar de cada bot e desconectar.
 - `ferramentas-configurar`: Slack, HubSpot, Asana e Zoom aparecem como `Em breve` até o cadastro existir; os nomes das variáveis ficam recolhidos.
+- `ferramentas-em-breve`: Asaas e Pagar.me, com o que dá para fazer hoje.
 - `ferramentas-chave`: o GitHub pede um token.
 
 ## Como chegar

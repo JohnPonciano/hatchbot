@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import type { CompanyProfile, Place, Sells } from './companyApi'
 
 export const emptyCompany: CompanyProfile = { name: '', sells: '', segment: '', about: '', hours: '', contact: '', services: '', visit_length: '', visit_place: '', cancel_rule: '', booking: '', delivery: '', faq: '', tone: '', manager: '' }
@@ -93,29 +93,47 @@ function PlaceField({ value, onChange }: { value: Place; onChange: (value: Place
   </fieldset>
 }
 
-/** Campos da ficha. Usados no primeiro acesso e na página do workspace. */
-export function CompanyFields({ value, required, onChange }: { value: CompanyProfile; required?: boolean; onChange: (value: CompanyProfile) => void }) {
+/** O mínimo para o primeiro bot responder: ramo, o que vende com preço e horário. O resto fica para depois. */
+const firstKeys: TextField[] = ['segment', 'services', 'hours']
+
+export function completeness(value: CompanyProfile) {
   const fields = fieldsOf(value)
   const booked = value.sells !== 'products'
+  return {
+    filled: fields.filter(field => value[field.key].trim()).length + (value.sells ? 1 : 0) + (booked && value.visit_place ? 1 : 0),
+    total: fields.length + (booked ? 2 : 1),
+  }
+}
+
+/** Campos da ficha. Na criação (`required`) só o mínimo fica à vista; depois, tudo. */
+export function CompanyFields({ value, required, onChange }: { value: CompanyProfile; required?: boolean; onChange: (value: CompanyProfile) => void }) {
+  const fields = fieldsOf(value)
+  const { filled, total } = completeness(value)
   const missing = fields.filter(field => essential.includes(field.key) && !value[field.key].trim())
-  const filled = fields.filter(field => value[field.key].trim()).length + (value.sells ? 1 : 0) + (booked && value.visit_place ? 1 : 0)
-  const total = fields.length + (booked ? 2 : 1)
-  return <div className="company-fields">
-    <label className="company-progress"><span>{filled} de {total} campos preenchidos</span>
-      <progress value={filled} max={total} /></label>
-    <CompanyName value={value.name} onChange={name => onChange({ ...value, name })} />
-    <SellsField value={value.sells} required={required} onChange={sells => onChange({ ...value, sells })} />
-    {fields.map(field => <Fragment key={field.key}>
-      {field.key === 'visit_length' && <PlaceField value={value.visit_place} onChange={place => onChange({ ...value, visit_place: place })} />}
-      <label className="hatch-label">{field.label}
+  const show = (field: Field) => <Fragment key={field.key}>
+    {field.key === 'visit_length' && <PlaceField value={value.visit_place} onChange={place => onChange({ ...value, visit_place: place })} />}
+    <label className="hatch-label">{field.label}
       {field.rows
-        ? <textarea rows={field.rows} maxLength={field.max} placeholder={field.example} value={value[field.key]}
+        ? <textarea rows={field.rows} required={required && firstKeys.includes(field.key)} maxLength={field.max} placeholder={field.example} value={value[field.key]}
           onChange={event => onChange({ ...value, [field.key]: event.target.value })} />
-        : <input list={field.options && `ficha-${field.key}`} maxLength={field.max} placeholder={field.example} value={value[field.key]}
+        : <input list={field.options && `ficha-${field.key}`} required={required && firstKeys.includes(field.key)} maxLength={field.max} placeholder={field.example} value={value[field.key]}
           onChange={event => onChange({ ...value, [field.key]: event.target.value })} />}
       {field.options && <datalist id={`ficha-${field.key}`}>{field.options.map(option => <option key={option} value={option} />)}</datalist>}
-      </label></Fragment>)}
-    {missing.length > 0 && <p className="company-missing" role="status">
+    </label></Fragment>
+  const later = fields.filter(field => !firstKeys.includes(field.key))
+  // O que a IA leu do site já aparece aberto para conferir.
+  const [opened] = useState(() => !required || later.some(field => field.key !== 'about' && value[field.key].trim()))
+  return <div className="company-fields">
+    {!required && <label className="company-progress"><span>{filled} de {total} campos preenchidos</span>
+      <progress value={filled} max={total} /></label>}
+    <CompanyName value={value.name} onChange={name => onChange({ ...value, name })} />
+    <SellsField value={value.sells} required={required} onChange={sells => onChange({ ...value, sells })} />
+    {fields.filter(field => firstKeys.includes(field.key)).map(show)}
+    <details className="company-later" open={opened}>
+      <summary>Mais detalhes <small>{required ? 'opcional, dá para completar depois' : 'quanto mais completo, menos o bot pergunta'}</small></summary>
+      <div className="company-fields">{later.map(show)}</div>
+    </details>
+    {!required && missing.length > 0 && <p className="company-missing" role="status">
       Ainda falta: {missing.map(field => field.label.toLowerCase()).join('; ')}. Sem isso, os bots param e perguntam para você.
     </p>}
   </div>

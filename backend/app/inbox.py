@@ -19,7 +19,7 @@ PAGE = 30
 TYPED_MAX = 2000
 # Argumentos de ferramenta que são o texto que o cliente vai ler.
 TEXT_KEYS = ("body", "text", "message", "content")
-ALERT, ROUTINE, WATCH, RECHECK = "alerta-", "rotina-", "vigia-", "checagem-"
+ALERT, ROUTINE, WATCH, RECHECK, PRACTICE = "alerta-", "rotina-", "vigia-", "checagem-", "treino-"
 # Sugestão ignorada por uma semana sai da fila. O cartão continua no chat.
 PROPOSAL_DAYS = 7
 
@@ -161,7 +161,9 @@ def pending(conn: Connection, company_id: UUID, person_id: UUID) -> list[Item]:
         body=row["draft"] or "", why=row["summary"] or "", editable=bool(row["draft"]),
         customer=row["sender"] or None, created_at=row["received_at"],
     ) for row in alerts]
-    items += proposals(conn, who)
+    from . import practice
+
+    items += proposals(conn, who) + practice.items(conn, who)
     return sorted(items, key=lambda item: (item.urgency != "high", item.created_at))
 
 
@@ -223,9 +225,10 @@ def edit(conn: Connection, approval: dict[str, Any], text: str, person_id: UUID)
 
 
 def save_edit(conn: Connection, original: str, edited: str, person_id: UUID, bot_id: UUID | None, *,
-              approval_id: UUID | None = None, watch_event_id: int | None = None) -> None:
+              approval_id: UUID | None = None, watch_event_id: int | None = None,
+              practice_id: UUID | None = None) -> None:
     conn.execute(
-        """INSERT INTO approval_edits (approval_id, watch_event_id, bot_id, original, edited, decided_by)
-           VALUES (%s, %s, %s, %s, %s, %s)""",
-        (approval_id, watch_event_id, bot_id, original, edited, person_id),
+        """INSERT INTO approval_edits (approval_id, watch_event_id, practice_id, bot_id, original, edited, decided_by)
+           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+        (approval_id, watch_event_id, practice_id, bot_id, original, edited, person_id),
     )

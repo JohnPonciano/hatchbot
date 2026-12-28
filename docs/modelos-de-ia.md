@@ -65,7 +65,7 @@ imagens e a voz continuam só no provedor principal.
 
 As conversas passam a ir também para esse segundo provedor quando ele entra. Quem usa a própria chave ou uma IA
 local não passa por ele. Cada uso fica em `product_events` (`provider_fallback`) e em **Plataforma > Visão
-geral > Saúde do sistema**.
+geral > Saúde do sistema**. Lá, **Testar IA reserva** confere endereço, chave e modelo sem esperar o principal cair.
 
 **A resposta continua mesmo com a janela fechada.** O turno do bot roda em segundo plano no servidor (`CHAT_WORKERS`, padrão 8 turnos ao mesmo tempo): a requisição do chat volta na hora e a tela acompanha pelo `/api/events`. Ao voltar para a janela, ela confere em `/api/chat/state` se o bot ainda trabalha. `CHAT_BACKGROUND=0` volta a responder dentro da requisição.
 
@@ -180,7 +180,7 @@ Limites, ajustáveis por um admin em **Uso e limites**:
 
 Ao atingir um limite, o gasto sai dos **créditos extras** (pacotes pré-pagos que valem 90 dias). Sem pacote, os bots caem para o **modo econômico**: nível Rápido, fora da franquia, com um teto diário por pessoa. Só depois disso a IA para até o limite renovar. Quem usa a própria chave não gasta créditos; o extrato registra o gasto só para consulta.
 
-Na demonstração, o pacote comprado entra pago na hora. Em produção ele fica pendente até o gateway de pagamento (Pix, cartão) confirmar o pagamento:
+Na demonstração, o pacote comprado entra pago na hora. Em produção ele fica pendente até a Plataforma confirmar em **Pedidos** ou o gateway de pagamento (Pix, cartão) avisar. Para plano, o endereço é `/api/billing/plans/<id-do-pedido>/paid`:
 
 ```sh
 curl -X POST "$DOT_PUBLIC_URL/api/billing/packs/<id-do-pacote>/paid" -H "X-Billing-Token: $BILLING_WEBHOOK_TOKEN"

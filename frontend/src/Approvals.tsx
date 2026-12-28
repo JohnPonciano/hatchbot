@@ -23,14 +23,16 @@ function waitingFor(value: string) {
 }
 
 /** Fila única do que espera a pessoa: aprovar, editar ou recusar em um toque. */
-export function ApprovalsView({ queue, focus, refresh, openBot }: {
+export function ApprovalsView({ queue, focus, refresh, openBot, practise }: {
   queue: ApprovalPage | null; focus: string | null; refresh: () => Promise<void>; openBot: (id: string) => void
+  practise?: () => Promise<void>
 }) {
   // A primeira página vem do app, sempre atual. Aqui ficam as seguintes e o que acabou de ser decidido.
   const [more, setMore] = useState<ApprovalPage | null>(null)
   const [done, setDone] = useState<string[]>([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [practising, setPractising] = useState(false)
 
   async function run(work: () => Promise<void>) {
     setError('')
@@ -64,7 +66,12 @@ export function ApprovalsView({ queue, focus, refresh, openBot }: {
     {focus && items && !focused && !notice && !cursor && <p className="muted" role="status">O pedido do aviso já foi decidido.</p>}
     {!sorted ? !error && <p className="loading" role="status">Carregando aprovações…</p>
       : sorted.length === 0 ? <div className="empty-state"><span className="empty-icon"><Check size={23} /></span>
-        <h2>Nada esperando você</h2><p>A equipe está de olho. Quando algo precisar do seu OK, aparece aqui e no celular.</p></div>
+        <h2>Nada esperando você</h2><p>A equipe está de olho. Quando algo precisar do seu OK, aparece aqui e no celular.</p>
+        {practise && <button className="secondary" disabled={practising} onClick={() => {
+          setPractising(true)
+          setNotice('')
+          void run(practise).finally(() => setPractising(false))
+        }}>{practising ? 'Preparando…' : 'Treinar com um cliente de teste'}</button>}</div>
       : <ul className="approval-list">{sorted.map(item => <Item key={item.id} item={item} focused={item.id === focused}
         openBot={openBot} onSettled={text => settled(item, text)} />)}</ul>}
     {cursor && <button className="secondary" onClick={() => void loadMore(cursor)}>Ver mais</button>}
@@ -95,7 +102,8 @@ function Item({ item, focused, onSettled, openBot }: {
         window.location.assign(await loginUrl(result.connect, item.id))
         return
       }
-      onSettled(decision === 'reject' ? item.kind === 'routine' ? 'Recusado. Nada foi ligado.' : 'Recusado. Nada foi enviado.'
+      onSettled(decision === 'reject' ? item.action === 'practice' ? 'Descartado. Você pode treinar de novo quando quiser.' : item.kind === 'routine' ? 'Recusado. Nada foi ligado.' : 'Recusado. Nada foi enviado.'
+        : item.action === 'practice' ? `Primeira resposta aprovada. ${item.bot.name} guardou o exemplo, e nada foi enviado.`
         : alert ? (item.body ? 'Resposta copiada. Cole na conversa com o cliente.' : 'Marcado como resolvido.')
         : result.note ?? (item.kind === 'routine' ? 'Aprovado. Já está ligado.' : `Aprovado. ${item.bot.name} já vai fazer.`))
     } catch (failure) {

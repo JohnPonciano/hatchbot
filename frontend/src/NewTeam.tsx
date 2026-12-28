@@ -30,8 +30,8 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
   const [goal, setGoal] = useState('')
   const [cards, setCards] = useState<CompanyCardItem[]>([])
   const [canEdit, setCanEdit] = useState(false)
-  // Nulo: a ficha principal.
-  const [cardId, setCardId] = useState<string | null>(null)
+  // Nulo: a ficha principal. 'new' é o padrão: reutilizar uma ficha é sempre escolha da pessoa.
+  const [cardId, setCardId] = useState<string | null>('new')
   // A ficha aberta para preencher. Pronta, ela só é escolhida.
   const [draft, setDraft] = useState<{ id: string | null; profile: CompanyProfile } | null>(null)
   const [team, setTeam] = useState<TeamSuggestion[]>([])
@@ -57,6 +57,7 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
     setCards(found.cards)
     setCanEdit(found.can_edit)
     setDraft(null)
+    setCardId('new')
     // Espaço que já existe usa a ficha dele: só para se ela estiver vazia.
     const used = found.cards.find(card => card.spaces.some(space => space.id === place?.id)) ?? found.cards[0]
     const ready = companyReady(used.profile)
@@ -71,6 +72,8 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
       setCards((await companyApi.cards()).cards)
       setCardId(id)
       setDraft(null)
+    } else if (cardId === 'new') {
+      return setDraft({ id: 'new', profile: emptyCompany })
     } else {
       const picked = cards.find(card => card.id === cardId) ?? cards[0]
       if (canEdit && !companyReady(picked.profile)) return setDraft({ id: picked.id, profile: picked.profile })
@@ -148,19 +151,20 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
             <h1>Por qual empresa a equipe atende?</h1>
             <p>Os bots são escolhidos e respondem com esta ficha.</p>
             <div className="welcome-team" role="group" aria-label="Ficha da equipe">
+              {canEdit && <button type="button" className="hatch-option" aria-pressed={cardId === 'new'} onClick={() => setCardId('new')}>
+                <span className="space-icon"><Plus size={19} /></span>
+                <span className="welcome-member"><strong>Nova ficha da empresa</strong><span>Para outra empresa, marca ou unidade.</span></span>
+                <span className="welcome-check" aria-hidden="true">{cardId === 'new' && <Check size={14} />}</span></button>}
               {cards.map(card => <button key={card.id ?? 'main'} type="button" className="hatch-option" aria-pressed={card.id === cardId} onClick={() => setCardId(card.id)}>
                 <span className="space-icon"><Building2 size={19} /></span>
-                <span className="welcome-member"><strong>{card.profile.name}</strong><span>{companyReady(card.profile) ? card.profile.segment || 'Ficha preenchida' : 'Falta preencher'}</span></span>
+                <span className="welcome-member"><strong>{card.profile.name}</strong><span>Usar esta ficha · {companyReady(card.profile) ? card.profile.segment || 'preenchida' : 'falta preencher'}</span></span>
                 <span className="welcome-check" aria-hidden="true">{card.id === cardId && <Check size={14} />}</span></button>)}
-              {canEdit && <button type="button" className="hatch-option" onClick={() => setDraft({ id: 'new', profile: emptyCompany })}>
-                <span className="space-icon"><Plus size={19} /></span>
-                <span className="welcome-member"><strong>Nova ficha</strong><span>Para outra empresa, marca ou unidade.</span></span><ArrowRight size={16} /></button>}
             </div>
             {!canEdit && !cards.some(card => companyReady(card.profile)) && <p className="company-missing" role="status">
               A ficha está incompleta. Peça a quem administra para preencher: sem ela, a equipe pode vir errada.</p>}
           </>}
           <div className="hatch-actions">
-            <button className="primary" disabled={busy}>{busy ? 'Salvando…' : draft ? 'Salvar e continuar' : 'Continuar'} <ArrowRight size={16} /></button>
+            <button className="primary" disabled={busy || (!draft && !canEdit && cardId === 'new')}>{busy ? 'Salvando…' : draft ? 'Salvar e continuar' : 'Continuar'} <ArrowRight size={16} /></button>
           </div>
         </form>}
 

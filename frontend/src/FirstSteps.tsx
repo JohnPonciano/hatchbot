@@ -6,9 +6,10 @@ import { loginUrl } from './pluginApps'
 import { todayApi } from './todayApi'
 import { WhatsAppPrep } from './WhatsAppPrep'
 
-interface Step { id: 'whatsapp' | 'company' | 'agenda' | 'sheets'; done: boolean; services: { id: string; name: string }[] }
+interface Step { id: 'practice' | 'whatsapp' | 'company' | 'agenda' | 'sheets'; done: boolean; services: { id: string; name: string }[] }
 
 const texts: Record<Step['id'], { title: string; detail: string }> = {
+  practice: { title: 'Aprovar a primeira resposta', detail: 'Um cliente de teste pergunta e eu respondo. Nada é enviado.' },
   whatsapp: { title: 'Conectar o WhatsApp', detail: 'Para eu ler as conversas e preparar as respostas.' },
   company: { title: 'Preços e horários', detail: 'Para eu responder com os dados certos da empresa.' },
   agenda: { title: 'Conectar sua agenda', detail: 'Para eu ver os horários livres e marcar com o seu OK.' },
@@ -18,8 +19,8 @@ const texts: Record<Step['id'], { title: string; detail: string }> = {
 const known = new Map<string, Step[]>()
 
 /** O bot pede na própria conversa o que falta para trabalhar. Some do caminho quando tudo está feito. */
-export function FirstSteps({ bot, user, browse, openCompany, onChanged }: {
-  bot: Bot; user: User; browse: (target: { id: string; app?: string }) => void; openCompany: () => void; onChanged: () => void
+export function FirstSteps({ bot, user, browse, openCompany, practise, onChanged }: {
+  bot: Bot; user: User; browse: (target: { id: string; app?: string }) => void; openCompany: () => void; practise: (botId?: string) => Promise<void>; onChanged: () => void
 }) {
   const [steps, setSteps] = useState<Step[] | null>(known.get(bot.id) ?? null)
   const [preparing, setPreparing] = useState(false)
@@ -56,7 +57,12 @@ export function FirstSteps({ bot, user, browse, openCompany, onChanged }: {
   }
 
   function actions(step: Step) {
-    if (step.id === 'whatsapp') return <button type="button" className="primary small" onClick={() => setPreparing(true)}>Conectar</button>
+    if (step.id === 'practice') return <button type="button" className="primary small" disabled={!!busy} onClick={() => {
+      setBusy('practice')
+      setError('')
+      practise(bot.id).catch(failure => setError(errorMessage(failure))).finally(() => setBusy(''))
+    }}>{busy === 'practice' ? 'Preparando…' : 'Ver resposta'}</button>
+    if (step.id === 'whatsapp') return <button type="button" className="secondary small" onClick={() => setPreparing(true)}>Conectar</button>
     if (step.id === 'company') return user.role === 'admin'
       ? <button type="button" className="secondary small" onClick={openCompany}>Preencher <ArrowRight size={14} /></button>
       : <small>Peça a quem administra a empresa.</small>

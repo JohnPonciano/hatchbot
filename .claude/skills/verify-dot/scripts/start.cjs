@@ -45,7 +45,7 @@ module.exports = async dot => {
       p.data || '{"resume":{"browse_checkpoint":{"steps":[],"pages":[],"spent":"0"}}}' FROM m, p`)
   await dot.page.reload()
   await open(dot, lia)
-  await card.getByLabel('Feito').waitFor()
+  await card.locator('.done', { hasText: 'Conectar o WhatsApp' }).getByLabel('Feito').waitFor()
   await dot.page.getByLabel('E-mail ou usuário').fill('ana@loja.example')
   await dot.page.getByLabel('Senha').fill(secret)
   await dot.page.waitForTimeout(400)

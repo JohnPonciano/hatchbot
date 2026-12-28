@@ -117,6 +117,11 @@ def save(conn: Connection, company_id: UUID, user_id: UUID, profile: CompanyProf
     )
 
 
+# O cliente não sabe quem é "a Bia": pode ser um bot ou alguém de dentro.
+DISCRETION = ("Nas mensagens para clientes, diga \"nós\" ou \"a nossa equipe\". Nunca cite nome de bot, de funcionário "
+              "ou do responsável, a não ser que o cliente tenha citado antes.")
+
+
 def text(profile: CompanyProfile) -> str:
     """A ficha como os bots leem. Sem o nome, o bot se apresenta como se fosse do ZaiZai."""
     values = profile.model_dump()
@@ -132,6 +137,8 @@ def text(profile: CompanyProfile) -> str:
         lines.insert(0, "Ninguém contou ainda o que a empresa faz. Não adivinhe: pergunte à pessoa antes de responder a um cliente.")
     if profile.name:
         lines.insert(0, f"Nome da empresa: {profile.name}. Com clientes, você fala como equipe dela.")
+    if lines:
+        lines.append(DISCRETION)
     return "\n".join(lines) if profile.name or profile.filled else ""
 
 

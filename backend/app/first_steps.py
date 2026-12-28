@@ -25,7 +25,7 @@ def needs(focus: str, plugins: list[str]) -> list[str]:
     """Cada bot pede só o que o trabalho dele usa, para a equipe não repetir o mesmo pedido."""
     steps = []
     if focus == "messages" or "whatsapp" in plugins:
-        steps += ["whatsapp", "company"]
+        steps += ["practice", "whatsapp", "company"] if focus == "messages" else ["whatsapp", "company"]
     if focus == "schedule":
         steps.append("agenda")
     if focus == "analysis":
@@ -82,7 +82,11 @@ def status(conn: Connection, owner: IntegrationOwner, bot: dict[str, Any]) -> li
     ready = linked(conn, owner, bot["id"])
     offered = offers(conn, owner, bot["id"])
     for step in needs(bot["focus"], bot["default_plugins"] or []):
-        if step == "whatsapp":
+        if step == "practice":
+            row = conn.execute("SELECT 1 FROM practice_replies WHERE bot_id = %s AND status <> 'pending'",
+                               (bot["id"],)).fetchone()
+            steps.append({"id": step, "done": row is not None, "services": []})
+        elif step == "whatsapp":
             row = conn.execute(
                 "SELECT 1 FROM bot_connections WHERE bot_id = %s AND app = 'whatsapp' AND status = 'connected'",
                 (bot["id"],)).fetchone()

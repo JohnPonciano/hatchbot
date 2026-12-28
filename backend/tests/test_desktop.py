@@ -7,9 +7,16 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 from app import browser as browser_module
-from tests.test_agent import new_bot
+from tests.test_agent import new_bot as plain_bot
 from tests.test_flow import client, database, login  # noqa: F401
 from tests.test_flow import pytestmark as needs_database
+
+
+def new_bot(person, name):
+    """Bot que já pode usar o computador: ele nasce desligado e a pessoa liga."""
+    bot_id = plain_bot(person, name)
+    assert person.post(f"/api/bots/{bot_id}/computer-access", json={"enabled": True}).status_code == 200
+    return bot_id
 
 pytestmark = needs_database
 
@@ -288,6 +295,13 @@ def test_bot_systems_crud_context_and_open_via_desktop(database):  # noqa: F811
     removed = ana.delete(f"/api/bots/{bot_id}/systems/{system['id']}")
     assert removed.status_code == 204
     assert ana.get(f"/api/bots/{bot_id}/systems").json() == []
+
+
+@needs_database
+def test_new_bot_does_not_use_the_computer_until_someone_turns_it_on(database):  # noqa: F811
+    ana = login(client())
+    bot_id = plain_bot(ana, "Bot Novo")
+    assert next(bot for bot in ana.get("/api/bots").json() if bot["id"] == bot_id)["computer_enabled"] is False
 
 
 def test_bot_computer_access_gates_specs_routing_and_activity(database):  # noqa: F811

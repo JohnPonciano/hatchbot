@@ -152,9 +152,12 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
               }), `Plano de ${data.name} atualizado.`)
             }}>
               <label>Plano<select value={planName} onChange={event => setPlanName(event.target.value)}>
-                <option value="essencial">Essencial</option>
-                <option value="profissional">Profissional</option>
-                <option value="escala">Escala</option>
+                <option value="personal">Personal</option>
+                <option value="starter">Starter</option>
+                <option value="equipe">Equipe</option>
+                <option value="essencial">Essencial (antigo)</option>
+                <option value="profissional">Profissional (antigo)</option>
+                <option value="escala">Escala (antigo)</option>
               </select></label>
               <label>Bots extras<input type="number" min={0} max={100000} value={extraBots}
                 onChange={event => setExtraBots(Number(event.target.value))} /></label>
@@ -232,7 +235,7 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
           <ul className="platform-plain-list">{data.packs.map(pack => <li key={pack.id}>
             {pack.sku === 'grant' ? 'Cortesia' : pack.sku} · {number.format(pack.used)} de {number.format(pack.credits)} usados
             {pack.price_cents > 0 && ` · ${money.format(pack.price_cents / 100)}`}
-            {pack.paid_at ? ` · ${day.format(new Date(pack.paid_at))}` : ' · aguardando pagamento'}
+            {pack.paid_at ? ` · ${day.format(new Date(pack.paid_at))}` : pack.cancelled_at ? ' · cancelado' : ' · aguardando pagamento'}
             {pack.note && ` · ${pack.note}`}
           </li>)}</ul>
         </section>}

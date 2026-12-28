@@ -1,7 +1,7 @@
 import { Activity, AlertTriangle, Bot, Building2, CheckCircle2, Coins, Inbox, Mail, MessageSquare, Sparkles, Users, XCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { api, signupSources } from './api'
+import { api, errorMessage, request, signupSources } from './api'
 import type { DayPoint, PlatformCosts, PlatformMetrics } from './api'
 import './platformCost.css'
 
@@ -148,6 +148,21 @@ function CostsSection() {
   </section>
 }
 
+/** Uma pergunta curta direto para a IA reserva, sem derrubar a principal. */
+function ReserveTest() {
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<{ ok: boolean; detail: string } | null>(null)
+  return <div className="platform-reserve">
+    <button type="button" className="secondary small" disabled={busy} onClick={() => {
+      setBusy(true)
+      setResult(null)
+      request<{ ok: boolean; detail: string }>('/platform/reserve/test', { method: 'POST' }).then(setResult)
+        .catch(failure => setResult({ ok: false, detail: errorMessage(failure) })).finally(() => setBusy(false))
+    }}>{busy ? 'Testando…' : 'Testar IA reserva'}</button>
+    {result && <p className={result.ok ? 'integration-success' : 'form-error'} role="status">{result.detail}</p>}
+  </div>
+}
+
 export function PlatformOverviewView({ data, openCompany, openSignups }: {
   data: PlatformMetrics; openCompany: (id: string) => void; openSignups: () => void
 }) {
@@ -251,6 +266,7 @@ export function PlatformOverviewView({ data, openCompany, openSignups }: {
               : data.reserve.answered || data.reserve.failed ? `${number.format(data.reserve.answered)} respostas e ${number.format(data.reserve.failed)} falhas nas últimas 24h: a principal está instável`
                 : 'pronta, sem uso nas últimas 24h'} />
         </ul>
+        <ReserveTest />
       </section>
 
       <section className="platform-section">

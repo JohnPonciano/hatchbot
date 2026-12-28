@@ -23,6 +23,8 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 | Conversa com a ZaiZai | tela inicial depois de entrar | [Perguntar no chat](chat.md) |
 | Hoje | menu da conta; tela inicial de quem montou a equipe pronta | [Painel Hoje](today.md) |
 | Teste e pagamento | faixa no topo, ou sozinha quando o teste acaba | [Fim do teste](trial.md) |
+| Planos | menu da conta | [Planos e créditos extras](plans.md) |
+| Primeira resposta de teste | equipe nova → `Ver resposta` | [Primeira resposta](practice.md) |
 | Aprovações | menu da conta | [Caixa de aprovações](approvals.md) |
 | Tarefas | menu da conta | [Agendar uma checagem](tasks.md) |
 | Criação de bot | `Chocar novo bot`, o `+` da lateral → `Um bot` | [Criar um bot](bot.md) |

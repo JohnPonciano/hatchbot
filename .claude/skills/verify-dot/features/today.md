@@ -6,7 +6,7 @@ apps dos bots seguem conectados. É a tela inicial de quem criou a equipe pronta
 ## Partes
 
 - `numeros`: um cartão por número. O que não tem fonte confiável não aparece.
-- `passos`: ficha da empresa, WhatsApp e primeira aprovação. Some quando os três estão feitos.
+- `passos`: ficha da empresa, WhatsApp e primeira aprovação, que abre um [treino](practice.md) se a fila estiver vazia. Some quando os três estão feitos.
 - `conexoes`: um item por app, com `Reconectar`, `Conferir agora` e `Parar de acompanhar`.
 
 ## Como chegar

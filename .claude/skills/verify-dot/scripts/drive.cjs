@@ -86,7 +86,7 @@ async function session(context, name) {
 
 const unique = prefix => `${prefix}${Date.now().toString(36).slice(-5)}`
 
-const journeys = { start: require('./start.cjs'), keyboard: require('./keyboard.cjs'),
+const journeys = { start: require('./start.cjs'), keyboard: require('./keyboard.cjs'), plans: require('./plans.cjs'), practice: require('./practice.cjs'),
   async login(dot) {
     await dot.page.goto(dot.base)
     await dot.page.getByRole('textbox', { name: 'E-mail' }).fill('bruno@demo.local')
@@ -190,7 +190,7 @@ const journeys = { start: require('./start.cjs'), keyboard: require('./keyboard.
     await dot.page.getByRole('textbox', { name: /Com as suas palavras/ }).fill('Instalamos ar-condicionado.\nLimpeza de split R$ 180')
     await dot.button('Preencher ficha').click()
     await dot.button('Corrigir ou completar').click()
-    await dot.page.getByRole('textbox', { name: /Ramo/ }).fill('Ar-condicionado')
+    await dot.page.getByRole('textbox', { name: /Ramo/ }).fill('Ar-condicionado'); await dot.page.getByRole('textbox', { name: 'Horário de atendimento' }).fill('Seg a sáb, 9h às 18h'); await dot.page.getByText('Mais detalhes').click()
     await dot.page.getByRole('textbox', { name: /Onde atende e pagamento/ }).fill('Até 20 km. Pix ou cartão.')
     await dot.page.waitForTimeout(400)
     await dot.shot('ficha')
@@ -244,7 +244,7 @@ const journeys = { start: require('./start.cjs'), keyboard: require('./keyboard.
     await dot.page.getByRole('textbox', { name: /Com as suas palavras/ }).fill('Vendemos vestidos pelo WhatsApp.\nVestido midi R$ 159')
     await dot.button('Preencher ficha').click()
     await dot.button('Corrigir ou completar').click()
-    await dot.page.getByRole('textbox', { name: /Ramo/ }).fill('Moda feminina')
+    await dot.page.getByRole('textbox', { name: /Ramo/ }).fill('Moda feminina'); await dot.page.getByRole('textbox', { name: 'Horário de atendimento' }).fill('Seg a sáb, 9h às 18h')
     await dot.button('Está certo').click()
     await dot.page.getByRole('group', { name: 'Bots da equipe' }).getByText('Bia').waitFor()
     await dot.shot('equipe')
@@ -291,7 +291,8 @@ const journeys = { start: require('./start.cjs'), keyboard: require('./keyboard.
              SELECT gen_random_uuid(), c.id, p.login || '-${tag}@demo.local', p.name, u.password_hash, p.role FROM c, users u,
                (VALUES ('rosa', 'Rosa', 'admin'), ('caio', 'Caio', 'member')) p (login, name, role) WHERE u.email = 'ana@demo.local'`)
     const count = what => dot.sql(`SELECT count(*) FROM ${what} JOIN companies c ON c.id = x.company_id WHERE c.name = 'Loja ${tag}'`)
-    await dot.login(email)
+    await dot.login(email) // a ficha volta a ficar vazia: aqui quem pede é a criação da equipe
+    dot.sql(`DELETE FROM company_profiles p USING companies c WHERE c.id = p.company_id AND c.name = 'Loja ${tag}'`)
     await dot.button('Chocar novo bot').click()
     await dot.button(/^Uma equipe/).waitFor()
     await dot.page.waitForTimeout(400)
@@ -527,7 +528,7 @@ const journeys = { start: require('./start.cjs'), keyboard: require('./keyboard.
     dot.check(await dot.page.getByLabel('Pix copia e cola').inputValue() === '00020126PIXDEEXEMPLO', 'o Pix não apareceu')
     await dot.shot('pagar-antes')
     dot.sql(`UPDATE companies SET trial_ends_at = now() - interval '1 minute' WHERE id = '${company}'`)
-    await dot.button('Atualizar').click()
+    await dot.page.reload()
     await dot.page.getByRole('heading', { name: 'Seu teste acabou.' }).waitFor()
     await dot.page.setViewportSize({ width: 390, height: 844 })
     await dot.shot('acabou-celular')
@@ -696,7 +697,7 @@ const journeys = { start: require('./start.cjs'), keyboard: require('./keyboard.
     dot.sql(`INSERT INTO mcp_servers (company_id, user_id, name, url, app, tools)
       SELECT company_id, id, 'Notion', 'https://mcp.example.test/mcp', 'notion', '[]' ${owner}`)
     await dot.menu('Integrações')
-    await dot.button('Conectar Slack').click()
+    await dot.button('Ver Slack').click()
     await dot.page.getByRole('dialog').getByText('Ainda não disponível').waitFor()
     await dot.page.goto(`${dot.base}/?plugins=connected&app=notion`)
     const access = dot.page.getByRole('checkbox', { name: `Permitir Notion para ${name}` })

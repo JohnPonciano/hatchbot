@@ -655,7 +655,7 @@ export interface CreditPack {
   used: number
   price_cents: number
   created_at: string
-  paid_at: string | null
+  paid_at: string | null; state: 'paid' | 'pending' | 'cancelled' | 'expired'
   expires_at: string | null
 }
 
@@ -684,7 +684,7 @@ export interface CreditStatus {
   agent_task_cap: number; plan?: string
   packs_left: number
   packs: CreditPack[]
-  catalog: { sku: string; credits: number; price_cents: number; label: string }[]
+  catalog: { sku: string; credits: number; price_cents: number; label: string; link: string }[]
   tiers: { id: ModelTier; label: string; per_reply: number }[]
   settings: CreditSettings & { monthly_credits: number }
   users: number
@@ -900,7 +900,7 @@ export interface PlatformCompanyDetail {
   bots: { id: string; name: string; focus: string; model_tier: string; created_at: string; owner: string; last_used: string | null }[]
   invites: { id: string; email: string; role: WorkspaceRole; created_at: string; expires_at: string }[]
   usage: { month: string; credits: number; calls: number }[]
-  packs: { id: string; sku: string; credits: number; used: number; price_cents: number; created_at: string; paid_at: string | null; expires_at: string | null; note: string | null }[]
+  packs: { id: string; sku: string; credits: number; used: number; price_cents: number; created_at: string; cancelled_at: string | null; paid_at: string | null; expires_at: string | null; note: string | null }[]
   consumption: {
     bots: ConsumptionRow[]
     people: ConsumptionRow[]
@@ -940,7 +940,7 @@ export type AutonomyLevel = 'ask' | 'notify' | 'full'
 export interface Bot extends BotInput {
   id: string
   autonomy: AutonomyLevel
-  computer_enabled: boolean
+  computer_enabled: boolean; whatsapp?: boolean
   pinned?: boolean
   last_message?: string | null
   last_at?: string | null
