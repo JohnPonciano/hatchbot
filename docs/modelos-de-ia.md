@@ -164,6 +164,8 @@ Quem usa a própria chave escolhe os modelos de cada nível em **Integrações**
 
 Cada resposta desconta créditos da franquia mensal da empresa (`companies.monthly_credits`). 1 crédito vale `CREDIT_UNIT_USD` (padrão US$ 0,003) de custo de IA, calculado pelos tokens no preço do nível. Tokens lidos do cache custam 10% e tokens gravados no cache custam 125%. Ajuste o preço de cada nível quando trocar o modelo, em US$ por milhão de tokens (`entrada/saída`):
 
+As telas estimam 5 créditos por resposta comum, ou 200 respostas a cada 1.000 créditos (`MEASURED_REPLY`, em `credits.py`). O número vem de uma medição com a ficha de uma clínica: 4 créditos no começo da conversa e perto de 6 nas longas. Um "obrigado" gasta 1, e um contrato no Avançado, 15. É só a estimativa: a cobrança segue os tokens de cada chamada.
+
 ```dotenv
 CREDIT_PRICE_RAPIDO=0.5/3
 CREDIT_PRICE_EQUILIBRADO=2/10

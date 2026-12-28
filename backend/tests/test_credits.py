@@ -116,7 +116,7 @@ def test_replies_spend_the_pool_then_econ_mode_then_stop(database):  # noqa: F81
     ana = login(client())
     status = ana.get("/api/credits").json()
     assert status["mode"] == "normal" and status["month"] == {"used": 0, "limit": 6000}
-    assert [tier["per_reply"] for tier in status["tiers"]] == [0.9, 3.34, 9.0]
+    assert [tier["per_reply"] for tier in status["tiers"]] == [1.27, 5.0, 12.69]
 
     first = reply(ana)
     assert first["payload"] is None
