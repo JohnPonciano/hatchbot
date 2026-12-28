@@ -26,6 +26,16 @@ module.exports = async dot => {
   await dot.button('Cancelar pedido').click()
   await dot.button('Assinar Starter').waitFor()
 
+  // Plano atrasado: dá para renovar o mesmo.
+  dot.sql(`UPDATE companies SET plan = 'starter', plan_status = 'past_due' WHERE id = '${company}'`)
+  await dot.page.reload()
+  await dot.menu('Planos')
+  await dot.button('Renovar Starter').click()
+  await dot.page.getByRole('dialog', { name: 'Confirmar plano Starter' }).getByRole('button', { name: 'Voltar' }).click()
+  await dot.shot('renovar')
+  dot.sql(`UPDATE companies SET plan = 'essencial', plan_status = 'trial' WHERE id = '${company}'`)
+  await dot.page.reload()
+
   // Créditos: escolher só abre a conferência.
   await dot.menu('Uso e limites')
   await dot.button(/5\.000 créditos/).click()

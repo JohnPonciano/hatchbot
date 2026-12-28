@@ -65,6 +65,7 @@ def decide(conn: Connection, user: User, practice_id: UUID, decision: str, edite
         conn.execute("INSERT INTO messages (conversation_id, role, content) VALUES (%s, 'user', %s)",
                      (conversation, f"Treino: um cliente escreveu “{row['message']}”. Como respondo?"))
         post(conn, conversation, text, row["bot_name"])
-        events.emit(conn, user.company_id, user.id, "draft_edited" if changed else "draft_approved",
+        # No painel do dono dos bots: em espaço, é o espaço, e não quem aprovou.
+        events.emit(conn, user.company_id, row["user_id"], "draft_edited" if changed else "draft_approved",
                     row["bot_id"], simulated=True)
     return {"id": f"{inbox.PRACTICE}{practice_id}", "status": status}

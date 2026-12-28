@@ -17,14 +17,15 @@ const people = (count: number | null) => count ? `${count === 1 ? '1 pessoa' : `
 /** Estimativa para baixo e redonda, como na página de vendas. */
 const about = (replies: number) => number.format(Math.floor(replies / (replies < 1000 ? 10 : 100)) * (replies < 1000 ? 10 : 100))
 
-function PlanCard({ plan, view, trial, admin, choose }: {
-  plan: PlanForSale; view: PlansView; trial: boolean; admin: boolean; choose: () => void
+function PlanCard({ plan, view, trial, active, admin, choose }: {
+  plan: PlanForSale; view: PlansView; trial: boolean; active: boolean; admin: boolean; choose: () => void
 }) {
   // No teste a empresa ainda não assinou nenhum.
   const current = !trial && view.current.plan === plan.id
   const now = view.plans.find(item => item.id === view.current.plan)
   const asked = view.order?.plan === plan.id && view.order.state === 'pending'
-  const action = trial || !now ? 'Assinar' : plan.price_cents > now.price_cents ? 'Subir para' : 'Mudar para'
+  // Plano atrasado ou cancelado: dá para pagar o mesmo de novo.
+  const action = current ? 'Renovar' : trial || !now ? 'Assinar' : plan.price_cents > now.price_cents ? 'Subir para' : 'Mudar para'
   return <li className={`plan-card ${current ? 'current' : ''}`}>
     <h2>{plan.label}{current && <span className="plan-tag">Seu plano</span>}</h2>
     <p className="plan-price"><strong>{money.format(plan.price_cents / 100)}</strong> por mês</p>
@@ -34,7 +35,7 @@ function PlanCard({ plan, view, trial, admin, choose }: {
       <li><Check size={15} /> Até {number.format(plan.bots)} bots</li>
       <li><Check size={15} /> {plan.machines === 1 ? '1 bot navegando por vez' : `${plan.machines} bots navegando ao mesmo tempo`}</li>
     </ul>
-    {admin && !current && <button className={asked ? 'secondary' : 'primary'} disabled={asked} onClick={choose}>
+    {admin && !(current && active) && <button className={asked ? 'secondary' : 'primary'} disabled={asked} onClick={choose}>
       {asked ? 'Pedido feito' : `${action} ${plan.label}`}</button>}
   </li>
 }
@@ -79,7 +80,7 @@ export function PlansPanel({ user }: { user: User }) {
             : <p>Recebemos o seu pedido. O link de pagamento aparece aqui assim que for criado, e nada muda até você pagar.</p>}
         {order && <button className="text-button" disabled={busy} onClick={() => void run(billingApi.cancelPlan)}>Cancelar pedido</button>}
       </section>}
-      <ul className="plan-cards">{view.plans.map(plan => <PlanCard key={plan.id} plan={plan} view={view} trial={trial} admin={admin}
+      <ul className="plan-cards">{view.plans.map(plan => <PlanCard key={plan.id} plan={plan} view={view} trial={trial} active={user.plan_status === 'active'} admin={admin}
         choose={() => { setError(''); setChosen(plan) }} />)}</ul>
       <p className="muted">Uma resposta comum gasta cerca de {number.format(Math.max(1, view.per_reply))} créditos. Tarefas longas no navegador gastam mais. Se precisar, dá para comprar créditos extras em Uso e limites.</p>
       <p className="muted">Mais de 10 pessoas ou mais bots? <a href="https://xunseen.com/#precos" target="_blank" rel="noreferrer">Veja os adicionais e o Enterprise</a>.</p>

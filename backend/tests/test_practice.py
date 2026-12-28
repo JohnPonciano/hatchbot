@@ -5,6 +5,7 @@ from tests.test_agent import new_bot
 from tests.test_company import member
 from tests.test_flow import client, database, login  # noqa: F401
 from tests.test_flow import pytestmark  # noqa: F401
+from tests.test_spaces import enter, new_space
 
 
 def queue(person):
@@ -42,6 +43,18 @@ def test_first_reply_is_approved_without_connecting_anything(database):  # noqa:
         assert conn.execute("SELECT count(*) AS n FROM agent_jobs").fetchone()["n"] == 0
         assert conn.execute("SELECT count(*) AS n FROM approval_edits").fetchone()["n"] == 1
     assert ana.post(f"/api/approvals/inbox/{item['id']}/decision", json={"decision": "approve"}).status_code == 409
+
+
+def test_team_practice_counts_for_the_space(database):  # noqa: F811
+    ana = login(client())
+    space = new_space(ana)
+    enter(ana, space)
+    new_bot(ana, "Lia")
+    item = ana.post("/api/practice", json={}).json()["id"]
+    assert ana.post(f"/api/approvals/inbox/{item}/decision", json={"decision": "approve"}).status_code == 200
+    assert checklist(ana)["approval"] is True
+    enter(ana, None)
+    assert checklist(ana)["approval"] is False
 
 
 def test_refused_practice_does_not_count_as_first_reply(database):  # noqa: F811
