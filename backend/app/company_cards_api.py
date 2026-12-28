@@ -36,7 +36,9 @@ def list_cards(conn: DB, user: CurrentUser) -> dict:
             """SELECT t.id, t.name, t.card_id FROM team_spaces t WHERE t.company_id = %s AND (%s OR EXISTS (
                    SELECT 1 FROM team_space_members m WHERE m.space_id = t.id AND m.user_id = %s)) ORDER BY lower(t.name)""",
             (user.company_id, admin, user.id)).fetchall()
-    cards = [{"id": None, "profile": main}, *({"id": row["id"], "profile": row["profile"]} for row in extra)]
+    # Ficha salva antes de um campo existir: sai completa, com o campo vazio.
+    cards = [{"id": None, "profile": main},
+             *({"id": row["id"], "profile": company.CompanyProfile(**row["profile"])} for row in extra)]
     return {"can_edit": admin, "cards": [
         {**card, "spaces": [{"id": space["id"], "name": space["name"]} for space in spaces if space["card_id"] == card["id"]]}
         for card in cards]}
