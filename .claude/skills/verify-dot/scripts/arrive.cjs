@@ -1,6 +1,14 @@
 // Chegada de quem ainda não tem bots.
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 
+/** O mínimo da ficha: o que vende, ramo, preços e horário. O resto fica para depois. */
+async function fillMinimum(page) {
+  await page.getByText('Produtos', { exact: true }).click()
+  await page.getByRole('textbox', { name: 'Ramo' }).fill('Loja')
+  await page.getByRole('textbox', { name: 'Produtos, com preço' }).fill('Caneca R$ 40')
+  await page.getByRole('textbox', { name: 'Horário de atendimento' }).fill('Seg a sex, 9h às 18h')
+}
+
 /** Passa pelo primeiro acesso, ou fecha as novidades. Quem administra só pula depois de confirmar a empresa. */
 exports.arrive = async page => {
   const [skip, news, start] = ['Pular por agora', 'Entendi', 'Começar'].map(name => button(page, name))
@@ -10,7 +18,10 @@ exports.arrive = async page => {
     const byHand = button(page, 'Preencher à mão')
     const right = button(page, 'Está certo')
     await byHand.or(right).waitFor()
-    if (await byHand.isVisible()) await byHand.click()
+    if (await byHand.isVisible()) {
+      await byHand.click()
+      await fillMinimum(page)
+    }
     await right.click()
   }
   await skip.or(news).first().click()
@@ -37,12 +48,14 @@ exports.companyStep = async dot => {
   await button(dot.page, 'Salvar e continuar').click()
   dot.check(await dot.page.getByRole('radio', { name: 'Serviços' }).evaluate(input => !input.checkValidity()), 'passou sem dizer o que a empresa vende')
   await dot.page.getByText('Serviços', { exact: true }).click()
+  await dot.page.getByText('Mais detalhes').click()
   await dot.page.getByRole('textbox', { name: /Outras regras da agenda/ }).waitFor()
   await dot.page.waitForTimeout(400)
   await dot.shot('empresa')
   await dot.page.getByText('Produtos', { exact: true }).click()
   await dot.page.getByRole('textbox', { name: 'Ramo' }).fill('Loja de roupas')
   await dot.page.getByRole('textbox', { name: /Produtos, com preço/ }).fill('Vestido midi R$ 189')
+  await dot.page.getByRole('textbox', { name: 'Horário de atendimento' }).fill('Seg a sáb, 9h às 18h')
   await button(dot.page, 'Salvar e continuar').click()
 }
 
@@ -54,14 +67,17 @@ exports.secondCard = async (dot, main) => {
   await dot.page.getByRole('textbox', { name: 'Nome do espaço' }).fill('Clínica')
   await button(dot.page, 'Continuar').click()
   const options = dot.page.getByRole('group', { name: 'Ficha da equipe' })
-  await options.locator('[aria-pressed=true]', { hasText: main }).waitFor()
+  await options.locator('[aria-pressed=true]', { hasText: 'Nova ficha da empresa' }).waitFor()
+  dot.check(await options.locator('[aria-pressed=false]', { hasText: main }).count() === 1, 'a ficha que já existe não pode vir escolhida')
   dot.check(await dot.page.getByRole('textbox').count() === 0, 'pediu para preencher de novo uma ficha pronta')
   await dot.page.waitForTimeout(400)
   await dot.shot('fichas')
-  await dot.button(/^Nova ficha/).click()
+  await button(dot.page, 'Continuar').click()
   await dot.page.getByRole('textbox', { name: 'Nome da empresa' }).fill('Clínica Sol')
   await dot.page.getByText('Serviços', { exact: true }).click()
   await dot.page.getByRole('textbox', { name: 'Ramo' }).fill('Clínica de estética')
+  await dot.page.getByRole('textbox', { name: /^Serviços, com preço/ }).fill('Limpeza de pele R$ 180')
+  await dot.page.getByRole('textbox', { name: 'Horário de atendimento' }).fill('Seg a sex, 9h às 18h')
   await button(dot.page, 'Salvar e continuar').click()
   await dot.page.getByRole('textbox', { name: 'Trabalho da equipe' }).fill('Atender clientes no WhatsApp')
   await button(dot.page, 'Montar equipe').click()
@@ -90,6 +106,9 @@ exports.confirmCard = async dot => {
   await button(dot.page, 'Corrigir ou completar').click()
   dot.check(await dot.page.getByRole('radio', { name: 'Serviços' }).isChecked(), 'a clínica deveria sair como serviço')
   dot.check(await dot.page.getByPlaceholder(/Vestido|ar-condicionado/).count() === 0, 'exemplo de outro ramo na ficha da clínica')
+  dot.check(await dot.page.getByRole('combobox', { name: 'Quanto dura cada atendimento' }).isVisible() === false, 'a ficha já abriu com todos os campos')
+  await dot.page.getByRole('textbox', { name: 'Ramo' }).fill('Clínica de estética')
+  await dot.page.getByText('Mais detalhes').click()
   await dot.page.getByRole('combobox', { name: 'Quanto dura cada atendimento' }).fill('50 minutos')
   await dot.page.getByRole('combobox', { name: /cancelar ou remarcar/ }).fill('Até 24 horas antes')
   await dot.page.getByText('Presencial', { exact: true }).click()

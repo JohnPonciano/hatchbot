@@ -168,6 +168,8 @@
 .tool-bots-head { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 6px; }
 .tool-dialog .tool-bots-head h3 { margin: 0; }
 .tool-bots { display: grid; max-height: 280px; overflow: auto; margin: 0 0 12px; padding: 0; list-style: none; }
+.tool-bots li:has(.account-forget) { display: flex; align-items: center; }
+.tool-bots .account-forget { flex: 0 0 auto; }
 .tool-bots li + li { border-top: 1px solid var(--line-strong); }
 .tool-bots .plugin-switch-row { min-height: 52px; }
 .tool-bots .plugin-switch-row > span { display: flex; align-items: center; gap: 10px; }

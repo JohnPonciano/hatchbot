@@ -1,0 +1,68 @@
+// Planos e créditos: a empresa acha o preço, confirma, desiste, e a Plataforma libera depois de pago.
+module.exports = async dot => {
+  const tag = Date.now().toString(36)
+  const email = `rosa-${tag}@demo.local`
+  const company = dot.sql(`WITH c AS (INSERT INTO companies (id, name, allow_external_ai, is_demo, plan_status, trial_ends_at)
+             VALUES (gen_random_uuid(), 'Loja ${tag}', true, true, 'trial', now() + interval '11 days 12 hours') RETURNING id)
+           INSERT INTO users (id, company_id, email, name, password_hash, role)
+           SELECT gen_random_uuid(), c.id, '${email}', 'Rosa', u.password_hash, 'admin' FROM c, users u WHERE u.email = 'ana@demo.local'
+           RETURNING company_id`).split('\n')[0]
+  const orders = () => dot.sql(`SELECT count(*) FROM plan_orders WHERE company_id = '${company}'`)
+  const packs = () => dot.sql(`SELECT count(*) FROM credit_packs WHERE company_id = '${company}'`)
+  await dot.login(email)
+  await dot.button(/Teste grátis faltam 12 dias/).click()
+  await dot.page.getByRole('heading', { name: 'Planos', exact: true }).waitFor()
+  for (const price of ['99,00', '149,00', '399,90']) await dot.page.getByText(price).waitFor()
+  await dot.shot('planos')
+  await dot.button('Assinar Starter').click()
+  await dot.page.getByRole('dialog').getByText('Nada é cobrado agora').waitFor()
+  await dot.shot('confirmar-plano')
+  await dot.page.getByRole('dialog').getByRole('button', { name: 'Voltar' }).click()
+  dot.check(orders() === '0', 'criou pedido sem confirmação')
+  await dot.button('Assinar Starter').click()
+  await dot.button('Confirmar pedido').click()
+  await dot.page.getByText('Aguardando pagamento').waitFor()
+  await dot.shot('pedido')
+  await dot.button('Cancelar pedido').click()
+  await dot.button('Assinar Starter').waitFor()
+
+  // Créditos: escolher só abre a conferência.
+  await dot.menu('Uso e limites')
+  await dot.button(/5\.000 créditos/).click()
+  await dot.page.getByRole('dialog').getByText('uma vez só').waitFor()
+  dot.check(packs() === '0', 'criou pedido de créditos sem confirmação')
+  await dot.shot('confirmar-creditos')
+  await dot.page.getByRole('dialog').getByRole('button', { name: 'Voltar' }).click()
+  dot.sql(`INSERT INTO credit_packs (company_id, sku, credits, price_cents) VALUES ('${company}', 'p5k', 5000, 14900)`)
+  await dot.page.reload()
+  await dot.menu('Uso e limites')
+  await dot.page.getByText('Aguardando pagamento').waitFor()
+  await dot.page.getByText('Créditos extras').scrollIntoViewIfNeeded()
+  await dot.shot('credito-pendente')
+  await dot.button('Cancelar pedido').click()
+  await dot.page.getByText('Pedido cancelado. Nada foi cobrado.').waitFor()
+
+  // No celular, com o pedido aberto de novo.
+  await dot.page.reload()
+  await dot.button(/Teste grátis/).click()
+  await dot.button('Assinar Equipe').click()
+  await dot.button('Confirmar pedido').click()
+  await dot.page.getByText('Aguardando pagamento').waitFor()
+  await dot.page.setViewportSize({ width: 390, height: 844 })
+  await dot.page.waitForTimeout(600)
+  await dot.shot('celular')
+  await dot.page.setViewportSize({ width: 1280, height: 800 })
+
+  // Quem cuida da Plataforma confirma o pagamento.
+  await dot.page.context().clearCookies()
+  await dot.login()
+  await dot.menu('Plataforma')
+  await dot.page.getByRole('tab', { name: 'Pedidos' }).click()
+  const row = dot.page.locator('li').filter({ hasText: `Loja ${tag}` })
+  await row.waitFor()
+  await dot.shot('plataforma-pedidos')
+  dot.page.once('dialog', dialog => dialog.accept())
+  await row.getByRole('button', { name: 'Confirmar pagamento' }).click()
+  await row.waitFor({ state: 'detached' })
+  dot.check(dot.sql(`SELECT plan || ' ' || plan_status FROM companies WHERE id = '${company}'`) === 'equipe active', 'o plano não mudou')
+}

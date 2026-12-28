@@ -18,6 +18,7 @@ from . import google_reads, google_workspace, office
 from .google_reads import CALENDAR_URL, GMAIL_URL
 from .providers import ToolResult, ToolSpec
 from .secret_store import decrypt_key, encrypt_key
+from .usage import TIMEZONE
 
 OAUTH_STATE_SECONDS = 10 * 60
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -154,7 +155,7 @@ def start(conn: Connection, company_id: UUID, user_id: UUID, product: str | None
         "scope": " ".join(scopes), "access_type": "offline",
         # Reconectar devolve o conjunto inteiro já concedido, não só o que mudou.
         "include_granted_scopes": "true",
-        "prompt": "consent", "state": state,
+        "prompt": "consent", "state": state, "hl": "pt-BR",
     })
 
 
@@ -632,8 +633,8 @@ def _gmail_organize(client: httpx.Client, headers: dict, arguments: dict) -> str
 def _calendar_create(client: httpx.Client, headers: dict, arguments: dict) -> str:
     event: dict = {
         "summary": arguments["summary"].strip(),
-        "start": {"dateTime": arguments["start"]},
-        "end": {"dateTime": arguments["end"]},
+        "start": {"dateTime": arguments["start"], "timeZone": TIMEZONE},
+        "end": {"dateTime": arguments["end"], "timeZone": TIMEZONE},
     }
     if arguments.get("description"):
         event["description"] = arguments["description"]

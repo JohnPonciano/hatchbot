@@ -96,7 +96,7 @@ def test_bought_credits_are_not_spent_on_the_rise(database, models):  # noqa: F8
     ana = login(client())
     bot = new_bot(ana)
     company(database, monthly_credits=0)
-    assert ana.post("/api/credits/packs", json={"sku": "p2k"}).status_code == 201
+    assert ana.post("/api/credits/packs", json={"sku": "p5k"}).status_code == 201
     ask(ana, HARD, bot)
     assert spent(database) == [("equilibrado", False, "pack")]
 
@@ -121,7 +121,7 @@ def test_waiting_chat_rechecks_after_the_other_one_spent(database, models, chang
 
     ana = login(client())
     bot = new_bot(ana)
-    assert ana.post("/api/credits/packs", json={"sku": "p2k"}).status_code == 201
+    assert ana.post("/api/credits/packs", json={"sku": "p5k"}).status_code == 201
     with database() as first, ThreadPoolExecutor(1) as pool:
         # A primeira conversa segura a empresa e muda o saldo antes de soltar.
         first.execute("SELECT id FROM companies WHERE id = %s FOR NO KEY UPDATE", (COMPANY,))

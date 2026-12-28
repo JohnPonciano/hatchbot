@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from .actions import post
 from .db import Connection
 from .providers import RoutineRequest
+from . import clock
 from .usage import TIMEZONE
 
 # Rotinas com objetivo gastam IA a cada execução: não rodam mais que isso.
@@ -238,6 +239,5 @@ def start(conn: Connection, routine: dict) -> str | None:
 
 
 def run_message(goal: str) -> str:
-    local = now_utc().astimezone(ZoneInfo(TIMEZONE))
-    return f"{goal}\n\n(Rotina rodando sozinha em {local:%d/%m/%Y %H:%M}.)"
+    return f"{goal}\n\n(Rotina rodando sozinha em {clock.now_text(now_utc())}.)"
 

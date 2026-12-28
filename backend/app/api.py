@@ -40,8 +40,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, St
 from starlette.requests import Request
 
 from . import (
-    access,
-    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, connections, cost_guard, credits, desktop, enterprise, first_steps, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
+    access, billing,
+    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, connections, cost_guard, credits, desktop, enterprise, fallback, first_steps, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
     signups, spaces,
     password_recovery,
     templates, trial, usage, voice, watch, workstation,
@@ -273,7 +273,7 @@ class Bot(BotProfile):
     instructions: Annotated[str, AfterValidator(bot_skills.plain)]
     skills: list[str] = Field(default_factory=list)
     autonomy: Level = "ask"
-    computer_enabled: bool = True
+    computer_enabled: bool = False
     # No perfil o nível fica fora do prompt; na API ele aparece.
     model_tier: ModelTier = "auto"
     color: BotColor = "pearl"
@@ -292,6 +292,8 @@ class BotSummary(Bot):
     # Tem vigia ligado: o bichinho fica de olho em vez de dormir.
     watching: bool = False
     unread: int = 0
+    # O WhatsApp deste bot está conectado agora.
+    whatsapp: bool = False
 
 
 class ReadInput(Payload):
@@ -606,7 +608,9 @@ def accept_workspace_invite(
 
 @router.get("/workspace")
 def workspace(conn: DB, user: WorkspaceAdmin) -> dict:
-    return workspace_overview(conn, user.company_id)
+    overview = workspace_overview(conn, user.company_id)
+    # O registro tem e-mails e códigos internos: é ferramenta de quem opera o ZaiZai.
+    return overview if user.platform_admin else {**overview, "audit": []}
 
 
 @router.post("/workspace/invitations", status_code=201)
@@ -1384,7 +1388,9 @@ def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
                   ), false) AS watching,
                   (SELECT count(*) FROM messages m
                    WHERE m.conversation_id = c.id AND m.role = 'assistant'
-                       AND m.kind <> 'status' AND m.id > GREATEST(c.read_message_id, c.cleared_through_message_id)) AS unread
+                       AND m.kind <> 'status' AND m.id > GREATEST(c.read_message_id, c.cleared_through_message_id)) AS unread,
+                  EXISTS (SELECT 1 FROM bot_connections k WHERE k.bot_id = b.id AND k.app = 'whatsapp'
+                          AND k.status = 'connected') AS whatsapp
            FROM bots b
            LEFT JOIN conversations c ON c.bot_id = b.id
                AND c.company_id = b.company_id AND c.user_id = b.user_id
@@ -2438,27 +2444,11 @@ def credit_status(conn: DB, user: CurrentUser) -> dict:
             conn, user.company_id, user.id, uses_own_ai(conn, user)
         )
         status["plan"] = enterprise.company_limits(conn, user.company_id)["label"]
+        links = billing.links(conn)
+        status["catalog"] = [{**item, "link": links.get(item["sku"], "")} for item in status["catalog"]]
     status["admin"] = user.role == "admin"
     status["demo"] = demo_mode()
     return status
-
-
-class PackInput(Payload):
-    sku: Annotated[str, StringConstraints(max_length=20)]
-
-
-@router.post("/credits/packs", status_code=201)
-def buy_credit_pack(payload: PackInput, conn: DB, user: WorkspaceAdmin) -> dict:
-    """Pacote pré-pago de excedente. Na demonstração já entra pago; em produção fica pendente
-    até o gateway de pagamento confirmar em /api/billing/packs/{id}/paid."""
-    if payload.sku not in credits.PACKS:
-        raise HTTPException(422, "Pacote desconhecido.")
-    with conn.transaction():
-        pack = credits.buy_pack(
-            conn, user.company_id, user.id, payload.sku, paid=demo_mode()
-        )
-        audit(conn, user.company_id, user.id, "credits.pack", credits.PACKS[payload.sku].label)
-    return {**pack, "pending": pack["paid_at"] is None}
 
 
 class CreditSettings(Payload):
@@ -2492,22 +2482,6 @@ def save_credit_settings(payload: CreditSettings, conn: DB, user: WorkspaceAdmin
             ),
         )
         audit(conn, user.company_id, user.id, "credits.settings", "limites de créditos")
-    return Response(status_code=204)
-
-
-@router.post("/billing/packs/{pack_id}/paid", status_code=204)
-def confirm_credit_pack(
-    pack_id: UUID, conn: DB, x_billing_token: Annotated[str | None, Header()] = None
-) -> Response:
-    """Webhook do gateway de pagamento (Pix, cartão): libera o pacote por 90 dias."""
-    expected = os.getenv("BILLING_WEBHOOK_TOKEN", "")
-    if not expected or not x_billing_token or not secrets.compare_digest(
-        x_billing_token.encode(), expected.encode()
-    ):
-        raise HTTPException(401, "Token de cobrança inválido.")
-    with conn.transaction():
-        if not credits.confirm_pack(conn, pack_id):
-            raise HTTPException(404, "Pacote não encontrado.")
     return Response(status_code=204)
 
 
@@ -2623,6 +2597,12 @@ def platform_costs(conn: DB, user: PlatformAdmin) -> dict:
     """Quanto custa manter a plataforma de pé: uso estimado do Token Plan, e-mail e cota Go."""
     with conn.transaction():
         return platform_tools.costs(conn)
+
+
+@router.post("/platform/reserve/test")
+def test_reserve(user: PlatformAdmin) -> dict:
+    """O dono confere a IA reserva sem derrubar a principal."""
+    return fallback.check()
 
 
 @router.get("/platform/metrics")
@@ -3136,7 +3116,7 @@ def platform_reject_signup(request_id: UUID, conn: DB, user: PlatformAdmin) -> R
 class CompanyChange(Payload):
     monthly_credits: Annotated[int, Field(ge=0, le=10_000_000)] | None = None
     suspended: bool | None = None
-    plan: Literal["essencial", "profissional", "escala"] | None = None
+    plan: enterprise.PlanId | None = None
     extra_bots: Annotated[int, Field(ge=0, le=100_000)] | None = None
     extra_seats: Annotated[int, Field(ge=0, le=100_000)] | None = None
     extra_machines: Annotated[int, Field(ge=0, le=1_000)] | None = None
@@ -5032,6 +5012,7 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
 
 
 # Depois das dependências acima, que estas rotas importam.
+from .billing_api import router as billing_router  # noqa: E402
 from .company_api import router as company_router  # noqa: E402
 from .company_cards_api import router as cards_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
@@ -5040,11 +5021,12 @@ from .inbox_api import router as inbox_router  # noqa: E402
 from .today_api import router as today_router  # noqa: E402
 from .trial_api import router as trial_router  # noqa: E402
 from .plugins_api import router as plugins_router  # noqa: E402
+from .practice_api import router as practice_router  # noqa: E402
 from .push_api import router as push_router  # noqa: E402
 from .site_logins_api import router as logins_router  # noqa: E402
 from .spaces_api import router as spaces_router  # noqa: E402
 from .team_api import router as team_router  # noqa: E402
 
 for item in (router, plugins_router, files_router, company_router, cards_router, push_router, inbox_router, today_router,
-             trial_router, spaces_router, team_router, logins_router, first_steps_router):
+             trial_router, billing_router, practice_router, spaces_router, team_router, logins_router, first_steps_router):
     app.include_router(item)

@@ -11,11 +11,12 @@ import type {
 } from './api'
 import { CompanyDrawer } from './PlatformCompany'
 import { ErrorsView } from './PlatformErrors'
+import { PlatformOrdersView } from './PlatformOrders'
 import { PlatformOverviewView } from './PlatformOverview'
 import { actions, ago, ApprovedNotice, billingLabel, day, downloadCsv, number, when } from './PlatformShared'
 import type { Run } from './PlatformShared'
 
-type Tab = 'overview' | 'signups' | 'companies' | 'users' | 'errors' | 'announcements' | 'audit' | 'settings'
+type Tab = 'overview' | 'orders' | 'signups' | 'companies' | 'users' | 'errors' | 'announcements' | 'audit' | 'settings'
 
 const statusNames: Record<SignupStatus, string> = { pending: 'Aguardando', approved: 'Aprovados', rejected: 'Recusados' }
 
@@ -174,7 +175,7 @@ function AnnouncementsView({ list, companies, run }: { list: PlatformAnnouncemen
   const [message, setMessage] = useState('')
   const [level, setLevel] = useState<'info' | 'warning'>('info')
   const [company, setCompany] = useState('')
-  const [days, setDays] = useState('7')
+  const [days, setDays] = useState('1')
 
   return <>
     <form className="platform-announce" onSubmit={event => {
@@ -195,7 +196,7 @@ function AnnouncementsView({ list, companies, run }: { list: PlatformAnnouncemen
           <option value="1">1 dia</option><option value="3">3 dias</option><option value="7">7 dias</option><option value="30">30 dias</option><option value="0">Até eu encerrar</option></select></label>
         <button className="primary" disabled={!message.trim()}><Megaphone size={15} /> Publicar</button>
       </div>
-      <small className="platform-hint">O aviso aparece no topo do ZaiZai para as pessoas escolhidas, que podem dispensá-lo.</small>
+      <small className="platform-hint">O aviso aparece no topo do ZaiZai para as pessoas escolhidas, que podem dispensá-lo. Ele some sozinho no fim da duração: não deixe aviso de manutenção no ar sem manutenção.</small>
     </form>
     {!list ? <p className="loading" role="status">Carregando avisos…</p>
       : list.length === 0 ? <p className="usage-empty">Nenhum aviso publicado.</p>
@@ -520,7 +521,7 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
   const pending = overview?.totals.signups_pending ?? 0
 
   const tabs: [Tab, string, typeof Building2][] = [
-    ['overview', 'Visão geral', LayoutDashboard], ['signups', 'Cadastros', Inbox], ['companies', 'Empresas', Building2],
+    ['overview', 'Visão geral', LayoutDashboard], ['signups', 'Cadastros', Inbox], ['companies', 'Empresas', Building2], ['orders', 'Pedidos', Coins],
     ['users', 'Usuários', Users], ['errors', 'Erros', AlertTriangle], ['announcements', 'Avisos', Megaphone], ['audit', 'Registro', History], ['settings', 'Configurações', Settings2],
   ]
 
@@ -557,6 +558,7 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
             <SignupRow key={signup.id} signup={signup} run={run} onApproved={setApproved} />)}</ul>}
     </>}
 
+    {tab === 'orders' && <PlatformOrdersView run={run} />}
     {tab === 'companies' && <>
       <div className="platform-toolbar">
         <div className="platform-search"><Search size={15} />

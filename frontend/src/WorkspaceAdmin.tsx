@@ -65,7 +65,7 @@ export function InvitationView({ token, onAccept, onExit }: {
   </section></main>
 }
 
-export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () => void }) {
+export function WorkspaceAdmin({ user, openPlans, onExpired }: { user: User; openPlans: () => void; onExpired: () => void }) {
   const [workspace, setWorkspace] = useState<WorkspaceInfo>()
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<WorkspaceRole>('member')
@@ -171,7 +171,7 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
       {workspace.plan_limits && <section className="workspace-plan" aria-label="Plano da empresa">
         <h2><ShieldCheck size={18} /> Plano {workspace.plan_limits.label}</h2>
         <p>{number.format(workspace.plan_limits.monthly_credits)} créditos/mês · {workspace.usage?.bots ?? 0} de {workspace.plan_limits.bots} bots · {workspace.usage?.users ?? 0} de {workspace.plan_limits.users ?? '∞'} pessoas · até {workspace.plan_limits.machines} bots navegando ao mesmo tempo</p>
-        <p className="muted">Precisa de mais bots, pessoas ou navegadores? Fale com quem te atende no ZaiZai.</p>
+        <p className="muted">Precisa de mais bots, pessoas ou respostas? <button type="button" className="text-button" onClick={openPlans}>Ver planos</button></p>
       </section>}
       <h2 className="section-title">Membros</h2>
       <ul className="item-list">{workspace.members.map(member => <li key={member.id} className="list-item admin-row">
@@ -213,12 +213,12 @@ export function WorkspaceAdmin({ user, onExpired }: { user: User; onExpired: () 
           {item.status === 'pending' && <button disabled={busy} className="secondary"
             onClick={() => void run(async () => { await api.revokeInvite(item.id); setLink('') })}>Cancelar convite</button>}
         </li>)}</ul>}
-      <h2 className="section-title">Atividade administrativa</h2>
+      {user.platform_admin && <><h2 className="section-title">Atividade administrativa</h2>
       {workspace.audit.length === 0 ? <p className="muted section-empty">As mudanças da empresa aparecem aqui.</p>
         : <ul className="item-list">{workspace.audit.map(item => <li key={item.id} className="list-item">
           <div className="item-body"><h2>{actions[item.action] ?? item.action}</h2>
             <p>{item.subject} · {item.actor ?? 'Operação do servidor'} · {format(item.created_at)}</p></div>
-        </li>)}</ul>}
+        </li>)}</ul>}</>}
     </>}
   </section>
 }

@@ -7,6 +7,7 @@ não passa por aqui: os dados dessa pessoa não podem ir para um provedor que el
 
 import logging
 import os
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -47,6 +48,21 @@ def reserve(tier: str) -> "ChatCompletionsProvider | None":
 
     found = settings(tier)
     return ChatCompletionsProvider(*found, label=RESERVE) if found else None
+
+
+def check() -> dict[str, Any]:
+    """Uma pergunta curta direto para a reserva, sem esperar a principal cair."""
+    provider = reserve("equilibrado")
+    if provider is None:
+        return {"ok": False, "detail": "Falta configurar LLM_FALLBACK_BASE_URL e um LLM_FALLBACK_MODEL no servidor."}
+    started = time.monotonic()
+    try:
+        text = provider.complete("Responda só com a palavra ok.", "Teste da IA reserva.")
+    except Exception as failure:  # noqa: BLE001 - qualquer falha é o resultado do teste
+        logger.warning("Teste da IA reserva falhou: %s", type(failure).__name__)
+        return {"ok": False, "detail": "A IA reserva não respondeu. Confira o endereço, a chave e o modelo."}
+    seconds = time.monotonic() - started
+    return {"ok": bool(text.strip()), "detail": f"A IA reserva respondeu em {seconds:.1f}".replace(".", ",") + " s."}
 
 
 def answer(

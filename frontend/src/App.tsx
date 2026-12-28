@@ -1,7 +1,7 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
-  ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, Building2, CalendarClock, Check, CircleHelp, Clock3, Crown, Ellipsis, FolderOpen, Gauge, Globe, History, House, InboxIcon, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown,
+  ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, Building2, CalendarClock, Check, CircleHelp, Clock3, Crown, Ellipsis, FolderOpen, CreditCard, Gauge, Globe, History, House, InboxIcon, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown,
   Cpu, Menu, Mic, Phone, Pin, PinOff, Plug, Plus, Radar, Search, ShieldCheck, Sparkles, Square, Store, UserRound, X,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
@@ -24,6 +24,8 @@ import { PlatformView } from './Platform'
 import { DesktopPairView } from './DesktopPair'
 import { SystemBanners } from './SystemBanners'
 import { PlanScreen } from './Trial'
+import { PlansPage } from './Plans'
+import { trialDays, trialLeft } from './trialNotice'
 import { ApprovalCard, ShowCardView, ResultCard, StatusLine } from './Cards'
 import { BotSettings } from './Bots'
 import { BotActionsMenu, DeleteBotDialog } from './BotActions'
@@ -50,6 +52,7 @@ import { TodayView } from './Today'
 import { NewTeam } from './NewTeam'
 import type { CreateStep } from './NewTeam'
 import { landingBot, openSpace } from './openSpace'
+import { practiceApi } from './practiceApi'
 import { todayApi } from './todayApi'
 import type { Today } from './todayApi'
 import { BotSuggestion } from './BotSuggestion'
@@ -70,7 +73,7 @@ const timeFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '
 const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
-const pages = { today: 'Hoje', approvals: 'Aprovações', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', usage: 'Uso e limites', workspace: 'Empresa', platform: 'Plataforma' }
+const pages = { today: 'Hoje', approvals: 'Aprovações', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', plans: 'Planos', usage: 'Uso e limites', workspace: 'Empresa', platform: 'Plataforma' }
 type Page = keyof typeof pages
 const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 
@@ -397,11 +400,19 @@ function AgentBrowserButton({ botId, onOpen }: { botId: string; onOpen: () => vo
   </button>
 }
 
-function BotChat({ user, bot, team, report, onSent, browse, openCompany, pulse, onBotCreated, openBot, railOpen, voice, step, stream }: {
+function BotChat({ user, bot, team, report, onSent, browse, openCompany, practise, pulse, onBotCreated, openBot, railOpen, voice, step, stream }: {
   voice: VoiceConfig | null; step?: string; stream?: string;
-  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; openCompany: () => void; pulse: number;
+  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; openCompany: () => void; practise: (botId?: string) => Promise<void>; pulse: number;
   onBotCreated: (bot: Bot) => void; openBot: (id: string) => void; railOpen: boolean;
 }) {
+  const [practising, setPractising] = useState(false)
+  const whatsapp = bot.id === HANNI.id ? team.some(item => item.whatsapp) : !!bot.whatsapp
+  // Sem nenhum bot ainda, não há quem treinar.
+  const actions = quickActions(bot, bot.id === HANNI.id, whatsapp).filter(action => !action.practice || team.some(item => item.id !== HANNI.id))
+  const startPractice = () => {
+    setPractising(true)
+    void practise(bot.id === HANNI.id ? undefined : bot.id).catch(report).finally(() => setPractising(false))
+  }
   const [picked, setPicked] = useState(0)
   const [caret, setCaret] = useState(0)
   const [menuClosed, setMenuClosed] = useState(false)
@@ -761,7 +772,7 @@ function BotChat({ user, bot, team, report, onSent, browse, openCompany, pulse, 
             <h1>{isPrimary ? `${greeting()} — sou a ZaiZai` : `Fale com ${bot.name}`}</h1>
             <p>{isPrimary ? 'Peça qualquer resultado: eu executo, delego para o bot certo ou crio um especialista sob medida. Um toque nos atalhos já começa.' : bot.instructions}</p>
             <div className="prompts">
-              {quickActions(bot, isPrimary).map(({ icon: Icon, title, content, agent, web }) => <button key={title} onClick={() => void send(content, true, undefined, { agent, web })} className="prompt">
+              {actions.map(({ icon: Icon, title, content, agent, web, practice }) => <button key={title} disabled={practising} onClick={() => practice ? startPractice() : void send(content, true, undefined, { agent, web })} className="prompt">
                 <Icon size={17} /><span>{title}</span>
               </button>)}
             </div>
@@ -812,7 +823,7 @@ function BotChat({ user, bot, team, report, onSent, browse, openCompany, pulse, 
                         onOpen={() => { const { payload } = message; if (payload && 'need' in payload) browse({ id: payload.bot_id, takeOver: true }) }} />
                     : message.payload?.action === 'first_steps'
                       ? <div className="bubble-stack"><div className="bubble">{message.content}</div>
-                        <FirstSteps key={messages.length} bot={bot} user={user} browse={browse} openCompany={openCompany} onChanged={() => { void refresh(); onSent() }} /></div>
+                        <FirstSteps key={messages.length} bot={bot} user={user} browse={browse} openCompany={openCompany} practise={practise} onChanged={() => { void refresh(); onSent() }} /></div>
                     : message.payload?.action === 'delegate' && message.approval_id
                       ? <DelegationCard payload={message.payload} approvalId={message.approval_id}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
@@ -995,10 +1006,10 @@ function BotChat({ user, bot, team, report, onSent, browse, openCompany, pulse, 
         </li>)}
       </ul>}
       {ready && messages.length > 0 && !draft.trim() && <div className="magic-chips" role="group" aria-label="Ações rápidas">
-        {quickActions(bot, isPrimary).map(({ icon: Icon, title, content, agent, web }) => <button key={title} type="button"
-          className="magic-chip" disabled={!!working}
-          onClick={() => void send(content, true, undefined, { agent, web })}>
-          <Icon size={14} /><span>{title}</span>
+        {actions.map(({ icon: Icon, title, content, agent, web, practice }) => <button key={title} type="button"
+          className="magic-chip" disabled={!!working || practising}
+          onClick={() => practice ? startPractice() : void send(content, true, undefined, { agent, web })}>
+          <Icon size={14} /><span>{practice && practising ? 'Preparando o treino…' : title}</span>
         </button>)}
       </div>}
       {plusOpen && <PlusMenu bot={bot} isPrimary={isPrimary} status={browserStatus} agent={agentMode} plugins={plugins}
@@ -1023,7 +1034,7 @@ function BotChat({ user, bot, team, report, onSent, browse, openCompany, pulse, 
         onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDragging(true) } }}
         onDragLeave={() => setDragging(false)}
         onDrop={event => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) uploads.add(event.dataTransfer.files) }}>
-        <ComposerExtras openFile={setOpenFile} files={uploads.files} plugins={plugins} appName={appName} agent={agentMode}
+        <ComposerExtras openFile={setOpenFile} files={uploads.files} plugins={plugins} appName={id => id === 'whatsapp' && !whatsapp ? 'WhatsApp, ainda não conectado' : appName(id)} agent={agentMode}
           onRemoveFile={uploads.remove} onRemovePlugin={togglePlugin} onAgentOff={() => setAgentMode(false)} />
         <button type="button" className={`composer-plus ${plusOpen ? 'open' : ''}`} title="Adicionar fotos, arquivos e plugins" aria-label="Adicionar fotos, arquivos e plugins"
           aria-haspopup="menu" aria-expanded={plusOpen} onClick={() => setPlusOpen(value => !value)}><Plus size={18} /></button>
@@ -1139,7 +1150,7 @@ function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openS
   const pending = unread + alerts
   const waiting = approvals > 99 ? '99+' : approvals
   const links = [
-    ['today', House], ['approvals', InboxIcon], ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['usage', Gauge],
+    ['today', House], ['approvals', InboxIcon], ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['plans', CreditCard], ['usage', Gauge],
   ] as const
   return <div className="rail-account" ref={box}>
     {menuOpen && <div className="rail-menu" role="menu" aria-label="Menu da conta">
@@ -1164,6 +1175,8 @@ function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openS
       <button role="menuitem" className="rail-link" disabled={busy} onClick={() => { setMenuOpen(false); logout() }}>
         <LogOut size={16} /><span>Sair</span></button>
     </div>}
+    {!menuOpen && user.plan_status === 'trial' && user.trial_ends_at && trialDays(user.trial_ends_at) > 0 && <button type="button" className="trial-chip" onClick={() => go('plans')}>
+      Teste grátis <span>{trialLeft(user.trial_ends_at)}</span></button>}
     <button className={`rail-user ${menuOpen ? 'open' : ''}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(value => !value)}>
       <span className="avatar">{user.name.slice(0, 2).toUpperCase()}{pending > 0 && <span className="rail-user-dot" aria-label={`${pending} avisos`} />}</span>
       <span className="rail-user-name" title={user.company}>{user.name}<small>{user.space?.name ?? user.company}</small></span>
@@ -1239,6 +1252,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   const [notices, setNotices] = useState<Notice[] | null>(null)
   const [alerts, setAlerts] = useState(0)
   const [plan, setPlan] = useState(!!user.closed && !user.company_access)
+  const openPlan = () => { if (user.closed) setPlan(true); else setPage('plans') }
   const [today, setToday] = useState<Today | null>(null)
   const [queue, setQueue] = useState<ApprovalPage | null>(null)
   const approvals = queue?.total ?? 0
@@ -1485,9 +1499,19 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
   }
   const reloadUser = async () => onUser(await api.me())
 
+  /** Treino: a pergunta do cliente simulado e o rascunho abrem em Aprovações. */
+  async function practise(botId?: string) {
+    const { id } = await practiceApi.start(botId)
+    setQueue(await approvalsApi.list())
+    setApprovalItem(id)
+    setPage('approvals')
+  }
+
   // Outro espaço remonta a tela já no bot novo. No mesmo espaço, só entra na conversa.
   async function teamCreated() {
     await reloadUser()
+    // A equipe nova já chega com uma resposta para aprovar. Sem créditos ou IA, o cartão do bot oferece de novo.
+    void practiceApi.start(openSpace.landing?.bot).catch(() => undefined)
     setBots(await api.bots())
     setCreating(null)
     setWelcome(false)
@@ -1619,7 +1643,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       const view = page ?? active
       setScrolledView(target.scrollTop > 24 ? view : current => (current === view ? null : current))
     }}>
-      <SystemBanners user={user} openPlan={() => setPlan(true)} />
+      <SystemBanners user={user} openPlan={openPlan} />
       {creditStatus && creditStatus.mode === 'normal' && creditStatus.warning !== null && !creditDismissed && <div className="credit-alert" role="alert">
         <Gauge size={16} />
         <span>{creditStatus.warning >= 100
@@ -1659,7 +1683,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         if (bots === null) void loadBots().catch(report)
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
       {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
-      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={openBrowser} openCompany={() => setPage('workspace')}
+      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={openBrowser} openCompany={() => setPage('workspace')} practise={practise}
         onSent={refreshList} pulse={pulse + calls} voice={voice} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen}
         step={liveSteps[active]} stream={liveText[active]} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
@@ -1681,17 +1705,18 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
           if (confirm(`Apagar a rotina “${routineTitle(routine)}”?`)) void act(routine.id, async () => { await api.deleteRoutine(routine.id); setRoutines(await api.routines()) })
         }} />}
       {page === 'notifications' && <NoticesView notices={notices ?? []} ready={notices !== null} busy={busy} read={id => void act(id, async () => { await api.read(id); setNotices(await api.notifications()) })} />}
-      {page === 'today' && <TodayView data={today} user={user} refresh={async () => setToday(await todayApi.get())} openApprovals={() => setPage('approvals')}
+      {page === 'today' && <TodayView data={today} user={user} refresh={async () => setToday(await todayApi.get())} openApprovals={() => setPage('approvals')} practise={practise}
         openCompany={() => setPage('workspace')} openBrowser={id => openBrowser({ id })} hatch={() => setHatching(true)}
         whatsappBot={(bots?.find(item => item.default_plugins?.includes('whatsapp')) ?? bots?.find(item => item.focus === 'messages') ?? bots?.[0])?.id} />}
-      {page === 'approvals' && <ApprovalsView queue={queue} focus={approvalItem} refresh={async () => setQueue(await approvalsApi.list())} openBot={openBot} />}
+      {page === 'approvals' && <ApprovalsView queue={queue} focus={approvalItem} refresh={async () => setQueue(await approvalsApi.list())} openBot={openBot} practise={bots?.length ? practise : undefined} />}
       {page === 'watches' && <WatchesView bots={bots ?? []} onExpired={onLogout} openBot={openBot} onChange={setAlerts} />}
       {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
       {page === 'biblioteca' && <LibraryView onExpired={onLogout} />}
       {page === 'integrations' && <IntegrationsView browse={openBrowser} onExpired={onLogout} googleReturn={googleReturn} googleReason={googleReason} />}
-      {page === 'usage' && <UsageView user={user} openPlan={() => setPlan(true)} onExpired={onLogout} />}
+      {page === 'plans' && <PlansPage user={user} />}
+      {page === 'usage' && <UsageView user={user} openPlan={openPlan} onExpired={onLogout} />}
       {page === 'profile' && <ProfileView user={user} onUser={onUser} onExpired={onLogout} />}
-      {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user.person_id ? { ...user, id: user.person_id } : user} onExpired={onLogout} />}
+      {page === 'workspace' && user.role === 'admin' && <WorkspaceAdmin user={user.person_id ? { ...user, id: user.person_id } : user} openPlans={openPlan} onExpired={onLogout} />}
       {page === 'platform' && user.platform_admin && <PlatformView user={user} onExpired={onLogout} />}
     </main>
     {calling && voice && <VoiceCall config={voice} botId={isPrimary ? undefined : bot.id} botName={isPrimary ? HANNI.name : bot.name}

@@ -1,4 +1,4 @@
-import { CalendarClock, Database, Globe, History, ListChecks, Megaphone, Plus, Radar, Search, Sparkles, Timer } from 'lucide-react'
+import { CalendarClock, Database, Globe, GraduationCap, History, ListChecks, Megaphone, MessageCircle, Plus, Radar, Search, Sparkles, Timer } from 'lucide-react'
 import type { Bot } from './api'
 
 const prompts = [
@@ -8,17 +8,25 @@ const prompts = [
   { icon: History, title: 'Rever a última checagem', content: 'E o lead de antes?' },
 ]
 
-export type MagicAction = { icon: typeof Sparkles; title: string; content: string; agent?: boolean; web?: boolean }
+export type MagicAction = { icon: typeof Sparkles; title: string; content: string; agent?: boolean; web?: boolean; practice?: boolean }
+
+const practice: MagicAction = { icon: GraduationCap, title: 'Treinar com um cliente de teste', content: '', practice: true }
 
 /** Ações de um toque ("automágicas"): um clique envia, com modo agente/busca quando o trabalho pede. */
-export function quickActions(bot: Bot, isPrimary: boolean): MagicAction[] {
+export function quickActions(bot: Bot, isPrimary: boolean, whatsapp: boolean): MagicAction[] {
   if (isPrimary) return [
     { icon: Sparkles, title: 'Briefing do meu dia', content: 'Me traz um briefing do meu dia: o que está pendente comigo, quem está esperando minha resposta e o que merece atenção primeiro. Use só o que você consegue verificar e me diga o que não deu para verificar.' },
-    { icon: Radar, title: 'Quem chamou?', content: 'Quem chamou nas minhas conversas recentes e o que está esperando resposta minha? Se precisar, use o Triagem de Mensagens para verificar.' },
+    whatsapp ? { icon: Radar, title: 'Quem chamou?', content: 'Quem chamou nas minhas conversas recentes e o que está esperando resposta minha? Se precisar, use o Triagem de Mensagens para verificar.' } : practice,
     { icon: Plus, title: 'Criar um bot sob medida', content: 'Quero um bot novo para um trabalho meu. Me faça até duas perguntas rápidas — o que ele faz, onde (site, WhatsApp, e-mail, planilha) e com que frequência — e depois sugira o bot pronto.' },
   ]
   const hay = `${bot.name} ${bot.instructions}`.toLowerCase()
-  if (/whats|mensag|triagem|inbox|e-mail|email/.test(hay)) return [
+  const messages = bot.focus === 'messages' || /whats|mensag|triagem|inbox|e-mail|email/.test(hay)
+  // Antes de conectar, o atalho é treinar: pedir para ler o WhatsApp só daria erro.
+  if (messages && !whatsapp) return [
+    practice,
+    { icon: MessageCircle, title: 'Responder um cliente', content: 'Vou colar aqui a mensagem de um cliente. Escreva a resposta com os dados da ficha da empresa e não invente nada.' },
+  ]
+  if (messages) return [
     { icon: Radar, title: 'Resumo da semana no WhatsApp', agent: true, content: 'Verifique meu WhatsApp já conectado: leia as conversas recentes da última semana (sem enviar nada por enquanto) e me traga um resumo — quem chamou, assuntos principais e pendências.' },
     { icon: ListChecks, title: 'Quem espera resposta?', agent: true, content: 'No meu WhatsApp já conectado, quem está esperando uma resposta minha agora? Mostre só quem realmente está esperando, sem enviar nada.' },
   ]

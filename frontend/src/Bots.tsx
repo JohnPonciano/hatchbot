@@ -234,7 +234,7 @@ export function BotSettings({ bot, saving, save, close, openIntegrations, onAuto
   const [autonomy, setAutonomy] = useState<AutonomyLevel>(bot.autonomy ?? 'ask')
   const [autonomyBusy, setAutonomyBusy] = useState(false)
   const [autonomyError, setAutonomyError] = useState('')
-  const [computerAccess, setComputerAccess] = useState(bot.computer_enabled ?? true)
+  const [computerAccess, setComputerAccess] = useState(bot.computer_enabled ?? false)
   const [computerBusy, setComputerBusy] = useState(false)
   const [computerError, setComputerError] = useState('')
 
@@ -333,7 +333,7 @@ export function BotSettings({ bot, saving, save, close, openIntegrations, onAuto
           </fieldset>
           <section className="settings-block"><h3>Seu computador</h3>
             <ul className="settings-list"><li><label className="plugin-switch-row">
-              <span className="settings-row-text"><strong>Usar o meu computador</strong><small>Navegador local, pastas liberadas e sistemas daqui, pelo app desktop. O que for lido passa pela IA na nuvem.</small></span>
+              <span className="settings-row-text"><strong>Usar o meu computador</strong><small>Vem desligado. Ligado, este bot usa o navegador, as pastas liberadas e os programas do seu computador, com as suas contas já abertas. O que ele ler passa pela IA na nuvem. Ligue só se o trabalho precisar.</small></span>
               <input type="checkbox" className="plugin-switch" checked={computerAccess} disabled={computerBusy} onChange={event => void chooseComputerAccess(event.target.checked)} />
             </label></li></ul>
             {computerError && <p role="alert" className="form-error">{computerError}</p>}

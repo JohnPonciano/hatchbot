@@ -144,14 +144,14 @@ def test_replies_spend_the_pool_then_econ_mode_then_stop(database):  # noqa: F81
 def test_prepaid_pack_pays_the_overage(database):  # noqa: F811
     ana = login(client())
     set_company(database, monthly_credits=0)
-    bought = ana.post("/api/credits/packs", json={"sku": "p2k"})
+    bought = ana.post("/api/credits/packs", json={"sku": "p5k"})
     assert bought.status_code == 201, bought.text
     assert bought.json()["pending"] is False  # na demonstração o pacote já entra pago
     assert ana.post("/api/credits/packs", json={"sku": "free"}).status_code == 422
     assert reply(ana)["payload"] is None
     assert ledger(database)[-1]["source"] == "pack"
     status = ana.get("/api/credits").json()
-    assert status["mode"] == "pack" and status["packs_left"] == 1996.66
+    assert status["mode"] == "pack" and status["packs_left"] == 4996.66
 
 
 @needs_database
@@ -162,7 +162,7 @@ def test_payment_webhook_releases_a_pending_pack(database, monkeypatch):  # noqa
         user = conn.execute(
             "SELECT company_id, id FROM users WHERE email = 'ana@demo.local'"
         ).fetchone()
-        pack = credits.buy_pack(conn, user["company_id"], user["id"], "p10k", paid=False)
+        pack = credits.buy_pack(conn, user["company_id"], user["id"], "p20k", paid=False)
         conn.commit()
     assert ana.get("/api/credits").json()["packs_left"] == 0
     url = f"/api/billing/packs/{pack['id']}/paid"
@@ -173,7 +173,7 @@ def test_payment_webhook_releases_a_pending_pack(database, monkeypatch):  # noqa
     assert gateway.post(url, headers={"X-Billing-Token": "errado"}).status_code == 401
     assert gateway.post(url, headers={"X-Billing-Token": "segredo-do-gateway"}).status_code == 204
     assert gateway.post(url, headers={"X-Billing-Token": "segredo-do-gateway"}).status_code == 204
-    assert ana.get("/api/credits").json()["packs_left"] == 10000
+    assert ana.get("/api/credits").json()["packs_left"] == 20000
 
 
 @needs_database
@@ -347,7 +347,7 @@ def test_profile_tier_stays_out_of_the_prompt():
 def test_small_pack_never_records_more_than_it_debits(database):  # noqa: F811
     ana = login(client())
     set_company(database, monthly_credits=0)
-    assert ana.post("/api/credits/packs", json={"sku": "p2k"}).status_code == 201
+    assert ana.post("/api/credits/packs", json={"sku": "p5k"}).status_code == 201
     with database() as conn:
         conn.execute("UPDATE credit_packs SET used = credits - 1")
         conn.commit()

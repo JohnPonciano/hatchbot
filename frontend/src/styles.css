@@ -1099,6 +1099,7 @@ h1, h2, p { margin: 0; }
 .platform-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: .84rem; font-weight: 600; }
 .platform-tabs button.active { background: var(--text); color: var(--accent-ink); }
 .platform-page > .integration-success { margin-bottom: 12px; }
+.platform-reserve { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
 .platform-companies { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .platform-company { display: grid; gap: 14px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
 .platform-company.suspended { border-color: #6b3a16; }

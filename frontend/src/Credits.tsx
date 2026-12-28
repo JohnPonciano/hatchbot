@@ -1,12 +1,13 @@
-import { CalendarDays, Coins, Sparkles, Leaf, PackagePlus, Settings2, User as UserIcon, Zap } from 'lucide-react'
+import { CalendarDays, Sparkles, Leaf, Settings2, User as UserIcon, Zap } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import type { CreditSettings, CreditStatus, CreditWindow, User } from './api'
+import { CreditPacks } from './CreditPacks'
+import { trialLeft } from './trialNotice'
 
 const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
 const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 })
-const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
 const date = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' })
 const REFRESH_MS = 30_000
 
@@ -32,10 +33,11 @@ function Limit({ icon, label, window, note, unit = 'créditos' }: {
   </div>
 }
 
+const repliesCost = (status: CreditStatus) => status.tiers.find(tier => tier.id === 'equilibrado')?.per_reply || 1
+
 /** Quantas respostas comuns ainda cabem neste limite. */
 function repliesLeft(status: CreditStatus, window: CreditWindow) {
-  const cost = status.tiers.find(tier => tier.id === 'equilibrado')?.per_reply || 1
-  return Math.floor(Math.max(0, window.limit - window.used) / cost)
+  return Math.floor(Math.max(0, window.limit - window.used) / repliesCost(status))
 }
 
 /** Frase do topo: de onde está saindo o gasto agora. */
@@ -94,27 +96,20 @@ function SettingsForm({ status, onSaved }: { status: CreditStatus; onSaved: () =
   </form>
 }
 
-function daysLeft(end: string) {
-  const days = Math.ceil((new Date(end).getTime() - Date.now()) / 86400000)
-  return days <= 0 ? 'acabou' : days === 1 ? 'falta 1 dia' : `faltam ${days} dias`
-}
-
 /** Em qual plano a empresa está e até quando vai o teste, para qualquer pessoa. */
 function PlanLine({ user, plan, openPlan }: { user: User; plan: string | undefined; openPlan: () => void }) {
   if (!plan) return null
   const trial = user.plan_status === 'trial' && user.trial_ends_at
   return <p className="plan-line"><strong>Plano {plan}</strong>
-    {trial && <span>Teste grátis até {date.format(new Date(trial))} · {daysLeft(trial)}</span>}
+    {trial && <span>Teste grátis até {date.format(new Date(trial))} · {trialLeft(trial)}</span>}
     {user.plan_status === 'past_due' && <span>Pagamento atrasado</span>}
-    {user.role === 'admin' && user.plan_status !== 'active' && <button type="button" className="text-button" onClick={openPlan}>Ver pagamento</button>}
+    <button type="button" className="text-button" onClick={openPlan}>Ver planos</button>
   </p>
 }
 
 export function CreditsPanel({ user, openPlan, onExpired }: { user: User; openPlan: () => void; onExpired: () => void }) {
   const [status, setStatus] = useState<CreditStatus | null>(null)
   const [error, setError] = useState('')
-  const [buying, setBuying] = useState('')
-  const [notice, setNotice] = useState('')
   const [editing, setEditing] = useState(false)
 
   const load = useCallback((signal?: AbortSignal) => api.credits(signal)
@@ -132,25 +127,7 @@ export function CreditsPanel({ user, openPlan, onExpired }: { user: User; openPl
     return () => { controller.abort(); window.clearInterval(timer) }
   }, [load])
 
-  async function buy(sku: string) {
-    setBuying(sku)
-    setNotice('')
-    try {
-      const pack = await api.buyPack(sku)
-      setNotice(pack.pending
-        ? 'Pedido criado. Os créditos entram assim que o pagamento for confirmado.'
-        : `${pack.label} liberados. Valem por 90 dias.`)
-      await load()
-    } catch (failure) {
-      setNotice(errorMessage(failure))
-    } finally {
-      setBuying('')
-    }
-  }
-
   if (!status) return error ? <div className="feedback" role="alert">{error}</div> : null
-  const activePacks = status.packs.filter(pack => pack.paid_at && pack.used < pack.credits)
-  const pending = status.packs.filter(pack => !pack.paid_at)
   const byok = status.mode === 'byok'
   return <section className={`credits-panel mode-${status.mode}`} aria-label="Créditos de IA">
     <PlanLine user={user} plan={status.plan} openPlan={openPlan} />
@@ -162,6 +139,7 @@ export function CreditsPanel({ user, openPlan, onExpired }: { user: User; openPl
     </div>
     <Meter window={status.month} label="Créditos usados no mês" />
 
+    {!byok && <p className="usage-empty">Uma resposta comum gasta cerca de {number.format(Math.max(1, repliesCost(status)))} créditos. O seu plano dá {number.format(status.month.limit)} créditos, ou cerca de {number.format(status.month.limit / repliesCost(status))} respostas por mês.</p>}
     {!byok && <p className="usage-empty">Hoje você ainda pode pedir cerca de {number.format(Math.min(repliesLeft(status, status.day), repliesLeft(status, status.person_day), repliesLeft(status, status.month)))}. Foram usados {decimal.format(status.month.used)} de {number.format(status.month.limit)} créditos no mês.</p>}
 
     <details className="usage-technical"><summary>Ver todos os limites</summary>
@@ -187,21 +165,7 @@ export function CreditsPanel({ user, openPlan, onExpired }: { user: User; openPl
     </div>
     </details>
 
-    {!byok && <div className="credit-packs">
-      <h2><Coins size={16} /> Créditos extras</h2>
-      <p className="usage-empty">Pacotes pré-pagos, usados só quando um limite da franquia é atingido. Valem 90 dias.</p>
-      {activePacks.length > 0 && <ul className="credit-pack-list">{activePacks.map(pack => <li key={pack.id}>
-        <strong>{pack.label}</strong>
-        <span>Restam {decimal.format(pack.credits - pack.used)}</span>
-        {pack.expires_at && <small>Vale até {date.format(new Date(pack.expires_at))}</small>}
-      </li>)}</ul>}
-      {pending.length > 0 && <p className="credit-pending">{pending.length === 1 ? '1 pedido aguardando' : `${pending.length} pedidos aguardando`} a confirmação do pagamento.</p>}
-      {status.admin ? <div className="credit-catalog">{status.catalog.map(item => <button key={item.sku} className="secondary"
-        disabled={buying !== ''} onClick={() => void buy(item.sku)}>
-        <PackagePlus size={15} /> {buying === item.sku ? 'Comprando…' : `${item.label} · ${money.format(item.price_cents / 100)}`}
-      </button>)}</div> : <p className="usage-empty">Peça para um admin comprar créditos extras.</p>}
-      {notice && <p role="status" className="credit-notice">{notice}</p>}
-    </div>}
+    {!byok && <CreditPacks status={status} reload={load} />}
 
     {status.admin && <div className="credit-admin">
       <button className="text-button" aria-expanded={editing} onClick={() => setEditing(value => !value)}>

@@ -4,7 +4,7 @@ import type { FormEvent } from 'react'
 import { errorMessage } from './api'
 import { companyApi } from './companyApi'
 import type { CompanyCardItem, CompanyProfile } from './companyApi'
-import { CompanyFields, companyReady, emptyCompany } from './CompanyCard'
+import { CompanyFields, companyReady, completeness, emptyCompany } from './CompanyCard'
 
 const usedBy = (card: CompanyCardItem) => card.id === null
   ? ['Bots pessoais', ...card.spaces.map(space => space.name)].join(', ')
@@ -77,7 +77,7 @@ export function CompanyCards() {
     </form> : <>
       <ul className="company-cards">{cards.map(card => <li key={card.id ?? 'main'}>
         <div><strong>{card.profile.name}{card.id === null && <small>Principal</small>}</strong>
-          <span>{companyReady(card.profile) ? card.profile.segment || 'Preenchida' : 'Falta preencher'} · {usedBy(card)}</span></div>
+          <span>{companyReady(card.profile) ? `${completeness(card.profile).filled} de ${completeness(card.profile).total} campos` : 'Falta preencher'} · {usedBy(card)}</span></div>
         <button type="button" className="secondary small" aria-label={`Editar ficha ${card.profile.name}`} onClick={() => open(card.id, card.profile)}><Pencil size={14} /> Editar</button>
       </li>)}</ul>
       <button type="button" className="text-button company-add" onClick={() => open('new', emptyCompany)}><Plus size={15} /> Nova ficha</button>

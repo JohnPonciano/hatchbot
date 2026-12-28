@@ -9,7 +9,8 @@ espaços de que ela participa. Quem está com o bot parado ou com um alerta urge
 - `decidir`: `Aprovar`, `Editar` e `Recusar`. A decisão é a mesma do cartão no chat.
 - `alerta`: rascunho de um vigia. O bot não envia: `Copiar resposta` copia e marca como resolvido.
 - `sugestão`: rotina, vigia ou checagem que o bot propôs. Só começa depois do OK.
-- `vazia`: "Nada esperando você".
+- `treino`: resposta para um [cliente de teste](practice.md). Aprovar não envia nada.
+- `vazia`: "Nada esperando você" e o botão para treinar.
 
 ## Como chegar
 

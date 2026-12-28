@@ -18,7 +18,7 @@ def steps(browser, bot_id):
 
 
 @pytest.mark.parametrize(("focus", "asked"), [
-    ("messages", ["whatsapp", "company"]), ("schedule", ["agenda"]), ("custom", []),
+    ("messages", ["practice", "whatsapp", "company"]), ("schedule", ["agenda"]), ("custom", []),
 ])
 def test_each_bot_asks_only_for_what_its_work_needs(database, google, focus, asked):  # noqa: F811
     ana = login(client())
@@ -36,6 +36,9 @@ def test_card_follows_what_was_done_elsewhere(database):  # noqa: F811
     ana.put("/api/company/profile", json={**profile, "name": "Loja", "services": "Corte R$ 50", "hours": "9h às 18h"})
     with database() as conn:
         conn.execute("INSERT INTO bot_connections (bot_id, app, status) VALUES (%s, 'whatsapp', 'connected')", (bot_id,))
+    practice = ana.post("/api/practice", json={"bot_id": bot_id}).json()["id"]
+    assert ana.post(f"/api/approvals/inbox/{practice}/decision", json={"decision": "approve"}).status_code == 200
+    assert next(bot for bot in ana.get("/api/bots").json() if bot["id"] == bot_id)["whatsapp"] is True
     assert all(step["done"] for step in steps(ana, bot_id).values())
 
 

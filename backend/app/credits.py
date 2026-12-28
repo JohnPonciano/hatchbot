@@ -19,6 +19,7 @@ import os
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from typing import Any, Literal, get_args
 from uuid import UUID
@@ -78,15 +79,33 @@ class Pack:
 PACKS: dict[str, Pack] = {
     pack.sku: pack
     for pack in (
-        Pack("p2k", 2000, 12900, "+2.000 créditos"),
-        Pack("p10k", 10000, 59000, "+10.000 créditos"),
+        Pack("p5k", 5000, 14900, "+5.000 créditos"),
+        Pack("p20k", 20000, 49000, "+20.000 créditos"),
     )
 }
+# Fora de venda. O nome continua nos pedidos antigos.
+RETIRED = {"p2k": "+2.000 créditos", "p10k": "+10.000 créditos"}
+
+
+# Um pedido sem pagamento vence neste prazo.
+ORDER_DAYS = 7
+OrderState = Literal["paid", "pending", "cancelled", "expired"]
+
+
+def order_state(row: dict[str, Any]) -> OrderState:
+    """A situação de um pedido de créditos ou de plano."""
+    if row["paid_at"]:
+        return "paid"
+    if row["cancelled_at"]:
+        return "cancelled"
+    return "expired" if row["created_at"] < datetime.now(UTC) - timedelta(days=ORDER_DAYS) else "pending"
 
 
 def pack_label(sku: str, credits: int) -> str:
     if sku in PACKS:
         return PACKS[sku].label
+    if sku in RETIRED:
+        return RETIRED[sku]
     return f"+{credits:,} créditos de cortesia".replace(",", ".")
 
 
@@ -499,9 +518,9 @@ def public_status(conn: Connection, company_id: UUID, user_id: UUID, byok: bool)
     else:
         mode = "blocked"
     packs = conn.execute(
-        """SELECT id, sku, credits, used, price_cents, created_at, paid_at, expires_at
+        """SELECT id, sku, credits, used, price_cents, created_at, paid_at, expires_at, cancelled_at
            FROM credit_packs WHERE company_id = %s
-               AND (paid_at IS NULL OR expires_at > now() - interval '30 days')
+               AND ((paid_at IS NULL AND created_at > now() - interval '30 days') OR expires_at > now() - interval '30 days')
            ORDER BY created_at DESC LIMIT 20""",
         (company_id,),
     ).fetchall()
@@ -519,7 +538,8 @@ def public_status(conn: Connection, company_id: UUID, user_id: UUID, byok: bool)
         "agent_task_cap": state.agent_task_cap,
         "packs_left": round(state.packs_left, 2),
         "packs": [
-            {**row, "used": float(row["used"]), "label": pack_label(row["sku"], row["credits"])}
+            {**row, "used": float(row["used"]), "label": pack_label(row["sku"], row["credits"]),
+             "state": order_state(row)}
             for row in packs
         ],
         "catalog": [
@@ -547,7 +567,7 @@ def buy_pack(conn: Connection, company_id: UUID, user_id: UUID, sku: str, *, pai
            VALUES (%s, %s, %s, %s, %s,
                CASE WHEN %s THEN clock_timestamp() END,
                CASE WHEN %s THEN clock_timestamp() + %s * interval '1 day' END)
-           RETURNING id, sku, credits, price_cents, paid_at, expires_at""",
+           RETURNING id, sku, credits, price_cents, created_at, paid_at, expires_at""",
         (company_id, sku, pack.credits, pack.price_cents, user_id, paid, paid, PACK_DAYS),
     ).fetchone()
     assert row is not None
@@ -555,9 +575,11 @@ def buy_pack(conn: Connection, company_id: UUID, user_id: UUID, sku: str, *, pai
 
 
 def confirm_pack(conn: Connection, pack_id: UUID) -> bool:
-    """Chamado quando o pagamento do pacote é confirmado. Idempotente."""
+    """Chamado quando o pagamento do pacote é confirmado. Idempotente.
+
+    Vale também para pedido vencido ou cancelado: quem pagou recebe os créditos."""
     row = conn.execute(
-        """UPDATE credit_packs SET paid_at = clock_timestamp(),
+        """UPDATE credit_packs SET paid_at = clock_timestamp(), cancelled_at = NULL,
                expires_at = clock_timestamp() + %s * interval '1 day'
            WHERE id = %s AND paid_at IS NULL RETURNING id""",
         (PACK_DAYS, pack_id),

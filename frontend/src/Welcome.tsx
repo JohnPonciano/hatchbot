@@ -216,7 +216,7 @@ export function Welcome({ user, onTeam, onFinish, onSingle }: {
         {step === 'card' && canEdit && (fixing || !companyReady(card)) && <form onSubmit={event => { event.preventDefault(); void saveCard() }}>
           <h1>Confira a ficha da empresa.</h1>
           <p>Os bots respondem aos clientes com isto. Corrija o que estiver errado e complete o que souber: o resto pode ficar para depois.</p>
-          <CompanyFields value={card} onChange={setCard} />
+          <CompanyFields required value={card} onChange={setCard} />
           <div className="hatch-actions">
             <button className="primary" disabled={!!busy}>{busy ? 'Salvando…' : 'Está certo'} <ArrowRight size={16} /></button>
           </div>

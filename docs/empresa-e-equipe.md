@@ -48,7 +48,8 @@ Em saúde, todos que falam com o paciente recebem a regra de não dar diagnósti
 O `+` da lista de bots pergunta: **Um bot** ou **Uma equipe**. A equipe segue quatro passos:
 
 1. **Espaço**: um novo, com nome e participantes, ou um de que a pessoa já participa.
-2. **Empresa**: escolhe a ficha, uma pronta ou uma nova. Só pede para preencher quando não há nenhuma pronta. Um espaço
+2. **Empresa**: vem marcada **Nova ficha da empresa**; usar uma que já existe é escolha da pessoa. A ficha nova pede só
+   nome, o que vende, ramo, preços e horário. O resto fica em **Mais detalhes**. Um espaço
    que já existe usa a ficha dele e pula este passo. É a ficha que decide entre equipe de loja e de serviços.
 3. **Trabalho**: o que a equipe vai fazer, em texto livre.
 4. **Equipe**: de 1 a 4 bots para aquele trabalho. Dá para tirar os que não servem.
@@ -59,6 +60,13 @@ palavras do pedido.
 
 O espaço e os bots nascem juntos no último passo, ou nada nasce. Depois, o espaço abre na conversa do primeiro bot.
 O código está em `backend/app/team_plan.py` (sugestão) e `backend/app/team_api.py` (criação).
+
+## Primeira resposta de teste
+
+A equipe nova já nasce com uma resposta em **Aprovações**: um cliente simulado pergunta por algo da ficha e o bot de
+mensagens rascunha. Aprovar ou editar guarda o exemplo para o bot, e nada é enviado. Dá para repetir pelo cartão do bot, pelo
+painel Hoje, pelo atalho **Treinar com um cliente de teste** e pela fila vazia. Cada treino gasta uma resposta de créditos, e
+só um espera por vez. Sem WhatsApp conectado, os atalhos do chat não pedem para ler o WhatsApp. Fica em `practice.py`.
 
 ## Ficha da empresa
 

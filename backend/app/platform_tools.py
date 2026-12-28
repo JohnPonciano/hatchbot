@@ -252,7 +252,7 @@ def company(conn: Connection, company_id: UUID, timezone: str) -> dict[str, Any]
     }
     packs = conn.execute(
         """SELECT id, sku, credits, used::float AS used, price_cents, created_at, paid_at,
-                  expires_at, note
+                  expires_at, cancelled_at, note
            FROM credit_packs WHERE company_id = %s ORDER BY created_at DESC LIMIT 20""",
         (company_id,),
     ).fetchall()

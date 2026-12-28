@@ -13,7 +13,7 @@ Docs, Sheets, Slides e Tarefas usam os [servidores MCP oficiais do Google Worksp
 ## WhatsApp e Instagram
 
 No topo de **Integrações → Ferramentas**. A pessoa escolhe o bot e entra uma vez no navegador dele: o WhatsApp pelo QR code,
-o Instagram pelo login. Não é uma conexão por aplicativo, então vale para aquele bot.
+o Instagram pelo login. O cartão mostra quais bots estão conectados e deixa desconectar. Não é uma conexão por aplicativo, então vale para aquele bot.
 
 Quem vende produtos vê também **Nuvemshop** e **Mercado Livre**, do mesmo jeito: a pessoa entra pelo navegador do bot. O app
 não confere se essas contas seguem conectadas, e o Mercado Livre pode pedir uma verificação no primeiro acesso.
@@ -22,6 +22,10 @@ não confere se essas contas seguem conectadas, e o Mercado Livre pode pedir uma
 
 A lista abre com as ferramentas do ramo da ficha do espaço (`company.suggest_tools`): agenda e pagamento
 para quem marca horário, pagamento e planilha para loja. É regra fixa e não gasta créditos.
+
+## Asaas e Pagar.me
+
+Aparecem como **Em breve**, com o que dá para fazer hoje. Ainda não há conexão com eles. Ficam em `soonTools`, em `pluginApps.ts`.
 
 ## Catálogo de ferramentas
 

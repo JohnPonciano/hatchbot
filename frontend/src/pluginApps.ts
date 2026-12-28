@@ -28,6 +28,8 @@ export interface Tool extends Omit<PluginApp, 'server'> {
   connected: boolean
   account?: string
   error?: string | null
+  /** Ainda sem conexão pronta: o que dá para fazer enquanto isso. */
+  soon?: string
   bots: string[]
   actions: string[]
 }
@@ -49,6 +51,13 @@ const logos = new Set(['notion', 'linear', 'asana', 'jira', 'clickup', 'airtable
 const colors: Record<string, string> = { canva: '#7d2ae8', calcom: '#3f3f46', slack: '#611f69', monday: '#d83a52', attio: '#2f6bff', granola: '#5d7a2f', fireflies: '#6a3df0',
   fathom: '#0f766e', otter: '#1d6fe0', readai: '#4c43d8', tldv: '#4b5563', jotform: '#c2570c', pipedrive: '#15803d', omie: '#0b7285', klaviyo: '#8a4b3a', metricool: '#a21caf', gamma: '#7c3aed' }
 
+const waiting = 'Ainda não dá para conectar por aqui. Enquanto isso, conte ao bot como você cobra em Empresa, Fichas da empresa, e ele responde sobre preço e forma de pagamento. A cobrança você continua gerando no painel do serviço.'
+/** Pedidos com frequência e ainda sem conexão: aparecem na busca com o que dá para fazer hoje. */
+const soonTools: Tool[] = [
+  { id: 'asaas', name: 'Asaas', color: '#0b5cd6', detail: 'Cobranças por Pix, boleto e cartão.' },
+  { id: 'pagarme', name: 'Pagar.me', color: '#3f7d20', detail: 'Pagamentos por Pix, boleto e cartão.' },
+].map(item => ({ ...item, category: 'vendas', login: 'setup', ready: false, soon: waiting, token_help: '', connected: false, bots: [], actions: [] }))
+
 export function toolsOf(google: GooglePluginStatus, apps: PluginApp[]): Tool[] {
   return [
     ...googleTools.map((item): Tool => ({
@@ -60,6 +69,7 @@ export function toolsOf(google: GooglePluginStatus, apps: PluginApp[]): Tool[] {
       ...app, logo: logos.has(app.id) ? `/icons/plugins/${app.id}.svg` : undefined, color: colors[app.id],
       connected: !!server, error: server?.last_error, bots: server?.bot_ids ?? [], actions: server?.tools.map(tool => tool.name) ?? [],
     })),
+    ...soonTools,
   ]
 }
 

@@ -5,6 +5,13 @@ export interface TrialNotice { text: string; urgent: boolean; action: string }
 const DAY = 86400000
 const date = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'long' })
 
+/** Dias que faltam do teste. Zero: acabou. */
+export const trialDays = (end: string) => Math.max(0, Math.ceil((new Date(end).getTime() - Date.now()) / DAY))
+export function trialLeft(end: string) {
+  const days = trialDays(end)
+  return days === 0 ? 'acabou' : days === 1 ? 'falta 1 dia' : `faltam ${days} dias`
+}
+
 /** A faixa do topo: a partir de 3 dias do fim do teste, pagamento atrasado ou modo leitura. */
 export function trialNotice(user: User): TrialNotice | null {
   if (user.closed) return { text: 'Modo leitura: suas conversas continuam aqui, e os bots estão parados.', urgent: true, action: 'Reativar' }
