@@ -101,3 +101,18 @@ def test_a_name_never_becomes_a_formula(value):
     from app.activity import cell
 
     assert cell(value) == f"'{value}"
+
+
+def test_a_reply_with_tools_counts_once(database):  # noqa: F811
+    ana = login(client())
+    bot = new_bot(ana, "Lia")
+    assert ana.post("/api/chat", json={"content": "Me ajuda com uma dúvida", "bot_id": bot}).status_code == 204
+    before = report(ana).json()
+    with database() as conn, conn.transaction():
+        # Cada chamada à IA da mesma resposta é uma linha do extrato.
+        conn.execute(
+            """INSERT INTO credit_ledger (company_id, user_id, bot_id, kind, tier, source, credits)
+               SELECT company_id, user_id, bot_id, 'reply', tier, source, 2 FROM credit_ledger WHERE bot_id = %s LIMIT 1""", (bot,))
+    after = report(ana).json()
+    assert before["replies"] == after["replies"] == 1
+    assert after["credits"] == pytest.approx(before["credits"] + 2)

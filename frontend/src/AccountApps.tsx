@@ -4,6 +4,7 @@ import { errorMessage, request } from './api'
 import type { Bot } from './api'
 import { Creature } from './Egg'
 import { Modal } from './Spaces'
+import { ToolManifest } from './ToolManifest'
 import { todayApi } from './todayApi'
 import type { Connection } from './todayApi'
 import { WhatsAppPrep } from './WhatsAppPrep'
@@ -21,7 +22,7 @@ const shops: typeof apps = [
 const logos = new Set(['whatsapp', 'instagram'])
 export const accountMatch = (search: string) => [...apps, ...shops].some(app => app.name.toLowerCase().includes(search))
 
-export function AccountApps({ bots, search, fit, browse }: { bots: Bot[]; search: string; fit: string[]; browse: (target: { id: string; app: string }) => void }) {
+export function AccountApps({ bots, search, fit, browse, admin }: { admin: boolean; bots: Bot[]; search: string; fit: string[]; browse: (target: { id: string; app: string }) => void }) {
   const [links, setLinks] = useState<Connection[]>([])
   const [picking, setPicking] = useState<typeof apps[number] | null>(null)
   const [error, setError] = useState('')
@@ -74,6 +75,7 @@ export function AccountApps({ bots, search, fit, browse }: { bots: Bot[]; search
           <Creature shape={bot.shape} color={bot.color} size={28} /> <span>{bot.name}</span>
           {linked(picking.id).includes(bot) && <small>Conectado, abrir</small>}
         </button>{linked(picking.id).includes(bot) && <button type="button" className="text-button account-forget" onClick={() => void forget(picking.id, bot)}>Desconectar</button>}</li>)}</ul>}
+      {picking.id === 'whatsapp' && <ToolManifest id="whatsapp" admin={admin} />}
       {error && <p className="form-error" role="alert">{error}</p>}
     </Modal>}
     {preparing && <WhatsAppPrep name={preparing.name} onClose={() => setPreparing(null)} onOpen={() => {

@@ -5,7 +5,7 @@ Um catálogo com os serviços do Google e mais 42 ferramentas. A pessoa conecta 
 ## Partes
 
 - `ferramentas-catalogo`: categorias, busca e o grupo `Conectadas` no topo.
-- `ferramentas-conversas`: WhatsApp e Instagram no topo. A pessoa escolhe o bot e entra no navegador dele.
+- `ferramentas-conversas`: WhatsApp e Instagram no topo. A pessoa escolhe o bot e entra no navegador dele. No WhatsApp, quem administra muda ali o limite de mensagens por dia da empresa.
 - `ferramentas-loja`: Nuvemshop e Mercado Livre, só para quem vende produtos ou busca pelo nome.
 - `ferramentas-sugeridas`: pelo ramo da ficha. Somem da categoria enquanto estão no topo.
 - `ferramentas-bots`: abrir uma ferramenta conectada, liberar ou tirar de cada bot e desconectar.

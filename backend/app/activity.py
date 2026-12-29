@@ -13,7 +13,7 @@ from .usage import TIMEZONE
 
 router = APIRouter(prefix="/api/activity")
 MAX_DAYS = 31
-KINDS = {"reply": "Resposta", "agent": "Passo no navegador", "agent_task": "Tarefa no navegador", "suggest": "Sugestão",
+KINDS = {"reply": "IA em uma resposta", "agent": "Passo no navegador", "agent_task": "Tarefa no navegador", "suggest": "Sugestão",
          "watch": "Vigia", "voice": "Voz"}
 STATES = {"queued": "Na fila", "sending": "Enviando", "sent": "Enviada", "unconfirmed": "Enviada, sem confirmação de entrega",
           "uncertain": "Não deu para confirmar", "failed": "Não enviada", "approved": "Aprovado", "rejected": "Recusado"}
@@ -36,9 +36,14 @@ def summary(conn: Connection, where: dict[str, Any]) -> dict[str, Any]:
     mine = "company_id = %(company)s AND (%(person)s::uuid IS NULL OR user_id = %(person)s)"
     bots = conn.execute(
         f"""WITH spent AS (
-                SELECT bot_id, count(*) FILTER (WHERE kind = 'reply') AS replies,
-                       count(*) FILTER (WHERE kind = 'agent_task') AS tasks, sum(credits) AS credits
+                SELECT bot_id, count(*) FILTER (WHERE kind = 'agent_task') AS tasks, sum(credits) AS credits
                 FROM credit_ledger WHERE {mine} AND {within("created_at")} GROUP BY bot_id),
+            -- Uma resposta com ferramentas tem várias linhas no extrato: conta a mensagem que fechou, não cada chamada à IA.
+            answered AS (
+                SELECT c.bot_id, count(*) AS replies FROM conversations c JOIN messages m ON m.conversation_id = c.id
+                WHERE c.company_id = %(company)s AND (%(person)s::uuid IS NULL OR c.user_id = %(person)s)
+                    AND m.role = 'assistant' AND m.kind NOT IN ('browse', 'approval') AND m.payload->'trace' ? 'paid_by'
+                    AND {within("m.created_at")} GROUP BY c.bot_id),
             out AS (
                 SELECT bot_id, count(*) FILTER (WHERE status IN ('sent', 'unconfirmed')) AS sent,
                        count(*) FILTER (WHERE status IN ('failed', 'uncertain')) AS failed
@@ -46,7 +51,8 @@ def summary(conn: Connection, where: dict[str, Any]) -> dict[str, Any]:
             SELECT t.bot_id, coalesce(b.name, CASE WHEN t.bot_id IS NULL THEN 'ZaiZai' ELSE 'Bot excluído' END) AS name,
                    sum(t.replies)::int AS replies, sum(t.tasks)::int AS tasks, sum(t.credits)::float AS credits,
                    sum(t.sent)::int AS sent, sum(t.failed)::int AS failed
-            FROM (SELECT bot_id, replies, tasks, credits, 0 AS sent, 0 AS failed FROM spent
+            FROM (SELECT bot_id, 0 AS replies, tasks, credits, 0 AS sent, 0 AS failed FROM spent
+                  UNION ALL SELECT bot_id, replies, 0, 0, 0, 0 FROM answered
                   UNION ALL SELECT bot_id, 0, 0, 0, sent, failed FROM out) t
             LEFT JOIN bots b ON b.id = t.bot_id AND b.company_id = %(company)s
             GROUP BY t.bot_id, b.name
