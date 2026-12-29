@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from . import attachments, browser, send_guard, usage
+from . import attachments, browser, send_guard, sends, usage
 from .actions import post
 from .browse_steps import Message, OpenChat
 from .providers import BrowseStep, PageSnapshot, TypeText
@@ -78,7 +78,12 @@ def resume(run: "Run", thought: int) -> Ending | None:
 
 
 def deliver(run: "Run", chat: str, text: str, thought: int) -> Ending | None:
+    approved = run.approved_text == {"text": text, "field": FIELD + chat}
     run.approved_text = run.guard.text = run.guard.step = None
+    record = sends.claim(run, chat, text, approved)
+    if record is None:
+        return "ask", (f"Não enviei a mensagem para {chat}: esta aprovação já foi usada ou não vale mais. "
+                       "Se ainda quiser mandar, peça de novo e eu preparo outra para aprovar.")
     page = PageSnapshot(url=HOME, title="WhatsApp", text="", elements=[])
     retried = False
     while True:
@@ -91,14 +96,17 @@ def deliver(run: "Run", chat: str, text: str, thought: int) -> Ending | None:
         if outcome == "paused" and run.wait_while_paused() is None:
             continue
         if outcome is not None:
+            sends.finish(run.conn, record, None, "Você parou a tarefa antes do envio.")
             return "stopped", ""
         status = result.get("status")
         if status in RETRY and not retried:
             retried = True
             if status == "elsewhere" and run.act({"do": "navigate", "url": HOME}, "Voltando para o WhatsApp") == "stopped":
+                sends.finish(run.conn, record, None, "Você parou a tarefa antes do envio.")
                 return "stopped", ""
             continue
         break
+    sends.finish(run.conn, record, status, str(result.get("error") or ""))
     if status in {"sent", "pending", "uncertain"}:
         run.sent = [*run.sent, [chat, text]]
     if status in {"sent", "pending"}:

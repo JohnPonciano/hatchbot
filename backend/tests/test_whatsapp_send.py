@@ -4,7 +4,7 @@ import base64
 
 import pytest
 
-from app import browser
+from app import browser, sends
 from app.browse_steps import Message, OpenChat
 from app.providers import Finish, MockProvider, TypeText, parse_step
 
@@ -213,3 +213,96 @@ def test_the_ai_answer_is_understood():
         do="message", to="Maria", text="Oi\nTudo bem?")
     assert parse_step('{"action":"send_message","to":"Maria","text":"Oi"}').do == "message"
     assert parse_step('{"do":"open_chat","to":" Maria "}').to == "Maria"
+
+
+def log(database):  # noqa: F811
+    with database() as conn:
+        return conn.execute("SELECT * FROM message_sends ORDER BY created_at").fetchall()
+
+
+@needs_database
+def test_log_tells_who_approved_what_to_whom_and_how_it_ended(database, phone):  # noqa: F811
+    phone.script(message())
+    ana, bot = start(database)
+    assert log(database) == []
+    decide(ana, last_card(ana, bot))
+    [row] = log(database)
+    assert (row["status"], row["recipient"], row["body"], row["approver_name"]) == ("queued", "Maria Silva", "Oi Maria!", "Ana")
+    phone.script()
+    drain(database)
+    [item] = ana.get("/api/approvals/inbox/sends").json()["items"]
+    assert (item["status"], item["approved_by"], item["reason"], item["bot_name"]) == ("sent", "Ana", None, row["bot_name"])
+    # Outra empresa não enxerga.
+    assert login(client(), "bruno@demo.local").get("/api/approvals/inbox/sends").json()["items"] == []
+
+
+@needs_database
+def test_edited_text_is_the_one_approved_logged_and_sent(database, phone):  # noqa: F811
+    phone.script(message())
+    ana, bot = start(database)
+    assert ana.post(f"/api/approvals/inbox/{last_card(ana, bot)['approval_id']}/decision",
+                    json={"decision": "edit", "edited_body": "Oi, Maria. Tudo bem?"}).status_code == 200
+    phone.script()
+    drain(database)
+    assert phone.sent == [("Maria Silva", "Oi, Maria. Tudo bem?")]
+    assert [(row["body"], row["status"]) for row in log(database)] == [("Oi, Maria. Tudo bem?", "sent")]
+
+
+@needs_database
+@pytest.mark.parametrize("change", ["body = 'Outro texto'", "recipient = 'Maria Souza'", "status = 'sent'"])
+def test_approval_covers_only_that_text_to_that_person_once(database, phone, change):  # noqa: F811
+    phone.script(message())
+    ana, bot = start(database)
+    decide(ana, last_card(ana, bot))
+    with database() as conn, conn.transaction():
+        conn.execute(f"UPDATE message_sends SET {change}")
+    phone.script()
+    drain(database)
+    assert phone.sent == [] and "já foi usada ou não vale mais" in said(ana, bot)
+
+
+@needs_database
+def test_session_that_drops_fails_clearly_and_reconnecting_does_not_resend(database, phone):  # noqa: F811
+    phone.script(message())
+    ana, bot = start(database)
+    phone.sends = [{"ok": False, "status": "login", "error": "O WhatsApp está desconectado."}]
+    decide(ana, last_card(ana, bot))
+    drain(database)
+    assert [(row["status"], row["reason"]) for row in log(database)] == [("failed", "O WhatsApp está desconectado.")]
+    assert last_card(ana, bot)["payload"]["need"] == "login" and len(phone.sent) == 1
+    # Reconectou: a aprovação antiga já foi usada, então o texto volta para a fila de aprovação.
+    phone.script(message())
+    decide(ana, last_card(ana, bot))
+    drain(database)
+    assert len(phone.sent) == 1 and last_card(ana, bot)["payload"]["draft"] == "Oi Maria!"
+
+
+@needs_database
+def test_crash_in_the_middle_is_closed_and_never_repeated(database, phone):  # noqa: F811
+    phone.script(message())
+    ana, bot = start(database)
+    decide(ana, last_card(ana, bot))
+    with database() as conn, conn.transaction():
+        conn.execute("UPDATE message_sends SET updated_at = clock_timestamp() - interval '1 minute'")
+    with database() as conn:
+        sends.sweep(conn, now=1000.0)
+    assert log(database)[0]["status"] == "queued", "a tarefa ainda está na fila"
+    for before, after in (("queued", "failed"), ("sending", "uncertain")):
+        with database() as conn, conn.transaction():
+            conn.execute("UPDATE agent_jobs SET state = 'finished', payload = NULL")
+            conn.execute("UPDATE message_sends SET status = %s, updated_at = clock_timestamp() - interval '1 minute'", (before,))
+        with database() as conn:
+            sends.last_look = 0.0
+            sends.sweep(conn)
+        assert log(database)[0]["status"] == after
+    drain(database)
+    assert phone.sent == []
+
+
+@needs_database
+def test_autonomous_and_uncertain_sends_are_logged_too(database, phone):  # noqa: F811
+    phone.sends = [{"ok": False, "status": "uncertain", "error": "Não vi o balão."}]
+    phone.script(message(), message())
+    start(database, autonomy="full")
+    [row] = log(database)
+    assert (row["status"], row["approved_by"], row["reason"]) == ("uncertain", None, "Não vi o balão.")

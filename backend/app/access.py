@@ -272,6 +272,7 @@ def _approve_browser(
     conn: Connection, owner: IntegrationOwner, approval: dict[str, Any], bot_id: UUID, bot_name: str,
     scope: str, saved_login: bool = False,
 ) -> None:
+    from . import sends, whatsapp
     from .jobs import enqueue
 
     data = approval["payload"]
@@ -283,6 +284,8 @@ def _approve_browser(
     # O texto aprovado vai palavra por palavra: a IA não escreve outro na hora de digitar.
     field = resume.pop("field", None)
     resume["approved_text"] = {"text": data["draft"], "field": field} if data.get("draft") else None
+    if need == "permission" and resume["approved_text"] and str(field).startswith(whatsapp.FIELD):
+        sends.queue(conn, owner, approval, bot_id, bot_name, str(field)[len(whatsapp.FIELD):], data["draft"])
     # Confirmar uma ação sem volta nunca vira permissão permanente.
     always = need == "permission" and scope == "bot"
     if always:

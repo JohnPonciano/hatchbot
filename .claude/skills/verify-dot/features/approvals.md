@@ -10,6 +10,7 @@ espaços de que ela participa. Quem está com o bot parado ou com um alerta urge
 - `alerta`: rascunho de um vigia. O bot não envia: `Copiar resposta` copia e marca como resolvido.
 - `sugestão`: rotina, vigia ou checagem que o bot propôs. Só começa depois do OK.
 - `treino`: resposta para um [cliente de teste](practice.md). Aprovar não envia nada.
+- `mensagens`: "Mensagens a clientes", com o estado de cada envio, o texto, quem aprovou, quando e o motivo da falha.
 - `vazia`: "Nada esperando você" e o botão para treinar.
 
 ## Permissão por contato
@@ -26,6 +27,9 @@ No cartão de uma ferramenta conectada com um único destinatário aparece `Semp
 
 `drive.cjs approvals` monta quatro pedidos em largura de celular, edita um, recusa outro, aprova os
 outros dois, um deles uma rotina, e confere no banco.
+
+`drive.cjs sends` aprova uma mensagem sem conta conectada: nada sai, e a tela diz "Não enviada" com o motivo.
+O envio que chega ao cliente está em `docs/whatsapp-teste-real.md`.
 
 Sem jornada: o aviso no celular, a segunda pessoa decidindo o mesmo pedido e o texto editado
 digitado no navegador. `backend/tests/test_inbox.py` cobre as regras.

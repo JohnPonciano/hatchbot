@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import StringConstraints
 
-from . import inbox, routines, watch
+from . import inbox, routines, sends, watch
 from .api import DB, CurrentUser, Decision, Payload, User, confirm, decide_approval, routine_call, watch_call
 from .db import Connection
 
@@ -26,6 +26,13 @@ def list_inbox(conn: DB, user: CurrentUser, cursor: Annotated[str, Query(max_len
     page = items[start:start + inbox.PAGE]
     more = start + inbox.PAGE < len(items)
     return {"total": len(items), "items": page, "next_cursor": page[-1].id if more else None}
+
+
+@router.get("/sends")
+def list_sends(conn: DB, user: CurrentUser, cursor: UUID | None = None) -> dict:
+    """O que os bots enviaram a clientes: quem aprovou, o texto, para quem, quando e no que deu."""
+    with conn.transaction():
+        return sends.listing(conn, user.company_id, user.id, cursor)
 
 
 class InboxDecision(Payload):
