@@ -1,8 +1,9 @@
-import { Activity, Gauge, Globe, TriangleAlert } from 'lucide-react'
+import { Activity as Pulse, Gauge, Globe, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import type { Usage, UsageLimit, User } from './api'
+import { Activity } from './Activity'
 import { CreditsPanel } from './Credits'
 
 const number = new Intl.NumberFormat('pt-BR')
@@ -75,9 +76,10 @@ export function UsageView({ user, openPlan, onExpired }: { user: User; openPlan:
     }}>Tentar novamente</button></div>}
     {!usage ? !error && <p className="loading" role="status">Carregando uso…</p> : <>
       <CreditsPanel user={user} openPlan={openPlan} onExpired={onExpired} />
+      <Activity />
       <details className="usage-technical"><summary>Detalhes técnicos</summary>
       <div className="usage-stats">
-        <Stat icon={<Activity size={15} />} label="Hoje" value={number.format(usage.today.calls)} note={`${compact.format(usage.today.tokens)} tokens`} />
+        <Stat icon={<Pulse size={15} />} label="Hoje" value={number.format(usage.today.calls)} note={`${compact.format(usage.today.tokens)} tokens`} />
         <Stat icon={<Gauge size={15} />} label="Últimos 7 dias" value={number.format(usage.week.calls)} note={`${compact.format(usage.week.tokens)} tokens`} />
         <Stat icon={<TriangleAlert size={15} />} label="Falhas em 7 dias" value={number.format(usage.week.errors)}
           note={usage.week.rate_limited > 0 ? `${usage.week.rate_limited} por limite do provedor (429)` : 'Nenhum limite estourado'} warn={usage.week.rate_limited > 0} />

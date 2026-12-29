@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from . import attachments, browser, send_guard, sends, usage
+from . import attachments, browser, manifest, send_guard, sends, usage
 from .actions import post
 from .browse_steps import Message, OpenChat
 from .providers import BrowseStep, PageSnapshot, TypeText
@@ -80,6 +80,8 @@ def resume(run: "Run", thought: int) -> Ending | None:
 def deliver(run: "Run", chat: str, text: str, thought: int) -> Ending | None:
     approved = run.approved_text == {"text": text, "field": FIELD + chat}
     run.approved_text = run.guard.text = run.guard.step = None
+    if reason := manifest.take(run.conn, run.job.company_id, manifest.WHATSAPP):
+        return "ask", f"Não enviei a mensagem para {chat}. {reason}"
     record = sends.claim(run, chat, text, approved)
     if record is None:
         return "ask", (f"Não enviei a mensagem para {chat}: esta aprovação já foi usada ou não vale mais. "

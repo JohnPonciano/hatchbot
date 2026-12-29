@@ -168,6 +168,8 @@ Cada resposta desconta créditos da franquia mensal da empresa (`companies.month
 
 As telas estimam 5 créditos por resposta comum, ou 200 respostas a cada 1.000 créditos (`MEASURED_REPLY`, em `credits.py`). O número vem de uma medição com a ficha de uma clínica: 4 créditos no começo da conversa e perto de 6 nas longas. Um "obrigado" gasta 1, e um contrato no Avançado, 15. É só a estimativa: a cobrança segue os tokens de cada chamada.
 
+Preço, créditos e respostas estimadas de cada plano saem de `billing.catalog()`. A tela **Planos** usa essa função, e `GET /api/public/plans` entrega os mesmos números, sem login, para o site de vendas.
+
 ```dotenv
 CREDIT_PRICE_RAPIDO=0.5/3
 CREDIT_PRICE_EQUILIBRADO=2/10

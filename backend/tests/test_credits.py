@@ -119,7 +119,7 @@ def test_replies_spend_the_pool_then_econ_mode_then_stop(database):  # noqa: F81
     assert [tier["per_reply"] for tier in status["tiers"]] == [1.27, 5.0, 12.69]
 
     first = reply(ana)
-    assert first["payload"] is None
+    assert "econ" not in first["payload"]
     assert ledger(database) == [
         {"kind": "reply", "tier": "equilibrado", "source": "pool", "credits": Decimal("3.34")}
     ]
@@ -128,7 +128,7 @@ def test_replies_spend_the_pool_then_econ_mode_then_stop(database):  # noqa: F81
     # Franquia do dia estourada: a ZaiZai continua no modo econômico (nível Rápido).
     set_company(database, monthly_credits=10)
     econ = reply(ana)
-    assert econ["payload"] == {"econ": True, "reason": "o limite do dia da empresa foi atingido"}
+    assert econ["payload"] | {"trace": None} == {"trace": None} | {"econ": True, "reason": "o limite do dia da empresa foi atingido"}
     assert ledger(database)[-1]["source"] == "econ" and ledger(database)[-1]["tier"] == "rapido"
     status = ana.get("/api/credits").json()
     assert status["mode"] == "econ" and status["warning"] == 100
@@ -148,7 +148,7 @@ def test_prepaid_pack_pays_the_overage(database):  # noqa: F811
     assert bought.status_code == 201, bought.text
     assert bought.json()["pending"] is False  # na demonstração o pacote já entra pago
     assert ana.post("/api/credits/packs", json={"sku": "free"}).status_code == 422
-    assert reply(ana)["payload"] is None
+    assert "econ" not in reply(ana)["payload"]
     assert ledger(database)[-1]["source"] == "pack"
     status = ana.get("/api/credits").json()
     assert status["mode"] == "pack" and status["packs_left"] == 4996.66
@@ -219,7 +219,7 @@ def test_own_key_records_usage_without_spending_credits(database):  # noqa: F811
     ana = login(client())
     assert ana.post("/api/integrations", json={"provider": "mock"}).status_code == 200
     set_company(database, monthly_credits=0)
-    assert reply(ana)["payload"] is None
+    assert "econ" not in reply(ana)["payload"]
     assert ledger(database)[-1]["source"] == "byok"
     status = ana.get("/api/credits").json()
     assert status["mode"] == "byok" and status["month"]["used"] == 0

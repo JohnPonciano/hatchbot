@@ -27,6 +27,12 @@ para quem marca horário, pagamento e planilha para loja. É regra fixa e não g
 
 Aparecem como **Em breve**, com o que dá para fazer hoje. Ainda não há conexão com eles. Ficam em `soonTools`, em `pluginApps.ts`.
 
+## Limite de uso por dia
+
+Cada ferramenta conectada mostra o que lê, o que altera e quanto já usou no dia. Por padrão são 200 alterações por dia
+por empresa e 50 mensagens de WhatsApp. Quem administra muda o número na própria ferramenta. Passou do limite, a ação
+não acontece e o bot diz o motivo; ler continua liberado. A regra está em `backend/app/manifest.py`.
+
 ## Catálogo de ferramentas
 
 Em **Integrações → Ferramentas**, a pessoa conecta 42 serviços além do Google, como Notion, Trello, Pipedrive,

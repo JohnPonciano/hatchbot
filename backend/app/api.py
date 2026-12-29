@@ -44,7 +44,7 @@ from . import (
     agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, connections, cost_guard, credits, desktop, enterprise, fallback, first_steps, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
     signups, spaces,
     password_recovery,
-    templates, trial, usage, voice, watch, workstation,
+    templates, trace, trial, usage, voice, watch, workstation,
 )
 from .actions import ROUTINE_TITLES, RoutineAction, post
 from .auth import demo_mode, token_hash, verify_password
@@ -3606,7 +3606,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
         bot_ids = {id(bot): bot_id for bot_id, bot in team.items()}
         steps = StepNotifier(user, chat_turn, payload.bot_id)
         steps.start()
-        with usage.recording() as calls:
+        with trace.following(), usage.recording() as calls:
             try:
                 build, byok = workspace_provider(owner, integration, user.allow_external_ai)
                 meter = credits.Meter(conn, user.company_id, user.id, byok)
@@ -3813,7 +3813,7 @@ def agui_run(
                     with tconn.transaction():
                         guide = tconn.execute(
                             "SELECT guide_tier FROM users WHERE id = %s", (user.id,)).fetchone()
-                    with usage.recording() as calls:
+                    with trace.following(), usage.recording() as calls:
                         build, byok = workspace_provider(owner, integration, user.allow_external_ai)
                         meter = credits.Meter(tconn, user.company_id, user.id, byok)
                         billing = credits.TurnBilling(
@@ -5014,6 +5014,7 @@ def read_notification(notification_id: UUID, conn: DB, user: CurrentUser) -> Res
 
 
 # Depois das dependências acima, que estas rotas importam.
+from .activity import router as activity_router  # noqa: E402
 from .billing_api import router as billing_router  # noqa: E402
 from .company_api import router as company_router  # noqa: E402
 from .company_cards_api import router as cards_router  # noqa: E402
@@ -5031,7 +5032,7 @@ from .site_logins_api import router as logins_router  # noqa: E402
 from .spaces_api import router as spaces_router  # noqa: E402
 from .team_api import router as team_router  # noqa: E402
 
-for item in (router, plugins_router, files_router, company_router, cards_router, push_router, inbox_router, today_router,
+for item in (router, activity_router, plugins_router, files_router, company_router, cards_router, push_router, inbox_router, today_router,
              trial_router, billing_router, practice_router, spaces_router, team_router, logins_router, first_steps_router,
              goals_router, import_router):
     app.include_router(item)

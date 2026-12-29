@@ -9,7 +9,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import access, attachments, bot_skills, cards, claims, context_room, memory as bot_memory, public_pages, python_sandbox, subagents
+from . import access, attachments, bot_skills, cards, claims, context_room, memory as bot_memory, public_pages, python_sandbox, subagents, trace
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
@@ -576,7 +576,7 @@ def run_turn(
     def keep_going(bot: BotProfile | None, result: ToolResult) -> None:
         """Etapa de consulta feita: o resultado entra no contexto e o mesmo bot continua."""
         nonlocal again
-        context.tool_results.append(result)
+        context.tool_results.append(trace.seen(result))
         step_records.append(context_room.StepRecord(
             label=STEP_LABELS.get(result.tool, result.tool or result.server),
             ok=not result.error,
@@ -669,7 +669,7 @@ def run_turn(
             if task_mode:
                 return salvage(exc)
             with publish():
-                append_message(conn, conversation_id, "assistant", str(exc), bot_name)
+                post(conn, conversation_id, str(exc), bot_name)
             return
         except ProviderError as exc:
             if isinstance(exc, Misstep) and not context.last_step:
@@ -682,7 +682,7 @@ def run_turn(
             if task_mode:
                 return salvage(exc)
             with publish():
-                append_message(conn, conversation_id, "assistant", str(exc), bot_name)
+                post(conn, conversation_id, str(exc), bot_name)
             raise
 
         if isinstance(decision, OpenSkill):

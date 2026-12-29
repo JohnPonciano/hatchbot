@@ -2,7 +2,7 @@ import { Blocks, Cable, Check, Cpu, KeyRound, List, Monitor, ShieldCheck } from 
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
-import type { IntegrationInput, IntegrationProvider, IntegrationStatus } from './api'
+import type { IntegrationInput, IntegrationProvider, IntegrationStatus, User } from './api'
 import { DesktopMachinesSection } from './DesktopMachines'
 import { McpSection } from './Mcp'
 import { PluginsSection } from './Plugins'
@@ -270,7 +270,8 @@ const tabs = [
 export function IntegrationsView({ onExpired, googleReturn, googleReason, browse }: { onExpired: () => void; browse: (target: { id: string; app: string }) => void; googleReturn: string | null; googleReason?: string | null }) {
   const [tab, setTab] = useState<typeof tabs[number]['id']>('tools')
   const [active, setActive] = useState<IntegrationStatus | null>(null)
-  const [allowExternal, setAllowExternal] = useState<boolean | null>(null)
+  const [me, setMe] = useState<User | null>(null)
+  const allowExternal = me?.allow_external_ai ?? null
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
 
@@ -280,7 +281,7 @@ export function IntegrationsView({ onExpired, googleReturn, googleReason, browse
       .then(([result, user]) => {
         if (!controller.signal.aborted) {
           setActive(result)
-          setAllowExternal(user.allow_external_ai)
+          setMe(user)
         }
       })
       .catch(failure => {
@@ -305,7 +306,7 @@ export function IntegrationsView({ onExpired, googleReturn, googleReason, browse
     }}>Tentar novamente</button></div>}
     {tab === 'tools' && <>
       {googleReturn === 'failed' && <p className="feedback" role="alert">{(googleReason && FAILURES[googleReason]) || 'Não foi possível concluir a conexão. Tente de novo.'}</p>}
-      <PluginsSection allowExternal={allowExternal !== false} returned={googleReturn === 'connected'} browse={browse} />
+      <PluginsSection admin={me?.role === 'admin'} allowExternal={allowExternal !== false} returned={googleReturn === 'connected'} browse={browse} />
     </>}
     {tab === 'model' && <>
       <p className="page-intro">Escolha qual API de IA responde no chat e nos seus bots.</p>

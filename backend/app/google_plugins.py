@@ -14,7 +14,7 @@ from uuid import UUID
 import httpx
 
 from .db import Connection
-from . import google_reads, google_workspace, office
+from . import google_reads, google_workspace, manifest, office
 from .google_reads import CALENDAR_URL, GMAIL_URL
 from .providers import ToolResult, ToolSpec
 from .secret_store import decrypt_key, encrypt_key
@@ -732,6 +732,8 @@ def run(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID,
     available = {spec.name for spec in specs(conn, company_id, user_id, bot_id)}
     if name not in available or not drive_arguments(name, arguments):
         return result.model_copy(update={"error": True, "result": "Ferramenta Google não autorizada."})
+    if name in WRITE_TOOLS and (reason := manifest.take(conn, company_id, f"google-{TOOL_PRODUCTS[name]}")):
+        return result.model_copy(update={"error": True, "result": reason})
     try:
         with conn.transaction():
             token = _access_token(conn, company_id, user_id)

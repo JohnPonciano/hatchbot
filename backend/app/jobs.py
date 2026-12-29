@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import access, agent, approval_rules, attachments, autonomy, bot_skills, browser, chat_history, credits, desktop, enterprise, goals, google_plugins, google_workspace, heartbeat, initiator, mcp, mcp_catalog, memory, python_sandbox, routines, shutdown, trial, usage, workstation
+from . import access, agent, approval_rules, attachments, autonomy, bot_skills, browser, chat_history, credits, desktop, enterprise, goals, google_plugins, google_workspace, heartbeat, initiator, manifest, mcp, mcp_catalog, memory, python_sandbox, routines, shutdown, trace, trial, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -512,7 +512,7 @@ def chat_tools(
                     chat_turn.ensure(conn, lock=lock_turn)
                 card_id = post(conn, conversation_id, f"Usando {spec.name}", bot_name, "mcp",
                                {**card, "status": "running", "read_only": False, **note})
-            result = mcp.run(owner, row, spec.name, decision.arguments, allow_external_ai)
+            result = manifest.run_mcp(conn, owner, row, spec.name, decision.arguments, allow_external_ai)
             with conn.transaction():
                 update_card(conn, card_id, "error" if result.error else "done",
                             result=result.result[:RESULT_LIMIT])
@@ -1074,7 +1074,7 @@ def run_tool(
     with conn.transaction():
         conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
         row = conn.execute(
-            """SELECT s.id, s.name, s.url, s.token_header, s.encrypted_token, s.encrypted_oauth
+            """SELECT s.id, s.name, s.url, s.token_header, s.encrypted_token, s.encrypted_oauth, s.app
                FROM mcp_servers s JOIN bot_mcp_servers b ON b.server_id = s.id
                WHERE s.id = %s AND b.bot_id = %s AND s.company_id = %s AND s.user_id = %s""",
             (data.get("server_id"), job["bot_id"], owner.company_id, owner.user_id),
@@ -1082,7 +1082,7 @@ def run_tool(
     if row is None:
         conclude(conn, job, "error", "O servidor MCP foi removido ou desligado deste bot.")
         return
-    result = mcp.run(owner, row, str(data.get("tool")), data.get("arguments") or {},
+    result = manifest.run_mcp(conn, owner, row, str(data.get("tool")), data.get("arguments") or {},
                      job["allow_external_ai"])
     status = "error" if result.error else "done"
     with conn.transaction():
@@ -1435,7 +1435,7 @@ def process_one(conn: Connection) -> bool:
             elif job["closed"]:
                 conclude(conn, job, "error", trial.CLOSED)
             else:
-                execute(conn, job)
+                trace.follow(execute, conn, job)
             return True
         except TurnCancelled:
             return True

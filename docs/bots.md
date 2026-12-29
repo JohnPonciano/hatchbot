@@ -71,6 +71,16 @@ Em todos, pagar, apagar e mexer em arquivos ou programas do computador da pessoa
 
 Colocar um e-mail na lixeira ou no spam conta como apagar. Baixar o nível vale até para uma tarefa em andamento.
 
+## O que o bot fez e quanto custou
+
+Toda resposta traz, logo abaixo, o que ela custou em créditos. Ao abrir, aparecem o tempo, os passos, as fontes lidas
+e de onde saiu o crédito. O registro nasce em `trace.py`, no mesmo ponto que desconta o crédito, então a soma das
+respostas bate com o consumo.
+
+**Uso e limites → O que os bots fizeram** resume hoje, ontem ou 7 dias por bot: respostas, tarefas, mensagens a
+clientes, decisões e créditos. **Baixar** gera uma planilha com até 31 dias. Quem administra vê a empresa inteira; os
+outros, só o que é deles. Nem a tela nem o arquivo trazem o texto das mensagens.
+
 ## Painel Hoje
 
 A tela **Hoje**, no menu da conta, mostra só o espaço aberto: as conversas não lidas no WhatsApp, os pedidos que esperam o
