@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from .providers import Builtin, InstallMcp, MakeFile, ReadPage, UseTool
+from .providers import Builtin, InstallMcp, MakeFile, OpenSkill, ReadPage, UseTool
 
 # O que aparece no chat enquanto o bot trabalha numa etapa.
 STEP_LABELS = {
@@ -16,6 +16,7 @@ STEP_LABELS = {
     "generate_video": "Gerando vídeo…",
     "web_search_image": "Buscando imagens…",
     "image_search": "Procurando imagens parecidas…",
+    "open_skill": "Escolhendo a habilidade…",
     "make_file": "Montando o arquivo…",
     "use_tool": "Usando ferramenta…",
     "remember": "Guardando na memória…",
@@ -47,6 +48,8 @@ def step_label(decision: Any) -> str | None:
         return STEP_LABELS["web_ler_pagina"]
     if isinstance(decision, Builtin):
         return STEP_LABELS[decision.tool]
+    if isinstance(decision, OpenSkill):
+        return STEP_LABELS["open_skill"]
     if isinstance(decision, MakeFile):
         return STEP_LABELS["make_file"]
     if isinstance(decision, UseTool):

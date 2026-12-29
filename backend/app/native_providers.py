@@ -45,6 +45,7 @@ from .providers import (
     parse_file,
     parse_step,
     parse_triage,
+    reply_json,
     visible_builtins,
 )
 from .retry import RetryableFailure, delay_for, retry_after_seconds, should_retry
@@ -247,13 +248,13 @@ class NativeMessagesProvider:
             raise ProviderError("A IA respondeu um passo de navegação inválido.") from exc
 
     def draft_reply(self, context: DraftContext) -> Draft:
-        return parse_draft(self.complete(DRAFT_PROMPT, prompt_json(context)))
+        return parse_draft(self.complete(DRAFT_PROMPT, reply_json(context)))
 
     def triage(self, context: TriageContext) -> Triage:
         return parse_triage(self.complete(TRIAGE_PROMPT, prompt_json(context)))
 
     def alert(self, context: TriageContext) -> Alert:
-        return parse_alert(self.complete(ALERT_PROMPT, prompt_json(context)))
+        return parse_alert(self.complete(ALERT_PROMPT, reply_json(context)))
 
     def run_builtin(self, context: BuiltinContext) -> BuiltinResult:
         if context.tool == "code_interpreter" and python_sandbox.runtime():

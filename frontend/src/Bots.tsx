@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
 import type { AutonomyLevel, Bot, BotInput, ModelTier, SkillInfo } from './api'
-import { autonomyLevels, autonomyOptions, focusOptions, focuses, modelTiers, skillHints, skillLabels, tierOptions, toneOptions, tones } from './catalog'
+import { autonomyLevels, autonomyOptions, focusOptions, focuses, modelTiers, skillGroups, skillHints, skillLabels, tierOptions, toneOptions, tones } from './catalog'
 import { Creature } from './Egg'
 import { LookPicker } from './Hatch'
 import { BotMcpPicker } from './Mcp'
@@ -46,7 +46,7 @@ export function TierPicker({ value, onChange }: { value: ModelTier; onChange: (t
   </fieldset>
 }
 
-/** Escolha de skills específicas do bot; sem escolher, o ZaiZai combina pelas instruções. */
+/** Skills sempre ligadas neste bot; as outras ele abre sozinho quando o pedido combina. */
 export function SkillPicker({ value, onChange }: { value: string[]; onChange: (skills: string[]) => void }) {
   const [catalog, setCatalog] = useState<SkillInfo[] | null>(null)
   useEffect(() => {
@@ -61,15 +61,19 @@ export function SkillPicker({ value, onChange }: { value: string[]; onChange: (s
     onChange(next.slice(0, 3))
   }
   return <fieldset className="settings-block"><legend>Habilidades</legend>
-    <p className="settings-hint">Escolha até 3. Sem nenhuma, o ZaiZai combina pelas instruções.</p>
+    <p className="settings-hint">O bot já abre sozinho a que o pedido precisa. Marque até 3 para ficarem sempre ligadas neste bot.</p>
     {!catalog && <p className="muted">Carregando habilidades…</p>}
-    <ul className="settings-list">
-      {specifics.map(skill => <li key={skill.id}><label className="plugin-switch-row">
+    {catalog && skillGroups.map(group => <details key={group.id} className="skill-group-list"
+      open={specifics.some(skill => skill.group === group.id && value.includes(skill.id))}>
+      <summary>{group.label}</summary>
+      <ul className="settings-list">
+      {specifics.filter(skill => skill.group === group.id).map(skill => <li key={skill.id}><label className="plugin-switch-row">
         <span className="settings-row-text"><strong>{skillLabels[skill.id] ?? skill.id}</strong><small>{skillHints[skill.id] ?? skill.description}</small></span>
         <input type="checkbox" className="plugin-switch" checked={value.includes(skill.id)} disabled={value.length >= 3 && !value.includes(skill.id)}
           onChange={event => toggle(skill.id, event.target.checked)} />
       </label></li>)}
-    </ul>
+      </ul>
+    </details>)}
     {universal && <p className="settings-hint"><ShieldCheck size={14} aria-hidden="true" /> {skillLabels[universal.id] ?? universal.id}: sempre ligada, em todos os bots.</p>}
   </fieldset>
 }

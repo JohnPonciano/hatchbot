@@ -106,7 +106,26 @@ export const skillLabels: Record<string, string> = {
   'briefing-diario': 'Briefing diário',
   'pesquisa-confiavel': 'Pesquisa confiável',
   'escrita-google-segura': 'Escrita no Google segura',
+  'reclamacao-e-troca': 'Reclamação e troca',
+  'cliente-achou-caro': 'Cliente achou caro',
+  'cobranca-educada': 'Cobrar com educação',
+  'marcar-e-remarcar': 'Marcar e remarcar horário',
+  'chamar-de-volta': 'Chamar de volta quem sumiu',
+  'montar-orcamento': 'Montar orçamento',
+  'pedir-avaliacao': 'Pedir avaliação',
+  'preco-e-fechamento': 'Responder preço e fechar',
+  'gmail': 'Gmail',
+  'google-agenda': 'Google Agenda',
+  'planilhas': 'Planilhas',
+  'documentos-e-apresentacoes': 'Documentos e apresentações',
+  'pesquisa-ampla': 'Pesquisa ampla',
+  'metas-da-empresa': 'Metas da empresa',
 }
+
+export const skillGroups = [
+  { id: 'atendimento', label: 'Vendas e atendimento' },
+  { id: 'trabalho', label: 'Trabalho do dia a dia' },
+] as const
 
 /** O texto do servidor é escrito para a IA; este é para a pessoa. */
 export const skillHints: Record<string, string> = {
@@ -116,6 +135,20 @@ export const skillHints: Record<string, string> = {
   'briefing-diario': 'Resume o dia ou a semana só com o que está conectado e diz o que não conseguiu conferir.',
   'pesquisa-confiavel': 'Pesquisa na web com link e data de cada fonte.',
   'escrita-google-segura': 'Escreve no Gmail, na Agenda e no Drive com a sua aprovação. No Gmail, só rascunho.',
+  'reclamacao-e-troca': 'Acalma o cliente, junta o que falta e encaminha a troca. Reembolso só com o seu sim.',
+  'cliente-achou-caro': 'Entende o motivo, mostra o que está incluído e oferece uma saída. Desconto só com a sua autorização.',
+  'cobranca-educada': 'Lembra o pagamento com respeito e no tom certo para cada atraso, sem ameaça.',
+  'marcar-e-remarcar': 'Oferece horários de verdade, confirma os detalhes e evita choque na agenda.',
+  'chamar-de-volta': 'Prepara uma mensagem para cada cliente que sumiu, com um motivo real. Sem disparo em massa.',
+  'montar-orcamento': 'Junta itens, prazo e pagamento, faz a conta e entrega pronto para enviar.',
+  'pedir-avaliacao': 'Pede a opinião na hora certa e ajuda a responder às avaliações.',
+  'preco-e-fechamento': 'Responde o preço sem enrolar e leva a conversa até o pedido ou o horário.',
+  'gmail': 'Acha o e-mail certo, resume o que pede resposta e deixa o rascunho pronto.',
+  'google-agenda': 'Mostra seus compromissos, acha horário livre e cria eventos sem conflito.',
+  'planilhas': 'Monta, corrige e analisa planilhas com a conta conferida.',
+  'documentos-e-apresentacoes': 'Escreve contratos, relatórios e slides e avisa o que falta preencher.',
+  'pesquisa-ampla': 'Compara opções em várias fontes e termina com uma recomendação.',
+  'metas-da-empresa': 'Transforma um objetivo em meta com número e prazo e acompanha toda semana.',
 }
 
 /** O que cada nível de autonomia faz sozinho. Pagar e apagar pedem confirmação em todos. */

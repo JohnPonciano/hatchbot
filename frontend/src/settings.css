@@ -38,6 +38,8 @@
 .settings-pills label:hover { border-color: #666; }
 .settings-pills label:has(:checked) { background: var(--text); border-color: var(--text); color: #111; font-weight: 600; }
 .settings-list { display: grid; margin: 0; padding: 0 14px; list-style: none; border: 1px solid #303030; border-radius: 16px; background: #202020; }
+.skill-group { margin: 26px 0 12px; font-size: 1.05rem; }
+.skill-group-list summary { padding: 12px 2px; font-weight: 600; cursor: pointer; }
 .settings-list:empty { display: none; }
 .settings-list > li { padding: 11px 0; }
 .settings-list > li + li { border-top: 1px solid #303030; }
