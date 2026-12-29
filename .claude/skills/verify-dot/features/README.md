@@ -45,6 +45,10 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 O menu da conta abre no botão com o nome da pessoa, no canto inferior esquerdo
 (`button.rail-user`). Nos roteiros, use `dot.menu('Tarefas')`.
 
+`drive.cjs visual` mede, no computador, no celular e com o teclado aberto, o que já quebrou no visual: `Sair` e
+`Entendi` à vista, busca do mesmo tamanho ao digitar, título uma vez só, campos da Plataforma sem um cobrir o outro
+e o fim da conversa sempre visível quando algo muda de altura.
+
 ## Formato de cada arquivo
 
 Um parágrafo com o comportamento e quatro seções: `Partes`, `Como chegar`, `Como verificar`

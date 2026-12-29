@@ -10,7 +10,7 @@
 .settings-tabs button { display: flex; align-items: center; gap: 7px; flex: none; padding: 11px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: inherit; font-size: .88rem; font-weight: 500; cursor: pointer; }
 .settings-tabs button:hover { color: var(--text); }
 .settings-tabs [aria-current] { color: var(--text); border-color: var(--text); }
-.settings-body { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 28px; padding: 22px 20px 36px; }
+.settings-body { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 28px; padding: 22px 20px 36px; mask-image: linear-gradient(transparent, #000 20px, #000 calc(100% - 20px), transparent); }
 .settings-body > *, .settings-choices > *, .settings-pair > * { min-width: 0; }
 .settings-block { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .settings-block > :is(legend, h3), .settings-field { font-size: .9rem; font-weight: 600; }
@@ -18,7 +18,7 @@
 .settings-block > h3 { margin: 0; }
 .settings-field { display: grid; gap: 8px; }
 .settings-field :is(input, textarea) { width: 100%; padding: 11px 14px; border: 1px solid #333; border-radius: 12px; background: #121212; color: var(--text); font: inherit; font-weight: 400; line-height: 1.5; }
-.settings-field textarea { resize: vertical; min-height: 160px; }
+.settings-field textarea { resize: none; field-sizing: content; min-height: 118px; max-height: min(46dvh, 420px); }
 .settings-field :is(input, textarea):focus { outline: none; border-color: #777; box-shadow: 0 0 0 3px #ffffff12; }
 .settings-field small { color: var(--muted); font-size: .76rem; font-weight: 400; text-align: right; }
 .settings-hint { margin: 0; color: var(--muted); font-size: .84rem; line-height: 1.5; }
