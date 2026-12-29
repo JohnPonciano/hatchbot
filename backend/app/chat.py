@@ -604,7 +604,8 @@ def run_turn(
             ):
                 if WITHOUT_WEB.search(normalize(context.message)):
                     raise Misstep("A pesquisa foi desativada neste pedido.")
-            if not isinstance(decision, (Reply, ReadPage, Browse, MakeFile, Builtin, Subagents, OpenSkill)) or (
+            # UseTool: só a conferência de meta recebe ferramentas aqui, e todas de leitura.
+            if not isinstance(decision, (Reply, ReadPage, Browse, MakeFile, Builtin, Subagents, OpenSkill, *((UseTool,) if tools else ()))) or (
                 isinstance(decision, Builtin) and decision.tool not in TASK_BUILTINS
             ):
                 raise Misstep("Esta tarefa só pode consultar fontes, analisar dados e gerar arquivos.")

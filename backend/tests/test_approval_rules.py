@@ -61,3 +61,44 @@ def test_approval_rule_scopes(database):  # noqa: F811
         assert approval_rules.revoke(conn, company_id, user_id, bot_rule["id"]) is False
         assert allowed(conn, company_id, user_id, bot1, conv2, "srv1", "email_organizar") is None
         assert allowed(conn, company_id, user_id, bot1, conv1, "srv1", "email_organizar") == "conversation"
+
+
+def test_recipient_is_recognized_only_when_there_is_exactly_one():
+    to = approval_rules.recipient_of
+    assert to("send_email", {"to": "Carla <Carla@X.com>", "body": "oi"}) == "carla@x.com"
+    assert to("send_message", {"phone": "+55 (11) 98888-7777", "text": "oi"}) == "5511988887777"
+    assert to("send_email", {"to": ["carla@x.com"], "from": "eu@loja.com"}) == "carla@x.com"
+    for tool, arguments in (
+        ("send_email", {"to": "carla@x.com", "bcc": "outro@y.com"}),
+        ("send_email", {"to": "carla@x.com", "forwardAddress": "outro@y.com"}),
+        ("send_email", {"to": "carla@x.com", "extra": {"copy": "outro@y.com"}}),
+        ("send_email", {"to": ["carla@x.com", "todos"]}),
+        ("send_email", {"to": "todos os clientes"}),
+        ("send_email", {"body": "oi"}),
+        ("send_payment", {"to": "carla@x.com"}),
+        ("payment_create", {"to": "carla@x.com"}),
+        ("delete_contact", {"email": "carla@x.com"}),
+    ):
+        assert to(tool, arguments) is None, (tool, arguments)
+
+
+def test_recipient_rule_covers_one_person_and_one_tool(database):  # noqa: F811
+    with database() as conn:
+        (company_id, user_id), bot1, bot2, conv1, conv2 = _seed(conn)
+        carla = {"to": "carla@x.com", "body": "qualquer texto"}
+
+        def allowed(bot=bot1, conversation=conv2, tool="send_email", arguments=carla):
+            return approval_rules.allowed(conn, company_id, user_id, bot, conversation, "srv1", tool, arguments)
+
+        approval_rules.grant(conn, company_id, user_id, bot1, "recipient", conv1, "srv1", "Correio", "send_email", None)
+        assert approval_rules.listing(conn, company_id, user_id) == []
+        for _ in range(2):
+            approval_rules.grant(conn, company_id, user_id, bot1, "recipient", conv1, "srv1", "Correio", "send_email",
+                                 "carla@x.com")
+        assert allowed() == "recipient"
+        assert allowed(arguments={"to": "outra@x.com"}) is None
+        assert allowed(arguments={**carla, "cc": "outra@x.com"}) is None
+        assert allowed(arguments=None) is None and allowed(bot=bot2) is None and allowed(tool="send_sms") is None
+        rule, = approval_rules.listing(conn, company_id, user_id)
+        assert rule["recipient"] == "carla@x.com"
+        assert approval_rules.revoke(conn, company_id, user_id, rule["id"]) and allowed() is None

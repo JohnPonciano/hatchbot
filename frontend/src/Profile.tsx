@@ -1,5 +1,7 @@
 import { Brain, Check, KeyRound, LogOut, ShieldCheck, Sunrise, Trash2, UserRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { ImportMemory } from './ImportMemory'
+import { NoticeSettings } from './NoticeSettings'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import type { ApprovalRule, BotMemory, User } from './api'
@@ -224,6 +226,7 @@ function MemoryPanel({ readOnly, onExpired }: { readOnly: boolean; onExpired: ()
         {!readOnly && <button className="secondary small" disabled={!!busy} onClick={() => void remove(null)}>
           {busy === 'all' ? 'Apagando…' : 'Apagar tudo'}</button>}
       </>}
+    {!readOnly && <ImportMemory onSaved={() => void api.memories().then(setItems).catch(() => undefined)} />}
   </div>
 }
 
@@ -301,14 +304,14 @@ function ApprovalRulesPanel({ readOnly, onExpired }: { readOnly: boolean; onExpi
 
   return <div className="bot-editor memory-panel">
     <h2><ShieldCheck size={18} /> Aprovações automáticas</h2>
-    <p className="muted">Quando você aprova um cartão com “Nesta conversa” ou “Sempre para este agente”, a
+    <p className="muted">Quando você aprova um cartão com “Nesta conversa”, “Sempre para este agente” ou “Sempre para” um contato, a
       ferramenta passa a rodar sem perguntar de novo naquele escopo. Remova quando quiser: o agente volta a pedir.</p>
     {error && <div className="feedback" role="alert">{error}</div>}
     {items === null ? !error && <p className="muted loading">Carregando…</p>
       : items.length === 0 ? <p className="muted">Nenhuma permissão salva.</p>
       : <ul className="memory-list">
         {items.map(item => <li key={item.id}>
-          <span>{item.server_label} · {item.tool}<small>{item.scope === 'bot'
+          <span>{item.server_label} · {item.tool}<small>{item.scope === 'recipient' ? `${item.bot_name}, sempre para ${item.recipient}` : item.scope === 'bot'
             ? `Sempre para ${item.bot_name}` : `Nesta conversa (${item.bot_name})`} · {new Date(item.created_at).toLocaleDateString('pt-BR')}</small></span>
           {!readOnly && <button className="secondary small" aria-label={`Remover permissão: ${item.tool}`} disabled={!!busy}
             onClick={() => void remove(item.id)}><Trash2 size={14} /> {busy === item.id ? 'Removendo…' : 'Remover'}</button>}
@@ -368,6 +371,7 @@ export function ProfileView({ user, onUser, onExpired }: {
     <AgentDocsPanel readOnly={support} onExpired={onExpired} />
     <MemoryPanel readOnly={support} onExpired={onExpired} />
     <ApprovalRulesPanel readOnly={support} onExpired={onExpired} />
+    <NoticeSettings readOnly={support} />
     <BriefingPanel readOnly={support} onExpired={onExpired} />
   </section>
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, Building2, CalendarClock, Check, CircleHelp, Clock3, Crown, Ellipsis, FolderOpen, CreditCard, Gauge, Globe, History, House, InboxIcon, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown,
-  Cpu, Menu, Mic, Phone, Pin, PinOff, Plug, Plus, Radar, Search, ShieldCheck, Sparkles, Square, Store, UserRound, X,
+  Cpu, Menu, Mic, Phone, Pin, PinOff, Plug, Plus, Radar, Search, ShieldCheck, Sparkles, Square, Store, UserRound, X, Target,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
 import { MessageBoundary, PageBoundary } from './Boundary'
@@ -50,6 +50,7 @@ import { ApprovalsView } from './Approvals'
 import { approvalsApi } from './approvalsApi'
 import type { ApprovalPage } from './approvalsApi'
 import { TodayView } from './Today'
+import { GoalProposalCard, GoalsView, NoticeCard } from './Goals'
 import { NewTeam } from './NewTeam'
 import type { CreateStep } from './NewTeam'
 import { landingBot, openSpace } from './openSpace'
@@ -74,7 +75,7 @@ const timeFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '
 const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
-const pages = { today: 'Hoje', approvals: 'Aprovações', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', plans: 'Planos', usage: 'Uso e limites', workspace: 'Empresa', platform: 'Plataforma' }
+const pages = { today: 'Hoje', approvals: 'Aprovações', goals: 'Metas', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', plans: 'Planos', usage: 'Uso e limites', workspace: 'Empresa', platform: 'Plataforma' }
 type Page = keyof typeof pages
 const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 
@@ -390,9 +391,9 @@ function AgentBrowserButton({ botId, onOpen }: { botId: string; onOpen: () => vo
   </button>
 }
 
-function BotChat({ user, bot, team, report, onSent, browse, openCompany, practise, pulse, onBotCreated, openBot, railOpen, voice, step, stream }: {
+function BotChat({ user, bot, team, report, onSent, browse, openCompany, openPage, practise, pulse, onBotCreated, openBot, railOpen, voice, step, stream }: {
   voice: VoiceConfig | null; step?: string; stream?: string;
-  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; openCompany: () => void; practise: (botId?: string) => Promise<void>; pulse: number;
+  user: User; bot: Bot; team: Bot[]; report: (error: unknown) => void; onSent: () => void; browse: (target: BrowseTarget) => void; openCompany: () => void; openPage: (page: Page) => void; practise: (botId?: string) => Promise<void>; pulse: number;
   onBotCreated: (bot: Bot) => void; openBot: (id: string) => void; railOpen: boolean;
 }) {
   const [practising, setPractising] = useState(false)
@@ -799,6 +800,12 @@ function BotChat({ user, bot, team, report, onSent, browse, openCompany, practis
                     : message.payload?.action === 'memory_proposal' && message.payload && 'memory_id' in message.payload
                       ? <MemoryProposalCard payload={message.payload as MemoryProposalPayload}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
+                    : message.payload?.action === 'goal_proposal'
+                      ? <GoalProposalCard payload={message.payload} messageId={message.id} bots={team.filter(member => member.id !== HANNI.id)}
+                        report={report} onChanged={() => { void refresh(); onSent() }} />
+                    : message.payload?.action === 'notice'
+                      ? <NoticeCard text={message.content} payload={message.payload} messageId={message.id} report={report} go={openPage}
+                        onChanged={() => void refresh()} reply={text => void send(text, false, undefined, { agent: true })} />
                     : message.payload?.action === 'show_card' && message.payload && 'card' in message.payload
                       ? <ShowCardView payload={message.payload as ShowCardPayload} />
                     : (message.kind === 'mcp' || message.payload?.action === 'mcp_call' || message.payload?.action === 'google_call' || message.payload?.action === 'computer_call') && message.payload && 'tool' in message.payload
@@ -1140,7 +1147,7 @@ function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openS
   const pending = unread + alerts
   const waiting = approvals > 99 ? '99+' : approvals
   const links = [
-    ['today', House], ['approvals', InboxIcon], ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['plans', CreditCard], ['usage', Gauge],
+    ['today', House], ['approvals', InboxIcon], ['goals', Target], ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['plans', CreditCard], ['usage', Gauge],
   ] as const
   return <div className="rail-account" ref={box}>
     {menuOpen && <div className="rail-menu" role="menu" aria-label="Menu da conta">
@@ -1674,7 +1681,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       }}>{bots === null ? 'Tentar novamente' : 'Fechar'}</button></Feedback></div>}
       <PageBoundary key={page ?? active}>
       {!page && bots === null && active !== HANNI.id && <p className="stage-loading loading">Carregando bot…</p>}
-      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={openBrowser} openCompany={() => setPage('workspace')} practise={practise}
+      {!page && (bots !== null || active === HANNI.id) && <BotChat key={bot.id} user={user} bot={bot} team={availableBots} report={report} browse={openBrowser} openCompany={() => setPage('workspace')} openPage={setPage} practise={practise}
         onSent={refreshList} pulse={pulse + calls} voice={voice} onBotCreated={openCreatedBot} openBot={openBot} railOpen={railOpen}
         step={liveSteps[active]} stream={liveText[active]} />}
       {page === 'tasks' && <TasksView tasks={tasks ?? []} ready={tasks !== null} busy={busy} followups={followups ?? []} routines={routines ?? []}
@@ -1700,6 +1707,11 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         openCompany={() => setPage('workspace')} openBrowser={id => openBrowser({ id })} hatch={() => setHatching(true)}
         whatsappBot={(bots?.find(item => item.default_plugins?.includes('whatsapp')) ?? bots?.find(item => item.focus === 'messages') ?? bots?.[0])?.id} />}
       {page === 'approvals' && <ApprovalsView queue={queue} focus={approvalItem} refresh={async () => setQueue(await approvalsApi.list())} openBot={openBot} practise={bots?.length ? practise : undefined} />}
+      {page === 'goals' && <GoalsView bots={bots ?? []} ask={async (id, text) => {
+        await api.send(text, id ?? undefined, { agent: true })
+        openBot(id ?? HANNI.id)
+        refreshList()
+      }} />}
       {page === 'watches' && <WatchesView bots={bots ?? []} onExpired={onLogout} openBot={openBot} onChange={setAlerts} />}
       {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
       {page === 'biblioteca' && <LibraryView onExpired={onLogout} />}
@@ -1735,7 +1747,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       closeNews()
       if (action === 'spaces') setSpacesOpen(true)
       else if (action === 'team') setCreating('place')
-      else if (action === 'approvals' || action === 'today') setPage(action)
+      else if (action === 'approvals' || action === 'today' || action === 'goals') setPage(action)
       else setPage('workspace')
     }} />}
     {deleteTarget && <DeleteBotDialog key={deleteTarget.id} bot={deleteTarget}

@@ -6,6 +6,7 @@ O que os bots lembram da pessoa e como um fato novo corrige um antigo.
 
 - `memory-card`: cartão no chat. `Guardar na memória` para fato novo, `Corrigir a memória` com `Antes` e `Agora` para troca.
 - `memory-list`: `Perfil → O que os bots lembram`, com apagar um ou tudo.
+- `memory-import`: `Trazer de outra IA`, na mesma tela. Copiar o pedido, colar a resposta, marcar o que entra. `drive.cjs goals` percorre.
 
 ## Como verificar
 

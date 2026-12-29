@@ -304,8 +304,8 @@ class Decision(Payload):
     decision: Literal["approve", "reject"]
     # Máquina dev: subir para a branch base ou só enviar a branch do bot.
     option: Literal["base", "branch"] = "base"
-    # Aprovação de ferramenta: só esta vez, nesta conversa ou sempre para este agente.
-    scope: Literal["once", "conversation", "bot"] = "once"
+    # Aprovação de ferramenta: só esta vez, nesta conversa, sempre para este agente ou só para este contato.
+    scope: Literal["once", "conversation", "bot", "recipient"] = "once"
     # Chave de um servidor MCP, digitada no cartão.
     token: Annotated[SecretStr | None, AfterValidator(mcp.clean_token)] = Field(default=None, max_length=4096)
 
@@ -4232,6 +4232,8 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
         if approval["status"] != "pending":
             return {"id": approval_id, "status": approval["status"]}
         approved = payload.decision == "approve"
+        if approved and payload.scope == "recipient" and not approval["payload"].get("recipient"):
+            raise HTTPException(422, "Este pedido não tem um único contato. Aprove só desta vez.")
         conn.execute("UPDATE approvals SET decided_by = %s WHERE id = %s", (user.person_id or user.id, approval_id))
         if approval["action"] in access.ACTIONS:
             try:
@@ -4285,7 +4287,7 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                 if payload.scope != "once":
                     approval_rules.grant(
                         conn, user.company_id, user.id, target, payload.scope,
-                        approval["conversation_id"], str(data["server_id"]), data["server"], data["tool"],
+                        approval["conversation_id"], str(data["server_id"]), data["server"], data["tool"], data.get("recipient"),
                     )
                     scope_note = {"scope": payload.scope}
                 jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
@@ -4334,7 +4336,7 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                 if payload.scope != "once":
                     approval_rules.grant(
                         conn, user.company_id, user.id, target, payload.scope,
-                        approval["conversation_id"], google_plugins.SERVER, data["server"], data["tool"],
+                        approval["conversation_id"], google_plugins.SERVER, data["server"], data["tool"], data.get("recipient"),
                     )
                     scope_note = {"scope": payload.scope}
                 jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
@@ -4354,7 +4356,7 @@ def decide_approval(approval_id: UUID, payload: Decision, conn: DB, user: Curren
                 if payload.scope != "once":
                     approval_rules.grant(
                         conn, user.company_id, user.id, target, payload.scope,
-                        approval["conversation_id"], desktop.SERVER, desktop.SERVER, data["tool"],
+                        approval["conversation_id"], desktop.SERVER, desktop.SERVER, data["tool"], data.get("recipient"),
                     )
                     scope_note = {"scope": payload.scope}
                 jobs.enqueue(conn, approval["conversation_id"], card_id, target, data["bot_name"],
@@ -5017,7 +5019,9 @@ from .company_api import router as company_router  # noqa: E402
 from .company_cards_api import router as cards_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
 from .first_steps_api import router as first_steps_router  # noqa: E402
+from .goals_api import router as goals_router  # noqa: E402
 from .inbox_api import router as inbox_router  # noqa: E402
+from .memory_import import router as import_router  # noqa: E402
 from .today_api import router as today_router  # noqa: E402
 from .trial_api import router as trial_router  # noqa: E402
 from .plugins_api import router as plugins_router  # noqa: E402
@@ -5028,5 +5032,6 @@ from .spaces_api import router as spaces_router  # noqa: E402
 from .team_api import router as team_router  # noqa: E402
 
 for item in (router, plugins_router, files_router, company_router, cards_router, push_router, inbox_router, today_router,
-             trial_router, billing_router, practice_router, spaces_router, team_router, logins_router, first_steps_router):
+             trial_router, billing_router, practice_router, spaces_router, team_router, logins_router, first_steps_router,
+             goals_router, import_router):
     app.include_router(item)

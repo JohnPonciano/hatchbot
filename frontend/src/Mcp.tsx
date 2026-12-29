@@ -22,7 +22,7 @@ export function McpCallCard({ payload, approvalId, onChanged, report }: {
 }) {
   const [busy, setBusy] = useState<string | null>(null)
 
-  async function decide(decision: 'approve' | 'reject', scope: 'once' | 'conversation' | 'bot' = 'once') {
+  async function decide(decision: 'approve' | 'reject', scope: 'once' | 'conversation' | 'bot' | 'recipient' = 'once') {
     if (!approvalId) return
     setBusy(scope === 'once' ? decision : `${decision}-${scope}`)
     try {
@@ -38,9 +38,10 @@ export function McpCallCard({ payload, approvalId, onChanged, report }: {
   const asking = payload.status === 'review' && !!approvalId
   const statusText = payload.allowed_by && payload.status === 'done'
     ? { bot: 'Feito pela permissão salva: sempre para este agente', conversation: 'Feito pela permissão salva: nesta conversa',
+      recipient: 'Feito pela permissão salva: sempre para este contato',
       notify: 'Feito sem perguntar: nível “Faz e me avisa”', full: 'Feito sem perguntar: nível “Faz tudo”' }[payload.allowed_by]
     : payload.scope && payload.status !== 'review'
-      ? payload.scope === 'bot' ? 'Aprovado: sempre para este agente' : 'Aprovado: nesta conversa'
+      ? payload.scope === 'bot' ? 'Aprovado: sempre para este agente' : payload.scope === 'recipient' ? `Aprovado: sempre para ${payload.recipient}` : 'Aprovado: nesta conversa'
       : callStatus[payload.status]
   return <div className={`card mcp-card ${payload.status}`}>
     <div className="card-heading">
@@ -56,6 +57,9 @@ export function McpCallCard({ payload, approvalId, onChanged, report }: {
       <div className="card-actions">
         <button className="primary small" disabled={!!busy} onClick={() => void decide('approve')}><Check size={15} /> {busy === 'approve' ? 'Aprovando…' : 'Aprovar e rodar'}</button>
         <button className="secondary small" disabled={!!busy} onClick={() => void decide('approve', 'conversation')}>{busy === 'approve-conversation' ? 'Aprovando…' : 'Nesta conversa'}</button>
+        {payload.recipient && <button className="secondary small" disabled={!!busy} onClick={() => {
+          if (window.confirm(`Deixar ${payload.bot_name} usar esta ferramenta com ${payload.recipient} sem perguntar, com qualquer texto? Outros contatos continuam pedindo. Você tira a permissão em Perfil.`)) void decide('approve', 'recipient')
+        }}>{busy === 'approve-recipient' ? 'Aprovando…' : `Sempre para ${payload.recipient}`}</button>}
         <button className="secondary small" disabled={!!busy} onClick={() => void decide('approve', 'bot')}>{busy === 'approve-bot' ? 'Aprovando…' : 'Sempre para este agente'}</button>
         <button className="secondary small" disabled={!!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Recusando…' : 'Recusar'}</button>
       </div>

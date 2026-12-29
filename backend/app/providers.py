@@ -2329,6 +2329,8 @@ def available_actions(context: ChatContext) -> set[str]:
             names.add("browse")
         if TASK_BUILTINS.intersection(context.builtin_tools):
             names.add("builtin_tool")
+        if context.tools:
+            names.add("use_tool")
         return names | splitting(context)
     names = splitting(context) | {
         "reply", "check_missing_leads", "recall_check", "review_check", "check_campaign_failures",

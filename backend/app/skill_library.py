@@ -283,8 +283,8 @@ LIBRARY: tuple[SkillPack, ...] = (
             "2. No máximo três metas por vez. Para cada uma, escolha até duas ações que a equipe controla, como contatos "
             "por dia ou orçamentos enviados. "
             "3. Divida o alvo por semana, com conta feita em código, e diga se parece possível diante do histórico. "
-            "4. Ofereça guardar a meta na memória e criar uma rotina semanal de acompanhamento. As duas coisas seguem o "
-            "fluxo de aprovação. "
+            "4. Com alvo e prazo combinados, mostre o cartão com meta_propor, se ela estiver disponível. Com um bot e uma "
+            "fonte, a conferência semanal já vem junto: não crie outra rotina. "
             "5. No acompanhamento, mostre alvo, realizado, ritmo necessário daqui para a frente e uma única ação para a "
             "semana. Use só números de fonte conferida e diga quando faltar dado."
         ),

@@ -76,7 +76,7 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | MemoryProposalPayload | ShowCardPayload | AccessPayload | BrowsePermissionPayload | { action: 'first_steps'; bot_id: string } | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | MemoryProposalPayload | ShowCardPayload | AccessPayload | BrowsePermissionPayload | { action: 'first_steps'; bot_id: string } | import('./goalsApi').GoalPayload | import('./goalsApi').NoticePayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }
@@ -155,7 +155,7 @@ export interface BotMemory {
 /** Uma permissão salva pela pessoa: ferramenta que roda sem perguntar de novo. */
 export interface ApprovalRule {
   id: string
-  scope: 'conversation' | 'bot'
+  scope: 'conversation' | 'bot' | 'recipient'; recipient?: string | null
   server_label: string
   tool: string
   bot_name: string
@@ -431,9 +431,9 @@ export interface McpCallPayload {
   bot_id?: string
   read_only?: boolean
   /** Rodou sem cartão porque a pessoa já permitiu nesta conversa/neste agente. */
-  allowed_by?: 'conversation' | 'bot' | 'notify' | 'full'
+  allowed_by?: 'conversation' | 'bot' | 'recipient' | 'notify' | 'full'; recipient?: string
   /** Escopo escolhido ao aprovar este cartão. */
-  scope?: 'conversation' | 'bot'
+  scope?: 'conversation' | 'bot' | 'recipient'
   result?: string
   status: 'review' | 'queued' | 'running' | 'done' | 'rejected' | 'error'
 }
@@ -1287,7 +1287,7 @@ export const api = {
   browser: (id: string, signal?: AbortSignal) => request<BrowserStatus>(`/bots/${id}/browser`, { signal }),
   resetBrowser: (id: string) => request<void>(`/bots/${id}/browser/reset`, { method: 'POST' }),
   markRead: (botId?: string) => request<void>('/chat/read', { method: 'POST', body: { bot_id: botId } }),
-  decide: (id: string, decision: 'approve' | 'reject', option?: 'base' | 'branch', scope?: 'once' | 'conversation' | 'bot', token?: string) =>
+  decide: (id: string, decision: 'approve' | 'reject', option?: 'base' | 'branch', scope?: 'once' | 'conversation' | 'bot' | 'recipient', token?: string) =>
     request<{ id: string; status: ApprovalStatus; connect?: GoogleProduct | `app:${string}` }>(`/approvals/${id}/decide`, { method: 'POST', body: { decision, option: option ?? 'base', scope: scope ?? 'once', ...(token ? { token } : {}) } }),
   approvalRules: (signal?: AbortSignal) => request<ApprovalRule[]>('/approval-rules', { signal }),
   deleteApprovalRule: (id: string) => request<void>(`/approval-rules/${id}`, { method: 'DELETE' }),
