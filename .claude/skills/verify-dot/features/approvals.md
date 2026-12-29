@@ -12,6 +12,11 @@ espaços de que ela participa. Quem está com o bot parado ou com um alerta urge
 - `treino`: resposta para um [cliente de teste](practice.md). Aprovar não envia nada.
 - `vazia`: "Nada esperando você" e o botão para treinar.
 
+## Permissão por contato
+
+No cartão de uma ferramenta conectada com um único destinatário aparece `Sempre para <contato>`. Sem jornada:
+`backend/tests/test_recipient_rule.py` cobre do cartão ao envio.
+
 ## Como chegar
 
 - Menu da conta, no rodapé da lateral → `Aprovações`. A contagem aparece também ao lado do nome, com o menu fechado.

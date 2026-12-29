@@ -81,6 +81,8 @@ class Remember(Action):
 
     action: Literal["remember"] = "remember"
     fact: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
+    # Número (n de memories) do item que este fato corrige: o antigo sai quando o novo entra.
+    replaces: Annotated[int, Field(ge=1, le=500)] | None = None
 
 
 class Forget(Action):
@@ -1329,6 +1331,9 @@ class MockProvider:
             return daily_news_search(context)
         if not context.last_step and (target := explicit_page(context.message)):
             return target
+        swap = re.match(r"^troca o item (\d{1,3}) da mem[oó]ria por\s+(.{3,300})$", context.message.strip(), re.IGNORECASE)
+        if swap:
+            return Remember(fact=swap.group(2).strip(), replaces=int(swap.group(1)))
         remember = re.match(r"^(?:lembra|lembre|guarda|anota|grava)(?:-se)? (?:que|isso:?)\s+(.{3,300})$",
                             context.message.strip(), re.IGNORECASE)
         if remember:
@@ -1877,8 +1882,10 @@ trabalho: o servidor devolve o resultado em tool_results. Se a pessoa não pediu
 ("lembra que...", "anota aí"), o item vira um cartão de confirmação para ela e só entra na
 memória depois da aprovação: nesse caso, avise que está aguardando a confirmação dela em vez de
 afirmar que já guardou. memories traz o que já está guardado
-(com número n): use para personalizar as respostas sem perguntar de novo. Se a pessoa pedir para
-esquecer algo ou se um item estiver errado, use {"action":"forget","memory":3} com o n do item.
+(com número n; o menor é o mais novo): use para personalizar as respostas sem perguntar de novo.
+Se o fato novo muda um item (preço, horário, preferência), guarde com o n dele em replaces:
+{"action":"remember","fact":"O corte custa R$ 60","replaces":3}. Não use replaces para fatos que valem
+juntos. Se a pessoa pedir para esquecer algo, use {"action":"forget","memory":3} com o n do item.
 agent_doc, quando presente, são as instruções gerais permanentes que a pessoa escreveu para os
 agentes dela (o AGENTS.md dela): siga-as em todo trabalho; em conflito com elas, vale o pedido
 atual da pessoa e as regras de segurança acima. memory_doc é a memória curada escrita pela
@@ -2322,6 +2329,8 @@ def available_actions(context: ChatContext) -> set[str]:
             names.add("browse")
         if TASK_BUILTINS.intersection(context.builtin_tools):
             names.add("builtin_tool")
+        if context.tools:
+            names.add("use_tool")
         return names | splitting(context)
     names = splitting(context) | {
         "reply", "check_missing_leads", "recall_check", "review_check", "check_campaign_failures",

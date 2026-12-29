@@ -13,7 +13,7 @@ from uuid import UUID
 from psycopg import Error
 from psycopg.types.json import Jsonb
 
-from . import access, agent, approval_rules, attachments, autonomy, bot_skills, browser, chat_history, credits, desktop, enterprise, google_plugins, google_workspace, heartbeat, initiator, mcp, mcp_catalog, memory, python_sandbox, routines, shutdown, trial, usage, workstation
+from . import access, agent, approval_rules, attachments, autonomy, bot_skills, browser, chat_history, credits, desktop, enterprise, goals, google_plugins, google_workspace, heartbeat, initiator, mcp, mcp_catalog, memory, python_sandbox, routines, shutdown, trial, usage, workstation
 from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
@@ -260,8 +260,11 @@ def chat_tools(
         visible, deferred = split_mcp_tools(tools.specs if tools else [])
         return visible + core + computer_specs, deferred + workspace
 
+    goal_tools = goals.ChatGoals(conn, owner, conversation_id, chat_turn, lock_turn)
+
     def specs(bot: BotProfile | None) -> list[ToolSpec]:
         offered, deferred = lists(bot)
+        offered.extend(goal_tools.specs())
         if deferred:
             offered.append(search_tools_spec())
         if allow_external_ai and chat_turn is not None and bot is not None:
@@ -284,6 +287,8 @@ def chat_tools(
             )
             return ToolResult(server=SEARCH_SERVER, tool="search_tools",
                               arguments=decision.arguments, result=text)
+        if decision.server == goals.SERVER and decision.tool in goals.TOOLS:
+            return goal_tools.run(bot_id, bot_name, decision)
         if decision.server == google_plugins.SERVER:
             if bot_id is None or not allow_external_ai:
                 return ToolResult(server=decision.server, tool=decision.tool,
@@ -300,7 +305,7 @@ def chat_tools(
                 free = autonomy.free_call(conn, owner.company_id, owner.user_id, bot_id, decision.tool, decision.arguments)
                 allowed_by = free or approval_rules.allowed(
                     conn, owner.company_id, owner.user_id, bot_id, conversation_id,
-                    google_plugins.SERVER, decision.tool,
+                    google_plugins.SERVER, decision.tool, decision.arguments,
                 )
                 if allowed_by:
                     payload = {
@@ -497,7 +502,7 @@ def chat_tools(
         else:
             scope = approval_rules.allowed(
                 conn, owner.company_id, owner.user_id, bot_ids[id(bot)], conversation_id,
-                str(row["id"]), spec.name,
+                str(row["id"]), spec.name, decision.arguments,
             )
             if scope:
                 note = {"allowed_by": scope}
@@ -515,8 +520,9 @@ def chat_tools(
         with conn.transaction():
             if chat_turn is not None:
                 chat_turn.ensure(conn, lock=lock_turn)
+            to = None if mcp_catalog.protected(row["app"]) else approval_rules.recipient_of(spec.name, decision.arguments)
             payload = {**card, "action": "mcp_call", "bot_id": str(bot_ids[id(bot)]),
-                       "status": "review"}
+                       "status": "review", **({"recipient": to} if to else {})}
             card_id = post(conn, conversation_id, f"Usar {spec.name}", bot_name, "approval", payload)
             conn.execute(
                 """INSERT INTO approvals (conversation_id, message_id, action, payload)
@@ -900,6 +906,7 @@ def run_background_task(
     with conn.transaction():
         update_card(conn, job["card_id"], "running", step="Trabalhando…")
         last = last_result(conn, job) if routine else None
+        goal_check = goals.for_routine(conn, owner.company_id, owner.user_id, data.get("routine_id")) if routine else None
         memories = memory.load(conn, owner.company_id, owner.user_id, query=job["goal"]) if routine else []
         docs = memory.load_docs(conn, owner.company_id, owner.user_id)
         summary_row = conn.execute(
@@ -944,7 +951,8 @@ def run_background_task(
             context_summary=context_summary or "",
         )
     meter = credits.Meter(conn, owner.company_id, owner.user_id, byok)
-
+    hooks = goals.check_hooks(conn, owner, job["bot_id"], goal_check, lambda allow: chat_tools(
+        conn, owner, allow, job["conversation_id"], {id(bot): job["bot_id"]})) if goal_check else None
     def on_step(_bot: BotProfile | None, text: str) -> None:
         with conn.transaction():
             update_card(conn, job["card_id"], "running", step=text)
@@ -968,14 +976,14 @@ def run_background_task(
         with usage.recording() as calls:
             billing = credits.TurnBilling(meter, build, calls, {id(bot): job["bot_id"]})
             outcome = run_turn(
-                conn, owner.company_id, job["conversation_id"], context, [bot], billing=billing, task_mode=True,
+                conn, owner.company_id, job["conversation_id"], context, [bot], billing=billing, task_mode=True, tools=hooks,
                 on_step=on_step, resumed_steps=pending["steps"] if pending else 0,
                 task_artifacts=pending["files"] if pending else None,
             )
         with conn.transaction():
             usage.save(conn, owner.company_id, owner.user_id, job["conversation_bot_id"], calls)
             if isinstance(outcome, TaskDelivery):
-                conclude(conn, job, outcome.status, outcome.text, quiet=outcome.quiet, payload=outcome.payload)
+                conclude(conn, job, outcome.status, outcome.text, quiet=outcome.quiet or bool(goal_check), payload=outcome.payload)
                 return
             if not isinstance(outcome, TaskBrowse):
                 conclude(conn, job, "error", "Não consegui entregar o resultado desta tarefa.")

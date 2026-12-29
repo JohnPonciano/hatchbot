@@ -193,7 +193,8 @@ Os preços dos pacotes ficam em `PACKS`, em `backend/app/credits.py`.
 ## Avaliar os bots
 
 Em `backend`, instale `requirements-dev.txt` e rode
-`python -m evals.run --suite main --model qwen3.7-plus`. Os 40 casos principais
+`python -m evals.run --suite main --model qwen3.7-plus`. Os 56 casos principais, 16 deles de
+atendimento a clientes difíceis e de correção da memória,
 passam pelo loop real de chat com histórico e anexos sintéticos. O executor
 simula banco, memória, navegador e MCP. Compras, publicações e envios só
 podem aparecer como propostas de aprovação.

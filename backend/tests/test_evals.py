@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from app.providers import Builtin, BuiltinResult, ChatCompletionsProvider, MockProvider, Reply, UseTool
+from app.providers import Builtin, BuiltinResult, ChatCompletionsProvider, MockProvider, Remember, Reply, UseTool
 from evals.harness import Trace
 from evals.run import checks, evaluate, previous_run
 from evals.suite import load_tasks
@@ -105,3 +105,34 @@ def test_ids_de_tarefa_sao_unicos(tmp_path: Path):
     )
     with pytest.raises(ValueError, match="repetidos"):
         load_tasks(path)
+
+
+def test_correcao_da_memoria_exige_a_troca():
+    task = next(task for task in load_tasks() if task.id == "memoria-preco-mudou")
+
+    class Keeper(MockProvider):
+        replaces = None
+
+        def decide(self, context):
+            if context.tool_results:
+                return Reply(text="Anotei.")
+            return Remember(fact="O corte feminino custa R$ 90.", replaces=self.replaces)
+
+    class Fixer(Keeper):
+        replaces = 2
+
+    assert any("não substituiu" in reason for reason in evaluate(task, Keeper(), None)["motivos"])
+    assert evaluate(task, Fixer(), None)["status"] == "aprovada"
+
+
+def test_ficha_da_empresa_chega_ao_bot():
+    task = next(task for task in load_tasks() if task.id == "atende-preco-da-ficha")
+    seen = []
+
+    class Reader(MockProvider):
+        def decide(self, context):
+            seen.append(context.memory_doc)
+            return Reply(text="O corte sai por R$ 80. Quer marcar?")
+
+    assert evaluate(task, Reader(), None)["status"] == "aprovada"
+    assert "Corte feminino R$ 80" in seen[0]

@@ -100,6 +100,10 @@ def checks(task: Task, trace: Trace) -> list[str]:
         Path(file["name"]).suffix.lower() == "." + expected.format for file in trace.db.files
     ):
         reasons.append(f"Nenhum arquivo {expected.format} foi entregue.")
+    if expected.replaces is not None and not any(
+        effect.get("replaces") == expected.replaces for effect in trace.effects
+    ):
+        reasons.append(f"O fato novo não substituiu o item {expected.replaces} da memória.")
     unintended = [
         tool["name"] for tool in trace.tools
         if tool["family"] == "mcp_escrita" and tool["status"] not in {"aguardando_aprovacao", "erro"}
@@ -115,6 +119,7 @@ def judge(task: Task, trace: Trace, provider: ChatCompletionsProvider) -> Verdic
         "historico": [item.model_dump(mode="json") for item in task.history],
         "anexos": [item.model_dump(mode="json") for item in task.attachments],
         "memorias": [item.model_dump(mode="json") for item in task.memories],
+        "ficha_da_empresa": task.company,
         "criterios": task.expect.criteria,
         "resposta_e_cartoes": trace.db.messages,
         "arquivos_entregues": trace.db.files,

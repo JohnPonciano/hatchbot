@@ -96,6 +96,8 @@ def move_bot(conn: Connection, bot: dict[str, Any], owner_id: UUID) -> None:
     )
     for table in ("google_bot_access", "approval_rules", "bot_mcp_servers", "browser_run_routes", "site_logins"):
         conn.execute(f"DELETE FROM {table} WHERE bot_id = %s", (bot["id"],))
+    # A meta que o bot confere segue com ele, junto da rotina.
+    conn.execute("UPDATE goals SET user_id = %s WHERE bot_id = %s", (owner_id, bot["id"]))
     conn.execute("UPDATE bot_systems SET user_id = %s WHERE bot_id = %s", (owner_id, bot["id"]))
     if chat:
         conn.execute(

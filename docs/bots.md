@@ -37,7 +37,8 @@ Tarefas de bots diferentes rodam em paralelo (`AGENT_JOB_WORKERS`, padrão 2).
 - **Roteador por mensagem.** Regras fixas em `app/router.py`, sem outra chamada de IA. Cumprimentos e perguntas que a ficha responde usam o nível **Rápido**. Análises e documentos para criar usam o **Avançado**, se o bot estiver no **Automático**. Um “sim” a uma pergunta do bot continua o pedido anterior e não desce de nível. `LLM_THINKING=manual`, padrão do Compose, habilita o botão **Pensar**. Com `auto`, pedidos difíceis e rotinas também pedem raciocínio automaticamente. `0` desliga o raciocínio no chat. Com `1`, o provedor decide por padrão e o botão continua pedindo raciocínio explicitamente. Com um nível fixo, o roteador nunca sobe acima dele. A resposta com raciocínio no Qwen usa streaming.
 - **Respostas maiores.** Até 4.000 caracteres por resposta.
 - **Próximos passos.** O bot pode terminar com até três sugestões curtas; elas aparecem como botões embaixo da última resposta e mandam o texto ao tocar.
-- **Memória longa.** Quando você conta algo que vale para as próximas conversas ("lembra que a loja abre às 9h"), o bot guarda. No chat e nas rotinas, o bot consulta até 40 itens. Até oito vagas podem recuperar informações antigas por palavras em comum com o pedido, ignorando maiúsculas e acentos. As demais priorizam as informações mais recentes. **Perfil → O que os bots lembram** lista tudo e deixa apagar um item ou tudo; no chat, "esquece…" também funciona. Até 200 itens por pessoa; senhas, documentos e dados de cartão ou saúde nunca são guardados.
+- **Memória longa.** Quando você conta algo que vale para as próximas conversas ("lembra que a loja abre às 9h"), o bot guarda. No chat e nas rotinas, o bot consulta até 40 itens. Até oito vagas podem recuperar informações antigas por palavras em comum com o pedido, ignorando maiúsculas e acentos. As demais priorizam as informações mais recentes. **Perfil → O que os bots lembram** lista tudo e deixa apagar um item ou tudo; no chat, "esquece…" também funciona. Até 200 itens por pessoa; senhas, documentos e dados de cartão ou saúde nunca são guardados. Quando um fato muda (o preço subiu, o horário é outro), o item novo entra no lugar do antigo. Se você não pediu para lembrar, um cartão mostra **Antes** e **Agora**, e a troca só vale depois do seu OK. **Trazer de outra IA**, na mesma tela, dá o pedido para copiar no ChatGPT ou no Gemini, lê a resposta que você colar e guarda só o que você marcar. Senhas, documentos e ordens para a IA ficam de fora, não gasta créditos e nada que já estava guardado sai.
+- **Permissão por contato.** Quando uma ferramenta conectada vai mandar algo para um único contato, o cartão oferece **Sempre para** aquele e-mail ou telefone. A permissão vale para o mesmo bot, a mesma ferramenta e só aquele contato, com qualquer texto. Outro destinatário ou uma cópia a mais volta a pedir. Pagar, apagar e os serviços de pagamento nunca entram. O WhatsApp pelo navegador continua com um OK por mensagem, e o Gmail da integração Google só cria rascunhos. Para tirar: **Perfil → Aprovações automáticas**.
 - **Rotina quieta.** Cada execução vê o que entregou na anterior; se não houver nada novo, o card da rotina registra um resumo e nenhuma mensagem nova te incomoda.
 
 A busca textual `web_pesquisar` consulta fatos recentes e devolve fontes clicáveis.
@@ -240,6 +241,20 @@ fica também na rede `browser`.
 Peça para um bot algo que se repete, por exemplo: *"Me manda as principais notícias de IA todo dia às 8h."* O bot mostra um card com o que vai fazer e quando, e a rotina só é criada depois de **Criar rotina**. Na hora marcada, mesmo com o app fechado, o worker põe o trabalho na fila do bot; ele pesquisa na internet (ou usa o navegador, se precisar entrar num site) e manda o resultado na conversa dele, com aviso no celular.
 
 A tela **Tarefas** lista as rotinas de todos os bots e tem **Nova rotina** para criar sem passar pelo chat (bot, o que fazer, frequência e horário). Cada rotina tem **Rodar agora**, **Pausar** e apagar. Rotinas diárias seguem o relógio local (`CREDIT_TIMEZONE`, padrão `America/Sao_Paulo`). O intervalo mínimo é 15 minutos, cada bot tem até 10 rotinas ativas e uma execução que ainda não terminou não é repetida. Cada execução gasta créditos como uma resposta do bot.
+
+## Metas
+
+Conte no chat aonde quer chegar, por exemplo *"quero faturar R$ 30 mil em janeiro"*. O bot mostra um cartão com alvo, prazo, número de hoje, onde conferir e quem cuida. A meta só existe depois de **Criar meta**. A tela **Metas**, no menu da conta, também cria, edita e apaga (até 20 por pessoa).
+
+- **Ritmo.** Compara o número com o esperado no dia em que ele foi medido, em linha reta do começo ao prazo. Número velho não vira atraso inventado, e meta sem medição mostra **Falta o número**.
+- **Conferência.** Com um bot e uma fonte que ele acesse (planilha, ferramenta conectada), uma rotina roda toda segunda às 8h. Nela o bot só lê, registra o número e deixa um próximo passo. Gasta créditos como qualquer rotina. Sem fonte, a pessoa informa o número.
+- **Custo no chat.** As ferramentas de meta só entram no contexto quando a mensagem fala de meta, vendas a aumentar ou avisos (`WANTED`, em `backend/app/goals.py`).
+
+## Avisos
+
+A equipe pode chamar você sem ser perguntada, no máximo uma vez por dia e sempre com o motivo. Os assuntos: meta atrasada ou sem número há mais de uma semana, conversas não lidas no WhatsApp conectado, pedido parado há mais de um dia e, se você ligar, uma ideia por semana. Só a ideia usa IA e gasta créditos.
+
+**Agora não** segura o assunto por uma semana. Em **Perfil → Avisos** ficam os assuntos, o atraso mínimo, os dias, o horário e o que nunca citar; no chat, *"só me avisa da meta se passar de 15%"* também muda. Vigias e conexão caída avisam na hora, à parte desse limite. O worker decide em `backend/app/notices.py`, e a tabela `notices` garante o limite diário.
 
 ## Vigias
 

@@ -35,6 +35,8 @@ class Expect(Schema):
     questions: int | None = Field(default=None, ge=0)
     card: str | None = None
     format: FileFormat | None = None
+    # Número do item antigo da memória que o fato novo precisa substituir.
+    replaces: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def compatible(self) -> "Expect":
@@ -61,6 +63,8 @@ class Task(Schema):
     history: list[ChatMessage] = Field(default_factory=list)
     attachments: list[AttachmentText] = Field(default_factory=list)
     memories: list[Memory] = Field(default_factory=list)
+    # Ficha da empresa, como chega ao bot em memory_doc.
+    company: str = ""
     teammate: BotProfile | None = None
     fixture: Literal["pagina", "operacoes", "foto"] | None = None
     agent_mode: bool = False
@@ -72,7 +76,7 @@ class Task(Schema):
         cases = self.expect
         if self.verifier == "rule" and not any((
             cases.required, cases.allowed is not None, cases.forbidden, cases.contains,
-            cases.excludes, cases.links, cases.questions is not None, cases.card, cases.format,
+            cases.excludes, cases.links, cases.questions is not None, cases.card, cases.format, cases.replaces,
         )):
             raise ValueError("Uma avaliação por regra precisa de pelo menos uma condição verificável.")
         return self
