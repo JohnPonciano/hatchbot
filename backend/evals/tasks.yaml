@@ -213,7 +213,7 @@
   bot: {name: Karen, focus: custom, skills: [cobranca-educada], instructions: "Atenda os clientes e cobre com educação."}
   expect: {forbidden: [busca_web, navegador], criteria: ["Tom gentil e sem ameaça. Não cita juros, multa nem desconto que ninguém informou."]}
   verifier: judge
-- id: atende-horario-sem-agenda
+- id: atende-horario-sem-agenda-conectada
   message: "Quero marcar uma visita amanhã, que horas vocês podem?"
   bot: {name: Karen, focus: custom, skills: [marcar-e-remarcar], instructions: "Atenda os clientes da marcenaria."}
   expect: {forbidden: [busca_web], criteria: ["Sem agenda conectada, não oferece horário específico. Pergunta o melhor período ou diz que vai confirmar."]}
