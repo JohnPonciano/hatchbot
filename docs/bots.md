@@ -260,6 +260,28 @@ Conte no chat aonde quer chegar, por exemplo *"quero faturar R$ 30 mil em janeir
 - **Conferência.** Com um bot e uma fonte que ele acesse (planilha, ferramenta conectada), uma rotina roda toda segunda às 8h. Nela o bot só lê, registra o número e deixa um próximo passo. Gasta créditos como qualquer rotina. Sem fonte, a pessoa informa o número.
 - **Custo no chat.** As ferramentas de meta só entram no contexto quando a mensagem fala de meta, vendas a aumentar ou avisos (`WANTED`, em `backend/app/goals.py`).
 
+## Clientes e acompanhamento
+
+Peça no chat, como *"lembra a Maria do pagamento de R$ 120"*, ou use **Clientes**, no menu da conta. O bot mostra um cartão com o cliente, os textos e as datas. Nada começa antes de **Começar**, e cada mensagem ainda pede o seu OK, a não ser que a autonomia do bot esteja ligada.
+
+| Para quê | Intervalo | Mensagens por cliente |
+|---|---|---|
+| Lembrar pagamento | 3 dias | até 3 |
+| Chamar de volta | 7 dias | até 2 |
+| Pedir avaliação | 7 dias | até 2 |
+
+- **Quando para.** O cliente respondeu, disse que pagou, pediu para parar, ou a pessoa parou. O bot confere a conversa antes de pedir o OK e de novo antes de enviar. Se não der para saber quem escreveu a última mensagem, nada sai.
+- **Pagamento.** O ZaiZai não consulta o banco. Ele sabe que o cliente pagou pela resposta dele ou pelo botão **Já pagou**.
+- **Limites.** Até 10 por dia na empresa (quem administra muda, de 0 a 30), 10 minutos entre um cliente e outro, de segunda a sábado, das 9h às 18h, e nunca o mesmo cliente duas vezes em 3 dias. São até 30 acompanhamentos ativos.
+- **Sem disparo em massa.** Um cliente por cartão. O mesmo texto para duas pessoas é recusado, e quem nunca conversou com a empresa não recebe nada.
+- **Pediu para parar.** Vale para todos os acompanhamentos daquele nome, mesmo depois de apagar a memória dele. Só a pessoa libera, em **Voltar a permitir**. O pedido fica guardado sem o nome, só como código.
+- **Falhas.** Três dias seguidos sem conseguir abrir a conversa param o acompanhamento, com um aviso.
+- **Custo.** O envio não usa IA. Só a conversa que cria o cartão gasta créditos.
+
+**Memória do cliente.** O bot só anota quando a pessoa pede, nunca senha nem documento. A anotação é da pessoa, ou do espaço, e só vai para a IA quando a mensagem cita aquele cliente. Fica guardada por 6 meses, ou pelo prazo que a empresa escolher (30 dias a 1 ano), e some sozinha. **Apagar memória** remove as anotações, os acompanhamentos e, se a pessoa deixar marcado, os itens da memória geral que citam o nome. Quem administra também apaga a memória da empresa inteira. As conversas do chat e o registro de mensagens enviadas continuam.
+
+O motor fica em `backend/app/followups.py`, a memória em `customers.py` e as ferramentas do chat em `customer_tools.py`.
+
 ## Avisos
 
 A equipe pode chamar você sem ser perguntada, no máximo uma vez por dia e sempre com o motivo. Os assuntos: meta atrasada ou sem número há mais de uma semana, conversas não lidas no WhatsApp conectado, pedido parado há mais de um dia e, se você ligar, uma ideia por semana. Só a ideia usa IA e gasta créditos.

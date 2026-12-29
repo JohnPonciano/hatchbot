@@ -13,9 +13,10 @@ from .providers import ToolResult
 from .usage import TIMEZONE
 
 WHATSAPP = "whatsapp"
+FOLLOWUPS = "followups"
 DAILY = 200
 # Conversa a conversa, com a conta do cliente: volume alto é o que faz o WhatsApp bloquear um número.
-DEFAULTS = {WHATSAPP: 50}
+DEFAULTS = {WHATSAPP: 50, FOLLOWUPS: 10}
 
 ASKS = "Pede sua aprovação a cada vez, a menos que você ligue a autonomia do bot."
 ALWAYS = "Sempre pede sua aprovação, mesmo com a autonomia ligada."

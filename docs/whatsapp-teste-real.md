@@ -27,6 +27,9 @@ Os testes automáticos usam uma página falsa. Este roteiro confere o que só um
 | 11 | Edite o texto no cartão e aprove | Chega o texto editado, e o registro mostra o mesmo texto |
 | 12 | Aprove e desconecte o aparelho antes de sair | "Não enviada" com o motivo. Ao reconectar, pede nova aprovação e não chega em dobro |
 | 13 | Abra Aprovações → Mensagens a clientes | Cada envio com quem aprovou, texto, pessoa, hora e resultado |
+| 14 | Em **Clientes**, crie "Chamar de volta" para Teste Maria Silva, das 9h às 18h, com a última mensagem sendo sua | Chega o cartão de aprovação. Aprovado, sai uma mensagem só |
+| 15 | Crie outro, para outro contato. Antes de aprovar, responda pelo celular dele. Depois aprove | Nada é enviado. O bot diz que a pessoa respondeu |
+| 16 | Repita o 15 respondendo "não me mande mais mensagem" | Para, e **Clientes** mostra "Pediu para parar" |
 
 ## Anote
 

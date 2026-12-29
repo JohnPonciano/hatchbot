@@ -29,6 +29,7 @@ BUDGET = 52.0
 FIT = 34.0
 READY = 22.0
 CONFIRM = 15.0
+PEEK = 6.0
 SCREENS = 15
 
 LIB = """
@@ -307,6 +308,27 @@ async def open_chat(flow: Flow, to: str) -> None:
         raise
 
 
+async def peek(flow: Flow) -> dict[str, Any] | None:
+    """O que basta para saber se o cliente respondeu. None: não deu para ter certeza de quem escreveu o quê."""
+    bubbles: list[dict[str, Any]] = []
+    before, started = None, time.monotonic()
+    # As mensagens chegam depois do nome no topo: espera a conversa ficar igual duas vezes.
+    while time.monotonic() - started < PEEK:
+        flow.check()
+        await asyncio.sleep(0.5)
+        bubbles = await flow.page.evaluate(BUBBLES_JS)
+        if bubbles and bubbles == before:
+            break
+        before = bubbles
+    known = [item for item in bubbles if str(item["id"] or "").startswith(("true_", "false_"))]
+    if bubbles and not known or key((await flow.look())["title"]) != key(flow.chat):
+        return None
+    received = [item for item in known if item["id"].startswith("false_")]
+    ours = max((number for number, item in enumerate(known) if item["id"].startswith("true_")), default=-1)
+    return {"empty": not bubbles, "inbound": received[-1]["id"] if received else "",
+            "waiting": [item["text"].strip()[:300] for item in known[ours + 1:]][-5:]}
+
+
 async def clear(flow: Flow) -> None:
     """Devolve a lista inteira para quem olhar a tela depois."""
     with contextlib.suppress(PlaywrightError, TimeoutError, Stuck):
@@ -408,6 +430,7 @@ async def run(session: Any, step: dict[str, Any]) -> dict[str, Any]:
     to = " ".join(str(step.get("to") or "").split())[:120]
     text = str(step.get("text") or "")
     names: list[str] = []
+    seen: dict[str, Any] | None = None
     try:
         async with asyncio.timeout(BUDGET):
             if step.get("do") == "send_chat":
@@ -417,6 +440,8 @@ async def run(session: Any, step: dict[str, Any]) -> dict[str, Any]:
             else:
                 await open_chat(flow, to)
                 status, error = "open", ""
+                if step.get("peek"):
+                    seen = await peek(flow)
     except Interrupted as exc:
         return {"ok": False, str(exc): True}
     except Stuck as exc:
@@ -426,6 +451,8 @@ async def run(session: Any, step: dict[str, Any]) -> dict[str, Any]:
             "slow", "O WhatsApp demorou para responder. Nada foi enviado.")
     result = {"ok": not error, "status": status, "error": error or None, "state": flow.state,
               "chat": flow.chat, "exact": flow.exact, "names": names}
+    if step.get("peek"):
+        result["seen"] = seen
     if status in {"broken", "dialog", "uncertain"}:
         with contextlib.suppress(PlaywrightError, TimeoutError):
             shot = await site_login.screenshot(page, type="jpeg", quality=55, timeout=4_000)

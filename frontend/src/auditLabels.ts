@@ -64,6 +64,8 @@ const labels: Record<string, string> = {
   'space.team_created': 'Criou uma equipe de bots',
   'space.bot_copy': 'Copiou um bot para um espaço',
   'space.bot_move': 'Moveu um bot para um espaço',
+  'customers.forgotten': 'Apagou a memória de clientes',
+  'customers.settings_updated': 'Mudou os limites de acompanhamento',
   'bot.access_granted': 'Liberou o acesso de um bot',
   'bot.action_allowed': 'Liberou uma ação para um bot',
   'bot.autonomy_enabled': 'Ligou a autonomia de um bot',

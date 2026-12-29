@@ -5018,6 +5018,7 @@ from .activity import router as activity_router  # noqa: E402
 from .billing_api import router as billing_router  # noqa: E402
 from .company_api import router as company_router  # noqa: E402
 from .company_cards_api import router as cards_router  # noqa: E402
+from .customers_api import router as customers_router  # noqa: E402
 from .files_api import router as files_router  # noqa: E402
 from .first_steps_api import router as first_steps_router  # noqa: E402
 from .goals_api import router as goals_router  # noqa: E402
@@ -5034,5 +5035,5 @@ from .team_api import router as team_router  # noqa: E402
 
 for item in (router, activity_router, plugins_router, files_router, company_router, cards_router, push_router, inbox_router, today_router,
              trial_router, billing_router, practice_router, spaces_router, team_router, logins_router, first_steps_router,
-             goals_router, import_router):
+             goals_router, import_router, customers_router):
     app.include_router(item)
