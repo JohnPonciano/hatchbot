@@ -77,6 +77,7 @@ def sweep(conn: Connection, now: float | None = None) -> None:
                    reason = CASE s.status WHEN 'queued' THEN 'A tarefa parou antes do envio. Nada foi enviado.'
                        ELSE 'A tarefa parou no meio do envio. Confira a conversa antes de pedir de novo.' END
                WHERE s.status IN ('queued', 'sending') AND s.updated_at < clock_timestamp() - interval '20 seconds'
+                   AND NOT EXISTS (SELECT 1 FROM followups f WHERE f.deferred_send = s.id AND f.status = 'active')
                    AND NOT EXISTS (SELECT 1 FROM agent_jobs j WHERE j.conversation_id = s.conversation_id
                        AND j.bot_id = s.bot_id AND j.kind = 'browse' AND j.state <> 'finished')""")
 

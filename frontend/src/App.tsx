@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import {
   ArrowLeft, ArrowRight, ArrowUp, Bell, Brain, Building2, CalendarClock, Check, CircleHelp, Clock3, Crown, Ellipsis, FolderOpen, CreditCard, Gauge, Globe, History, House, InboxIcon, Leaf, ListChecks, LogOut, ChevronUp, ChevronDown,
-  Cpu, Menu, Mic, Phone, Pin, PinOff, Plug, Plus, Radar, Search, ShieldCheck, Sparkles, Square, Store, UserRound, X, Target,
+  Cpu, Menu, Mic, Phone, Pin, PinOff, Plug, Plus, Radar, Search, ShieldCheck, Sparkles, Square, Store, UserRound, UsersRound, X, Target,
 } from 'lucide-react'
 import { api, ApiError, errorMessage } from './api'
 import { MessageBoundary, PageBoundary } from './Boundary'
@@ -51,6 +51,8 @@ import { ApprovalsView } from './Approvals'
 import { approvalsApi } from './approvalsApi'
 import type { ApprovalPage } from './approvalsApi'
 import { TodayView } from './Today'
+import { CustomersView } from './Customers'
+import { FollowupCard } from './FollowupForm'
 import { GoalProposalCard, GoalsView, NoticeCard } from './Goals'
 import { NewTeam } from './NewTeam'
 import type { CreateStep } from './NewTeam'
@@ -76,7 +78,7 @@ const timeFormat = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '
 const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
 const formatDate = (value: string) => dateFormat.format(new Date(value))
 const demoEmails = ['ana@demo.local', 'bruno@demo.local']
-const pages = { today: 'Hoje', approvals: 'Aprovações', goals: 'Metas', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', plans: 'Planos', usage: 'Uso e limites', workspace: 'Empresa', platform: 'Plataforma' }
+const pages = { today: 'Hoje', approvals: 'Aprovações', goals: 'Metas', customers: 'Clientes', profile: 'Perfil', marketplace: 'Marketplace', biblioteca: 'Biblioteca', tasks: 'Tarefas', notifications: 'Notificações', watches: 'Vigias', integrations: 'Integrações', plans: 'Planos', usage: 'Uso e limites', workspace: 'Empresa', platform: 'Plataforma' }
 type Page = keyof typeof pages
 const botIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 
@@ -796,6 +798,9 @@ function BotChat({ user, bot, team, report, onSent, browse, openCompany, openPag
                     : message.payload?.action === 'goal_proposal'
                       ? <GoalProposalCard payload={message.payload} messageId={message.id} bots={team.filter(member => member.id !== HANNI.id)}
                         report={report} onChanged={() => { void refresh(); onSent() }} />
+                    : message.payload?.action === 'followup_proposal'
+                      ? <FollowupCard payload={message.payload} messageId={message.id} bots={team.filter(member => member.id !== HANNI.id)}
+                        report={report} onChanged={() => { void refresh(); onSent() }} />
                     : message.payload?.action === 'notice'
                       ? <NoticeCard text={message.content} payload={message.payload} messageId={message.id} report={report} go={openPage}
                         onChanged={() => void refresh()} reply={text => void send(text, false, undefined, { agent: true })} />
@@ -1140,7 +1145,7 @@ function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openS
   const pending = unread + alerts
   const waiting = approvals > 99 ? '99+' : approvals
   const links = [
-    ['today', House], ['approvals', InboxIcon], ['goals', Target], ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['plans', CreditCard], ['usage', Gauge],
+    ['today', House], ['approvals', InboxIcon], ['goals', Target], ['customers', UsersRound], ['profile', UserRound], ['marketplace', Store], ['biblioteca', FolderOpen], ['tasks', ListChecks], ['notifications', Bell], ['watches', Radar], ['integrations', Plug], ['plans', CreditCard], ['usage', Gauge],
   ] as const
   return <div className="rail-account" ref={box}>
     {menuOpen && <div className="rail-menu" role="menu" aria-label="Menu da conta">
@@ -1707,6 +1712,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
         openBot(id ?? HANNI.id)
         refreshList()
       }} />}
+      {page === 'customers' && <CustomersView bots={bots ?? []} />}
       {page === 'watches' && <WatchesView bots={bots ?? []} onExpired={onLogout} openBot={openBot} onChange={setAlerts} />}
       {page === 'marketplace' && <Marketplace bots={bots ?? []} openBot={openCreatedBot} onExpired={onLogout} />}
       {page === 'biblioteca' && <LibraryView onExpired={onLogout} />}
@@ -1742,7 +1748,7 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
       closeNews()
       if (action === 'spaces') setSpacesOpen(true)
       else if (action === 'team') setCreating('place')
-      else if (action === 'approvals' || action === 'today' || action === 'goals') setPage(action)
+      else if (action === 'approvals' || action === 'today' || action === 'goals' || action === 'customers') setPage(action)
       else setPage('workspace')
     }} />}
     {deleteTarget && <DeleteBotDialog key={deleteTarget.id} bot={deleteTarget}

@@ -27,6 +27,7 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 | Primeira resposta de teste | equipe nova → `Ver resposta` | [Primeira resposta](practice.md) |
 | Aprovações | menu da conta | [Caixa de aprovações](approvals.md) |
 | Metas e avisos | menu da conta → `Metas`; `Perfil` → `Avisos` | [Metas e avisos](goals.md) |
+| Clientes | menu da conta → `Clientes` | [Clientes e acompanhamento](customers.md) |
 | Tarefas | menu da conta | [Agendar uma checagem](tasks.md) |
 | Criação de bot | `Chocar novo bot`, o `+` da lateral → `Um bot` | [Criar um bot](bot.md) |
 | Criação de equipe | `+` da lateral → `Uma equipe` | [Criar uma equipe](team.md) |

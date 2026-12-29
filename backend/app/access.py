@@ -18,7 +18,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import google_plugins, mcp_catalog
+from . import followups, google_plugins, mcp_catalog
 from .actions import post
 from .db import Connection
 from .enterprise import audit
@@ -156,6 +156,7 @@ def ask_browser(
     ask(conn, conversation_id, "browse_permission", texts[request["need"]], {
         "bot_id": str(bot_id), "bot_name": bot_name, "goal": goal,
         **{key: request.get(key) for key in ("need", "site", "step", "draft", "form", "retry", "single")},
+        **({"followup": data["followup"]} if data.get("followup") else {}),
     }, {**data, "browse_checkpoint": checkpoint, "confirm": request.get("confirm"), "field": request.get("field")})
 
 
@@ -221,6 +222,10 @@ def decide(
     conversation_id = approval["conversation_id"]
     if not approved:
         _set_card(conn, approval, False)
+        if data.get("followup"):
+            followups.finish(conn, UUID(data["followup"]), "stopped", "Você não autorizou")
+            post(conn, conversation_id, "Combinado, não envio e parei este acompanhamento.", data["bot_name"])
+            return "rejected"
         post(conn, conversation_id, f"Combinado, sigo sem o {data['service_name']}."
              if approval["action"] == "access_request" else "Combinado, parei por aqui no navegador.",
              data["bot_name"])

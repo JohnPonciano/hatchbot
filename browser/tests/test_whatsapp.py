@@ -189,3 +189,36 @@ def test_the_service_sends_these_steps_to_the_adapter(monkeypatch):
         return await service.agent_act(None, {**send(), "label": "Enviando para Maria Silva"})
 
     assert drive(scenario)["status"] == "sent"
+
+
+def peek(setup="", then=""):
+    async def scenario(page, session):
+        if setup:
+            await page.evaluate("() => {" + setup + "}")
+        first = await whatsapp.run(session, {"do": "open_chat", "to": "Maria Silva", "peek": True})
+        if not then:
+            return first, None
+        await page.evaluate("() => {" + then + "}")
+        return first, await whatsapp.run(session, {"do": "open_chat", "to": "", "peek": True})
+
+    return drive(scenario)
+
+
+def test_peek_tells_whether_the_customer_answered():
+    add = "const m = document.getElementById('msgs'); bubble(m, 'Já paguei', false)"
+    first, after = peek(then=add)
+    assert first["seen"]["inbound"].startswith("false_") and first["seen"]["waiting"] == [] and not first["seen"]["empty"]
+    assert after["seen"]["waiting"] == ["Já paguei"] and after["seen"]["inbound"] != first["seen"]["inbound"]
+    # A loja respondeu depois: não há nada esperando, mas a mensagem do cliente continua diferente.
+    _, later = peek(then=add + "; bubble(m, 'Obrigado', true)")
+    assert later["seen"]["waiting"] == [] and later["seen"]["inbound"] != first["seen"]["inbound"]
+
+
+def test_peek_is_unsure_when_it_cannot_tell_who_wrote():
+    _, blind = peek(then="for (const el of document.querySelectorAll('[data-id]')) { el.dataset.id = 'x'; el.dataset.testid = 'conv-msg-x' }")
+    assert blind["status"] == "open" and blind["seen"] is None
+
+
+def test_peek_sees_a_chat_without_any_message():
+    _, empty = peek(then="document.getElementById('msgs').innerHTML = ''")
+    assert empty["seen"] == {"empty": True, "inbound": "", "waiting": []}

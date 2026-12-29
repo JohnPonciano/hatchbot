@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from . import attachments, browser, manifest, send_guard, sends, usage
+from . import attachments, browser, followups, manifest, send_guard, sends, usage
 from .actions import post
 from .browse_steps import Message, OpenChat
 from .providers import BrowseStep, PageSnapshot, TypeText
@@ -71,6 +71,8 @@ def handle(run: "Run", step: BrowseStep, page: PageSnapshot, thought: int) -> En
 
 def resume(run: "Run", thought: int) -> Ending | None:
     """A pessoa aprovou: envia exatamente aquele texto para aquela conversa, sem passar pela IA."""
+    if (ended := followups.handle(run, thought)) is not None:
+        return ended
     approved = run.approved_text
     if not approved or not str(approved.get("field") or "").startswith(FIELD):
         return None

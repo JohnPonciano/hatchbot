@@ -76,7 +76,7 @@ export interface Message {
   run_at: string | null
   task_id: string | null
   kind?: MessageKind
-  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | MemoryProposalPayload | ShowCardPayload | AccessPayload | BrowsePermissionPayload | { action: 'first_steps'; bot_id: string } | import('./goalsApi').GoalPayload | import('./goalsApi').NoticePayload | null
+  payload?: ResultPayload | ApprovalPayload | DelegationPayload | BotSuggestion | BrowsePayload | UserExtras | EconPayload | WatchProposal | AlertPayload | McpCallPayload | InstallMcpPayload | DevPayload | RoutinePayload | BuiltinPayload | ReplyPayload | MemoryProposalPayload | ShowCardPayload | AccessPayload | BrowsePermissionPayload | { action: 'first_steps'; bot_id: string } | import('./goalsApi').GoalPayload | import('./goalsApi').NoticePayload | import('./customersApi').FollowupPayload | null
   approval_id?: string | null
   approval_status?: ApprovalStatus | null
 }

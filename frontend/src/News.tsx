@@ -3,7 +3,7 @@ import type { LucideIcon } from 'lucide-react'
 import type { User } from './api'
 import { Modal } from './Spaces'
 
-export type NewsAction = 'spaces' | 'team' | 'card' | 'approvals' | 'today' | 'goals'
+export type NewsAction = 'spaces' | 'team' | 'card' | 'approvals' | 'today' | 'goals' | 'customers'
 interface Item { icon: LucideIcon; title: string; text: string; action?: NewsAction; label?: string; adminOnly?: boolean }
 interface Edition { id: string; date: string; items: Item[] }
 
@@ -13,7 +13,14 @@ interface Edition { id: string; date: string; items: Item[] }
  */
 export const editions: Edition[] = [
   {
-    id: '2026-12-metas', date: 'Dezembro de 2026',
+    id: '2026-12-clientes', date: 'Dezembro de 2026',
+    items: [
+      { icon: UsersRound, title: 'O bot lembra de chamar', text: 'Lembrar um pagamento, chamar quem sumiu ou pedir avaliação. Você aprova cada mensagem, e ele para quando o cliente responde.', action: 'customers', label: 'Abrir Clientes' },
+      { icon: LockKeyhole, title: 'Memória de cada cliente', text: 'Peça para o bot anotar algo sobre um cliente. Você vê até quando fica guardado e apaga quando quiser.' },
+    ],
+  },
+  {
+    id: '2026-12-metas', date: 'Também em dezembro',
     items: [
       { icon: Target, title: 'Metas com número e prazo', text: 'Conte onde quer chegar. O bot propõe a meta, mostra se ela está no ritmo e sugere o próximo passo da semana.', action: 'goals', label: 'Abrir Metas' },
       { icon: BellRing, title: 'A equipe chama quando importa', text: 'Meta atrasada, cliente esperando ou pedido parado: no máximo um aviso por dia, com o motivo. Você escolhe os assuntos em Perfil.' },

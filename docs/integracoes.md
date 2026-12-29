@@ -30,7 +30,7 @@ Aparecem como **Em breve**, com o que dá para fazer hoje. Ainda não há conex�
 ## Limite de uso por dia
 
 Cada ferramenta conectada mostra o que lê, o que altera e quanto já usou no dia. Por padrão são 200 alterações por dia
-por empresa e 50 mensagens de WhatsApp. Quem administra muda o número na própria ferramenta. Passou do limite, a ação
+por empresa, 50 mensagens de WhatsApp e 10 acompanhamentos de clientes. Quem administra muda o número na própria ferramenta. Passou do limite, a ação
 não acontece e o bot diz o motivo; ler continua liberado. A regra está em `backend/app/manifest.py`.
 
 ## Catálogo de ferramentas

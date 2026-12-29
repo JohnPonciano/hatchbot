@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
-from . import google_plugins, mcp, notices, routines
+from . import customer_tools, google_plugins, mcp, notices, routines
 from .actions import post
 from .chat import ToolHooks
 from .db import Connection
@@ -28,7 +28,8 @@ from .usage import TIMEZONE
 
 SERVER = "ZaiZai"
 PROPOSE, UPDATE, ADJUST = "meta_propor", "meta_atualizar", "avisos_ajustar"
-TOOLS = (PROPOSE, UPDATE, ADJUST)
+# As ferramentas de clientes seguem as mesmas regras: só numa mensagem da pessoa, e o cartão decide.
+TOOLS = (PROPOSE, UPDATE, ADJUST, *customer_tools.TOOLS)
 MAX_GOALS = 20
 CHECK_AT = "08:00"
 MAX_CHECK_TOOLS = 24
@@ -388,7 +389,7 @@ def run(
 
 
 class ChatGoals:
-    """As ferramentas de meta em um turno do chat. Fora dele não existem."""
+    """As ferramentas de meta e de clientes em um turno do chat. Fora dele não existem."""
 
     def __init__(
         self, conn: Connection, owner: IntegrationOwner, conversation_id: UUID, turn: ChatTurn | None, lock: bool,
@@ -404,12 +405,16 @@ class ChatGoals:
                 row = self.conn.execute("SELECT content FROM messages WHERE id = %s AND conversation_id = %s",
                                         (self.turn.message_id, self.conversation_id)).fetchone()
             self.asked = row["content"] if row else ""
-        return specs(self.conn, self.owner.company_id, self.owner.user_id, self.asked)
+        who = (self.conn, self.owner.company_id, self.owner.user_id)
+        return specs(*who, self.asked) + customer_tools.specs(*who, self.asked)
 
     def run(self, bot_id: UUID | None, bot_name: str, decision: UseTool) -> ToolResult:
         turn = self.turn
         if turn is None or all(spec.name != decision.tool for spec in self.specs()):
             return outcome(decision, "Essa ferramenta não está disponível nesta mensagem.", error=True)
+        if decision.tool in customer_tools.TOOLS:
+            return customer_tools.run(self.conn, self.owner.company_id, self.owner.user_id, self.conversation_id, bot_id, bot_name,
+                                      decision, self.asked or "", lambda: turn.ensure(self.conn, lock=self.lock))
         return run(self.conn, self.owner.company_id, self.owner.user_id, self.conversation_id, bot_id, bot_name, decision,
                    lambda: turn.ensure(self.conn, lock=self.lock))
 
