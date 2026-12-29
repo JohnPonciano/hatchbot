@@ -154,6 +154,7 @@ def profile_of(routine: dict) -> BotProfile:
         focus=routine["focus"],
         tone=routine["tone"],
         model_tier=routine["model_tier"],
+        skills=routine["skills"],
     ).with_skills()
 
 

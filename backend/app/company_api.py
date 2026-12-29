@@ -155,7 +155,7 @@ class CustomerMessage(Payload):
 
 def bot_profile(conn: Connection, user: User, bot_id: UUID) -> BotProfile:
     row = conn.execute(
-        """SELECT name, instructions, focus, tone, model_tier FROM bots
+        """SELECT name, instructions, focus, tone, model_tier, skills FROM bots
            WHERE id = %s AND company_id = %s AND user_id = %s""",
         (bot_id, user.company_id, user.id),
     ).fetchone()

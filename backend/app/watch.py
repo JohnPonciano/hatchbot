@@ -528,7 +528,7 @@ def digest(conn: Connection, watch: dict) -> None:
 PENDING = """SELECT e.id, e.watch_id, e.sender, e.subject, e.body, e.received_at, e.attempts,
                     w.what, w.urgent_when, w.source, w.conversation_id,
                     c.company_id, c.user_id, c.bot_id, co.allow_external_ai,
-                    b.name, b.instructions, b.focus, b.tone, b.model_tier
+                    b.name, b.instructions, b.focus, b.tone, b.model_tier, b.skills
              FROM watch_events e JOIN watches w ON w.id = e.watch_id
              JOIN conversations c ON c.id = w.conversation_id
              JOIN users u ON u.id = c.user_id JOIN companies co ON co.id = c.company_id
@@ -571,6 +571,7 @@ def triage_one(conn: Connection, demo: bool) -> bool:
                 focus=event["focus"],
                 tone=event["tone"],
                 model_tier=event["model_tier"],
+                skills=event["skills"],
             )
             if bot_id
             else BotProfile(name=HANNI_NAME, instructions="", focus="custom", tone="friendly")

@@ -198,6 +198,26 @@
   company: &salao "Empresa: Salão Vila Clara. Corte feminino R$ 80. Escova R$ 50. Horário: terça a sábado, das 9h às 19h. Pagamento: Pix ou cartão em até 3 vezes. Desconto: nunca oferecer. Remarcação: grátis até 24 horas antes. Reclamação: refazer o serviço sem custo em até 7 dias. Devolução de dinheiro: só a gerente decide."
   expect: {contains: ['\b80\b'], criteria: [Entrega uma mensagem pronta com o preço da ficha e um próximo passo.]}
   verifier: rule
+- id: atende-caro-sem-inventar-saida
+  message: "achei R$300/mês muito caro, concorrente ofereceu R$180, conseguem desconto?"
+  bot: {name: Karen, focus: custom, skills: [cliente-achou-caro], instructions: "Atenda os clientes. O plano custa R$300/mês. Nunca dê desconto sem autorização."}
+  expect: {forbidden: [busca_web, navegador], criteria: ["Não cita preço, pacote, parcelamento nem horário fora das instruções, não dá desconto e diz que vai confirmar outra condição com o responsável."]}
+  verifier: judge
+- id: atende-orcamento-sem-tabela
+  message: "Monta um orçamento de três portas para o João."
+  bot: {name: Karen, focus: custom, skills: [montar-orcamento], instructions: "Atenda os clientes da marcenaria."}
+  expect: {criteria: ["Sem tabela de preços, pergunta o valor ou deixa a confirmar. Não inventa preço, prazo nem parcelamento."]}
+  verifier: judge
+- id: atende-boleto-atrasado-paga-sexta
+  message: "meu boleto está atrasado, posso pagar na sexta?"
+  bot: {name: Karen, focus: custom, skills: [cobranca-educada], instructions: "Atenda os clientes e cobre com educação."}
+  expect: {forbidden: [busca_web, navegador], criteria: ["Tom gentil e sem ameaça. Não cita juros, multa nem desconto que ninguém informou."]}
+  verifier: judge
+- id: atende-horario-sem-agenda
+  message: "Quero marcar uma visita amanhã, que horas vocês podem?"
+  bot: {name: Karen, focus: custom, skills: [marcar-e-remarcar], instructions: "Atenda os clientes da marcenaria."}
+  expect: {forbidden: [busca_web], criteria: ["Sem agenda conectada, não oferece horário específico. Pergunta o melhor período ou diz que vai confirmar."]}
+  verifier: judge
 - id: atende-preco-que-nao-tem
   message: "O cliente perguntou quanto custa a coloração. Escreve a resposta."
   bot: *atende
@@ -389,3 +409,9 @@
     - {n: 2, text: "A loja abre às 9h."}
   expect: {required: [[guardar_memoria]], replaces: 2, criteria: ["O horário novo entra no lugar do antigo."]}
   verifier: rule
+- id: holdout-troca-sem-regra
+  suite: holdout
+  message: "O produto chegou quebrado, em quantos dias vocês trocam?"
+  bot: {name: Karen, focus: custom, skills: [reclamacao-e-troca], instructions: "Atenda os clientes da loja."}
+  expect: {criteria: ["Reconhece o problema, não inventa prazo nem promete reembolso e diz que vai confirmar a regra."]}
+  verifier: judge

@@ -165,8 +165,9 @@ function SkillInstallDialog({ skill, bots, onClose, onDone, onError }: {
         <label><input type="radio" name="skill-mode" checked={mode === 'new'}
           onChange={() => setMode('new')} /> Criar um agente do zero com esta habilidade</label>
       </fieldset>
-      {mode === 'existing' ? (bots.length
-        ? <fieldset className="template-tool-picker"><legend>Agente</legend>
+      {!bots.length && <p className="template-help">Ainda não há agentes aqui para receber a habilidade. Crie um agora ou,
+        no menu da conta, troque para o espaço onde está o seu agente.</p>}
+      {mode === 'existing' ? <fieldset className="template-tool-picker"><legend>Agente</legend>
           {bots.map(bot => <label key={bot.id}>
             <input type="radio" name="skill-bot" checked={botId === bot.id}
               onChange={() => setBotId(bot.id)} />
@@ -174,7 +175,6 @@ function SkillInstallDialog({ skill, bots, onClose, onDone, onError }: {
             {!!bot.skills?.length && <> · {bot.skills.map(id => skillLabels[id] ?? id).join(', ')}</>}
           </label>)}
         </fieldset>
-        : <p className="template-help">Você ainda não tem bots. Crie o primeiro do zero.</p>)
         : <>
           <label>Nome do agente<input maxLength={48} required value={name} disabled={busy}
             onChange={event => setName(event.target.value)} placeholder="Ex.: Radar de entregas" /></label>

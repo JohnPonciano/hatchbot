@@ -29,7 +29,9 @@ CORE: tuple[SkillPack, ...] = (
         body=(
             "Antes de concluir, confira o resultado real (destinatário no cabeçalho, bolha enviada, "
             "arquivo gerado, resumo lido). No máximo duas tentativas iguais: se nada mudar, pare e "
-            "relate o que verificou. Nunca afirme como feito algo sem evidência."
+            "relate o que verificou. Nunca afirme como feito algo sem evidência. Antes de enviar, confira a fonte "
+            "de cada preço, condição, prazo e horário: instruções, ficha da empresa ou consulta desta conversa. "
+            "Sem fonte, tire ou troque por 'confirmo e te retorno'."
         ),
     ),
     SkillPack(
@@ -124,6 +126,7 @@ CORE: tuple[SkillPack, ...] = (
 SKILLS: tuple[SkillPack, ...] = (*CORE, *LIBRARY)
 _BY_ID = {skill.id: skill for skill in SKILLS}
 UNIVERSAL = _BY_ID["verificacao-e-parada"]
+BLOCK = "\n\n## Skills embutidas"
 MAX_SPECIFIC = 1
 
 
@@ -147,8 +150,11 @@ def guides(text: str, instructions: str = "", *, limit: int = MAX_GUIDES) -> dic
         (sum(bool(re.search(cue, plain_text)) for cue in skill.cues), skill)
         for skill in LIBRARY if not embedded(skill, instructions)
     ]
+    # Fixada que combina com o pedido ocupa uma das vagas: o roteador só completa.
+    limit -= sum(any(re.search(cue, plain_text) for cue in skill.cues)
+                 for skill in LIBRARY if embedded(skill, instructions))
     ranked = sorted((item for item in found if item[0]), key=lambda item: -item[0])
-    return {skill.id: skill.body for _, skill in ranked[:limit]}
+    return {skill.id: skill.body for _, skill in ranked[:max(limit, 0)]}
 
 
 def openable(opened: dict[str, str], instructions: str = "") -> list[SkillPack]:
@@ -197,8 +203,15 @@ def open_in(context: "ChatContext", skill_id: str, steps: list["StepRecord"]) ->
 
 
 def start(context: "ChatContext", bot: "BotProfile | None", steps: list["StepRecord"]) -> None:
-    """Começo da vez de um bot: já entrega as skills que o pedido deixa óbvias."""
+    """Começo da vez de um bot: registra as fixadas, que já estão no briefing dele, e entrega as que o pedido deixa óbvias."""
+    from .context_room import StepRecord
+
     context.skill_guides = {}
+    # As fixadas são deste bot: não passam para a resposta do colega.
+    steps[:] = [record for record in steps if not record.pinned]
+    pinned = [_BY_ID[skill_id] for skill_id in bot.skills if skill_id in _BY_ID] if bot else []
+    steps[:0] = [StepRecord(f"Habilidade: {skill.label} (sempre ligada)", pinned=True)
+                 for skill in pinned if skill is not UNIVERSAL]
     for skill_id in guides(context.message, bot.instructions if bot else ""):
         open_in(context, skill_id, steps)
 
@@ -270,7 +283,7 @@ def with_explicit_skills(
 
 def plain(instructions: str) -> str:
     """Só o texto da pessoa, como ela vê e edita na tela."""
-    return instructions.split("\n\n## Skills embutidas")[0]
+    return instructions.split(BLOCK)[0]
 
 
 def augment_instructions(
@@ -278,11 +291,13 @@ def augment_instructions(
 ) -> str:
     """Embute as skills no briefing do bot (idempotente).
 
+    O briefing guardado pode trazer o texto antigo das skills: as mesmas entram de novo, com o texto de hoje.
     Com explicit_ids (escolha da pessoa no editor), valem exatamente essas (até 3, além da
     universal); sem escolha, combina automaticamente pelo trabalho descrito.
     """
-    if "Skills embutidas" in instructions:
-        return instructions
+    instructions, _, stored = instructions.partition(BLOCK)
+    if explicit_ids is None and stored:
+        explicit_ids = re.findall(r"^- \(([\w-]+)\)", stored, re.MULTILINE)
     if explicit_ids is None:
         matched = matched_skills(f"{name} {instructions}", focus)
     else:
@@ -294,7 +309,7 @@ def augment_instructions(
         matched = picked[:3]
     blocks = [UNIVERSAL, *matched]
     rendered = "\n".join(f"- ({skill.id}) {skill.body}" for skill in blocks)
-    return f"{instructions}\n\n## Skills embutidas\n{rendered}"
+    return f"{instructions}{BLOCK}\n{rendered}"
 
 
 STORED_MAX = 4000

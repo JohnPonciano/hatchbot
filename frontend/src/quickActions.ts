@@ -1,6 +1,7 @@
 import { CalendarClock, Database, Globe, GraduationCap, History, ListChecks, Megaphone, MessageCircle, Plus, Radar, Search, Sparkles, Timer } from 'lucide-react'
 import type { Bot } from './api'
 
+// Só para quem cuida de campanha, leads ou CRM.
 const prompts = [
   { icon: Megaphone, title: 'Disparos que falharam', content: 'Cruza os leads da campanha com os disparos que falharam e prepara tarefas.' },
   { icon: Database, title: 'Checar o CRM', content: 'Tem lead de formulário que não chegou no CRM?' },
@@ -12,6 +13,10 @@ export type MagicAction = { icon: typeof Sparkles; title: string; content: strin
 
 const practice: MagicAction = { icon: GraduationCap, title: 'Treinar com um cliente de teste', content: '', practice: true }
 
+/** Habilidades fixadas que falam com cliente: o bot atende, mesmo com um trabalho escrito à mão. */
+const attends = new Set(['reclamacao-e-troca', 'cliente-achou-caro', 'cobranca-educada', 'marcar-e-remarcar', 'chamar-de-volta',
+  'montar-orcamento', 'pedir-avaliacao', 'preco-e-fechamento'])
+
 /** Ações de um toque ("automágicas"): um clique envia, com modo agente/busca quando o trabalho pede. */
 export function quickActions(bot: Bot, isPrimary: boolean, whatsapp: boolean): MagicAction[] {
   if (isPrimary) return [
@@ -22,7 +27,7 @@ export function quickActions(bot: Bot, isPrimary: boolean, whatsapp: boolean): M
   const hay = `${bot.name} ${bot.instructions}`.toLowerCase()
   const messages = bot.focus === 'messages' || /whats|mensag|triagem|inbox|e-mail|email/.test(hay)
   // Antes de conectar, o atalho é treinar: pedir para ler o WhatsApp só daria erro.
-  if (messages && !whatsapp) return [
+  if (!whatsapp && (messages || bot.skills?.some(id => attends.has(id)))) return [
     practice,
     { icon: MessageCircle, title: 'Responder um cliente', content: 'Vou colar aqui a mensagem de um cliente. Escreva a resposta com os dados da ficha da empresa e não invente nada.' },
   ]
@@ -38,5 +43,6 @@ export function quickActions(bot: Bot, isPrimary: boolean, whatsapp: boolean): M
     { icon: Globe, title: 'Notícias de hoje', web: true, content: 'Busque na web as principais notícias de hoje sobre tecnologia e IA no Brasil e resuma em até 5 tópicos, com link e data de cada fonte.' },
     { icon: Search, title: 'Resumo da semana em notícias', web: true, content: 'Busque na web um resumo das principais notícias da semana sobre tecnologia e IA no Brasil, com link e data de cada fonte.' },
   ]
-  return prompts.map(prompt => ({ ...prompt }))
+  // Bot de outro assunto começa sem atalhos: sugestão que não é do trabalho dele só confunde.
+  return /\b(crm|leads?|campanhas?|disparos?)\b/.test(hay) ? prompts : []
 }

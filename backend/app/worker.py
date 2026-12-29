@@ -86,7 +86,7 @@ def process_routine(conn: Connection, checks: Checks | None = None) -> bool:
             """SELECT r.id, r.action, r.target, r.goal, r.interval_minutes, r.run_at_time,
                       to_char(r.run_at_time, 'HH24:MI') AS at,
                       r.conversation_id, c.company_id, c.user_id, c.bot_id,
-                      b.name AS bot_name, b.instructions, b.focus, b.tone, b.model_tier,
+                      b.name AS bot_name, b.instructions, b.focus, b.tone, b.model_tier, b.skills,
                       company.allow_external_ai
                FROM routines r JOIN conversations c ON c.id = r.conversation_id
                JOIN users u ON u.company_id = c.company_id AND u.id = c.user_id

@@ -1363,7 +1363,7 @@ def conversation_for(conn: Connection, user: User, bot_id: UUID | None = None) -
 def list_bots(conn: DB, user: CurrentUser) -> list[BotSummary]:
     rows = conn.execute(
         """SELECT b.id, b.name, b.instructions, b.focus, b.tone, b.color, b.shape, b.model_tier,
-                   b.default_plugins, b.autonomy, b.computer_enabled,
+                   b.default_plugins, b.skills, b.autonomy, b.computer_enabled,
                    b.pinned_at IS NOT NULL AS pinned,
                   last.content AS last_message, last.created_at AS last_at,
                   COALESCE(c.busy_since > clock_timestamp() - interval '5 minutes', false)
@@ -2495,7 +2495,7 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
     """Copiloto "Como respondo?": lê a conversa aberta no navegador e rascunha a resposta."""
     with conn.transaction():
         row = conn.execute(
-            """SELECT id, name, instructions, focus, tone, model_tier FROM bots
+            """SELECT id, name, instructions, focus, tone, model_tier, skills FROM bots
                WHERE id = %s AND company_id = %s AND user_id = %s""",
             (bot_id, user.company_id, user.id),
         ).fetchone()
@@ -3490,7 +3490,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
 
         integration = load_integration(conn, owner)
         rows = conn.execute(
-            """SELECT id, name, instructions, focus, tone, model_tier FROM bots
+            """SELECT id, name, instructions, focus, tone, model_tier, skills FROM bots
                WHERE company_id = %s AND user_id = %s ORDER BY created_at, id""",
             (user.company_id, user.id),
         ).fetchall()
@@ -3705,7 +3705,7 @@ def agui_run(
     owner = IntegrationOwner(user.company_id, user.id)
     integration = load_integration(conn, owner)
     rows = conn.execute(
-        """SELECT id, name, instructions, focus, tone, model_tier FROM bots
+        """SELECT id, name, instructions, focus, tone, model_tier, skills FROM bots
            WHERE company_id = %s AND user_id = %s ORDER BY created_at, id""",
         (user.company_id, user.id),
     ).fetchall()

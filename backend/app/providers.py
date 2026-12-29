@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 import httpx
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
 
-from . import alibaba_tools, bot_skills, clock, fallback, public_pages, public_search, python_sandbox, tool_catalog
+from . import alibaba_tools, bot_skills, claims, clock, fallback, public_pages, public_search, python_sandbox, tool_catalog
 from .browse_prompt import BROWSE_PROMPT as BROWSE_PROMPT
 from .browse_steps import Message, OpenChat, Step
 from .db import Connection
@@ -3359,13 +3359,15 @@ class ChatCompletionsProvider:
             raise ProviderError("A IA respondeu um passo de navegação inválido.") from exc
 
     def draft_reply(self, context: DraftContext) -> Draft:
-        return parse_draft(self.complete(DRAFT_PROMPT, reply_json(context), kind="draft"))
+        return claims.checked(context, lambda extra: parse_draft(
+            self.complete(DRAFT_PROMPT, reply_json(context) + extra, kind="draft")))
 
     def triage(self, context: TriageContext) -> Triage:
         return parse_triage(self.complete(TRIAGE_PROMPT, prompt_json(context), kind="triage"))
 
     def alert(self, context: TriageContext) -> Alert:
-        return parse_alert(self.complete(ALERT_PROMPT, reply_json(context), kind="alert"))
+        return claims.checked(context, lambda extra: parse_alert(
+            self.complete(ALERT_PROMPT, reply_json(context) + extra, kind="alert")))
 
     def write_file(self, context: FileContext) -> FileContent:
         from .artifact_skills import design_skill

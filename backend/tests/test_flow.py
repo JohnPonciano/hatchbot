@@ -793,6 +793,9 @@ def test_bot_created_with_explicit_skills(database):
         assert created.status_code == 201, created.text
         bot = created.json()
         assert bot["skills"] == ["pesquisa-confiavel"]
+        # A lista alimenta Configurar: sem o campo, a habilidade abria desmarcada e salvar apagava a escolha.
+        listed = next(item for item in browser.get("/api/bots").json() if item["id"] == bot["id"])
+        assert listed["skills"] == ["pesquisa-confiavel"]
         # A tela mostra só o que a pessoa escreveu; as skills ficam no texto guardado.
         assert bot["instructions"] == "Leia o WhatsApp e resuma quem chamou."
         stored = "SELECT instructions FROM bots WHERE id = %s"

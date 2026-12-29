@@ -741,7 +741,7 @@ def _execute_inner(conn: Connection, job: dict) -> None:
         if chat_turn is not None:
             chat_turn.ensure(conn, lock=True)
         profile = conn.execute(
-            """SELECT name, instructions, focus, tone, model_tier FROM bots
+            """SELECT name, instructions, focus, tone, model_tier, skills FROM bots
                WHERE id = %s AND company_id = %s AND user_id = %s""",
             (job["bot_id"], owner.company_id, owner.user_id),
         ).fetchone()
@@ -832,7 +832,7 @@ def resume_browse(
                 conn, owner.company_id, owner.user_id, query=context.message, since=job["context_cleared_at"],
             )
             teammates = conn.execute(
-                """SELECT id, name, instructions, focus, tone, model_tier FROM bots
+                """SELECT id, name, instructions, focus, tone, model_tier, skills FROM bots
                    WHERE company_id = %s AND user_id = %s AND id <> %s AND name = ANY(%s)""",
                 (owner.company_id, owner.user_id, job["bot_id"], [mate.name for mate in context.team]),
             ).fetchall()
