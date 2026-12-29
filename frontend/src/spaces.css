@@ -4,13 +4,13 @@
 .space-dialog { width: min(480px, calc(100% - 32px)); max-height: min(86dvh, 720px); overflow-y: auto; }
 .space-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .space-dialog header h2 { margin: 0; }
-.space-dialog .muted { font-size: .88rem; }
+.space-dialog .muted { color: var(--muted); font-size: .88rem; }
 .space-dialog .feedback { margin: 0 0 12px; }
 /* Só a lista rola: o título e "Novo espaço" ficam sempre à vista. */
 .space-list { display: grid; gap: 4px; max-height: min(46dvh, 380px); overflow-y: auto; margin: 14px -8px 0; padding: 0; list-style: none; }
-.space-list li { display: flex; align-items: center; gap: 4px; }
+.space-list li { display: flex; align-items: center; gap: 4px; padding-right: 6px; border-radius: 14px; }
 .space-list li > button:first-child { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; min-height: 56px; padding: 8px 10px; border: 0; border-radius: 14px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.space-list li > button:first-child:hover:enabled, .space-list li > button[aria-current="true"] { background: #ffffff0f; }
+.space-list li:has(> button:first-child:is(:hover:enabled, [aria-current="true"])) { background: #ffffff0f; }
 .space-list li > button:disabled { opacity: .55; cursor: default; }
 .space-list button > span:not(.space-icon) { display: grid; flex: 1; gap: 2px; min-width: 0; }
 .space-list strong { overflow: hidden; font-size: .94rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
@@ -31,6 +31,7 @@
 .message-author { display: block; margin: 0 6px 4px; color: var(--muted); font-size: .76rem; text-align: right; }
 .news-dialog ul { display: grid; gap: 18px; margin: 14px 0 0; padding: 0; list-style: none; }
 .news-dialog li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; }
+.news-dialog .bot-delete-actions { position: sticky; bottom: -22px; margin: 18px -22px -22px; padding: 14px 22px 18px; border-top: 1px solid var(--line-strong); background: var(--raised); }
 .news-dialog h3 { margin: 0 0 3px; font-size: .97rem; }
 .news-dialog li p { color: var(--muted); font-size: .88rem; }
 .news-dialog .text-button { min-height: 32px; margin-top: 4px; padding: 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }

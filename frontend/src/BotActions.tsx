@@ -21,7 +21,7 @@ export function BotActionsMenu({ anchor, dismiss, settings, remove, moveTargets,
   }, [anchor, dismiss])
 
   return <div ref={menu} className="bot-context-menu" role="menu" aria-label={`Opções de ${anchor.bot.name}`}
-    style={{ left: Math.max(8, Math.min(anchor.x, innerWidth - 220)), top: Math.max(8, Math.min(anchor.y, innerHeight - 340)) }}
+    style={{ left: Math.max(8, Math.min(anchor.x, innerWidth - 248)), top: Math.max(8, Math.min(anchor.y, innerHeight - 340)) }}
     onBlur={event => {
       if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) dismiss()
     }}

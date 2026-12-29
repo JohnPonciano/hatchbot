@@ -4,7 +4,8 @@ import type { FormEvent } from 'react'
 import { api } from './api'
 import type { ApprovedSignup, PlatformCompanyDetail, User, WorkspaceRole } from './api'
 import { Columns, HorizontalBars } from './PlatformOverview'
-import { actions, ago, ApprovedNotice, day, money, number, when } from './PlatformShared'
+import { eventLabel } from './auditLabels'
+import { ago, ApprovedNotice, day, money, number, when } from './PlatformShared'
 import type { Run } from './PlatformShared'
 import { CompanyBilling } from './PlatformBilling'
 
@@ -244,7 +245,7 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
           <h3>Histórico</h3>
           {data.history.length === 0 ? <p className="usage-empty">Nada registrado ainda.</p>
             : <ul className="platform-plain-list platform-history">{data.history.map((item, index) => <li key={index}>
-              <span>{actions[item.action] ?? item.action}{item.origin === 'platform' && <span className="platform-tag gold">plataforma</span>}</span>
+              <span title={item.action}>{eventLabel(item.action)}{item.origin === 'platform' && <span className="platform-tag gold">plataforma</span>}</span>
               <small>{item.subject} · {item.actor ?? 'sistema'} · {when.format(new Date(item.created_at))}</small>
             </li>)}</ul>}
         </section>

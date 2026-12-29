@@ -24,6 +24,7 @@ from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from typing import Any, Literal, get_args
 from uuid import UUID
 
+from . import trace
 from .db import Connection
 from .usage import TIMEZONE, UsageEvent
 
@@ -414,6 +415,7 @@ class Meter:
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
                 (self.company_id, self.user_id, bot_id, kind, plan.tier, plan.source, credits, plan.auto),
             )
+            trace.spent(credits, plan.source)
             return credits
 
     def _spend_packs(self, credits: Decimal) -> Decimal:

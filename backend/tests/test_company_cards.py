@@ -77,3 +77,40 @@ def test_card_saved_before_the_new_fields_comes_complete(database):  # noqa: F81
         [card] = [card for card in ana.get("/api/company/profiles").json()["cards"] if card["id"] == shop]
         # A tela Empresa conta todos os campos: faltando um, ela não abria.
         assert set(card["profile"]) == set(company.CompanyProfile.model_fields) and card["profile"]["cancel_rule"] == ""
+
+
+def test_new_space_starts_without_any_company(database):  # noqa: F811
+    member()
+    with client() as ana, client() as colleague, client() as other:
+        login(ana)
+        login(colleague, "colega@demo.local")
+        login(other, "bruno@demo.local")
+        assert ana.put("/api/company/profile", json=CLINIC).status_code == 204
+        me = ana.get("/api/me").json()
+        space = ana.post("/api/spaces", json={"name": "Loja nova", "members": []}).json()["id"]
+        assert ana.post("/api/spaces/open", json={"space_id": space}).status_code == 204
+
+        def text():
+            with connect() as conn:
+                row = conn.execute("SELECT owner_id FROM team_spaces WHERE id = %s", (space,)).fetchone()
+                return memory.company_text(conn, me["company_id"], row["owner_id"])
+
+        def today():
+            seen = ana.get("/api/dashboard/today").json()
+            return seen["choose_company"], [step["done"] for step in seen["checklist"]]
+
+        # Nada da clínica passa para o espaço: nem o checklist, nem o que os bots sabem.
+        assert today() == (True, [False, False, False])
+        assert "Clínica" not in text() and "Não adivinhe" in text()
+        assert all(card["spaces"] == [] for card in ana.get("/api/company/profiles").json()["cards"])
+        # Só quem administra o espaço escolhe, e só entre as fichas da própria empresa.
+        for person in (colleague, other):
+            assert person.post("/api/spaces/card", json={"space_id": space, "card_id": None}).status_code == 404
+        foreign = other.post("/api/company/profiles", json=SHOP).json()["id"]
+        assert ana.post("/api/spaces/card", json={"space_id": space, "card_id": foreign}).status_code == 404
+        shop = ana.post("/api/company/profiles", json={**SHOP, "hours": "", "delivery": ""}).json()["id"]
+        assert ana.post("/api/spaces/card", json={"space_id": space, "card_id": shop}).status_code == 204
+        assert today() == (False, [False, False, False]) and "Loja Sol" in text()
+        # Escolher a principal continua valendo, agora de propósito.
+        assert ana.post("/api/spaces/card", json={"space_id": space, "card_id": None}).status_code == 204
+        assert "Clínica Flor" in text() and today()[0] is False

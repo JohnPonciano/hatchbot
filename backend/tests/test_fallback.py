@@ -8,7 +8,7 @@ from uuid import UUID
 import httpx
 import pytest
 
-from app import fallback, providers, usage
+from app import cost_guard, fallback, providers, usage
 from app.providers import ChatCompletionsProvider, ProviderError, configured_provider
 from tests.test_flow import client, database, login  # noqa: F401
 from tests.test_flow import pytestmark  # noqa: F401
@@ -187,3 +187,35 @@ def test_compose_hands_the_settings_to_every_service_that_talks_to_the_model():
     for name in ["BASE_URL", "API_KEY", *(f"MODEL_{tier.upper()}" for tier in fallback.TIERS)]:
         assert all(f"      LLM_FALLBACK_{name}:" in part for part in services), name
     assert "      DAILY_COST_ALERT_USD:" in text
+
+
+def test_owner_hears_once_about_each_outage(database, servers, monkeypatch):  # noqa: F811
+    ana = login(client())
+    me = ana.get("/api/me").json()
+
+    def turn(at):
+        with usage.recording() as calls:
+            try:
+                configured_provider().complete("sistema", "oi")
+            except ProviderError:
+                pass
+        with database() as conn, conn.transaction():
+            usage.save(conn, UUID(me["company_id"]), UUID(me["id"]), None, calls)
+        with database() as conn:
+            cost_guard.warn_owner(conn, now=at)
+        with database() as conn, conn.transaction():
+            return [row["content"] for row in conn.execute(
+                "SELECT content FROM messages WHERE payload->>'topic' = 'ai_reserve' ORDER BY id").fetchall()]
+
+    monkeypatch.setattr(cost_guard, "last_look", 0.0)
+    assert ["reserva assumiu" in text for text in turn(1000.0)] == [True]
+    assert len(turn(2000.0)) == 1
+    with database() as conn, conn.transaction():
+        conn.execute("UPDATE llm_usage SET status = 503")
+    monkeypatch.setenv("LLM_FALLBACK_BASE_URL", "")
+    assert "também não respondeu" in turn(3000.0)[-1]
+    with database() as conn, conn.transaction():
+        conn.execute("DELETE FROM llm_usage")
+    for step in range(3):
+        said = turn(4000.0 + 100 * step)
+    assert "não há reserva" in said[-1] and len(said) == 3

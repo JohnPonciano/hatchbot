@@ -417,8 +417,8 @@ export function Marketplace({ bots, openBot, onExpired }: {
             <p className="template-card-description">{skillHints[skill.id] ?? skill.description}</p>
             {skill.universal
               ? <small className="template-help">Já embutida em todos os agentes, antigos e novos.</small>
-              : <button type="button" className="secondary" onClick={() => setInstallingSkill(skill)}>
-                  <Sparkles size={15} /> Montar agente com esta habilidade
+              : <button type="button" className="secondary skill-mount" aria-label="Montar agente com esta habilidade" onClick={() => setInstallingSkill(skill)}>
+                  <Sparkles size={15} /> Montar agente
                 </button>}
           </li>)}
           </ul>

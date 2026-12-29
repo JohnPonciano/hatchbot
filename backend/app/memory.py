@@ -56,6 +56,9 @@ def load_docs(conn: Connection, company_id: UUID, user_id: UUID) -> dict[str, st
 def company_text(conn: Connection, company_id: UUID, user_id: UUID) -> str:
     from . import company
 
+    if company.unchosen(conn, company_id, user_id):
+        return ("Ninguém escolheu ainda qual empresa este espaço atende. Não adivinhe nome, serviço nem preço: "
+                "peça à pessoa para escolher em Hoje, no menu.")
     return company.text(company.load_for(conn, company_id, user_id))
 
 

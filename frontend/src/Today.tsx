@@ -2,6 +2,7 @@ import { Check, ChevronRight, CircleCheck, InboxIcon, MessageCircle, Plug, Refre
 import { useState } from 'react'
 import { errorMessage } from './api'
 import type { User } from './api'
+import { SpaceCompany } from './SpaceCompany'
 import { todayApi } from './todayApi'
 import type { Connection, Today } from './todayApi'
 import './today.css'
@@ -26,6 +27,7 @@ export function TodayView({ data, user, whatsappBot, refresh, openApprovals, ope
 }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
+  const [choosing, setChoosing] = useState(false)
 
   async function run(key: string, work: () => Promise<void>) {
     setBusy(key)
@@ -47,16 +49,19 @@ export function TodayView({ data, user, whatsappBot, refresh, openApprovals, ope
     void run('whatsapp', () => todayApi.follow(whatsappBot))
   }
   const missing = data?.checklist.filter(step => !step.done) ?? []
-  const open = { company: openCompany, whatsapp: connect, approval: () => data?.pending_approvals ? openApprovals() : void run('practice', () => practise()) }
+  const choose = !!data?.choose_company && user.space
+  const open = { company: choose ? () => setChoosing(true) : openCompany, whatsapp: connect, approval: () => data?.pending_approvals ? openApprovals() : void run('practice', () => practise()) }
   // Conexão caída vem antes de tudo: enquanto isso, ninguém está sendo atendido.
   const broken = data?.connections.some(item => item.status !== 'connected' && item.status !== 'new')
   const checklist = data && missing.length > 0 && <>
     <h2 className="section-title">Para a equipe render mais</h2>
     <ul className="today-list">{data.checklist.map(step => {
-      const locked = step.id === 'company' && user.role !== 'admin'
+      const pick = step.id === 'company' && choose
+      const locked = step.id === 'company' && (choose ? !choose.can_manage : user.role !== 'admin')
+      const { title, text } = pick ? { title: 'Escolha a empresa deste espaço', text: 'Até lá, os bots daqui não falam por nenhuma empresa.' } : steps[step.id]
       return <li key={step.id} className={step.done ? 'done' : ''}>
         <span className="today-mark">{step.done && <Check size={14} aria-label="Feito" />}</span>
-        <div><strong>{steps[step.id].title}</strong>{!step.done && <small>{locked ? 'Peça a quem administra a empresa.' : steps[step.id].text}</small>}</div>
+        <div><strong>{title}</strong>{!step.done && <small>{locked ? `Peça a quem administra ${pick ? 'o espaço' : 'a empresa'}.` : text}</small>}</div>
         {!step.done && !locked && <button className="secondary small" disabled={busy === 'practice'} onClick={open[step.id]}>{busy === 'practice' && step.id === 'approval' ? 'Preparando…' : <>Abrir <ChevronRight size={14} /></>}</button>}
       </li>
     })}</ul>
@@ -86,6 +91,7 @@ export function TodayView({ data, user, whatsappBot, refresh, openApprovals, ope
     <h1>Hoje</h1>
     <p className="page-intro">O que espera você e o que a equipe já fez{user.space ? ` em ${user.space.name}` : ''}.</p>
     {error && <p className="feedback" role="alert">{error}</p>}
+    {choosing && user.space && <SpaceCompany space={user.space} onDone={() => { setChoosing(false); void run('company', async () => {}) }} />}
     {!data ? <p className="loading" role="status">Carregando o dia…</p> : <>
       <div className="today-numbers">
         {data.waiting_conversations !== null && <div className={`today-card ${data.waiting_conversations ? 'attention' : ''}`}>

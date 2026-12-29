@@ -4,11 +4,14 @@ Cada uma é um passo a passo escrito por nós. Ela só ensina: enviar, pagar e a
 pedindo autorização, e a ficha da empresa e as instruções do bot valem mais do que o texto daqui.
 
 when: a dica que o modelo sempre vê ao lado do id. Só quando o id não basta: ela é paga em toda mensagem.
+As de atendimento são playbooks em playbooks/*.md, com as mesmas seções, e têm avaliação em evals/playbooks.yaml.
+
 cues: expressões (sem acento, em minúsculas) que deixam o pedido óbvio. Quando uma aparece, o corpo
 já vai junto da mensagem, sem gastar outra chamada. Na dúvida, deixe de fora: o modelo ainda pode abrir.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 Group = Literal["atendimento", "trabalho"]
@@ -30,28 +33,38 @@ class SkillPack:
 
 
 SOURCED_RULE = (
-    " Regra fixa: só cite preço, pacote, forma de pagamento, prazo ou horário que esteja nas instruções do bot, na ficha "
+    "\nRegra fixa: só cite preço, pacote, forma de pagamento, prazo ou horário que esteja nas instruções do bot, na ficha "
     "da empresa ou numa consulta desta conversa. Sem fonte, não estime nem diga 'a partir de': responda que vai "
     "confirmar com o responsável e avise a pessoa do que falta."
 )
+
+
+PLAYBOOKS = Path(__file__).with_name("playbooks")
+# As seções que todo playbook precisa ter, na ordem em que o modelo lê.
+SECTIONS = ("Quando usar", "Quando não usar", "Colete", "Passos", "Regras", "Saída", "Se faltar informação",
+            "Bons exemplos", "Exemplo ruim")
+
+
+def sections(skill_id: str) -> dict[str, str]:
+    """O playbook da skill, por seção."""
+    text = (PLAYBOOKS / f"{skill_id}.md").read_text(encoding="utf-8")
+    parts = [part.partition("\n") for part in text.split("\n## ")[1:]]
+    return {title.strip(): content.strip() for title, _, content in parts}
+
+
+def playbook(skill_id: str) -> str:
+    """O que vai para o modelo. "Quando usar" fica de fora: quando o texto chega, a skill já foi escolhida."""
+    found = sections(skill_id)
+    if tuple(found) != SECTIONS:
+        raise ValueError(f"Playbook {skill_id}: use as seções {', '.join(SECTIONS)}, nesta ordem.")
+    return "\n".join(f"{title}: {found[title]}" for title in SECTIONS[1:]) + SOURCED_RULE
 
 
 LIBRARY: tuple[SkillPack, ...] = (
     SkillPack(
         id="reclamacao-e-troca", label="Reclamação e troca", group="atendimento", sourced=True,
         description="Acalmar o cliente, entender o problema e encaminhar troca, devolução ou reembolso.",
-        body=(
-            "1. Comece reconhecendo o problema em uma frase, com o fato que o cliente contou. Sem discutir, "
-            "sem culpar e sem pedir desculpa genérica três vezes. "
-            "2. Peça de uma vez só o que falta para resolver: número do pedido ou data, o que aconteceu e uma foto, "
-            "se ajudar. Não peça de novo o que já está na conversa. "
-            "3. Confira a regra de troca da ficha da empresa e ofereça o próximo passo que ela prevê. "
-            "Se a ficha não tiver a regra, não invente: diga que vai confirmar e avise a pessoa responsável. "
-            "4. Reembolso, desconto, brinde ou qualquer promessa de dinheiro só depois do sim da pessoa. "
-            "5. Passe na hora para gente quando houver ameaça de processo ou Procon, acidente, problema de saúde, "
-            "acusação contra funcionário ou a segunda reclamação do mesmo caso. Entregue um resumo de três linhas."
-            + SOURCED_RULE
-        ),
+        body=playbook("reclamacao-e-troca"),
         cues=(
             r"\breclam(ou|a|ando|acao|acoes)\b", r"\b(quer|quero|pediu|fazer|pedir) (a |uma )?(troca|devolucao|reembolso)\b",
             r"\b(quero|quer|preciso) (trocar|devolver)\b", r"\b(veio|chegou|esta) (com defeito|quebrad[oa]|errad[oa]|estragad[oa])\b",
@@ -62,22 +75,11 @@ LIBRARY: tuple[SkillPack, ...] = (
         id="cliente-achou-caro", label="Cliente achou caro", group="atendimento", sourced=True,
         when="ou pediu desconto",
         description="Responder a quem achou caro ou pediu desconto sem baixar o preço por conta própria.",
-        body=(
-            "1. Não rebata nem baixe o preço de saída. Mostre que entendeu e descubra o motivo com uma pergunta: "
-            "é o valor total, a forma de pagar ou a comparação com outro lugar? "
-            "2. Explique em uma ou duas frases o que está incluído e o que muda para o cliente, só com fatos da "
-            "ficha da empresa. Não fale mal do concorrente. "
-            "3. Só ofereça parcelamento, pacote menor ou outra saída que esteja escrita nas instruções ou na ficha. Se não "
-            "houver, diga que vai ver com o responsável o que dá para fazer. "
-            "4. Desconto só se a ficha ou a pessoa já autorizou, dentro do limite dado. Fora disso, pergunte à "
-            "pessoa antes de responder ao cliente. "
-            "5. Termine com uma pergunta fácil de responder, sem propor dia nem hora. Se o cliente disser "
-            "não, agradeça e deixe a porta aberta, sem insistir."
-            + SOURCED_RULE
-        ),
+        body=playbook("cliente-achou-caro"),
         cues=(
             r"\b(achou|achei|ta|esta|muito|meio|ficou|e) (muito |meio |um pouco )?car[oa]\b",
-            r"\b(tem|faz|fazem|fazer|da|dar|consegue|conseguem|conseguir|pediu|pedindo|quer|quero) (algum |um |mais )?desconto\b",
+            # Qualquer conversa de desconto: quem diz que "o dono já deu" também precisa da trava.
+            r"\bdesconto\b",
             r"\bmais barato\b", r"\bfaz(em)? por menos\b",
         ),
     ),
@@ -85,19 +87,7 @@ LIBRARY: tuple[SkillPack, ...] = (
         id="cobranca-educada", label="Cobrar com educação", group="atendimento", sourced=True,
         when="pagamento atrasado",
         description="Lembrar e cobrar pagamento atrasado com respeito, sem ameaça e sem expor o cliente.",
-        body=(
-            "1. Antes de escrever, confirme nome, valor, vencimento e se o pagamento já não entrou. Faltou algum "
-            "dado, pergunte. Cobrar quem já pagou é o pior erro. "
-            "2. Ajuste o tom ao atraso: até 5 dias, um lembrete leve; de 6 a 20, uma cobrança direta oferecendo a "
-            "segunda via ou outra data; depois disso, leve o caso à pessoa para combinar um acordo. "
-            "3. Mensagem curta: o que é, quanto, desde quando, como pagar e a pergunta se está tudo certo. Diga que, se já "
-            "pagou, é só desconsiderar. "
-            "4. Fale só com o próprio devedor, em horário comercial e no máximo uma vez a cada três dias. Nunca ameace, "
-            "exponha, ironize nem fale da dívida com parente, colega ou em grupo. "
-            "5. Juros, multa, desconto e parcelamento só com a regra da empresa ou o sim da pessoa. Não peça senha "
-            "nem número de cartão na conversa."
-            + SOURCED_RULE
-        ),
+        body=playbook("cobranca-educada"),
         cues=(
             r"\bcobr(ar|a|e|anca|ancas|ando) (d?[oae]s? |um |uma |meus |minhas |educad\w* )?(client\w*|pagament\w*|fatura\w*|boleto\w*|mensalidade\w*|parcela\w*|divida\w*|quem|devedor\w*|atrasad\w*)",
             r"\b(pagamento|boleto|fatura|mensalidade|parcela)s? (que |ja |esta |estao |ta |em |de \w+ ){0,3}(atras\w+|vencid\w+|venceu|venceram)\b",
@@ -108,18 +98,7 @@ LIBRARY: tuple[SkillPack, ...] = (
         id="marcar-e-remarcar", label="Marcar e remarcar horário", group="atendimento", sourced=True,
         when="horário de cliente",
         description="Marcar, remarcar, confirmar e cancelar horário sem chocar compromissos.",
-        body=(
-            "1. Descubra o serviço, o nome e o período preferido. Pergunte só o que ainda falta. "
-            "2. Veja a agenda antes de falar em horário: use a agenda conectada, respeite o funcionamento e a duração "
-            "do atendimento da ficha. Sem agenda conectada, não afirme que está livre: diga que vai confirmar. "
-            "3. Com a agenda vista, ofereça dois ou três horários livres com dia da semana, data e hora. Sem ela, pergunte o melhor período. "
-            "4. Escolhido o horário, repita tudo em uma linha: serviço, dia, hora, local e a regra de cancelamento. "
-            "Criar, mudar ou apagar evento segue o fluxo de autorização. Só diga que está marcado depois de ver o "
-            "evento criado. "
-            "5. Ao remarcar, garanta o novo horário antes de soltar o antigo. Para confirmar na véspera, mande uma "
-            "pergunta que se responda com sim ou não."
-            + SOURCED_RULE
-        ),
+        body=playbook("marcar-e-remarcar"),
         cues=(
             r"\b(re)?(marcar|marca|marque|marcou|agendar|agenda) (um |uma |o |a |meu |minha )?(novo |nova |outro |outra )?(horario|consulta|visita|atendimento|sessao|hora|avaliacao)\b",
             r"\b(remarcar|desmarcar|reagendar)\b", r"\b(confirmar|confirmacao d[eao]|cancelar) (o |a |um |uma |minha |meu )?(horario|consulta|visita|atendimento|sessao|agendamento|presenca)\b",
@@ -127,19 +106,10 @@ LIBRARY: tuple[SkillPack, ...] = (
         ),
     ),
     SkillPack(
-        id="chamar-de-volta", label="Chamar de volta quem sumiu", group="atendimento",
+        id="chamar-de-volta", label="Chamar de volta quem sumiu", group="atendimento", sourced=True,
         when="cliente que sumiu",
         description="Retomar a conversa com quem sumiu, uma pessoa por vez e com um motivo de verdade.",
-        body=(
-            "1. Separe quem parou no meio de uma conversa de quem comprou e não voltou: são mensagens diferentes. "
-            "2. Releia o último contato e use um detalhe real dele: o que a pessoa queria, a dúvida que ficou ou o que "
-            "comprou. Se não houver contato anterior, não finja que houve. "
-            "3. Escreva até três linhas: o motivo do contato, uma ajuda ou novidade verdadeira e uma pergunta fácil de "
-            "responder. Sem 'oi sumido', culpa ou urgência inventada. "
-            "4. Prepare uma mensagem por pessoa, para revisão. Nada de disparo em massa nem o mesmo texto para uma lista. "
-            "5. No máximo duas tentativas, com uma semana entre elas. Quem pediu para não receber sai da lista na hora. "
-            "Ao final, mostre quem chamar primeiro e por quê."
-        ),
+        body=playbook("chamar-de-volta"),
         cues=(
             r"\bcham(ar|a|e) de volta\b", r"\b(cliente|pessoa|lead|contato|quem)s?\b.{0,25}\b(sumi(u|ram|do|dos)|parou de responder|pararam de responder|nao (volt|respond|apareceu)\w*)\b",
             r"\b(reativar|recuperar|resgatar) (os |as |meus |minhas )?(client|lead|contato)\w*\b", r"\bnao ve(io|m) (no|ha|faz)\b",
@@ -148,34 +118,13 @@ LIBRARY: tuple[SkillPack, ...] = (
     SkillPack(
         id="montar-orcamento", label="Montar orçamento", group="atendimento", sourced=True,
         description="Montar um orçamento claro, com itens, condições e validade, usando só preços confirmados.",
-        body=(
-            "1. Levante para quem é, os itens com quantidade, o prazo e a forma de pagamento. Pergunte tudo o que "
-            "faltar em uma mensagem só. "
-            "2. Use apenas preços da ficha da empresa, de uma tabela enviada ou ditos pela pessoa. Item sem preço fica como "
-            "[valor a confirmar], fora da soma e sinalizado. "
-            "3. Calcule com a ferramenta de código quando houver mais de dois itens, desconto ou parcela. "
-            "4. Monte nesta ordem: cliente e data, itens com quantidade, unitário e total, total geral, o que está "
-            "incluído e o que não está, prazo, pagamento e validade. Sem validade definida, deixe [validade a confirmar]. "
-            "5. Se for para enviar, gere um PDF e escreva a mensagem curta que vai junto. Mostre à pessoa antes de mandar "
-            "e aponte o que você supôs."
-            + SOURCED_RULE
-        ),
+        body=playbook("montar-orcamento"),
         cues=(r"\borcamentos?\b", r"\bproposta (comercial|de preco|para (o|a) cliente)\b", r"\bcotacao para (o |a |um |uma )?client\w+"),
     ),
     SkillPack(
-        id="pedir-avaliacao", label="Pedir avaliação", group="atendimento",
+        id="pedir-avaliacao", label="Pedir avaliação", group="atendimento", sourced=True,
         description="Pedir avaliação no momento certo, sem comprar elogio, e responder às que chegam.",
-        body=(
-            "1. Peça depois que o cliente recebeu ou foi atendido e deu sinal de que gostou. Quem reclamou precisa de "
-            "solução, não de pedido de avaliação. "
-            "2. Mensagem de até três linhas: agradeça citando o que ele comprou, diga que a opinião ajuda outros clientes "
-            "e coloque um único link. Sem o link na ficha ou na conversa, peça à pessoa. "
-            "3. Não ofereça desconto ou brinde em troca de nota, não peça 'cinco estrelas' e nunca escreva avaliação "
-            "no lugar do cliente. "
-            "4. Peça uma vez e lembre no máximo uma. "
-            "5. Para responder avaliações: agradeça a boa citando algo dela; na ruim, reconheça, não exponha dados do "
-            "cliente e chame para resolver em particular."
-        ),
+        body=playbook("pedir-avaliacao"),
         cues=(
             r"\b(pedir|pede|peca|pedindo|solicitar|responder|responde) (a |as |uma |por )?(avaliac\w+|depoiment\w+)\b",
             r"\bavaliac\w+ (no|do) google\b",
@@ -185,18 +134,7 @@ LIBRARY: tuple[SkillPack, ...] = (
         id="preco-e-fechamento", label="Responder preço e fechar", group="atendimento", sourced=True,
         when="cliente perguntou preço",
         description="Responder preço com clareza e levar a conversa até o próximo passo da compra.",
-        body=(
-            "1. Responda o preço logo, sem esconder nem pedir para chamar no privado. Use só valores da ficha da empresa ou "
-            "da conversa. Sem o valor, diga que vai confirmar e pergunte à pessoa. "
-            "2. Junte em uma frase o que está incluído e, se houver, a forma de pagamento. "
-            "3. Se o preço depende de algo, dê a faixa que a ficha traz e faça uma pergunta que resolva a dúvida. "
-            "4. Feche com um próximo passo pequeno: qual tamanho ou cor, retirar ou receber, qual período é melhor. "
-            "Uma pergunta por mensagem. "
-            "5. Cliente disse sim: confirme item, valor, entrega ou horário e pagamento em uma linha e siga o fluxo de "
-            "autorização para registrar ou enviar. Não prometa estoque, prazo ou desconto que você não conferiu, e não "
-            "crie pressão falsa como 'últimas unidades'."
-            + SOURCED_RULE
-        ),
+        body=playbook("preco-e-fechamento"),
         cues=(
             r"\bquanto (custa|e|fica|sai|ta|esta|cobra\w*)\b", r"\b(qual|quais) (e |o |os |sao )*(preco|valor)(es|s)?\b",
             r"\b(o|perguntou|pergunta|sobre|saber) (o |do |de )?preco\b", r"\bfech(ar|a|o) (a venda|o pedido|negocio|a compra)\b",

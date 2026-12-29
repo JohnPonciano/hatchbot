@@ -2,17 +2,12 @@ import { Copy, KeyRound, Link2, ShieldCheck, UserPlus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
+import { eventLabel } from './auditLabels'
 import { CompanyCards } from './CompanyCards'
 import type { InviteDetails, User, WorkspaceInfo, WorkspaceRole } from './api'
 
 const roles: Record<WorkspaceRole, string> = { admin: 'Administrador', member: 'Membro' }
 const inviteStatus = { pending: 'Pendente', accepted: 'Aceito', revoked: 'Cancelado', expired: 'Expirado' }
-const actions: Record<string, string> = {
-  workspace_created: 'Criou a empresa', 'company.profile': 'Editou a ficha', 'company.profile_deleted': 'Apagou uma ficha', invite_created: 'Gerou convite', invite_revoked: 'Cancelou convite',
-  invite_accepted: 'Aceitou convite', member_disabled: 'Suspendeu acesso', member_enabled: 'Reativou acesso',
-  external_ai_enabled: 'Liberou IA externa', external_ai_disabled: 'Bloqueou IA externa',
-  member_temporary_password: 'Gerou senha temporária',
-}
 const dateTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 const number = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 })
 const format = (value: string) => dateTime.format(new Date(value))
@@ -216,7 +211,7 @@ export function WorkspaceAdmin({ user, openPlans, onExpired }: { user: User; ope
       {user.platform_admin && <><h2 className="section-title">Atividade administrativa</h2>
       {workspace.audit.length === 0 ? <p className="muted section-empty">As mudanças da empresa aparecem aqui.</p>
         : <ul className="item-list">{workspace.audit.map(item => <li key={item.id} className="list-item">
-          <div className="item-body"><h2>{actions[item.action] ?? item.action}</h2>
+          <div className="item-body"><h2 title={item.action}>{eventLabel(item.action)}</h2>
             <p>{item.subject} · {item.actor ?? 'Operação do servidor'} · {format(item.created_at)}</p></div>
         </li>)}</ul>}</>}
     </>}

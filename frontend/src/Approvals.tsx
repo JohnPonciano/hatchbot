@@ -5,6 +5,7 @@ import { approvalsApi } from './approvalsApi'
 import type { ApprovalDecision, ApprovalItem, ApprovalPage } from './approvalsApi'
 import { loginUrl } from './pluginApps'
 import { labelOf } from './readable'
+import { Sends } from './Sends'
 import { ToolArguments } from './ToolData'
 import './approvals.css'
 
@@ -75,6 +76,7 @@ export function ApprovalsView({ queue, focus, refresh, openBot, practise }: {
       : <ul className="approval-list">{sorted.map(item => <Item key={item.id} item={item} focused={item.id === focused}
         openBot={openBot} onSettled={text => settled(item, text)} />)}</ul>}
     {cursor && <button className="secondary" onClick={() => void loadMore(cursor)}>Ver mais</button>}
+    <Sends key={done.length} />
   </section>
 }
 

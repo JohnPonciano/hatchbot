@@ -24,6 +24,9 @@ Os testes automáticos usam uma página falsa. Este roteiro confere o que só um
 | 8 | Aprove e toque em **Assumir controle** na mesma hora | Se ainda não saiu, espera você devolver |
 | 9 | Desconecte o aparelho pelo celular e peça outra mensagem | Pede o QR code |
 | 10 | Peça uma mensagem com a internet do celular desligada | Confirma normalmente ou diz que não foi entregue. Nunca envia duas |
+| 11 | Edite o texto no cartão e aprove | Chega o texto editado, e o registro mostra o mesmo texto |
+| 12 | Aprove e desconecte o aparelho antes de sair | "Não enviada" com o motivo. Ao reconectar, pede nova aprovação e não chega em dobro |
+| 13 | Abra Aprovações → Mensagens a clientes | Cada envio com quem aprovou, texto, pessoa, hora e resultado |
 
 ## Anote
 

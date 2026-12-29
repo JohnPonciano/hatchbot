@@ -10,8 +10,8 @@ from fastapi import APIRouter, Cookie, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import Field, SecretStr
 
-from . import access, mcp, mcp_catalog, mcp_oauth
-from .api import DB, CurrentUser, Payload, SessionToken, User, mcp_failure, public_base, require_user
+from . import access, manifest, mcp, mcp_catalog, mcp_oauth
+from .api import DB, CurrentUser, Payload, SessionToken, User, WorkspaceAdmin, mcp_failure, public_base, require_user
 from .integrations import IntegrationOwner
 from .providers import ProviderError
 from .sessions import SESSION_COOKIE
@@ -58,6 +58,27 @@ class Enabled(Payload):
 def apps(conn: DB, user: CurrentUser) -> list[dict]:
     with conn.transaction():
         return mcp_catalog.listing(conn, owner_of(user))
+
+
+@router.get("/manifests")
+def manifests(conn: DB, user: CurrentUser) -> list[dict]:
+    """O que cada integração lê, altera e custa, e quanto do limite de hoje já foi."""
+    with conn.transaction():
+        return manifest.listing(conn, owner_of(user))
+
+
+class Daily(Payload):
+    daily: int = Field(ge=0, le=10000)
+
+
+@router.post("/manifests/{tool}/daily", status_code=204)
+def set_daily(tool: str, payload: Daily, conn: DB, user: WorkspaceAdmin) -> Response:
+    try:
+        with conn.transaction():
+            manifest.set_daily(conn, owner_of(user), tool, payload.daily)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return Response(status_code=204)
 
 
 @router.get("/client.json")

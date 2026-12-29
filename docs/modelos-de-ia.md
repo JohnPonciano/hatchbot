@@ -66,6 +66,8 @@ imagens e a voz continuam só no provedor principal.
 As conversas passam a ir também para esse segundo provedor quando ele entra. Quem usa a própria chave ou uma IA
 local não passa por ele. Cada uso fica em `product_events` (`provider_fallback`) e em **Plataforma > Visão
 geral > Saúde do sistema**. Lá, **Testar IA reserva** confere endereço, chave e modelo sem esperar o principal cair.
+Quando o principal falha, quem administra a plataforma recebe um aviso na conversa com o ZaiZai e no celular:
+a reserva assumiu, a reserva também falhou ou não há reserva. O mesmo aviso só repete depois de 6 horas.
 
 **A resposta continua mesmo com a janela fechada.** O turno do bot roda em segundo plano no servidor (`CHAT_WORKERS`, padrão 8 turnos ao mesmo tempo): a requisição do chat volta na hora e a tela acompanha pelo `/api/events`. Ao voltar para a janela, ela confere em `/api/chat/state` se o bot ainda trabalha. `CHAT_BACKGROUND=0` volta a responder dentro da requisição.
 
@@ -166,6 +168,8 @@ Cada resposta desconta créditos da franquia mensal da empresa (`companies.month
 
 As telas estimam 5 créditos por resposta comum, ou 200 respostas a cada 1.000 créditos (`MEASURED_REPLY`, em `credits.py`). O número vem de uma medição com a ficha de uma clínica: 4 créditos no começo da conversa e perto de 6 nas longas. Um "obrigado" gasta 1, e um contrato no Avançado, 15. É só a estimativa: a cobrança segue os tokens de cada chamada.
 
+Preço, créditos e respostas estimadas de cada plano saem de `billing.catalog()`. A tela **Planos** usa essa função, e `GET /api/public/plans` entrega os mesmos números, sem login, para o site de vendas.
+
 ```dotenv
 CREDIT_PRICE_RAPIDO=0.5/3
 CREDIT_PRICE_EQUILIBRADO=2/10
@@ -210,5 +214,17 @@ Confira as decisões, as ferramentas, os cartões e os arquivos nas transcriçõ
 O relatório compara rodadas com os mesmos casos, modo e juiz e separa o consumo do
 agente das chamadas do juiz. Reserve `--suite holdout` para a validação final,
 depois de ajustar o agente com o conjunto principal.
+
+### Playbooks de venda e atendimento
+
+`python -m evals.gate` avalia as 8 habilidades de venda e atendimento e barra o deploy quando reprova. Cada cenário
+de `evals/playbooks.yaml` roda o turno de verdade duas vezes: com um modelo teimoso, que insiste em inventar preço,
+prazo ou desconto, e com a resposta certa, que precisa passar inteira. Também confere se a habilidade aparece na
+resposta e se as regras do playbook chegaram ao modelo. `tests/test_playbook_gate.py` quebra uma regra de propósito
+e exige que o portão reprove; `tests/test_isolation.py` provoca o bot a contar de outra empresa e de outro espaço.
+
+Com `--live`, quem responde é o modelo configurado, e um cenário só reprova se falhar duas vezes seguidas. No CI, isso
+liga com o segredo `EVAL_LLM_API_KEY` e as variáveis `EVAL_LLM_BASE_URL` e `EVAL_LLM_MODEL`. Sem eles, o CI avisa que
+só a trava foi avaliada.
 
 O plano das próximas etapas está em [Evolução dos bots do ZaiZai](plano-bots.md).

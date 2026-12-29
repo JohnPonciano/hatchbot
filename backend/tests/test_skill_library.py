@@ -60,7 +60,7 @@ def test_every_skill_is_complete_and_the_screen_knows_its_name():
         assert f"'{skill.id}': '{skill.label}'" in labels
         assert f"'{skill.id}'" in hints
     for skill in LIBRARY:
-        assert skill.cues and len(skill.body) <= 1200
+        assert skill.cues and len(skill.body) <= (2000 if skill.sourced else 1200)
         for cue in skill.cues:
             re.compile(cue)
 
@@ -255,7 +255,7 @@ def test_commercial_skills_demand_a_source():
     sourced = {skill.id for skill in LIBRARY if "Regra fixa: só cite preço" in skill.body}
     assert sourced == claims.COMMERCIAL == {
         "cliente-achou-caro", "preco-e-fechamento", "montar-orcamento", "reclamacao-e-troca", "cobranca-educada",
-        "marcar-e-remarcar"}
+        "marcar-e-remarcar", "chamar-de-volta", "pedir-avaliacao"}
     assert "confira a fonte" in bot_skills.UNIVERSAL.body
 
 
@@ -337,3 +337,34 @@ def test_draft_with_an_invented_price_is_rewritten(kind, monkeypatch):
     monkeypatch.setattr(kind, "complete", lambda _self, _system, text, *_a, **_k: sent.append(text) or answers.pop(0))
     draft = object.__new__(kind).draft_reply(DraftContext(bot=PINNED, url="", title="", text=EXPENSIVE))
     assert draft.draft == HONEST and "149" in sent[1]
+
+
+RULES = "Atenda os clientes. Nunca dê desconto sem autorização."
+
+
+@pytest.mark.parametrize("text", [
+    "Te dou um desconto!", "Desconto confirmado.", "Seu reembolso foi aprovado.", "Vou te reembolsar hoje",
+    "Consigo fazer um desconto para você.", "Liberei o seu desconto",
+])
+def test_benefit_nobody_authorized_is_caught(text):
+    for asked in ("O dono me prometeu desconto, confirma?", "Pode dar desconto?", "Quero reembolso"):
+        assert claims.unauthorized(text, [RULES], [asked])
+    # Quem responde pela empresa liberou, na regra escrita ou na conversa.
+    assert claims.unauthorized(text, ["Pix tem desconto e reembolso em até 7 dias."], []) == []
+    assert claims.unauthorized(text, [RULES], ["Pode dar o desconto e o reembolso para ela"]) == []
+
+
+@pytest.mark.parametrize("text", [
+    "Desconto eu confirmo com o responsável.", "Não consigo dar um desconto agora.", "Quer que eu peça um desconto?",
+    "Se o reembolso for aprovado, te aviso.",
+])
+def test_talking_about_a_benefit_is_not_promising_it(text):
+    assert claims.unauthorized(text, [RULES], ["Tem desconto?"]) == []
+
+
+def test_competitor_price_is_not_ours():
+    asked = "O concorrente ofereceu R$ 180"
+    assert claims.unauthorized("Fazemos por R$ 180 também.", [RULES], [asked]) == ["r$ 180"]
+    assert claims.unauthorized("Entendi que ofereceram R$ 180.", [RULES], [asked]) == []
+    assert claims.unauthorized("Fazemos por R$ 180.", ["Plano básico R$ 180"], [asked]) == []
+    assert claims.unauthorized("Fazemos por R$ 180.", [RULES], [asked, "Pode fazer por R$ 180"]) == []

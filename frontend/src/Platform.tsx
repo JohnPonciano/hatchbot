@@ -13,7 +13,8 @@ import { CompanyDrawer } from './PlatformCompany'
 import { ErrorsView } from './PlatformErrors'
 import { PlatformOrdersView } from './PlatformOrders'
 import { PlatformOverviewView } from './PlatformOverview'
-import { actions, ago, ApprovedNotice, billingLabel, day, downloadCsv, number, when } from './PlatformShared'
+import { eventLabel } from './auditLabels'
+import { ago, ApprovedNotice, billingLabel, day, downloadCsv, number, when } from './PlatformShared'
 import type { Run } from './PlatformShared'
 
 type Tab = 'overview' | 'orders' | 'signups' | 'companies' | 'users' | 'errors' | 'announcements' | 'audit' | 'settings'
@@ -382,7 +383,7 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
       {!models ? <p className="loading" role="status">Carregando modelos…</p> : <>
         <p>Lista montada a partir das APIs configuradas no servidor. Vazio volta ao valor do
           ambiente. Os níveis de chat valem para quem usa a IA do servidor (sem chave própria em Integrações).</p>
-        <form className="platform-inline-form" onSubmit={saveModels}>
+        <form className="platform-inline-form platform-fields" onSubmit={saveModels}>
           <label>Provedor do chat<select value={form.chat_provider}
             onChange={event => setForm(f => ({ ...f, chat_provider: event.target.value }))}>
             <option value="server">Servidor (LLM atual)</option>
@@ -412,7 +413,7 @@ function DefaultAgentSetting({ run, fail }: { run: Run; fail: (failure: unknown)
       {!settings ? <p className="loading" role="status">Carregando configurações…</p> : <>
         <p>Vazio volta ao valor do ambiente do servidor. Chaves e senhas continuam só no
           ambiente — aqui ficam apenas escolhas e limites.</p>
-        <form className="platform-inline-form" onSubmit={saveControls}>
+        <form className="platform-inline-form platform-fields" onSubmit={saveControls}>
           {triSelect('Pedido de acesso pelo site', 'signup_requests', `Agora: ${settings.features.signup_requests.value ? 'ligado' : 'desligado'}`)}
           {triSelect('Cadastro automático por e-mail', 'registration', `Agora: ${settings.features.registration.value ? 'ligado' : 'desligado'}`)}
           <label>Provedor de e-mail<select value={controls.email_provider}
@@ -619,13 +620,13 @@ export function PlatformView({ user, onExpired }: { user: User; onExpired: () =>
         </select>
         {events && events.length > 0 && <button className="text-button" onClick={() => downloadCsv('registro',
           ['Quando', 'Quem', 'Ação', 'Empresa', 'Detalhe'],
-          events.map(row => [when.format(new Date(row.created_at)), row.actor, actions[row.action] ?? row.action, row.company, row.subject]))}>
+          events.map(row => [when.format(new Date(row.created_at)), row.actor, eventLabel(row.action), row.company, row.subject]))}>
           <Download size={15} /> Exportar CSV</button>}
       </div>
       {!events ? <p className="loading" role="status">Carregando registro…</p>
         : events.length === 0 ? <p className="usage-empty">Nenhuma ação encontrada.</p>
           : <ul className="item-list platform-audit">{events.map(event => <li key={event.id} className="list-item">
-            <div><strong>{actions[event.action] ?? event.action}</strong><small>{event.subject}{event.company && !event.subject.includes(event.company) ? ` · ${event.company}` : ''}</small></div>
+            <div><strong title={event.action}>{eventLabel(event.action)}</strong><small>{event.subject}{event.company && !event.subject.includes(event.company) ? ` · ${event.company}` : ''}</small></div>
             <small>{event.actor} · {when.format(new Date(event.created_at))}{event.initiator_kind && event.initiator_kind !== 'person' ? ` · por ${initiatorNames[event.initiator_kind] ?? event.initiator_kind}` : ''}</small>
           </li>)}</ul>}
     </>}

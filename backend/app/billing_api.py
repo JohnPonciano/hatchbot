@@ -50,6 +50,15 @@ def cancel_plan(conn: DB, user: WorkspaceAdmin) -> dict:
         return billing.view(conn, user.company_id)
 
 
+@router.get("/public/plans")
+def public_plans(conn: DB, response: Response) -> dict:
+    """Preço, créditos e respostas de cada plano, para o site mostrar a mesma conta do app."""
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Cache-Control"] = "public, max-age=300"
+    with conn.transaction():
+        return billing.catalog()
+
+
 @router.post("/credits/packs", status_code=201)
 def buy_credit_pack(payload: PackInput, conn: DB, user: WorkspaceAdmin) -> dict:
     """Pacote pré-pago de excedente. Na demonstração já entra pago; em produção fica pendente

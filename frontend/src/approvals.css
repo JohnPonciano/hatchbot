@@ -19,3 +19,11 @@
   .approval-actions .primary { flex: 1 1 100%; justify-content: center; min-height: 50px; }
   .approval-actions .secondary { flex: 1; justify-content: center; min-height: 48px; }
 }
+.sends ul { display: grid; gap: 8px; margin: 10px 0 18px; padding: 0; list-style: none; }
+.sends details { padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 14px; }
+.sends summary { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; list-style: none; }
+.sends summary::-webkit-details-marker { display: none; }
+.sends summary span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.sends summary small { color: var(--muted); font-size: .82rem; }
+.sends summary svg { flex: none; color: #6ee7b7; }
+.sends :is(.failed, .uncertain) summary svg { color: #fbbf24; }

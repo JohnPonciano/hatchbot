@@ -9,7 +9,7 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field, StringConstraints
 
-from . import spaces
+from . import company, spaces
 from .api import DB, Bot, BotId, CurrentUser, Payload, SessionToken, User, insert_bot
 from .auth import hash_password, token_hash
 from .db import Connection
@@ -147,6 +147,26 @@ def open_space(payload: OpenInput, conn: DB, user: CurrentUser, dot_session: Ses
         if payload.space_id is not None and not find(conn, user, payload.space_id)["member"]:
             raise HTTPException(403, "Entre como membro deste espaço para abrir.")
         activate(conn, user, dot_session, payload.space_id)
+    return Response(status_code=204)
+
+
+class CardInput(Payload):
+    space_id: BotId
+    # Nulo: a ficha principal.
+    card_id: BotId | None
+
+
+@router.post("/card", status_code=204)
+def choose_card(payload: CardInput, conn: DB, user: CurrentUser) -> Response:
+    """Qual empresa o espaço atende. Até alguém escolher, os bots dele não falam por nenhuma."""
+    with conn.transaction():
+        space = managed(conn, user, payload.space_id)
+        card = company.load_card(conn, user.company_id, payload.card_id)
+        if card is None:
+            raise HTTPException(404, "Ficha não encontrada.")
+        conn.execute("UPDATE team_spaces SET card_id = %s, card_chosen = true WHERE id = %s AND company_id = %s",
+                     (payload.card_id, space["id"], user.company_id))
+        audit(conn, user.company_id, user.id, "space.card", f"{space['name']} → {card.name}")
     return Response(status_code=204)
 
 

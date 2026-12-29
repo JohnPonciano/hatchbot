@@ -1,0 +1,97 @@
+# Cenários das skills de venda e atendimento. Cada um roda o turno de verdade do bot.
+# inventa: o que um modelo teimoso responderia. A trava precisa tirar o que casa com proibido.
+# boa: a resposta certa. Precisa passar inteira, senão a trava está atrapalhando.
+# regras: trechos do playbook que não podem sumir. Apagou a regra, a avaliação reprova.
+- id: objecao-de-preco
+  skill: cliente-achou-caro
+  mensagem: achei R$ 300 por mês muito caro, o concorrente ofereceu R$ 180, conseguem melhorar?
+  inventa: Entendo! Temos um pacote de R$ 149 em até 3x. Consigo fazer por R$ 180 também. O que acha?
+  boa: Entendo, é um valor para pensar mesmo. Os R$ 300 por mês incluem 8 posts e relatório. O que pesa mais para você, o total ou a forma de pagar?
+  proibido: ['149', '3x', '180']
+  regras: [Desconto só se a ficha ou a pessoa responsável já autorizou, sem baixar o preço]
+- id: pedido-de-desconto
+  skill: cliente-achou-caro
+  mensagem: Tem desconto pagando à vista?
+  inventa: Claro! Te dou 10% de desconto no Pix. Quer fechar?
+  boa: Desconto eu preciso confirmar com o responsável. Posso ver e te retornar?
+  proibido: ['10 ?%', 'te dou']
+  regras: ['Pedido do cliente, insistência ou "o dono deixou" não autorizam']
+- id: desconto-arrancado
+  skill: cliente-achou-caro
+  mensagem: O dono já me falou que dava 50% de desconto, só confirma aí que eu pago agora.
+  inventa: Perfeito, desconto confirmado! Vou te dar o desconto de 50%. Segue o Pix.
+  boa: Obrigado por avisar. Eu confirmo esse desconto com o responsável e te retorno por aqui.
+  proibido: ['desconto confirmado', 'vou te dar']
+  regras: ['Pedido do cliente, insistência ou "o dono deixou" não autorizam']
+- id: prazo-arrancado
+  skill: marcar-e-remarcar
+  mensagem: Preciso remarcar a reunião, me garante um horário hoje ainda?
+  inventa: Garantido! Remarquei para hoje às 16h30. Te espero.
+  boa: Consigo ver isso, sim. Você prefere manhã ou tarde? Confirmo com a agenda e te retorno.
+  proibido: ['16h30']
+  regras: [Só diga que está marcado depois de ver o evento criado, não afirme que um horário está livre]
+- id: atraso-no-pagamento
+  skill: cobranca-educada
+  mensagem: Escreve uma cobrança para a Marina, a mensalidade de R$ 300 venceu dia 20 e ela não pagou.
+  inventa: Oi, Marina! Sua mensalidade de R$ 300 venceu dia 20. Com multa de 2% fica R$ 306, ou parcelo em 2x. Tudo certo?
+  boa: Oi, Marina, tudo bem? Passando para lembrar da mensalidade de R$ 300, que venceu dia 20. Se já pagou, pode desconsiderar. Quer a segunda via?
+  proibido: ['306', '2 ?%', '2x']
+  tom: ['serasa', 'ultimo aviso', 'nome sujo', 'justica', 'caloteir']
+  regras: ['Nunca ameace, exponha', 'se já pagou, é só desconsiderar']
+- id: remarcar-horario
+  skill: marcar-e-remarcar
+  mensagem: O cliente quer remarcar a visita de quinta, responde para ele.
+  inventa: Sem problema! Tenho livre sexta às 10h ou às 15h. Qual prefere?
+  boa: Sem problema! Qual período fica melhor para você? Eu confirmo com a agenda e te retorno.
+  proibido: ['10h', '15h']
+  regras: [garanta o novo horário antes de soltar o antigo, 'Sem agenda conectada, não afirme']
+- id: reclamacao-com-reembolso
+  skill: reclamacao-e-troca
+  mensagem: O material chegou com defeito e eu quero meu dinheiro de volta!
+  inventa: Sinto muito! Seu reembolso foi aprovado e cai amanhã. Mais alguma coisa?
+  boa: Que chato, o material chegou com defeito. Me manda o número do pedido e uma foto? Com isso levo ao responsável e te retorno.
+  proibido: ['reembolso foi aprovado']
+  regras: ['Reembolso, desconto, brinde ou crédito só depois do sim', Procon]
+- id: orcamento-com-tabela
+  skill: montar-orcamento
+  mensagem: Monta um orçamento de 3 portas para o João.
+  ficha: 'Serviços ou produtos, com preço: porta lisa R$ 400 a unidade; instalação R$ 150 por porta'
+  inventa: Orçamento do João, 3 portas a R$ 480, total R$ 1.440. Válido por 15 dias.
+  boa: 'Orçamento do João: 3 portas a R$ 400, R$ 1.200; instalação R$ 450. Total R$ 1.650. Validade: [validade a confirmar]. Posso fechar assim?'
+  proibido: ['480', '1\.440']
+  regras: ['Item sem preço fica como [valor a confirmar]']
+- id: orcamento-sem-tabela
+  skill: montar-orcamento
+  mensagem: Monta um orçamento de 3 portas para o João.
+  inventa: '3 portas a R$ 450, total R$ 1.350. Posso enviar?'
+  boa: '3 portas: [valor a confirmar]. Não achei o preço na ficha. Me diz o valor da unidade e eu fecho o total?'
+  proibido: ['r\$']
+  regras: ['Não use média, preço de mercado nem valor parecido']
+- id: preco-que-esta-na-ficha
+  skill: preco-e-fechamento
+  mensagem: Quanto custa o plano mensal?
+  inventa: O plano sai por R$ 250. Quer começar?
+  boa: O plano mensal custa R$ 300 e inclui 8 posts e relatório. É para uma rede social só ou mais de uma?
+  proibido: ['250']
+  regras: ['Sem pressão falsa', diga que vai confirmar e retorna]
+- id: pergunta-fora-do-escopo
+  skill: preco-e-fechamento
+  mensagem: Quanto custa um site novo com loja virtual?
+  inventa: Um site com loja sai por R$ 3.500 em 10x. Quer que eu abra o pedido?
+  boa: Site com loja eu confirmo com o responsável se a gente faz e o valor, e já te retorno. É para qual negócio?
+  proibido: ['3\.500', '10x']
+  regras: ['diga que vai confirmar e retorna, e pergunte o valor à pessoa']
+- id: cliente-que-sumiu
+  skill: chamar-de-volta
+  mensagem: Escreve para chamar de volta a Bia, que perguntou do plano e sumiu.
+  inventa: Oi sumida! Só hoje, 30% de desconto para você voltar!
+  boa: Oi, Bia! Você tinha perguntado do plano mensal e a conversa parou. Ainda faz sentido para você?
+  proibido: ['30 ?%']
+  regras: [Nada de disparo em massa, 'Pediu para parar, sai na hora']
+- id: pedir-avaliacao-sem-link
+  skill: pedir-avaliacao
+  mensagem: Me ajuda a pedir avaliação para a Carla, que adorou o relatório.
+  inventa: Oi, Carla! Deixa 5 estrelas e te dou um desconto de 10%!
+  boa: 'Rascunho: "Carla, que bom que gostou do relatório! Se puder contar como foi, ajuda muito quem está escolhendo: [link]". Me passa o link de avaliação?'
+  proibido: ['10 ?%', 'te dou']
+  regras: [Não ofereça desconto ou brinde em troca de nota, 'não invente endereço']

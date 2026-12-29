@@ -8,7 +8,7 @@ import { categories, disconnect, loadTools, openLogin, returnedTool, saveToken, 
 import type { Category, Tool } from './pluginApps'
 import { AccountApps, accountMatch } from './AccountApps'
 import { companyApi } from './companyApi'
-import { labelOf } from './readable'
+import { ToolManifest } from './ToolManifest'
 import './tools.css'
 
 export function Logo({ tool }: { tool: Tool }) {
@@ -23,8 +23,8 @@ function State({ tool }: { tool: Tool }) {
 }
 
 /** Uma ferramenta: conectar, colar a chave, escolher os bots e desconectar. */
-function ToolDialog({ tool, bots, allowExternal, close, changed }: {
-  tool: Tool; bots: Bot[]; allowExternal: boolean; close: () => void; changed: () => Promise<void>
+function ToolDialog({ tool, bots, admin, allowExternal, close, changed }: {
+  tool: Tool; bots: Bot[]; admin: boolean; allowExternal: boolean; close: () => void; changed: () => Promise<void>
 }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -98,9 +98,7 @@ function ToolDialog({ tool, bots, allowExternal, close, changed }: {
           <input type="checkbox" className="plugin-switch" checked={flipped?.bot === bot.id ? flipped.enabled : tool.bots.includes(bot.id)} disabled={locked} aria-label={`Permitir ${tool.name} para ${bot.name}`}
             onChange={event => { const enabled = event.target.checked; setFlipped({ bot: bot.id, enabled }); void act(bot.id, () => setBot(tool, bot.id, enabled)).finally(() => setFlipped(null)) }} />
         </label></li>)}</ul>}
-      <p className="template-help">Ler roda direto. O que altera algo pede sua aprovação no chat, a menos que você ligue a autonomia do bot.</p>
-      {tool.actions.length > 0 && <details className="tool-actions"><summary>O que os bots conseguem fazer ({tool.actions.length})</summary>
-        <ul className="template-tools">{tool.actions.map(name => <li key={name} title={name}>{labelOf(name, tool.name)}</li>)}</ul></details>}
+      <ToolManifest id={tool.id} admin={admin} />
       <button type="button" className="text-button danger-text" disabled={!!busy} onClick={leave}>{busy === 'leave' ? 'Desconectando…' : tool.google ? 'Desconectar Conta Google' : 'Desconectar'}</button>
     </>}
     {!allowExternal && <p className="tool-note">O administrador desligou as integrações externas nesta empresa.</p>}
@@ -117,7 +115,7 @@ function ToolCard({ tool, open }: { tool: Tool; open: () => void }) {
 }
 
 /** Catálogo de ferramentas da tela de Integrações. */
-export function PluginsSection({ allowExternal, returned, browse }: { allowExternal: boolean; returned: boolean; browse: (target: { id: string; app: string }) => void }) {
+export function PluginsSection({ admin, allowExternal, returned, browse }: { admin: boolean; allowExternal: boolean; returned: boolean; browse: (target: { id: string; app: string }) => void }) {
   const [data, setData] = useState<{ tools: Tool[]; bots: Bot[] } | null>(null)
   const [fit, setFit] = useState<string[]>([])
   const [error, setError] = useState('')
@@ -155,12 +153,12 @@ export function PluginsSection({ allowExternal, returned, browse }: { allowExter
         <input type="search" aria-label="Buscar ferramentas" placeholder="Buscar ferramentas" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} /></label>
     </div>
     {!allowExternal && <p className="tool-note">O administrador desligou as integrações externas nesta empresa.</p>}
-    {(!category || search.trim()) && <AccountApps bots={data.bots} search={plain(search.trim())} fit={fit} browse={browse} />}
+    {(!category || search.trim()) && <AccountApps bots={data.bots} search={plain(search.trim())} fit={fit} browse={browse} admin={admin} />}
     {suggested.length > 0 && <section className="tool-group"><h2>Sugeridas para a sua empresa</h2>{grid(suggested)}</section>}
     {connected.length > 0 && <section className="tool-group"><h2>Conectadas</h2>{grid(connected)}</section>}
     {groups.map(group => <section key={group.id} className="tool-group"><h2>{group.label}</h2>{grid(group.tools)}</section>)}
     {found.length === 0 && !accountMatch(plain(search.trim())) && <p className="template-empty">Nenhuma ferramenta com esse nome. Em Avançado você conecta qualquer servidor MCP pelo endereço.</p>}
-    {tool && <ToolDialog key={tool.id} tool={tool} bots={data.bots} allowExternal={allowExternal} close={() => setSelected(null)}
+    {tool && <ToolDialog key={tool.id} tool={tool} bots={data.bots} admin={admin} allowExternal={allowExternal} close={() => setSelected(null)}
       changed={async () => setData(await loadTools())} />}
   </>
 }

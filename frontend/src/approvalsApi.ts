@@ -25,9 +25,16 @@ export interface ApprovalItem {
   created_at: string
 }
 export interface ApprovalPage { total: number; items: ApprovalItem[]; next_cursor: string | null }
+export interface Send {
+  id: string; bot_name: string; space: string | null; recipient: string; body: string
+  status: 'queued' | 'sending' | 'sent' | 'unconfirmed' | 'uncertain' | 'failed'
+  reason: string | null; approved_by: string | null; created_at: string; updated_at: string
+}
 export type ApprovalDecision = 'approve' | 'edit' | 'reject'
 
 export const approvalsApi = {
+  sends: (cursor?: string) =>
+    request<{ items: Send[]; next_cursor: string | null }>(`/approvals/inbox/sends${cursor ? `?cursor=${cursor}` : ''}`),
   list: (cursor?: string, signal?: AbortSignal) =>
     request<ApprovalPage>(`/approvals/inbox${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { signal }),
   decide: (id: string, decision: ApprovalDecision, editedBody?: string) =>

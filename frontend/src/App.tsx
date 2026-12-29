@@ -7,6 +7,7 @@ import {
 import { api, ApiError, errorMessage } from './api'
 import { MessageBoundary, PageBoundary } from './Boundary'
 import { Markdown } from './Markdown'
+import { ReplyTrace } from './ReplyTrace'
 import { ReplyText } from './ToolData'
 import { FilePreview } from './FilePreview'
 import { conversationFiles } from './FileView'
@@ -345,33 +346,25 @@ function CompanyPicker({ user, companies, error, onPick, onDismiss }: {
   </main>
 }
 
+/** Quem está no fim da conversa continua no fim quando algo muda de altura: um "Como cheguei aqui" aberto,
+ *  a barra de contexto que chega depois ou o teclado. Quem subiu para ler não é puxado de volta. */
+function keepAtEnd(content: HTMLElement | null) {
+  const box = content?.parentElement
+  if (!content || !box) return
+  let atEnd = true
+  const watch = () => { atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 60 }
+  const sizes = new ResizeObserver(() => { if (atEnd) box.scrollTop = box.scrollHeight })
+  box.addEventListener('scroll', watch, { passive: true })
+  sizes.observe(content)
+  sizes.observe(box)
+  return () => { sizes.disconnect(); box.removeEventListener('scroll', watch) }
+}
+
 /** Próximos passos que o bot sugeriu na última resposta: viram botões que mandam o texto. */
 function suggestionsOf(message: Message | undefined): string[] {
   if (!message || message.role !== 'assistant' || !message.payload || !('suggestions' in message.payload)) return []
   const items = message.payload.suggestions
   return Array.isArray(items) ? items.filter((item): item is string => typeof item === 'string').slice(0, 3) : []
-}
-
-/** Passos registrados do turno, na resposta final do agente. */
-function turnStepsOf(message: Message): [string, boolean][] {
-  if (!message.payload || !('turn_steps' in message.payload)) return []
-  const items = message.payload.turn_steps
-  if (!Array.isArray(items)) return []
-  return items
-    .filter((item): item is [string, boolean] =>
-      Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'boolean')
-    .slice(0, 50)
-}
-
-function TurnSteps({ steps }: { steps: [string, boolean][] }) {
-  return <details className="turn-steps">
-    <summary>Feito nesta resposta ({steps.length})</summary>
-    <ul>
-      {steps.map(([label, ok], index) => <li key={index} className={ok ? 'ok' : 'failed'}>
-        {ok ? <Check size={13} /> : <X size={13} />}<span>{label}</span>
-      </li>)}
-    </ul>
-  </details>
 }
 
 function gapSeparator(previous: Message | undefined, current: Message) {
@@ -756,7 +749,7 @@ function BotChat({ user, bot, team, report, onSent, browse, openCompany, openPag
     {openFile && <FilePreview file={openFile} files={conversationFiles(messages, openFile)} open={setOpenFile} close={() => setOpenFile(undefined)}
       ask={file => { setDraft(`Mude o arquivo ${file.name}: `); input.current?.focus() }} />}
     <div className="chat-scroll" ref={scroll}>
-      <div className="chat-inner">
+      <div className="chat-inner" ref={keepAtEnd}>
         {!ready ? <p className="loading">Carregando conversa…</p> : messages.length === 0
           ? <div className="welcome">
             <Creature shape={bot.shape} color={bot.color} size={88} className="bounce" mood={working ? 'working' : 'awake'} />
@@ -950,7 +943,7 @@ function BotChat({ user, bot, team, report, onSent, browse, openCompany, openPag
                   {message.payload && 'edited' in message.payload && message.payload.edited
                     && <small className="message-edited">Editada</small>}
                 </ChatMessageArticle>
-                {turnStepsOf(message).length > 0 && <TurnSteps steps={turnStepsOf(message)} />}
+                <ReplyTrace message={message} />
                 </MessageBoundary>
               </div>)}
               {stream && <div className="message-group">
@@ -1167,10 +1160,12 @@ function RailMenu({ page, unread, alerts, approvals, user, busy, openPage, openS
       {user.platform_admin && <button role="menuitem" className="rail-link"
         onClick={() => { setMenuOpen(false); localStorage.removeItem(PICKED_COMPANY); window.location.assign('/') }}>
         <Building2 size={16} /><span>Trocar de empresa</span></button>}
+      <div className="rail-menu-end">
       <hr />
       <button role="menuitem" className="rail-link" onClick={() => { setMenuOpen(false); openNews() }}><Sparkles size={16} /><span>Novidades</span></button>
       <button role="menuitem" className="rail-link" disabled={busy} onClick={() => { setMenuOpen(false); logout() }}>
         <LogOut size={16} /><span>Sair</span></button>
+      </div>
     </div>}
     {!menuOpen && user.plan_status === 'trial' && user.trial_ends_at && trialDays(user.trial_ends_at) > 0 && <button type="button" className="trial-chip" onClick={() => go('plans')}>
       Teste grátis <span>{trialLeft(user.trial_ends_at)}</span></button>}

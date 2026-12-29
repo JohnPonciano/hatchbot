@@ -10,6 +10,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from . import trace
 from .db import Connection
 from .leads import check_leads, check_summary
 
@@ -34,6 +35,7 @@ def post(
     kind: MessageKind = "text",
     payload: dict[str, Any] | None = None,
 ) -> int:
+    payload = trace.stamp(kind, payload)
     row = conn.execute(
         """INSERT INTO messages (conversation_id, role, content, bot_name, kind, payload)
            VALUES (%s, 'assistant', %s, %s, %s, %s) RETURNING id""",

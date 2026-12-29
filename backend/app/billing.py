@@ -42,6 +42,15 @@ def open_order(conn: Connection, company_id: UUID) -> dict[str, Any] | None:
            WHERE company_id = %s AND paid_at IS NULL AND cancelled_at IS NULL""", (company_id,)).fetchone()
 
 
+def catalog() -> dict[str, Any]:
+    """Os planos à venda e quanto rendem. É a única conta: app e site leem daqui."""
+    per_reply = credits.reply_cost("equilibrado")
+    return {"per_reply": per_reply, "plans": [
+        {"id": plan, "price_cents": price, **{key: enterprise.PLANS[plan][key] for key in
+         ("label", "monthly_credits", "bots", "users", "machines")},
+         "replies": int(enterprise.PLANS[plan]["monthly_credits"] / per_reply)} for plan, price in PRICES.items()]}
+
+
 def view(conn: Connection, company_id: UUID) -> dict[str, Any]:
     """A página de planos: o que está à venda, o plano de hoje e o pedido aberto."""
     company = conn.execute("SELECT plan, payment_link FROM companies WHERE id = %s", (company_id,)).fetchone()
@@ -53,12 +62,8 @@ def view(conn: Connection, company_id: UUID) -> dict[str, Any]:
     return {
         "current": {**limits, "replies": int(limits["monthly_credits"] / per_reply),
                     "for_sale": company["plan"] in PRICES},
-        "per_reply": per_reply,
+        **catalog(),
         "usage": usage(conn, company_id),
-        "plans": [{"id": plan, "price_cents": price, **{key: enterprise.PLANS[plan][key] for key in
-                   ("label", "monthly_credits", "bots", "users", "machines")},
-                   "replies": int(enterprise.PLANS[plan]["monthly_credits"] / per_reply)}
-                  for plan, price in PRICES.items()],
         "order": order and {
             "id": order["id"], "plan": order["plan"], "label": enterprise.PLANS[order["plan"]]["label"],
             "price_cents": order["price_cents"], "created_at": order["created_at"],
