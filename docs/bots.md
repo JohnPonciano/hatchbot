@@ -273,6 +273,7 @@ Peça no chat, como *"lembra a Maria do pagamento de R$ 120"*, ou use **Clientes
 - **Quando para.** O cliente respondeu, disse que pagou, pediu para parar, ou a pessoa parou. O bot confere a conversa antes de pedir o OK e de novo antes de enviar. Se não der para saber quem escreveu a última mensagem, nada sai.
 - **Pagamento.** O ZaiZai não consulta o banco. Ele sabe que o cliente pagou pela resposta dele ou pelo botão **Já pagou**.
 - **Limites.** Até 10 por dia na empresa (quem administra muda, de 0 a 30), 10 minutos entre um cliente e outro, de segunda a sábado, das 9h às 18h, e nunca o mesmo cliente duas vezes em 3 dias. São até 30 acompanhamentos ativos.
+- **Aprovou tarde.** O horário e o intervalo valem também na hora de enviar. A mensagem aprovada à noite, ou junto com outras, espera a vez dela sem pedir outro OK, e a conversa é conferida de novo antes de sair.
 - **Sem disparo em massa.** Um cliente por cartão. O mesmo texto para duas pessoas é recusado, e quem nunca conversou com a empresa não recebe nada.
 - **Pediu para parar.** Vale para todos os acompanhamentos daquele nome, mesmo depois de apagar a memória dele. Só a pessoa libera, em **Voltar a permitir**. O pedido fica guardado sem o nome, só como código.
 - **Falhas.** Três dias seguidos sem conseguir abrir a conversa param o acompanhamento, com um aviso.

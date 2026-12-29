@@ -49,6 +49,8 @@ CREATE TABLE followups (
     -- Nome exato da conversa e a última mensagem do cliente na primeira conferência: outra é resposta.
     chat text,
     baseline text,
+    -- Envio já aprovado que espera o horário ou o intervalo entre clientes. Continua valendo uma vez só.
+    deferred_send uuid REFERENCES message_sends ON DELETE SET NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );

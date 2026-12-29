@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app import customers, followups, manifest
+from app import customers, followups, manifest, sends
 from app.customer_tools import specs
 from tests.test_access import decide, drain, last_card
 from tests.test_agent import needs_database, new_bot
@@ -23,6 +23,9 @@ def workday(plus=0):
     return day + timedelta(days=1) if day.weekday() == 6 else day
 
 
+CLOCK = {}
+
+
 def chat_of(inbound="false_1", waiting=(), empty=False, **extra):
     return {"ok": True, "status": "open", "chat": "Maria Silva", "exact": True,
             "seen": {"empty": empty, "inbound": inbound, "waiting": list(waiting)}, **extra}
@@ -34,6 +37,7 @@ def follow(ana, bot, **changes):
 
 
 def tick(database, now=None):  # noqa: F811
+    CLOCK["now"] = now or workday()
     with database() as conn:
         fired = followups.run_due(conn, True, now or workday())
     drain(database)
@@ -43,7 +47,8 @@ def tick(database, now=None):  # noqa: F811
 def rewind(database):  # noqa: F811
     """Como se os dias tivessem passado: os prazos vencem e os envios ficam velhos."""
     with database() as conn, conn.transaction():
-        conn.execute("UPDATE followups SET next_at = next_at - interval '8 days', fired_at = fired_at - interval '8 days'")
+        conn.execute("UPDATE followups SET next_at = next_at - interval '8 days', fired_at = fired_at - interval '8 days',"
+                     " sent_at = sent_at - interval '8 days'")
         conn.execute("UPDATE message_sends SET created_at = created_at - interval '8 days'")
 
 
@@ -52,7 +57,9 @@ def state(ana, name="Maria Silva"):
 
 
 @pytest.fixture
-def ready(database, phone):  # noqa: F811
+def ready(database, phone, monkeypatch):  # noqa: F811
+    CLOCK["now"] = workday()
+    monkeypatch.setattr(followups, "clock", lambda: CLOCK["now"])
     phone.opens = chat_of()
     ana = login(client())
     return ana, new_bot(ana, "Cora")
@@ -168,6 +175,74 @@ def test_daily_limit_holds_after_the_approval(database, phone, ready):  # noqa: 
     decide(ana, last_card(ana, bot))
     drain(database)
     assert phone.sent == [] and "limite de acompanhamentos" in said(ana, bot) and state(ana)["attempts"] == 0
+
+
+def approve_late(database, ana, bot, now):  # noqa: F811
+    CLOCK["now"] = now
+    decide(ana, last_card(ana, bot))
+    drain(database)
+
+
+def sweep(database):  # noqa: F811
+    with database() as conn, conn.transaction():
+        conn.execute("UPDATE message_sends SET updated_at = updated_at - interval '1 hour'")
+    with database() as conn:
+        sends.sweep(conn, 1e12)
+
+
+def test_late_approval_waits_for_the_hours_and_is_used_once(database, phone, ready):  # noqa: F811
+    ana, bot = ready
+    follow(ana, bot, texts=[FIRST])
+    tick(database)
+    approve_late(database, ana, bot, workday().replace(hour=20))
+    sweep(database)
+    assert phone.sent == [] and "aprovação continua valendo" in said(ana, bot) and state(ana)["attempts"] == 0
+    # No horário, sai o texto aprovado, sem pedir de novo e com o nome de quem aprovou.
+    assert tick(database, workday(1)) and phone.sent == [("Maria Silva", FIRST)]
+    log = ana.get("/api/approvals/inbox/sends").json()["items"]
+    assert [(item["status"], item["approved_by"]) for item in log] == [("sent", "Ana")] and state(ana)["status"] == "done"
+
+
+def test_waiting_approval_dies_with_the_followup_or_the_answer(database, phone, ready):  # noqa: F811
+    ana, bot = ready
+    for ends in ("stop", "answer"):
+        phone.opens = chat_of()
+        follow(ana, bot, texts=[f"{FIRST} {ends}"])
+        tick(database)
+        approve_late(database, ana, bot, workday().replace(hour=20))
+        if ends == "stop":
+            ana.post(f"/api/followups/{state(ana)['id']}/stop", json={"reason": "paid"})
+        else:
+            phone.opens = chat_of("false_9", ["oi"])
+            tick(database, workday(1))
+        assert phone.sent == [] and ana.get("/api/approvals/inbox/sends").json()["items"][0]["status"] == "failed"
+        rewind(database)
+
+
+def test_approvals_accepted_together_still_go_one_at_a_time(database, phone, ready):  # noqa: F811
+    ana, bot = ready
+    other = new_bot(ana, "Rui")
+    noon = workday()
+    follow(ana, bot)
+    tick(database, noon)
+    phone.opens = {**chat_of(), "chat": "Bia Reis"}
+    follow(ana, other, customer="Bia Reis", texts=["Oi Bia, tudo certo com a pintura?"])
+    tick(database, noon + timedelta(minutes=11))
+    approve_late(database, ana, other, noon + timedelta(minutes=30))
+    phone.opens = chat_of()
+    approve_late(database, ana, bot, noon + timedelta(minutes=30))
+    assert [name for name, _ in phone.sent] == ["Bia Reis"] and "outro cliente acabou" in said(ana, bot)
+    assert not tick(database, noon + timedelta(minutes=35))
+    assert tick(database, noon + timedelta(minutes=41)) and [name for name, _ in phone.sent] == ["Bia Reis", "Maria Silva"]
+
+
+def test_crash_in_the_last_delivery_stops_without_sending_again(database, phone, ready):  # noqa: F811
+    ana, bot = ready
+    follow(ana, bot, texts=[FIRST])
+    with database() as conn, conn.transaction():
+        conn.execute("UPDATE followups SET attempts = 1")
+    assert not tick(database) and phone.sent == []
+    assert state(ana)["stop_reason"] == followups.LOST and "não reenvio" in said(ana, bot)
 
 
 def test_no_mass_sending_and_no_placeholders(database, ready):  # noqa: F811
