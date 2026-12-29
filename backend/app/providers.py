@@ -2252,8 +2252,11 @@ def prompt_json(context: BaseModel) -> str:
                       | {"agora": clock.now_text()}, ensure_ascii=False, separators=(",", ":"))
 
 
-def with_guides[T: DraftContext | TriageContext](context: T, text: str) -> T:
-    return context.model_copy(update={"skill_guides": bot_skills.guides(text, context.bot.instructions)})
+def reply_json(context: DraftContext | TriageContext) -> str:
+    """O contexto de um rascunho ou alerta, com a habilidade do que o cliente escreveu. Vale para todo provedor."""
+    text = f"{context.note}\n{context.text[-800:]}" if isinstance(context, DraftContext) else context.event.body
+    return prompt_json(context.model_copy(
+        update={"skill_guides": bot_skills.guides(text, context.bot.instructions)}))
 
 
 def alibaba(base_url: str) -> bool:
@@ -3347,13 +3350,13 @@ class ChatCompletionsProvider:
             raise ProviderError("A IA respondeu um passo de navegação inválido.") from exc
 
     def draft_reply(self, context: DraftContext) -> Draft:
-        return parse_draft(self.complete(DRAFT_PROMPT, prompt_json(with_guides(context, context.note + "\n" + context.text[-800:])), kind="draft"))
+        return parse_draft(self.complete(DRAFT_PROMPT, reply_json(context), kind="draft"))
 
     def triage(self, context: TriageContext) -> Triage:
         return parse_triage(self.complete(TRIAGE_PROMPT, prompt_json(context), kind="triage"))
 
     def alert(self, context: TriageContext) -> Alert:
-        return parse_alert(self.complete(ALERT_PROMPT, prompt_json(with_guides(context, context.event.body)), kind="alert"))
+        return parse_alert(self.complete(ALERT_PROMPT, reply_json(context), kind="alert"))
 
     def write_file(self, context: FileContext) -> FileContent:
         from .artifact_skills import design_skill

@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from app import bot_skills, chat, tool_catalog
+from app.native_providers import NativeMessagesProvider
 from app.providers import (
     BotProfile, Builtin, BuiltinResult, ChatCompletionsProvider, ChatContext, DraftContext, OpenSkill, Reply,
     TriageContext, WatchEvent, action_tools, available_actions, check_available, native_decision, parse_decision,
@@ -166,15 +167,16 @@ def test_opening_the_same_skill_twice_does_not_loop(monkeypatch):
     assert provider.seen[2].tool_results[-1].tool == "correcao"
 
 
-def test_drafts_carry_the_skill_of_what_the_customer_wrote(monkeypatch):
+@pytest.mark.parametrize("kind", [ChatCompletionsProvider, NativeMessagesProvider])
+def test_drafts_carry_the_skill_of_what_the_customer_wrote(kind, monkeypatch):
     sent = []
 
     def complete(_self, _system, text, *_args, **_kwargs):
         sent.append(text)
         return '{"summary":"s","why":"w","draft":"d"}'
 
-    monkeypatch.setattr(ChatCompletionsProvider, "complete", complete)
-    provider = object.__new__(ChatCompletionsProvider)
+    monkeypatch.setattr(kind, "complete", complete)
+    provider = object.__new__(kind)
     provider.draft_reply(DraftContext(bot=BOT, url="", title="", text="Ana: oi\nAna: nossa, tá caro"))
     provider.alert(TriageContext(bot=BOT, what="w", urgent_when="u", event=WatchEvent(
         source="gmail", body="O produto veio com defeito")))
