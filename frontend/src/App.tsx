@@ -167,15 +167,16 @@ function MemoryProposalCard({ payload, report, onChanged }: {
   return <div className={`card memory-card ${payload.status}`}>
     <div className="card-heading">
       <Brain size={16} />
-      <strong>Guardar na memória</strong>
+      <strong>{payload.replaces ? 'Corrigir a memória' : 'Guardar na memória'}</strong>
       <span className="status-pill soon">memória</span>
     </div>
-    <p className="card-summary">{payload.fact}</p>
+    {payload.replaces && <p className="card-summary memory-before">Antes: <s>{payload.replaces}</s></p>}
+    <p className="card-summary">{payload.replaces ? 'Agora: ' : ''}{payload.fact}</p>
     {payload.status === 'pending' ? <>
       <p className="mcp-warning">O agente quer lembrar disto nas próximas conversas. Só entra na memória depois do seu OK.</p>
       <div className="card-actions">
-        <button className="primary small" disabled={!!busy} onClick={() => void decide(true)}><Check size={15} /> {busy === 'approve' ? 'Guardando…' : 'Guardar'}</button>
-        <button className="secondary small" disabled={!!busy} onClick={() => void decide(false)}><X size={15} /> {busy === 'reject' ? 'Recusando…' : 'Não guardar'}</button>
+        <button className="primary small" disabled={!!busy} onClick={() => void decide(true)}><Check size={15} /> {busy === 'approve' ? 'Guardando…' : payload.replaces ? 'Trocar' : 'Guardar'}</button>
+        <button className="secondary small" disabled={!!busy} onClick={() => void decide(false)}><X size={15} /> {busy === 'reject' ? 'Recusando…' : payload.replaces ? 'Deixar como estava' : 'Não guardar'}</button>
       </div>
     </> : <small role="status" className={`memory-status ${payload.status}`}>{labels[payload.status]}</small>}
   </div>

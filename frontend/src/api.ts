@@ -378,7 +378,7 @@ export interface InstallMcpPayload {
 export interface MemoryProposalPayload {
   action: 'memory_proposal'
   memory_id: string
-  fact: string
+  fact: string; replaces?: string
   status: 'pending' | 'confirmed' | 'rejected'
 }
 

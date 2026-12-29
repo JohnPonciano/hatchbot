@@ -36,6 +36,7 @@ funcionalidade antes de usar o app. Mudou uma tela? Atualize o arquivo no mesmo 
 | Integrações | menu da conta | [Conectar ferramentas](integrations.md) |
 | Navegador do bot | conversa do bot → `Abrir navegador` | [Modo agente](agent.md) |
 | Habilidades | Marketplace → `Habilidades`; configurações do bot → `Instruções` | [Habilidades](skills.md) |
+| Memória | Chat, ao pedir para lembrar ou corrigir um fato; `Perfil` → `O que os bots lembram` | [Memória](memory.md) |
 | Perfil, Marketplace, Biblioteca, Notificações, Vigias, Uso e limites | menu da conta | sem mapa |
 | Empresa: ficha, convites e plano | menu da conta, só administrador | sem mapa |
 | Plataforma | menu da conta, só superadministrador | sem mapa |

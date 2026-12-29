@@ -150,9 +150,12 @@ def listing(conn: Connection, company_id: UUID, user_id: UUID) -> list[dict]:
 
 def remember(
     conn: Connection, company_id: UUID, user_id: UUID, saved_by: str, fact: str,
-    *, pending: bool = False, conversation_id: UUID | None = None,
+    *, pending: bool = False, conversation_id: UUID | None = None, replaces: Memory | None = None,
 ) -> tuple[str, str | None, str]:
     """Guarda o item e devolve (texto, id do item pendente ou None, fato gravado).
+
+    replaces: o item antigo que o fato novo corrige. Os dois nunca ficam valendo juntos: o antigo
+    sai na mesma transação, ou só na aprovação quando o novo nasce pendente.
 
     pending=True: o item nasce aguardando confirmação da pessoa e fica fora da
     memória que os bots leem até a revisão (review).
@@ -165,17 +168,23 @@ def remember(
             "SELECT id, content, status FROM bot_memories WHERE company_id = %s AND user_id = %s",
             (company_id, user_id),
         ).fetchall()
+        old = next((row for row in known if replaces is not None and str(row["id"]) == replaces.id), None)
         for row in known:
             if normal(row["content"]) == normal(fact):
                 if row["status"] == "pending":
                     return f"Isso já está aguardando sua confirmação: {fact}", None, fact
+                if old is not None and old["id"] != row["id"] and not pending:
+                    drop(conn, company_id, user_id, old["id"])
+                    return f"Isso já estava na memória: {fact}. Tirei o antigo: {old['content']}", None, fact
                 return f"Isso já estava na memória: {fact}", None, fact
+        if old is not None and not pending:
+            drop(conn, company_id, user_id, old["id"])
         inserted = conn.execute(
             """INSERT INTO bot_memories (company_id, user_id, saved_by, content, status,
-                   conversation_id)
-               VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
-            (company_id, user_id, saved_by[:80], fact,
-             "pending" if pending else "confirmed", conversation_id),
+                   conversation_id, replaces_id)
+               VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (company_id, user_id, saved_by[:80], fact, "pending" if pending else "confirmed",
+             conversation_id, old["id"] if old is not None and pending else None),
         ).fetchone()
         assert inserted is not None
         conn.execute(
@@ -185,8 +194,18 @@ def remember(
             (company_id, user_id, MEMORY_LIMIT),
         )
     if pending:
-        return f"Pedi para confirmar antes de guardar: {fact}", str(inserted["id"]), fact
+        asked = f"trocar {old['content']} por {fact}" if old is not None else f"guardar: {fact}"
+        return f"Pedi para confirmar antes de {asked}", str(inserted["id"]), fact
+    if old is not None:
+        return f"Troquei na memória. Antes: {old['content']}. Agora: {fact}", None, fact
     return f"Guardei na memória: {fact}", None, fact
+
+
+def drop(conn: Connection, company_id: UUID, user_id: UUID, memory_id: UUID) -> None:
+    conn.execute(
+        "DELETE FROM bot_memories WHERE id = %s AND company_id = %s AND user_id = %s",
+        (memory_id, company_id, user_id),
+    )
 
 
 def review(
@@ -198,9 +217,11 @@ def review(
             row = conn.execute(
                 """UPDATE bot_memories SET status = 'confirmed'
                    WHERE id = %s AND company_id = %s AND user_id = %s AND status = 'pending'
-                   RETURNING message_id""",
+                   RETURNING message_id, replaces_id""",
                 (memory_id, company_id, user_id),
             ).fetchone()
+            if row is not None and row["replaces_id"] is not None:
+                drop(conn, company_id, user_id, row["replaces_id"])
             return ("confirmed", row["message_id"]) if row is not None else None
         row = conn.execute(
             """DELETE FROM bot_memories

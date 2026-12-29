@@ -4764,7 +4764,7 @@ def clear_memories(conn: DB, user: CurrentUser) -> Response:
 
 
 class MemoryReview(Payload):
-    memory_id: UUID
+    memory_id: BotId
     approve: bool
 
 

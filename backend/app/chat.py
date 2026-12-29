@@ -162,7 +162,7 @@ class MemoryOutcome:
 class MemoryHooks:
     """Memória longa dos bots: a API monta, com a pessoa e a empresa da conversa."""
 
-    remember: Callable[[BotProfile | None, str], MemoryOutcome]
+    remember: Callable[[BotProfile | None, str, int | None], MemoryOutcome]
     forget: Callable[[BotProfile | None, Memory], str]
 
 
@@ -173,20 +173,18 @@ def memory_hooks(
     def name(bot: BotProfile | None) -> str:
         return HANNI_NAME if bot is None else bot.name
 
-    def remember(bot: BotProfile | None, fact: str) -> MemoryOutcome:
+    def remember(bot: BotProfile | None, fact: str, replaces: int | None = None) -> MemoryOutcome:
         # Pedido explícito da pessoa confirma na hora; o que o bot forma por conta
         # própria vira cartão de confirmação e não entra na memória antes do OK dela.
         pending = conversation_id is not None and not bot_memory.asked_to_remember(context.message)
+        old = next((item for item in context.memories if item.n == replaces), None)
         text, pending_id, stored = bot_memory.remember(
-            conn, company_id, user_id, name(bot), fact,
-            pending=pending, conversation_id=conversation_id,
-        )
+            conn, company_id, user_id, name(bot), fact, pending=pending, conversation_id=conversation_id, replaces=old)
         if pending_id is not None and conversation_id is not None:
             message_id = post(
-                conn, conversation_id, f"Posso guardar isto na memória? {stored}", name(bot),
-                "status",
+                conn, conversation_id, f"Posso {'trocar' if old else 'guardar'} isto na memória? {stored}", name(bot), "status",
                 {"action": "memory_proposal", "memory_id": pending_id,
-                 "fact": stored, "status": "pending"},
+                 "fact": stored, "status": "pending", **({"replaces": old.text} if old else {})},
             )
             with conn.transaction():
                 conn.execute(
@@ -845,7 +843,7 @@ def run_turn(
                 if memory is None:
                     text = "A memória não está disponível nesta conversa."
                 elif isinstance(decision, Remember):
-                    outcome = memory.remember(bot, decision.fact)
+                    outcome = memory.remember(bot, decision.fact, decision.replaces)
                     text = outcome.text
                     # Item pendente já virou cartão no chat; o status comum é só do confirmado.
                     pending_card = outcome.pending_id is not None

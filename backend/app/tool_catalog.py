@@ -144,6 +144,7 @@ DESCRIPTIONS = {
         "preferência de comunicação. Passe em fact uma frase curta, por exemplo 'A loja abre às 9h'. "
         "Dados do turno e tarefas temporárias podem ficar só na conversa. Senhas, tokens, documentos, "
         "dados de cartão ou de saúde não pertencem à memória. O retorno indica se o fato foi salvo. "
+        "Se o fato corrige um item de memories, passe o número dele em replaces e o antigo sai. "
         "Use memoria_apagar para remover um fato a pedido."
     ),
     "memoria_apagar": (

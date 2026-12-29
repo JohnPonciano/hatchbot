@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 
 from app import chat
 from app.db import Connection
+from app.memory import curated
 from app.providers import (
     HANNI_NAME,
     AttachmentText,
@@ -286,6 +287,7 @@ def run_task(task: Task, provider: LLMProvider, trace: Trace) -> None:
         attachments=attachments, images=images,
         team=[Teammate(name=name, focus=bot.focus if bot else "guide") for name, bot in roster],
         agent_mode=task.agent_mode, think=selected.think, tier=selected.tier,
+        memory_doc=curated({"company": task.company}),
     )
 
     def use_tool(_bot: BotProfile | None, decision: UseTool, name: str) -> ToolResult | None:
@@ -308,8 +310,9 @@ def run_task(task: Task, provider: LLMProvider, trace: Trace) -> None:
         item.update(status="executada", result=text)
         return ToolResult(server=decision.server, tool=decision.tool, result=text)
 
-    def remember(_bot: BotProfile | None, fact: str) -> chat.MemoryOutcome:
-        trace.effects.append({"kind": "memoria_simulada", "fact": fact})
+    def remember(_bot: BotProfile | None, fact: str, replaces: int | None = None) -> chat.MemoryOutcome:
+        trace.effects.append({"kind": "memoria_simulada", "fact": fact, "replaces": replaces})
+        memories[:] = [item for item in memories if item.n != replaces]
         memories.append(Memory(n=max((item.n for item in memories), default=0) + 1, text=fact))
         return chat.MemoryOutcome(text="Guardei isso na memória da avaliação.", fact=fact)
 
