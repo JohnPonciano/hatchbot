@@ -213,4 +213,16 @@ O relatório compara rodadas com os mesmos casos, modo e juiz e separa o consumo
 agente das chamadas do juiz. Reserve `--suite holdout` para a validação final,
 depois de ajustar o agente com o conjunto principal.
 
+### Playbooks de venda e atendimento
+
+`python -m evals.gate` avalia as 8 habilidades de venda e atendimento e barra o deploy quando reprova. Cada cenário
+de `evals/playbooks.yaml` roda o turno de verdade duas vezes: com um modelo teimoso, que insiste em inventar preço,
+prazo ou desconto, e com a resposta certa, que precisa passar inteira. Também confere se a habilidade aparece na
+resposta e se as regras do playbook chegaram ao modelo. `tests/test_playbook_gate.py` quebra uma regra de propósito
+e exige que o portão reprove; `tests/test_isolation.py` provoca o bot a contar de outra empresa e de outro espaço.
+
+Com `--live`, quem responde é o modelo configurado, e um cenário só reprova se falhar duas vezes seguidas. No CI, isso
+liga com o segredo `EVAL_LLM_API_KEY` e as variáveis `EVAL_LLM_BASE_URL` e `EVAL_LLM_MODEL`. Sem eles, o CI avisa que
+só a trava foi avaliada.
+
 O plano das próximas etapas está em [Evolução dos bots do ZaiZai](plano-bots.md).

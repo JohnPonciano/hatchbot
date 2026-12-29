@@ -3,6 +3,8 @@
 # Para o deploy funcionar, crie em Settings > Secrets and variables > Actions:
 #   COOLIFY_WEBHOOK  URL de "Deploy Webhook" do recurso no Coolify (aba Webhooks)
 #   COOLIFY_TOKEN    token de API do Coolify (Keys & Tokens > API tokens, permissão deploy)
+#   EVAL_LLM_API_KEY (opcional) chave da IA, para avaliar os playbooks com o modelo real, e as variáveis
+#                    EVAL_LLM_BASE_URL e EVAL_LLM_MODEL na aba Variables
 # e desligue o Auto Deploy do recurso no Coolify, para só subir o que passou nos testes.
 name: CI e deploy
 
@@ -48,6 +50,22 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
       - run: pip install -r requirements-dev.txt
       - run: python -m ruff check app tests
+      # Reprovou, não publica: o deploy espera este job.
+      - name: Avaliar os playbooks de venda e atendimento
+        run: python -m evals.gate
+      - name: Avaliar os playbooks com o modelo real
+        env:
+          LLM_PROVIDER: openai_compatible
+          LLM_API_KEY: ${{ secrets.EVAL_LLM_API_KEY }}
+          LLM_BASE_URL: ${{ vars.EVAL_LLM_BASE_URL }}
+          LLM_MODEL: ${{ vars.EVAL_LLM_MODEL }}
+          LLM_TIMEOUT: "60"
+        run: |
+          if [ -z "$LLM_API_KEY" ]; then
+            echo "::warning::Sem o segredo EVAL_LLM_API_KEY: só a trava foi avaliada, não as respostas do modelo real."
+          else
+            python -m evals.gate --live
+          fi
       - run: python -u -m pytest -vv
       - name: Verificar sandbox Python
         run: |

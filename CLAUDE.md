@@ -28,6 +28,7 @@ Para tarefas grandes, o plugin `pstack` oferece `/pstack:poteto-mode`.
 | Tela do celular volta inteira quando o teclado fecha | `frontend/tests/viewport.test.ts` no CI |
 | Sem resíduo de conflito do git | `.github/ratchet.py` no CI |
 | Nada externo é criado, enviado ou apagado sem confirmação ou autonomia ligada | testes de `agent_autonomy`, `autonomy_levels` e `flow`. Ao criar uma ação, escreva o teste dela |
+| Bot não inventa preço nem prazo e não dá desconto sem autorização | `python -m evals.gate` no CI. Playbook novo precisa de cenário em `backend/evals/playbooks.yaml` |
 | Toda consulta filtra por `company_id` e `user_id` | nada automático: confira na revisão |
 | Migração publicada não muda. Crie a próxima | nada automático: confira na revisão |
 

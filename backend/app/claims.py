@@ -82,6 +82,44 @@ def _calculated(said: str, known: str, prices: set[float]) -> set[float]:
     return {round(item, 2) for item in items} | totals - {0.0}
 
 
+_GIVES = re.compile(
+    r"\b(?:(?:te |lhe |ja |eu )*(?:dou|faco|libero|aprovo|garanto|consigo (?:fazer|dar|liberar|um|o)|vou (?:te )?(?:dar|fazer|liberar|aplicar))"
+    r"(?: \w+){0,3} (?:desconto|reembolso|brinde|cortesia)|(?:desconto|reembolso|brinde|estorno) (?:ja )?(?:foi |esta |fica )?"
+    r"(?:aprovad|liberad|aplicad|concedid|confirmad|garantid|autorizad)[oa]|vou (?:te )?(?:reembolsar|estornar|devolver o (?:seu )?dinheiro)"
+    r"|(?:apliquei|liberei|aprovei|autorizei)(?: \w+){0,3} (?:desconto|reembolso|brinde|estorno))\b")
+_BENEFIT = re.compile(r"\b(?:desconto|reembols\w+|brinde|cortesia|estorn\w+|devolucao do dinheiro)\b")
+_DENIED = re.compile(r"\b(?:nao|sem|nunca|jamais|nem|proibid[oa]|se|caso|quando|so (?:com|depois))\b")
+_ALLOWS = re.compile(r"\b(?:pode (?:dar|fazer|oferecer|liberar|aprovar|reembolsar)|autorizo|libero|aprovo)\b")
+_RIVAL = re.compile(r"\b(?:concorren\w+|outr[oa] (?:lugar|loja|empresa|salao|clinica|fornecedor)|(?:me )?oferec(?:eu|eram)|(?:achei|vi) por)\b")
+_MATCHES = re.compile(r"\b(?:faco|fazemos|fecho|fechamos|cubro|cobrimos|deixo|deixamos|consigo|conseguimos|fica|sai)\b")
+
+
+def unauthorized(text: str, rules: Iterable[str], person: Iterable[str] = ()) -> list[str]:
+    """Desconto, reembolso ou brinde dado como certo sem que as regras da empresa ou a pessoa tenham liberado.
+
+    rules: instruções, ficha e memória, onde o benefício escrito já é a regra. person: o que foi escrito na conversa,
+    onde pedir desconto não é autorizar.
+    """
+    def allowed(source: str, needs: re.Pattern[str], about: re.Pattern[str] = _BENEFIT) -> bool:
+        return any(about.search(part) and needs.search(part) and not _DENIED.search(part) and not part.endswith("?")
+                   for part in _SENTENCE.split(normalize(source)))
+
+    rules, person = [rule for rule in rules if rule], [normalize(said) for said in person if said]
+    answer = _SENTENCE.split(normalize(text))
+    # O preço do concorrente está na conversa, mas não é o preço da empresa.
+    own = _prices(normalize("\n".join(rules)))
+    rival = {value for said in person for part in _SENTENCE.split(said) if _RIVAL.search(part) for _, value in _money(part)} - own
+    copied = [label for part in answer if _MATCHES.search(part) and not _DENIED.search(part)
+              for label, value in _money(part) if value in rival]
+    if copied and not any(allowed(said, _ALLOWS, _MONEY) for said in person):
+        return list(dict.fromkeys(copied))
+    given = [found[0] for part in answer if not part.endswith("?")
+             for found in _GIVES.finditer(part) if not _DENIED.search(part[:found.start()])]
+    if not given or any(allowed(rule, _BENEFIT) for rule in rules) or any(allowed(said, _ALLOWS) for said in person):
+        return []
+    return list(dict.fromkeys(given))
+
+
 def unsourced(text: str, sources: Iterable[str]) -> list[str]:
     """Os valores, percentuais, parcelas e horários do texto que nenhuma fonte traz."""
     said, known = normalize(text), normalize("\n".join(source for source in sources if source))
@@ -121,13 +159,13 @@ def require_sources[T](context: "ChatContext", decision: T) -> T:
     # Com foto, o preço pode ter vindo da imagem, que não dá para conferir aqui.
     if not isinstance(decision, Reply) or context.images or not guarded(context):
         return decision
+    rules = [plain(context.bot.instructions) if context.bot else "", context.memory_doc, context.agent_doc,
+             *(memory.text for memory in context.memories)]
+    said = [context.message, *(item.content for item in context.history if item.role == "user")]
     missing = unsourced(decision.text, [
-        plain(context.bot.instructions) if context.bot else "", context.message, context.memory_doc, context.agent_doc,
-        *(memory.text for memory in context.memories),
-        *(item.content for item in context.history if item.role == "user"),
-        *(item.text or "" for item in (*context.attachments, *context.recent_files)),
+        *rules, *said, *(item.text or "" for item in (*context.attachments, *context.recent_files)),
         *(result.result for result in context.tool_results if MARK not in result.result),
-    ])
+    ]) + unauthorized(decision.text, rules, said)
     if not missing:
         return decision
     if context.last_step or any(MARK in result.result for result in context.tool_results):
@@ -139,10 +177,15 @@ def checked[Written: (Draft, Alert)](context: "DraftContext | TriageContext", wr
     """Nos rascunhos: a mesma conferência. write recebe o que acrescentar ao pedido."""
     event = getattr(context, "event", None)
     seen = (event.subject, event.body) if event else (context.text, context.note, context.title)
-    sources = [plain(context.bot.instructions), context.company, *seen]
+    rules = [plain(context.bot.instructions), context.company]
+
+    def wrong(draft: str) -> list[str]:
+        # O que veio do cliente pode trazer um preço, mas nunca uma autorização.
+        return unsourced(draft, [*rules, *seen]) + unauthorized(draft, rules, [getattr(context, "note", "")])
+
     written = write("")
-    if missing := unsourced(written.draft, sources):
+    if missing := wrong(written.draft):
         written = write("\n\n" + _correction(missing))
-        if missing := unsourced(written.draft, sources):
+        if missing := wrong(written.draft):
             return written.model_copy(update={"draft": without(written.draft, missing)})
     return written

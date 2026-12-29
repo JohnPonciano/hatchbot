@@ -88,8 +88,6 @@ def warn_owner(conn: Connection, now: float | None = None) -> bool:
     if last_look and clock - last_look < WARN_EVERY_SECONDS:
         return False
     last_look = clock
-    from .api import conversation_for
-
     with conn.transaction():
         row = conn.execute(
             """SELECT count(*) FILTER (WHERE provider = %(reserve)s AND status < 400) AS answered,
@@ -113,6 +111,9 @@ def warn_owner(conn: Connection, now: float | None = None) -> bool:
                        AND m.payload->>'topic' = 'ai_reserve' AND m.content = %s
                        AND m.created_at > clock_timestamp() - %s * interval '1 hour')""",
             (f"{text} {WHERE_TO_LOOK}", WARN_HOURS)).fetchall()
+        if admins:
+            # Pesado: só entra no worker quando há o que avisar.
+            from .api import conversation_for
         for admin in admins:
             conversation = conversation_for(conn, SimpleNamespace(**admin), None)
             post(conn, conversation, f"{text} {WHERE_TO_LOOK}", HANNI_NAME, payload={"push_urgent": True, "topic": "ai_reserve"})
