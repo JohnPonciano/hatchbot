@@ -1,6 +1,7 @@
 """Metas: ritmo honesto, criação só pela pessoa, conferência que só lê e isolamento entre donos."""
 
 from datetime import date, datetime, timedelta, timezone
+from uuid import UUID
 
 import pytest
 
@@ -9,6 +10,7 @@ from app.providers import Reply, ToolSpec, UseTool, available_actions
 from tests.test_events import chat, make_bot
 from tests.test_flow import client, database, login  # noqa: F401
 from tests.test_flow import pytestmark as needs_database
+from tests.test_mcp import FakeMcp, add_server, server  # noqa: F401
 
 NOON = datetime(2026, 1, 15, 15, tzinfo=timezone.utc)
 
@@ -152,6 +154,40 @@ def test_weekly_check_reads_records_and_cannot_change_anything(database, monkeyp
         assert ran == ["planilha_ler"]
         # O resultado fica no cartão da rotina. Quem chama a pessoa é o aviso do dia.
         assert all(message["kind"] != "text" or message["content"] != "Conferi." for message in chat(browser, bot_id))
+
+
+@needs_database
+def test_check_reaches_sources_hidden_behind_the_tool_search(database, server, monkeypatch):  # noqa: F811
+    from app import jobs
+    from app.integrations import IntegrationOwner
+    from app.providers import BotProfile
+    from tests import test_mcp
+
+    monkeypatch.setattr(test_mcp, "TOOLS", [
+        *({"name": f"mudar_{n}", "inputSchema": {"type": "object"}} for n in range(10)),
+        *({"name": f"ler_{n}", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}} for n in range(30)),
+        {"name": "caixa_total", "description": "Total do Caixa.", "inputSchema": {"type": "object"},
+         "annotations": {"readOnlyHint": True}}])
+    with client() as browser:
+        login(browser)
+        bot_id = make_bot(browser, "Bia")
+        browser.post(f"/api/bots/{bot_id}/mcp", json={"server_ids": [add_server(browser, server).json()["id"]]})
+        browser.post("/api/chat", json={"content": "oi", "bot_id": bot_id})
+        goal = browser.post("/api/goals", json={"title": "Vendas", "target": 10, "due": due(), "source": "Caixa"}).json()
+        with database() as conn:
+            row = conn.execute("SELECT id, company_id, user_id FROM bots WHERE id = %s", (bot_id,)).fetchone()
+            conversation = conn.execute("SELECT id FROM conversations WHERE bot_id = %s", (bot_id,)).fetchone()["id"]
+            conn.commit()
+            owner, bot = IntegrationOwner(row["company_id"], row["user_id"]), BotProfile(name="Bia", focus="custom", tone="friendly", instructions="")
+            full = goals.one(conn, owner.company_id, owner.user_id, UUID(goal["id"]))
+            hooks = goals.check_hooks(conn, owner, row["id"], full, lambda allow: jobs.chat_tools(
+                conn, owner, allow, conversation, {id(bot): row["id"]}))
+            names = [spec.name for spec in hooks.specs(bot)]
+            assert names[:2] == ["meta_atualizar", "caixa_total"] and len(names) == 25
+            assert not any(name.startswith("mudar") for name in names)
+            assert not hooks.run(bot, UseTool(server="Loja", tool="caixa_total"), "Bia").error
+            assert hooks.run(bot, UseTool(server="Loja", tool="mudar_1"), "Bia").error
+        assert [name for name, _ in FakeMcp.calls] == ["caixa_total"]
 
 
 @pytest.mark.parametrize("value, unit, text", [

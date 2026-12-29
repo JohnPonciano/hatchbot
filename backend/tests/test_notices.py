@@ -103,3 +103,18 @@ def test_waiting_customers_and_weekly_idea(database):  # noqa: F811
             job = conn.execute("SELECT goal FROM agent_jobs WHERE kind = 'routine'").fetchone()
         assert "Nunca fale de: concorrentes" in job["goal"] and "Não enviar nada" in job["goal"]
         assert not send(database, workday(plus=2)), "a ideia é uma por semana"
+
+
+def test_not_now_counts_a_week_from_the_tap(database):  # noqa: F811
+    from app import notices as module
+
+    company_id, user_id = late_goal(database)
+    now = workday()
+    with database() as conn:
+        conn.execute(
+            """INSERT INTO notices (company_id, user_id, sent_on, topic, subject, dismissed_at)
+               VALUES (%s, %s, %s, 'waiting', 'waiting:x', %s)""",
+            (company_id, user_id, (now - timedelta(days=8)).date(), now - timedelta(days=1)))
+        notice = module.Notice("waiting", "waiting:x", "", "")
+        assert module.quiet_about(conn, company_id, user_id, notice, now)
+        assert not module.quiet_about(conn, company_id, user_id, notice, now + timedelta(days=6))

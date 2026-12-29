@@ -196,8 +196,11 @@ def quiet_about(conn: Connection, company_id: UUID, user_id: UUID, notice: Notic
            ORDER BY sent_on DESC LIMIT 1""", (company_id, user_id, notice.subject)).fetchone()
     if row is None:
         return False
-    days = notice.repeat or REPEAT[notice.topic]
-    return (now.date() - row["sent_on"]).days < (max(days, DISMISSED_DAYS) if row["dismissed_at"] else days)
+    if (now.date() - row["sent_on"]).days < (notice.repeat or REPEAT[notice.topic]):
+        return True
+    # A semana do "Agora não" conta do toque: a pessoa pode responder a um aviso de dias atrás.
+    said_no = row["dismissed_at"]
+    return said_no is not None and (now.date() - said_no.astimezone(ZoneInfo(TIMEZONE)).date()).days < DISMISSED_DAYS
 
 
 def in_window(chosen: dict[str, Any], now: datetime) -> bool:

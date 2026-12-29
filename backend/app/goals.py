@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
-from . import google_plugins, notices, routines
+from . import google_plugins, mcp, notices, routines
 from .actions import post
 from .chat import ToolHooks
 from .db import Connection
@@ -31,6 +31,7 @@ PROPOSE, UPDATE, ADJUST = "meta_propor", "meta_atualizar", "avisos_ajustar"
 TOOLS = (PROPOSE, UPDATE, ADJUST)
 MAX_GOALS = 20
 CHECK_AT = "08:00"
+MAX_CHECK_TOOLS = 24
 # As ferramentas só entram no contexto quando o assunto é esse: nas outras mensagens não custam nada.
 WANTED = re.compile(
     r"\b(metas?|objetivos?|faturar|faturamento|vender mais|aumentar|crescer|dobrar|avis(a|e|ar|os?|em)|"
@@ -437,9 +438,22 @@ def check_hooks(
 
     def readable(bot: BotProfile | None) -> list[ToolSpec]:
         google = google_plugins.specs(conn, owner.company_id, owner.user_id, bot_id) if external else []
-        found = {(spec.server, spec.name): spec for spec in [*base.specs(bot), *google]
+        # Aqui não há search_tools: entram também as ferramentas que o chat deixa atrás da busca.
+        with conn.transaction():
+            connected = mcp.tools_for_bot(conn, owner, bot_id, external)
+        found = {(spec.server, spec.name): spec for spec in [*base.specs(bot), *(connected.specs if connected else []), *google]
                  if spec.read_only and spec.server != SERVER}
         return list(found.values())
+
+    def offered(bot: BotProfile | None) -> list[ToolSpec]:
+        from .jobs import search_specs
+
+        every = readable(bot)
+        if len(every) > MAX_CHECK_TOOLS:
+            # As que combinam com a fonte da meta vêm primeiro.
+            best = {(spec.server, spec.name) for spec in search_specs(every, goal["source"], MAX_CHECK_TOOLS)}
+            every.sort(key=lambda spec: (spec.server, spec.name) not in best)
+        return [update, *every[:MAX_CHECK_TOOLS]]
 
     update = ToolSpec(
         server=SERVER, name=UPDATE, description=f"Registra o número de hoje e o próximo passo. {line(goal)}",
@@ -458,4 +472,4 @@ def check_hooks(
             return outcome(decision, "Na conferência da meta só dá para ler. Registre o que conseguiu.", error=True)
         return base.run(bot, decision, bot_name)
 
-    return ToolHooks(lambda bot: [update, *readable(bot)], run_check)
+    return ToolHooks(offered, run_check)
