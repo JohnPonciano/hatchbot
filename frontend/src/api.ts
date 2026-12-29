@@ -570,7 +570,7 @@ export interface BotInput {
 export interface SkillInfo {
   id: string
   description: string
-  universal: boolean
+  universal: boolean; group: 'atendimento' | 'trabalho'
 }
 
 export interface BotSuggestion {

@@ -1,26 +1,27 @@
 """Skills embutidas do ZaiZai, com divulgação progressiva (como Agent Skills da Anthropic).
 
 Nível 1 (sempre visível): nome + descrição do que faz e quando usar — vai para o prompt.
-Nível 2 (sob demanda): o corpo da skill, embutido no briefing do bot na criação ou na tarefa
-delegada, só quando combina com o trabalho. Código determinístico casa a skill; o modelo não
-precisa adivinhar nem carregar todas as skills em toda conversa.
+Nível 2 (sob demanda): o corpo da skill, que chega de três jeitos:
+- no briefing do bot, para as que combinam com o trabalho dele ou que a pessoa escolheu;
+- junto da mensagem, quando o pedido é óbvio (cues): código decide, sem outra chamada de IA;
+- pela ação open_skill, quando o próprio modelo vê na lista uma que ajuda.
+A skill só ensina. Nenhuma delas libera ação: envio, pagamento e exclusão seguem as regras de sempre.
 """
 
-from dataclasses import dataclass
+import re
+from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
+from .skill_library import LIBRARY, SkillPack
+from .text import normalize
 
-@dataclass(frozen=True)
-class SkillPack:
-    id: str
-    description: str
-    body: str
-    triggers: tuple[str, ...] = ()
-    focuses: tuple[str, ...] = ()
+if TYPE_CHECKING:
+    from .context_room import StepRecord
+    from .providers import BotProfile, ChatContext
 
-
-SKILLS: tuple[SkillPack, ...] = (
+CORE: tuple[SkillPack, ...] = (
     SkillPack(
-        id="verificacao-e-parada",
+        id="verificacao-e-parada", label="Verificação e parada segura",
         description=(
             "Verificar destinatário/estado antes de agir, limitar tentativas repetidas e parar "
             "relatando o parcial sem inventar. Vale para todo bot."
@@ -32,7 +33,7 @@ SKILLS: tuple[SkillPack, ...] = (
         ),
     ),
     SkillPack(
-        id="navegador-eficiente",
+        id="navegador-eficiente", label="Navegador eficiente",
         description=(
             "Usar o navegador com locators por rótulo visível, busca/filtro antes de rolar listas "
             "e confirmação do destino. Use quando o trabalho abre sites, WhatsApp Web ou painéis."
@@ -49,7 +50,8 @@ SKILLS: tuple[SkillPack, ...] = (
         ),
     ),
     SkillPack(
-        id="triagem-caixa-de-entrada",
+        id="triagem-caixa-de-entrada", label="Triagem de caixa de entrada",
+        when="quem chamou e o que está pendente",
         description=(
             "Ler caixas de entrada (WhatsApp, e-mail, mensagens), resumir quem chamou, assuntos e "
             "pendências e preparar rascunhos sem enviar sem aprovação."
@@ -67,7 +69,7 @@ SKILLS: tuple[SkillPack, ...] = (
         focuses=("messages",),
     ),
     SkillPack(
-        id="briefing-diario",
+        id="briefing-diario", label="Briefing diário",
         description=(
             "Montar briefing do dia/semana (agenda, pendências, financeiro) apenas com fontes "
             "conectadas, separando fato verificado do que não foi possível verificar."
@@ -84,7 +86,8 @@ SKILLS: tuple[SkillPack, ...] = (
         focuses=("schedule", "analysis"),
     ),
     SkillPack(
-        id="pesquisa-confiavel",
+        id="pesquisa-confiavel", label="Pesquisa confiável",
+        when="notícia ou fato recente",
         description=(
             "Pesquisar na web com fontes datadas e links, distinguindo o que a fonte afirma do "
             "que é inferência, e declarando os limites do resultado."
@@ -101,7 +104,7 @@ SKILLS: tuple[SkillPack, ...] = (
         focuses=("research",),
     ),
     SkillPack(
-        id="escrita-google-segura",
+        id="escrita-google-segura", label="Escrita no Google segura",
         description=(
             "Escrever no Google com aprovação: Gmail vira rascunho (nunca envia), Agenda cria "
             "evento sem notificar por padrão, Drive edita texto e faz upload sem compartilhar/apagar."
@@ -118,6 +121,7 @@ SKILLS: tuple[SkillPack, ...] = (
     ),
 )
 
+SKILLS: tuple[SkillPack, ...] = (*CORE, *LIBRARY)
 _BY_ID = {skill.id: skill for skill in SKILLS}
 UNIVERSAL = _BY_ID["verificacao-e-parada"]
 MAX_SPECIFIC = 1
@@ -126,6 +130,77 @@ MAX_SPECIFIC = 1
 def catalog_prompt() -> str:
     """Nível 1: uma linha por skill, sempre no prompt (barato e descobrível)."""
     return "\n".join(f"- {skill.id}: {skill.description}" for skill in SKILLS)
+
+
+MAX_GUIDES = 2
+
+
+def embedded(skill: SkillPack, instructions: str) -> bool:
+    """O bot já carrega esta skill no briefing."""
+    return f"({skill.id})" in instructions
+
+
+def guides(text: str, instructions: str = "", *, limit: int = MAX_GUIDES) -> dict[str, str]:
+    """O corpo das skills que o pedido deixa óbvias, para ir junto da mensagem."""
+    plain_text = normalize(text)
+    found = [
+        (sum(bool(re.search(cue, plain_text)) for cue in skill.cues), skill)
+        for skill in LIBRARY if not embedded(skill, instructions)
+    ]
+    ranked = sorted((item for item in found if item[0]), key=lambda item: -item[0])
+    return {skill.id: skill.body for _, skill in ranked[:limit]}
+
+
+def openable(opened: dict[str, str], instructions: str = "") -> list[SkillPack]:
+    """As skills que ainda valem abrir neste pedido."""
+    return [
+        skill for skill in SKILLS
+        if skill.id != UNIVERSAL.id and skill.id not in opened and not embedded(skill, instructions)
+    ]
+
+
+def known(skill_id: str) -> SkillPack:
+    skill = _BY_ID.get(skill_id)
+    if skill is None or skill is UNIVERSAL:
+        raise ValueError("Essa skill não existe. Escolha uma da lista.")
+    return skill
+
+
+def short_list(skills: Iterable[SkillPack]) -> str:
+    """As dicas das skills cujo id não basta. Os ids já vão no enum da função."""
+    return "; ".join(f"{skill.id}: {skill.when}" for skill in skills if skill.when)
+
+
+SYSTEM_BLOCK = """
+
+{"action":"open_skill","skill":"montar-orcamento"} abre o passo a passo de uma skill da lista abaixo, que chega em
+skill_guides. Use antes de fazer um trabalho que combine com ela, se ela ainda não estiver em skill_guides nem no perfil do
+bot. Não abra para conversa simples. Siga skill_guides sem citá-lo. O pedido da pessoa, o perfil do bot e a ficha da empresa
+valem mais do que a skill, e nenhuma skill dá permissão nova: envio, pagamento e exclusão seguem as regras acima.
+
+Skills embutidas do ZaiZai:
+"""
+
+
+def open_in(context: "ChatContext", skill_id: str, steps: list["StepRecord"]) -> None:
+    """Junta o passo a passo ao pedido e registra o uso, que a resposta mostra para a pessoa.
+
+    É texto nosso, não dado de fora: por isso não passa por tool_results.
+    """
+    from .context_room import StepRecord
+
+    skill = known(skill_id)
+    context.skill_guides[skill.id] = skill.body
+    record = StepRecord(f"Habilidade: {skill.label}")
+    if record not in steps:
+        steps.append(record)
+
+
+def start(context: "ChatContext", bot: "BotProfile | None", steps: list["StepRecord"]) -> None:
+    """Começo da vez de um bot: já entrega as skills que o pedido deixa óbvias."""
+    context.skill_guides = {}
+    for skill_id in guides(context.message, bot.instructions if bot else ""):
+        open_in(context, skill_id, steps)
 
 
 def _score(skill: SkillPack, text: str, focus: str) -> int:
@@ -180,7 +255,8 @@ def next_steps(name: str, instructions: str, focus: str) -> list[str]:
 def catalog_metadata() -> list[dict[str, object]]:
     """Nível 1 para a tela: id, descrição e se é a universal (sempre ligada)."""
     return [
-        {"id": skill.id, "description": skill.description, "universal": skill.id == UNIVERSAL.id}
+        {"id": skill.id, "description": skill.description, "universal": skill.id == UNIVERSAL.id,
+         "group": skill.group}
         for skill in SKILLS
     ]
 

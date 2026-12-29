@@ -9,7 +9,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import access, attachments, cards, context_room, memory as bot_memory, public_pages, python_sandbox, subagents
+from . import access, attachments, bot_skills, cards, context_room, memory as bot_memory, public_pages, python_sandbox, subagents
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
@@ -45,7 +45,7 @@ from .providers import (
     FileContent,
     FileContext,
     Forget,
-    MakeFile,
+    MakeFile, OpenSkill,
     ShowCard,
     Subagents,
     Memory,
@@ -606,12 +606,14 @@ def run_turn(
             ):
                 if WITHOUT_WEB.search(normalize(context.message)):
                     raise Misstep("A pesquisa foi desativada neste pedido.")
-            if not isinstance(decision, (Reply, ReadPage, Browse, MakeFile, Builtin, Subagents)) or (
+            if not isinstance(decision, (Reply, ReadPage, Browse, MakeFile, Builtin, Subagents, OpenSkill)) or (
                 isinstance(decision, Builtin) and decision.tool not in TASK_BUILTINS
             ):
                 raise Misstep("Esta tarefa só pode consultar fontes, analisar dados e gerar arquivos.")
             if context.last_step and isinstance(decision, (ReadPage, Browse, Builtin)):
                 raise Misstep("Cheguei ao limite de etapas antes de terminar a tarefa.")
+        if isinstance(decision, OpenSkill) and (context.last_step or decision.skill in context.skill_guides):
+            raise Misstep("Siga com o que você já tem e responda.")
         if isinstance(decision, Subagents) and not context.can_split:
             raise Misstep("Não dá para dividir o trabalho agora. Faça as partes você mesmo, uma por vez.")
         if isinstance(decision, Reply) and chat_turn is not None:
@@ -638,6 +640,7 @@ def run_turn(
             steps = missteps = 0
             context.tool_results = []
             context.sandbox_files = list(initial_sandbox_files)
+            bot_skills.start(context, bot, step_records)
         again = False
         context.bot = bot
         context.is_primary = bot is None
@@ -681,6 +684,12 @@ def run_turn(
             with publish():
                 append_message(conn, conversation_id, "assistant", str(exc), bot_name)
             raise
+
+        if isinstance(decision, OpenSkill):
+            bot_skills.open_in(context, decision.skill, step_records)
+            queue.insert(0, bot)
+            again = True
+            continue
 
         if isinstance(decision, Subagents):
             result = split(bot, active_provider, plan, decision.tasks)

@@ -4,7 +4,7 @@ import type { FormEvent, ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import type { Bot, BotInput, SkillInfo, TemplateCatalog, TemplateListing, TemplatePackage } from './api'
 import { Creature } from './Egg'
-import { focuses, modelTiers, tones, skillHints, skillLabels } from './catalog'
+import { focuses, modelTiers, tones, skillGroups, skillHints, skillLabels } from './catalog'
 import { starterBots } from './starterBots'
 import { SkillPicker } from './Bots'
 
@@ -402,11 +402,13 @@ export function Marketplace({ bots, openBot, onExpired }: {
     </div>}
     </>}
     {shelf === 'skills' && <section aria-label="Habilidades">
-      <p className="page-intro">O que um bot já sabe fazer bem. A sempre ligada vem em todos;
-        as demais você escolhe por bot nas configurações dele — ou monta o agente direto daqui.</p>
+      <p className="page-intro">Os bots já sabem fazer tudo isto e abrem a habilidade certa sozinhos,
+        conforme o seu pedido. Se quiser um bot especialista, monte um com ela sempre ligada.</p>
       {!skillCatalog ? <p role="status" className="loading">Carregando habilidades…</p>
-        : <ul className="template-grid">
-          {skillCatalog.map(skill => <li className="template-card" key={skill.id}>
+        : skillGroups.map(group => <section key={group.id} aria-label={group.label}>
+          <h2 className="skill-group">{group.label}</h2>
+          <ul className="template-grid">
+          {skillCatalog.filter(skill => skill.group === group.id).map(skill => <li className="template-card" key={skill.id}>
             <div className="template-card-heading">
               <span className="plugin-icon"><Sparkles size={20} /></span>
               <div><h3>{skillLabels[skill.id] ?? skill.id}</h3>
@@ -419,7 +421,8 @@ export function Marketplace({ bots, openBot, onExpired }: {
                   <Sparkles size={15} /> Montar agente com esta habilidade
                 </button>}
           </li>)}
-        </ul>}
+          </ul>
+        </section>)}
     </section>}
     {editing && source && <TemplateDialog title="Criar template" close={() => setEditing(false)}>
       <label className="template-source">Bot de origem

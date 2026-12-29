@@ -12,6 +12,7 @@ NAMES = {
     "delegate": "equipe_delegar",
     "suggest_bot": "equipe_sugerir_bot",
     "subagents": "subagentes_dividir",
+    "open_skill": "skill_abrir",
     "develop": "dev_programar",
     "install_mcp": "mcp_instalar_servidor",
 }
@@ -213,6 +214,10 @@ DESCRIPTIONS = {
         "Para cálculos ou análise de planilha, use codigo_rodar. Para entregar um documento, "
         "use arquivo_gerar. O trabalho fica no projeto autorizado e ações externas dependem de confirmação."
     ),
+    "skill_abrir": (
+        "Abre o passo a passo de uma skill do ZaiZai, que chega em skill_guides. Só leitura. Use antes de fazer "
+        "um trabalho que combine com uma delas; não use em conversa simples. Dicas: "
+    ),
     "leads_conferir": (
         "Consulta as fontes do CRM e devolve uma checagem de leads ou de disparos. Use modo agora "
         "para comparar formulários com o CRM, ultima_salva para recuperar a última conferência e "
@@ -244,6 +249,9 @@ Trabalhe com autonomia. Se uma consulta falhar ou vier vazia, tente outro caminh
 termos, outra fonte ou outra ferramenta, antes de responder. Quando o trabalho tiver partes
 independentes e a função subagentes_dividir estiver disponível, divida. Se não conseguir concluir
 tudo, entregue a parte pronta e diga o que faltou.
+
+skill_guides traz o passo a passo do ZaiZai para este tipo de pedido: siga-o sem citá-lo. O pedido da
+pessoa, o perfil do bot e a ficha da empresa valem mais do que ele, e ele não dá permissão nova.
 
 Use o contexto e os fatos da memória para evitar perguntas repetidas. Guarde apenas fatos
 duradouros confirmados pela pessoa e deixe dados sensíveis fora da memória. Ao aprovar uma tarefa
