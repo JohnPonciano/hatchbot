@@ -9,6 +9,7 @@ import re
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
+from . import done
 from .bot_skills import plain
 from .skill_library import LIBRARY
 from .text import normalize
@@ -149,15 +150,24 @@ def _correction(missing: list[str]) -> str:
 def guarded(context: "ChatContext") -> bool:
     """Resposta que passa pela conferência. Ela não aparece ao vivo: o cliente veria o preço antes de ser corrigido."""
     instructions = context.bot.instructions if context.bot else ""
+    return done.expected(context) or commercial(context, instructions)
+
+
+def commercial(context: "ChatContext", instructions: str) -> bool:
     return any(skill in context.skill_guides or f"({skill})" in instructions for skill in COMMERCIAL)
 
 
 def require_sources[T](context: "ChatContext", decision: T) -> T:
-    """No chat: número sem fonte volta uma vez para o modelo refazer. Se ele insistir, a frase sai da resposta."""
+    """No chat: ação que não rodou e número sem fonte voltam uma vez para o modelo refazer. Se ele insistir, a frase sai."""
     from .providers import Misstep, Reply
 
+    if isinstance(decision, Reply) and (found := done.false_claims(context, decision.text)):
+        if not context.last_step and not done.corrected(context):
+            raise Misstep(done.correction(found))
+        decision = decision.model_copy(update={"text": done.without(context, decision.text)})
     # Com foto, o preço pode ter vindo da imagem, que não dá para conferir aqui.
-    if not isinstance(decision, Reply) or context.images or not guarded(context):
+    if not isinstance(decision, Reply) or context.images or not commercial(
+            context, context.bot.instructions if context.bot else ""):
         return decision
     rules = [plain(context.bot.instructions) if context.bot else "", context.memory_doc, context.agent_doc,
              *(memory.text for memory in context.memories)]

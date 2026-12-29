@@ -49,6 +49,10 @@ se registra sozinho, guarda o token criptografado e o renova. Depois, a pessoa e
 Os serviços ficam em `backend/app/mcp_catalog.py`. Só entra como `auto` o servidor oficial que publica o registro
 automático (`registration_endpoint` ou `client_id_metadata_document_supported`): confira com `mcp_oauth.discover(url)`.
 
+Conector novo precisa de um playbook que o ensine: inclua o id em `apps` de uma habilidade em
+`backend/app/skill_library.py`. Sem isso, `python -m evals.gate` reprova. Se o provedor exige aplicativo próprio, use
+`setup`: ele aparece como indisponível até o cadastro ser feito.
+
 ## Outros servidores MCP
 
 Em **Integrações → Avançado**, conecte servidores

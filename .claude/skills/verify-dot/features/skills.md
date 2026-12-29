@@ -22,5 +22,6 @@ Depois monta um agente com `Cliente achou caro`, recarrega, confere que ela abre
 
 - A IA simulada não segue o passo a passo nem abre habilidade sozinha. A escolha do modelo e as frases que
   trazem cada uma ficam em `backend/tests/test_skill_library.py`.
+- "Enviei" ou "marquei" sem nenhuma ação rodar também volta. `backend/tests/test_done.py` cobre os casos.
 - Preço inventado que volta para o bot reescrever não aparece com a IA simulada: está nos testes e em `backend/evals`.
 - Um bot com habilidade fixa abre o painel já com o grupo dela aberto.
