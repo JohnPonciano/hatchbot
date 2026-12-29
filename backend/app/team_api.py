@@ -129,7 +129,7 @@ def create_team(
             if payload.space:
                 card_of(conn, user, payload.card_id)
                 space = make_space(conn, user, payload.space)
-                conn.execute("UPDATE team_spaces SET card_id = %s WHERE id = %s AND company_id = %s",
+                conn.execute("UPDATE team_spaces SET card_id = %s, card_chosen = true WHERE id = %s AND company_id = %s",
                              (payload.card_id, space["id"], user.company_id))
             else:
                 assert payload.space_id

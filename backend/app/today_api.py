@@ -98,6 +98,7 @@ def today(conn: DB, user: CurrentUser) -> dict:
         connections = [row for row in connections_of(conn, user) if (str(row["space_id"]) if row["space_id"] else None) == here]
         pending = sum(1 for item in inbox.pending(conn, user.company_id, user.id) if user.space or item.space is None)
         card = company.load_for(conn, user.company_id, user.id).model_dump()
+        choose = company.unchosen(conn, user.company_id, user.id)
     counted = [row for row in connections if row["app"] == "whatsapp" and row["status"] == "connected"
                and row["waiting"] is not None]
     return {
@@ -109,6 +110,8 @@ def today(conn: DB, user: CurrentUser) -> dict:
         # Ainda sem fonte confiável: a tela esconde. Nunca inventar número.
         "stale_quotes": None, "orders_today": None, "avg_first_response_minutes": None,
         "connections": connections,
+        # Espaço novo: antes de completar a ficha, a pessoa diz de qual empresa ele é.
+        "choose_company": choose,
         "checklist": [
             {"id": "company", "done": all(card[key] for key in ESSENTIAL)},
             {"id": "whatsapp", "done": any(row["app"] == "whatsapp" and row["status"] == "connected" for row in connections)},

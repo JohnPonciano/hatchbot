@@ -13,6 +13,7 @@ export interface Today {
   drafts_approved: number
   drafts_edited: number
   connections: Connection[]
+  choose_company: boolean
   checklist: { id: 'company' | 'whatsapp' | 'approval'; done: boolean }[]
 }
 

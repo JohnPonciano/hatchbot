@@ -20,6 +20,8 @@ export const spacesApi = {
     request<void>(`/spaces/${id}`, { method: 'POST', body: { name, members } }),
   remove: (id: string) => request<void>(`/spaces/${id}/delete`, { method: 'POST' }),
   open: (id: string | null) => request<void>('/spaces/open', { method: 'POST', body: { space_id: id } }),
+  /** Qual empresa o espaço atende. Sem ficha, a principal. */
+  chooseCard: (id: string, cardId: string | null) => request<void>('/spaces/card', { method: 'POST', body: { space_id: id, card_id: cardId } }),
   transfer: (botId: string, spaceId: string | null, mode: 'copy' | 'move') =>
     request<{ id: string }>('/spaces/transfer', { method: 'POST', body: { bot_id: botId, space_id: spaceId, mode } }),
 }

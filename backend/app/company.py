@@ -98,10 +98,18 @@ def load_card(conn: Connection, company_id: UUID, card_id: UUID | None) -> Compa
 
 
 def load_for(conn: Connection, company_id: UUID, user_id: UUID) -> CompanyProfile:
-    """A ficha dos bots deste dono: a do espaço, se ele escolheu uma, ou a principal."""
+    """A ficha dos bots deste dono: a principal ou a que o espaço escolheu. Sem escolha, vazia: nunca a de outra empresa."""
     row = conn.execute(
-        "SELECT card_id FROM team_spaces WHERE company_id = %s AND owner_id = %s", (company_id, user_id)).fetchone()
-    return (load_card(conn, company_id, row.get("card_id")) if row else None) or load(conn, company_id)
+        "SELECT card_id, card_chosen FROM team_spaces WHERE company_id = %s AND owner_id = %s",
+        (company_id, user_id)).fetchone()
+    if row and not row["card_chosen"]:
+        return CompanyProfile()
+    return load_card(conn, company_id, row["card_id"] if row else None) or load(conn, company_id)
+
+
+def unchosen(conn: Connection, company_id: UUID, user_id: UUID) -> bool:
+    return conn.execute("SELECT 1 FROM team_spaces WHERE company_id = %s AND owner_id = %s AND NOT card_chosen",
+                        (company_id, user_id)).fetchone() is not None
 
 
 def save(conn: Connection, company_id: UUID, user_id: UUID, profile: CompanyProfile) -> None:

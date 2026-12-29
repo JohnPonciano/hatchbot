@@ -86,7 +86,7 @@ async function session(context, name) {
 
 const unique = prefix => `${prefix}${Date.now().toString(36).slice(-5)}`
 
-const journeys = { start: require('./start.cjs'), keyboard: require('./keyboard.cjs'), plans: require('./plans.cjs'), practice: require('./practice.cjs'), skills: require('./skills.cjs'), memory: require('./memory.cjs'), goals: require('./goals.cjs'),
+const journeys = { newspace: require('./newspace.cjs'), start: require('./start.cjs'), keyboard: require('./keyboard.cjs'), plans: require('./plans.cjs'), practice: require('./practice.cjs'), skills: require('./skills.cjs'), memory: require('./memory.cjs'), goals: require('./goals.cjs'),
   async login(dot) {
     await dot.page.goto(dot.base)
     await dot.page.getByRole('textbox', { name: 'E-mail' }).fill('bruno@demo.local')
@@ -359,7 +359,7 @@ const journeys = { start: require('./start.cjs'), keyboard: require('./keyboard.
     await dot.page.getByRole('textbox', { name: 'Nome' }).fill('Atendimento')
     await dot.page.getByRole('checkbox', { name: /Caio/ }).check()
     await dot.shot('novo-espaco')
-    await dot.button('Criar e abrir').click()
+    await dot.button('Criar e abrir').click(); await dot.button('Escolher depois').click()
     await dot.page.locator('button.rail-user', { hasText: 'Atendimento' }).waitFor()
     dot.check(!(await dot.page.getByRole('list').getByRole('button', { name: /^Lia/ }).isVisible()), 'o bot pessoal apareceu no espaço')
     await dot.menu('Atendimento')

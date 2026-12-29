@@ -3,7 +3,7 @@ import os
 
 from psycopg import Error
 
-from . import briefing, computer, connections, heartbeat, notices, platform_tools, routines, shutdown
+from . import briefing, computer, connections, cost_guard, heartbeat, notices, platform_tools, routines, shutdown
 from .actions import run_routine_action
 from .auth import demo_mode
 from .computer import Checks
@@ -180,6 +180,7 @@ def main() -> None:
                     ran_briefing = briefing.send_due(conn)
                     ran_notice = notices.send_due(conn, demo_mode())
                     ran_connection = check_connection(conn, checks) or connections.alert_one(conn)
+                    cost_guard.warn_owner(conn)
                     close_leftover_transaction(conn, "worker")
                     if not (ran_task or ran_routine or ran_push or ran_watch or ran_triage
                             or ran_briefing or ran_notice or ran_connection):

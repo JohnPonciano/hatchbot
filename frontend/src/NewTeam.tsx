@@ -43,11 +43,13 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
   const places = data?.spaces.filter(space => space.member) ?? []
   const place = places.find(space => space.id === spaceId)
   const chosen = team.filter(item => item.picked)
-  const choosing = !place && cards.some(card => companyReady(card.profile))
+  // Espaço que ainda não disse de qual empresa é escolhe aqui, como o novo.
+  const undecided = !place || !cards.some(card => card.spaces.some(space => space.id === place.id))
+  const choosing = undecided && cards.some(card => companyReady(card.profile))
 
   function back() {
     if (step === 'company' && draft && choosing) setDraft(null)
-    else if (step === 'work' && place) setStep('place')
+    else if (step === 'work' && !undecided) setStep('place')
     else setStep(index > 0 ? steps[index - 1] : 'kind')
   }
 
@@ -59,16 +61,18 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
     setDraft(null)
     setCardId('new')
     // Espaço que já existe usa a ficha dele: só para se ela estiver vazia.
-    const used = found.cards.find(card => card.spaces.some(space => space.id === place?.id)) ?? found.cards[0]
-    const ready = companyReady(used.profile)
-    if (place && (ready || !found.can_edit)) return setStep('work')
-    if (!ready && found.can_edit && (place || !found.cards.some(card => companyReady(card.profile)))) setDraft({ id: used.id, profile: used.profile })
+    const used = found.cards.find(card => card.spaces.some(space => space.id === place?.id))
+    const first = used ?? found.cards[0]
+    const ready = companyReady(first.profile)
+    if (used && (ready || !found.can_edit)) return setStep('work')
+    if (!ready && found.can_edit && (used || !found.cards.some(card => companyReady(card.profile)))) setDraft({ id: first.id, profile: first.profile })
     setStep('company')
   })
 
   const confirmCompany = () => run(async () => {
     if (draft) {
       const id = await companyApi.putCard(draft.id, draft.profile)
+      if (place && undecided) await spacesApi.chooseCard(place.id, id)
       setCards((await companyApi.cards()).cards)
       setCardId(id)
       setDraft(null)
@@ -77,6 +81,10 @@ export function NewTeam({ user, start, onBot, onCancel, onCreated }: {
     } else {
       const picked = cards.find(card => card.id === cardId) ?? cards[0]
       if (canEdit && !companyReady(picked.profile)) return setDraft({ id: picked.id, profile: picked.profile })
+      if (place && undecided) {
+        await spacesApi.chooseCard(place.id, picked.id)
+        setCards((await companyApi.cards()).cards)
+      }
     }
     setStep('work')
   })

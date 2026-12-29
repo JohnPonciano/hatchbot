@@ -3,6 +3,7 @@ import { useCallback, useId, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { errorMessage } from './api'
 import type { Bot, Message, User } from './api'
+import { SpaceCompany } from './SpaceCompany'
 import { spacesApi } from './spacesApi'
 import type { Space, SpaceList } from './spacesApi'
 
@@ -67,6 +68,8 @@ export function MessageAuthor({ message, user }: { message: Message; user: User 
 export function SpacesDialog({ user, onClose, onSwitched }: { user: User; onClose: () => void; onSwitched: () => Promise<void> }) {
   const { data, busy, error, load, run } = useSpaces()
   const [editing, setEditing] = useState<Space | 'new' | null>(null)
+  // O espaço que acabou de nascer: falta dizer qual empresa ele atende.
+  const [created, setCreated] = useState<{ id: string; name: string } | null>(null)
 
   const go = (id: string | null) => void run(async () => {
     if (id !== (user.space?.id ?? null)) {
@@ -76,6 +79,7 @@ export function SpacesDialog({ user, onClose, onSwitched }: { user: User; onClos
     onClose()
   })
 
+  if (created) return <SpaceCompany space={created} onDone={() => void onSwitched().then(onClose)} />
   return <Modal label="Espaços de trabalho" onClose={onClose} onOpen={() => void load()}>
     <header><h2>{editing === null ? 'Espaços de trabalho' : editing === 'new' ? 'Novo espaço' : `Editar ${editing.name}`}</h2>
       <button type="button" className="icon-button" aria-label="Fechar" onClick={onClose}><X size={18} /></button></header>
@@ -87,6 +91,7 @@ export function SpacesDialog({ user, onClose, onSwitched }: { user: User; onClos
           if (editing === 'new') {
             const { id } = await spacesApi.create(name, members)
             await spacesApi.open(id)
+            return setCreated({ id, name })
           } else await spacesApi.update(editing.id, name, members)
           await onSwitched()
           onClose()
