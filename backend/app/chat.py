@@ -552,7 +552,7 @@ def run_turn(
         context.tool_results = context_room.fold_results(context.tool_results)
         context.step_history = context_room.render_step_history(step_records)
         streaming = getattr(active, "decide_streaming", None)
-        if streaming is not None and on_delta is not None:
+        if streaming is not None and on_delta is not None and not claims.guarded(context):
             decision = streaming(context, on_delta)
         else:
             decision = active.decide(context)

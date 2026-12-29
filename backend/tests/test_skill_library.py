@@ -271,9 +271,46 @@ def test_invented_price_goes_back_and_never_reaches_the_customer(monkeypatch):
     assert [post[2] for post in posts if INVENTED in map(str, post)] == []
     assert HONEST in map(str, posts[-1])
     assert "149" in provider.seen[1].tool_results[-1].result
-    # Volta uma vez só: não vira laço quando o número é conta feita com valores que têm fonte.
-    provider = Script(Reply(text=INVENTED), Reply(text="O total é R$ 900."))
-    assert "O total é R$ 900." in map(str, run(provider, context(EXPENSIVE, bot=PINNED), monkeypatch)[-1])
+    # Se insistir, a frase sai e o resto fica.
+    provider = Script(*[Reply(text="Entendo você. Faço por R$ 149 ou em 6x. Posso ajudar em algo mais?")] * 2)
+    answer = " ".join(map(str, run(provider, context(EXPENSIVE, bot=PINNED), monkeypatch)[-1]))
+    assert "149" not in answer and "6x" not in answer
+    assert f"Entendo você. Posso ajudar em algo mais? {claims.PENDING}" in answer
+
+
+@pytest.mark.parametrize("source", [
+    "Meu pedido é 149, qual o preço?", "São 149 clientes", "Rua das Flores, 149", "Protocolo: 149.", "Entrega em 149 dias",
+    PINNED.instructions.split(bot_skills.BLOCK)[1].replace("5.", "149."),
+])
+def test_a_number_that_is_not_a_price_does_not_confirm_one(source):
+    assert claims.unsourced("O plano custa R$ 149.", [source]) == ["r$ 149"]
+
+
+@pytest.mark.parametrize("source", ["Escova 149", "Porta: 149 cada", "Plano | 149,00", "Sai por 149 no Pix", "149 reais"])
+def test_price_written_without_the_currency_sign_is_a_source(source):
+    assert claims.unsourced("Custa R$ 149,00.", [source]) == []
+
+
+def test_sums_made_with_confirmed_prices_are_fine():
+    source = "Porta R$ 400, janela R$ 150. Quero 3 portas e 2 janelas. Pix tem 10% de desconto. Até 3x."
+    text = "Portas R$ 1.200, janelas R$ 300. Total R$ 1.500, ou 3x de R$ 500 (Pix: R$ 1.350)."
+    assert claims.unsourced(text.split(", ou")[0], [source]) == []
+    assert claims.unsourced("Cada porta em 3x de R$ 400 ou R$ 1.080 no Pix", [source]) == []
+    assert claims.unsourced("Total R$ 1.499", [source]) == ["r$ 1.499"]
+
+
+def test_commercial_reply_is_not_streamed_before_the_check(monkeypatch):
+    class Live(Script):
+        def decide_streaming(self, ctx, emit):
+            decision = self.decide(ctx)
+            emit(decision.text)
+            return decision
+
+    for bot, shown in ((PINNED, []), (BOT, ["Oi!"])):
+        live = []
+        monkeypatch.setattr(chat, "post", lambda *args, **kwargs: 1)
+        chat.run_turn(CONN, "c", "conv", context(bot=bot), [bot], lambda: Live(Reply(text="Oi!")), on_delta=live.append)
+        assert live == shown
 
 
 def test_quote_without_a_price_list_does_not_go_out_with_a_made_up_price(monkeypatch):
