@@ -44,7 +44,8 @@ _ACTIONS = tuple((re.compile(asked), re.compile(said)) for asked, said in (
 # Em primeira pessoa vale para qualquer ação pedida: "criei o contrato e enviei para o João".
 _FIRST = re.compile(r"\b(?:enviei|mandei|encaminhei|marquei|agendei|paguei|publiquei|postei|apaguei|cancelei)\b")
 _CONFIRMS = re.compile(r"(?:(?:sim|pode|isso|claro|vai|manda|envia|faz|faca|tenta|tente|marca|confirmo|confirmado|de novo|mandar|enviar|marcar|fazer|tentar|ver|por favor)[\s,.!]*)+")
-_FILE_DONE = re.compile(rf"\banexo\b|\banexei\b|\b(?:gerei|exportei)\b|\b{_FILE} (?:foi )?(?:gerad|exportad|anexad|atualizad|salv)[oa]\b")
+# "Mandei em anexo" fala do arquivo; "mandei para o João em anexo", de um envio.
+_FILE_DONE = re.compile(rf"\b(?:mandei|enviei)\b(?:(?! (?:para|pra|pro|aos?) ).){{0,40}}\b(?:em|no) anexo\b|\banexo\b|\banexei\b|\b(?:gerei|exportei)\b|\b{_FILE} (?:foi )?(?:gerad|exportad|anexad|atualizad|salv)[oa]\b")
 # "Você já mandou?" pergunta de algo de antes: a resposta relata, não promete.
 _PAST = re.compile(r"\b(?:mandou|enviou|respondeu|marcou|agendou|criou|atualizou|gerou|publicou|pagou|cancelou|remarcou)\b")
 # Pedir um texto pronto não é pedir a ação: "enviei o orçamento" dentro do rascunho é fala da pessoa.
@@ -88,12 +89,17 @@ def expected(context: "ChatContext") -> bool:
     return bool(_asked(_request(context))) and not _ran(context)
 
 
+def remember_reads(context: "ChatContext") -> None:
+    context.read_tools |= {(tool.server, tool.name) for tool in context.tools if tool.read_only}
+
+
 def _ran(context: "ChatContext") -> bool:
     """Alguma alteração, arquivo ou navegação deu certo neste pedido, por este bot ou por um colega."""
     from .google_plugins import SERVER, TOOL_PRODUCTS, WRITE_TOOLS
 
-    # Na última etapa as ferramentas somem do contexto; as leituras do Google a gente conhece pelo nome.
-    reads = {(tool.server, tool.name) for tool in context.tools if tool.read_only} | {
+    remember_reads(context)
+    # Turno retomado já na última etapa não viu as ferramentas; as leituras do Google a gente conhece pelo nome.
+    reads = context.read_tools | {
         (SERVER, name) for name in TOOL_PRODUCTS if name not in WRITE_TOOLS}
     if any(not item.error and item.tool not in _CONSULTS | {_CODE} and (item.server, item.tool) not in reads
            for item in context.tool_results):
@@ -107,7 +113,9 @@ def false_claims(context: "ChatContext", text: str) -> list[str]:
         return []
     # O código gera arquivo, mas não envia, não marca e não paga.
     coded = any(item.tool == _CODE and not item.error for item in context.tool_results)
-    return [part for part in claims_action(_request(context), text) if not (coded and _FILE_DONE.search(normalize(part)))]
+    request = _request(context)
+    return [part for part in claims_action(request, text)
+            if not coded or claims_action(request, _FILE_DONE.sub(" ", normalize(part)))]
 
 
 def corrected(context: "ChatContext") -> bool:

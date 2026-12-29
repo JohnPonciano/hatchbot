@@ -161,6 +161,7 @@ def require_sources[T](context: "ChatContext", decision: T) -> T:
     """No chat: ação que não rodou e número sem fonte voltam uma vez para o modelo refazer. Se ele insistir, a frase sai."""
     from .providers import Misstep, Reply
 
+    done.remember_reads(context)
     if isinstance(decision, Reply) and (found := done.false_claims(context, decision.text)):
         if not context.last_step and not done.corrected(context):
             raise Misstep(done.correction(found))

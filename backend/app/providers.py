@@ -461,6 +461,8 @@ class ChatContext(BaseModel):
     # Ferramentas MCP que o bot pode chamar e o que elas já devolveram neste turno.
     tools: list[ToolSpec] = Field(default_factory=list)
     tool_results: list[ToolResult] = Field(default_factory=list)
+    # Ferramentas só de leitura vistas no turno: elas somem de tools na última etapa. Fica fora do prompt.
+    read_tools: set[tuple[str, str]] = Field(default_factory=set, exclude=True)
     # Passo a passo das skills em uso neste pedido (id: texto nosso). Ensina, não libera ação.
     skill_guides: dict[str, str] = Field(default_factory=dict)
     # Repositório da máquina de desenvolvimento do bot ("dono/nome"), quando ele tem uma.

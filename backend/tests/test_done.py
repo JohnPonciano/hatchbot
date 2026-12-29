@@ -3,7 +3,7 @@
 import pytest
 
 from app import claims, done
-from app.providers import ChatContext, ChatMessage, Misstep, Reply, ToolResult, ToolSpec
+from app.providers import ChatContext, ChatMessage, Misstep, Reply, ToolResult, ToolSpec, UseTool
 
 
 def context(message, **extra):
@@ -73,8 +73,25 @@ def test_only_a_real_action_counts_as_evidence():
 
 def test_code_proves_a_file_but_not_a_message():
     ran = [result("code_interpreter")]
-    file = Reply(text="Segue a planilha em anexo.")
-    assert claims.require_sources(context("Gera uma planilha das vendas", tool_results=ran), file) is file
+    for text in ("Segue a planilha em anexo.", "Gerei a planilha.", "Mandei a planilha em anexo."):
+        file = Reply(text=text)
+        assert claims.require_sources(context("Gera uma planilha das vendas", tool_results=ran), file) is file
+
+
+@pytest.mark.parametrize("text", [
+    "Gerei o contrato em PDF e enviei para o João.", "Mandei para o João em anexo.", "Segue em anexo e o e-mail foi enviado."])
+def test_a_generated_file_does_not_excuse_a_sending_claim(text):
+    with pytest.raises(Misstep):
+        claims.require_sources(
+            context("Gera um contrato em PDF e envia para o João", tool_results=[result("code_interpreter")]), Reply(text=text))
+
+
+def test_a_lookup_is_still_a_lookup_when_the_tools_are_gone():
+    lookup = UseTool(server="CRM", tool="buscar", arguments={})
+    turn = context("Manda um e-mail para o João", tools=[ToolSpec(server="CRM", name="buscar", read_only=True)])
+    assert claims.require_sources(turn, lookup) is lookup
+    turn.tools, turn.tool_results, turn.last_step = [], [result("buscar", "CRM")], True
+    assert claims.require_sources(turn, Reply(text="E-mail enviado!")).text == done.NOTHING
 
 
 def test_a_teammate_who_did_it_can_be_quoted():
