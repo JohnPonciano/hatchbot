@@ -12,7 +12,7 @@ import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from .skill_library import LIBRARY, SkillPack
+from .skill_library import LIBRARY, SkillPack, playbook
 from .text import normalize
 
 if TYPE_CHECKING:
@@ -26,13 +26,8 @@ CORE: tuple[SkillPack, ...] = (
             "Verificar destinatário/estado antes de agir, limitar tentativas repetidas e parar "
             "relatando o parcial sem inventar. Vale para todo bot."
         ),
-        body=(
-            "Antes de concluir, confira o resultado real (destinatário no cabeçalho, bolha enviada, "
-            "arquivo gerado, resumo lido). No máximo duas tentativas iguais: se nada mudar, pare e "
-            "relate o que verificou. Nunca afirme como feito algo sem evidência. Antes de enviar, confira a fonte "
-            "de cada preço, condição, prazo e horário: instruções, ficha da empresa ou consulta desta conversa. "
-            "Sem fonte, tire ou troque por 'confirmo e te retorno'."
-        ),
+        # Vai em toda mensagem de todo bot: só o essencial.
+        body=playbook("verificacao-e-parada", only=("Passos", "Regras")),
     ),
     SkillPack(
         id="navegador-eficiente", label="Navegador eficiente",
@@ -40,12 +35,7 @@ CORE: tuple[SkillPack, ...] = (
             "Usar o navegador com locators por rótulo visível, busca/filtro antes de rolar listas "
             "e confirmação do destino. Use quando o trabalho abre sites, WhatsApp Web ou painéis."
         ),
-        body=(
-            "Localize pelo rótulo/texto visível e prefira a busca/filtro da página a rolar listas "
-            "longas. Depois de abrir, confirme o título/cabeçalho antes de digitar. No máximo dois "
-            "waits seguidos para o mesmo carregamento; sem progresso, conclua com o verificado ou "
-            "peça ajuda."
-        ),
+        body=playbook("navegador-eficiente"),
         triggers=(
             "navegador", "whatsapp web", "site", "página", "painel", "web",
             "browser", "clicar", "aba",
@@ -58,11 +48,10 @@ CORE: tuple[SkillPack, ...] = (
             "Ler caixas de entrada (WhatsApp, e-mail, mensagens), resumir quem chamou, assuntos e "
             "pendências e preparar rascunhos sem enviar sem aprovação."
         ),
-        body=(
-            "Comece pelas prévias da lista e abra só as conversas necessárias. Anote remetente, "
-            "horário, assunto e pendência de cada uma. Urgente = dinheiro, prazo ou alguém "
-            "esperando resposta. Rascunhos prontos para aprovar; enviar só com destinatário "
-            "confirmado, uma única vez, conferindo a bolha na conversa."
+        body=playbook("triagem-caixa-de-entrada"),
+        cues=(
+            r"\bquem (me )?(chamou|mandou mensagem|esta esperando|espera resposta)\b",
+            r"\b(mensagens|conversas|e-?mails) (nao lid[ao]s|pendentes|sem resposta)\b", r"\btriagem\b",
         ),
         triggers=(
             "whatsapp", "mensagem", "conversa", "caixa de entrada", "inbox",
@@ -76,10 +65,10 @@ CORE: tuple[SkillPack, ...] = (
             "Montar briefing do dia/semana (agenda, pendências, financeiro) apenas com fontes "
             "conectadas, separando fato verificado do que não foi possível verificar."
         ),
-        body=(
-            "Use só fontes conectadas e diga quais faltam. Separe 'consta na agenda/conta' de "
-            "'não consegui verificar'. Termine com até três ações recomendadas, na ordem de "
-            "urgência, sem inventar valores, horários ou compromissos."
+        body=playbook("briefing-diario"),
+        cues=(
+            r"\b(resum\w+|briefing) (d[oae] |deste |desta |meu |minha )*(dia|semana|hoje)\b", r"\bbriefing\b",
+            r"\bcomo (esta|ta|fica) (o )?(meu )?dia\b",
         ),
         triggers=(
             "agenda", "briefing", "resumo do dia", "resumo da semana", "financeir",
@@ -94,11 +83,8 @@ CORE: tuple[SkillPack, ...] = (
             "Pesquisar na web com fontes datadas e links, distinguindo o que a fonte afirma do "
             "que é inferência, e declarando os limites do resultado."
         ),
-        body=(
-            "Busque primeiro, responda depois. Prefira fontes primárias e recentes, cite link e "
-            "data de cada afirmação e avise quando o trecho não confirma o detalhe (horário, "
-            "número). Não misture notícia de ontem com fato de hoje."
-        ),
+        body=playbook("pesquisa-confiavel"),
+        cues=(r"\b(noticias?|manchetes?)\b", r"\bo que saiu (de|sobre)\b"),
         triggers=(
             "notícia", "noticia", "pesquis", "buscar na web", "busca web",
             "internet", "fontes", "novidades",
@@ -111,11 +97,7 @@ CORE: tuple[SkillPack, ...] = (
             "Escrever no Google com aprovação: Gmail vira rascunho (nunca envia), Agenda cria "
             "evento sem notificar por padrão, Drive edita texto e faz upload sem compartilhar/apagar."
         ),
-        body=(
-            "Toda escrita pede aprovação explícita com o conteúdo exato. Gmail: só rascunho, "
-            "nunca enviar. Agenda: criar sem notificar convidados, salvo pedido contrário. Drive: "
-            "editar texto e upload; nunca compartilhar nem apagar."
-        ),
+        body=playbook("escrita-google-segura"),
         triggers=(
             "gmail", "google agenda", "drive", "planilha", "documento google",
             "rascunho", "evento no calendário",
@@ -148,11 +130,12 @@ def guides(text: str, instructions: str = "", *, limit: int = MAX_GUIDES) -> dic
     plain_text = normalize(text)
     found = [
         (sum(bool(re.search(cue, plain_text)) for cue in skill.cues), skill)
-        for skill in LIBRARY if not embedded(skill, instructions)
+        # As do assunto primeiro: no empate, vale a mais específica.
+        for skill in (*LIBRARY, *CORE) if not embedded(skill, instructions)
     ]
     # Fixada que combina com o pedido ocupa uma das vagas: o roteador só completa.
     limit -= sum(any(re.search(cue, plain_text) for cue in skill.cues)
-                 for skill in LIBRARY if embedded(skill, instructions))
+                 for skill in SKILLS if embedded(skill, instructions))
     ranked = sorted((item for item in found if item[0]), key=lambda item: -item[0])
     return {skill.id: skill.body for _, skill in ranked[:max(limit, 0)]}
 

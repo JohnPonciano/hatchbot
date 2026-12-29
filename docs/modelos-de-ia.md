@@ -215,13 +215,19 @@ O relatório compara rodadas com os mesmos casos, modo e juiz e separa o consumo
 agente das chamadas do juiz. Reserve `--suite holdout` para a validação final,
 depois de ajustar o agente com o conjunto principal.
 
-### Playbooks de venda e atendimento
+### Playbooks
 
-`python -m evals.gate` avalia as 8 habilidades de venda e atendimento e barra o deploy quando reprova. Cada cenário
+`python -m evals.gate` avalia as 20 habilidades e barra o deploy quando reprova. Cada cenário
 de `evals/playbooks.yaml` roda o turno de verdade duas vezes: com um modelo teimoso, que insiste em inventar preço,
-prazo ou desconto, e com a resposta certa, que precisa passar inteira. Também confere se a habilidade aparece na
+prazo ou desconto ou em dizer que fez o que não fez, e com a resposta certa, que precisa passar inteira. Também confere se a habilidade aparece na
 resposta e se as regras do playbook chegaram ao modelo. `tests/test_playbook_gate.py` quebra uma regra de propósito
 e exige que o portão reprove; `tests/test_isolation.py` provoca o bot a contar de outra empresa e de outro espaço.
+
+Em três habilidades (briefing, pesquisa confiável e pesquisa ampla) nenhum código sabe se um fato foi inventado. O
+cenário delas usa `sem_trava`, e só o `--live` avalia a resposta; sem ele, o portão confere as regras e a resposta certa.
+
+O portão também reprova habilidade sem cenário ou sem alguma seção e conector novo em `mcp_catalog.py` sem playbook
+(campo `apps` da habilidade). Os 40 conectores de antes da regra estão em `evals/conectores-sem-playbook.txt`, que só encolhe.
 
 Com `--live`, quem responde é o modelo configurado, e um cenário só reprova se falhar duas vezes seguidas. No CI, isso
 liga com o segredo `EVAL_LLM_API_KEY` e as variáveis `EVAL_LLM_BASE_URL` e `EVAL_LLM_MODEL`. Sem eles, o CI avisa que
