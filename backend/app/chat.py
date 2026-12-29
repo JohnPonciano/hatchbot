@@ -9,7 +9,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from . import access, attachments, bot_skills, cards, context_room, memory as bot_memory, public_pages, python_sandbox, subagents
+from . import access, attachments, bot_skills, cards, claims, context_room, memory as bot_memory, public_pages, python_sandbox, subagents
 from .actions import post, post_campaign_check
 from .credits import LimitReached, Plan, TurnBilling
 from .db import Connection
@@ -552,7 +552,7 @@ def run_turn(
         context.tool_results = context_room.fold_results(context.tool_results)
         context.step_history = context_room.render_step_history(step_records)
         streaming = getattr(active, "decide_streaming", None)
-        if streaming is not None and on_delta is not None:
+        if streaming is not None and on_delta is not None and not claims.guarded(context):
             decision = streaming(context, on_delta)
         else:
             decision = active.decide(context)
@@ -571,7 +571,7 @@ def run_turn(
             if not (isinstance(decision, WatchRequest) and decision.source == "outro"
                     and requested_interval(context.message)):
                 return Reply(text=f"{reason} Como você quer agendar essa tarefa?")
-        return decision
+        return claims.require_sources(context, decision)
 
     def keep_going(bot: BotProfile | None, result: ToolResult) -> None:
         """Etapa de consulta feita: o resultado entra no contexto e o mesmo bot continua."""
@@ -639,6 +639,7 @@ def run_turn(
             steps = missteps = 0
             context.tool_results = []
             context.sandbox_files = list(initial_sandbox_files)
+        if not again or steps == resumed_steps:
             bot_skills.start(context, bot, step_records)
         again = False
         context.bot = bot

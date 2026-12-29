@@ -31,7 +31,7 @@ def question(card: company.CompanyProfile) -> str:
 def bot_for(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID | None) -> dict[str, Any] | None:
     """O bot pedido ou, sem pedido, quem atende: primeiro o de mensagens, depois o mais antigo."""
     return conn.execute(
-        """SELECT id, name, instructions, focus, tone, model_tier FROM bots
+        """SELECT id, name, instructions, focus, tone, model_tier, skills FROM bots
            WHERE company_id = %s AND user_id = %s AND (%s::uuid IS NULL OR id = %s)
            ORDER BY focus = 'messages' DESC, created_at, name LIMIT 1""",
         (company_id, user_id, bot_id, bot_id)).fetchone()

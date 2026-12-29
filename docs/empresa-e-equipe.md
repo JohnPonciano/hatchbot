@@ -110,7 +110,7 @@ Um bot que está trabalhando só muda de lugar depois que terminar.
 | Quem | Pode |
 |---|---|
 | Qualquer membro | conversar, criar, editar, aprovar e copiar bots |
-| Quem criou o espaço ou administra a empresa | também escolher membros, mover um bot para fora, excluir bots, mudar a autonomia e apagar o espaço vazio |
+| Quem criou o espaço ou administra a empresa | também escolher membros, mover um bot para fora, excluir bots, mudar a autonomia e excluir o espaço vazio |
 
 Quem sai do espaço perde o acesso na requisição seguinte. Alertas, pedidos de aprovação e
 resultados de rotina chegam ao celular de todos os membros. Respostas comuns, não. O limite

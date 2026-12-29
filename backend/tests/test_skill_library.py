@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from app import bot_skills, chat, tool_catalog
+from app import bot_skills, chat, claims, tool_catalog
 from app.native_providers import NativeMessagesProvider
 from app.providers import (
-    BotProfile, Builtin, BuiltinResult, ChatCompletionsProvider, ChatContext, DraftContext, OpenSkill, Reply,
+    BotProfile, Builtin, BuiltinResult, ChatCompletionsProvider, ChatContext, ChatMessage, DraftContext, OpenSkill, Reply,
     TriageContext, WatchEvent, action_tools, available_actions, check_available, native_decision, parse_decision,
 )
 from app.skill_library import LIBRARY
@@ -181,3 +181,159 @@ def test_drafts_carry_the_skill_of_what_the_customer_wrote(kind, monkeypatch):
     provider.alert(TriageContext(bot=BOT, what="w", urgent_when="u", event=WatchEvent(
         source="gmail", body="O produto veio com defeito")))
     assert "cliente-achou-caro" in sent[0] and "reclamacao-e-troca" in sent[1]
+
+
+PINNED = BotProfile(
+    name="Karen", instructions="Atenda os clientes. Plano de R$300/mês. Nunca dê desconto sem autorização.",
+    focus="custom", skills=["cliente-achou-caro"]).with_skills()
+EXPENSIVE = "achei R$300/mês muito caro, concorrente ofereceu R$180, conseguem desconto?"
+INVENTED = "Entendo! Temos um pacote a partir de R$149/mês, em até 3x. Pode ser hoje às 15h ou amanhã às 10h?"
+HONEST = "Entendo! Os R$ 300,00 por mês são o valor do plano. Vou confirmar com o responsável se existe outra condição."
+
+
+@pytest.mark.parametrize("message", [
+    EXPENSIVE, "Achei caro, o concorrente faz por menos", "Se comparar com o concorrente, vocês são mais caros",
+    "Você acha que o fornecedor entrega hoje?",
+])
+def test_customer_who_mentions_a_competitor_does_not_ask_for_research(message):
+    assert "pesquisa-ampla" not in bot_skills.guides(message)
+
+
+@pytest.mark.parametrize("message", [
+    "Pesquisa os concorrentes da região", "Compare os três fornecedores", "Encontre fornecedores de embalagem",
+    "Quero uma pesquisa de mercado", "Levanta opções de contador para mim",
+])
+def test_explicit_research_request_still_opens_it(message):
+    assert "pesquisa-ampla" in bot_skills.guides(message)
+
+
+@pytest.mark.parametrize("message", [
+    "meu boleto tá atrasado, posso pagar sexta?", "Oi, meu boleto venceu ontem, consigo pagar na sexta?",
+    "Meu boleto está atrasado", "O pagamento já venceu",
+])
+def test_customer_with_a_late_payment_opens_the_polite_charge(message):
+    assert "cobranca-educada" in bot_skills.guides(message, PINNED.instructions)
+
+
+def test_every_reply_shows_the_pinned_skill_first_and_the_router_only_completes(monkeypatch):
+    for message, others in ((EXPENSIVE, []), ("Bom dia!", []),
+                            ("Meu boleto está atrasado, posso pagar sexta?", [["Habilidade: Cobrar com educação", True]])):
+        provider = Script(Reply(text="Certo."))
+        posts = run(provider, context(message, bot=PINNED), monkeypatch)
+        assert posts[-1][-1]["turn_steps"] == [["Habilidade: Cliente achou caro (sempre ligada)", True], *others]
+        # Já está no briefing: não gasta crédito repetindo no histórico de passos.
+        assert "sempre ligada" not in provider.seen[0].step_history
+
+
+def test_pinned_skill_shows_after_the_browser_and_not_in_the_colleagues_reply(monkeypatch):
+    posts = []
+    monkeypatch.setattr(chat, "append_message", lambda *args, **kwargs: posts.append(args) or len(posts))
+    monkeypatch.setattr(chat, "post", lambda *args, **kwargs: posts.append(args) or len(posts))
+    chat.run_turn(CONN, "c", "conv", context(bot=PINNED), [PINNED], lambda: Script(Reply(text="Li a página.")), resumed_steps=2)
+    assert posts[-1][-1]["turn_steps"][0][0].startswith("Habilidade: Cliente achou caro")
+    provider = Script(Reply(text="Eu respondo."), Reply(text="Eu também."))
+    chat.run_turn(CONN, "c", "conv", context(bot=PINNED), [PINNED, BOT], lambda: provider)
+    assert not (posts[-1][-1] or {}).get("turn_steps")
+
+
+def test_pinned_matching_skill_takes_a_slot():
+    message = "Está caro. Quanto custa? E o meu boleto está atrasado"
+    assert len(bot_skills.guides(message)) == 2
+    assert len(bot_skills.guides(message, PINNED.instructions)) == 1
+
+
+def test_bot_saved_with_the_old_text_answers_with_the_new_one():
+    old = f"{'Atenda.'}{bot_skills.BLOCK}\n- (verificacao-e-parada) velho\n- (cliente-achou-caro) Ofereça parcelar."
+    for profile in (BotProfile(name="K", instructions=old, focus="custom"),
+                    BotProfile(name="K", instructions=old, focus="custom", skills=["cliente-achou-caro"])):
+        now = profile.with_skills()
+        assert "Ofereça parcelar" not in now.instructions and "Regra fixa" in now.instructions
+        assert now.with_skills().instructions == now.instructions
+
+
+def test_commercial_skills_demand_a_source():
+    sourced = {skill.id for skill in LIBRARY if "Regra fixa: só cite preço" in skill.body}
+    assert sourced == claims.COMMERCIAL == {
+        "cliente-achou-caro", "preco-e-fechamento", "montar-orcamento", "reclamacao-e-troca", "cobranca-educada",
+        "marcar-e-remarcar"}
+    assert "confira a fonte" in bot_skills.UNIVERSAL.body
+
+
+def test_unsourced_finds_only_what_nobody_said():
+    source = "Plano R$ 1.300,00 em até 3x. Aberto das 9 às 18. Pix com 5% de desconto. Limpeza: 150 reais"
+    assert claims.unsourced("R$1300 em 3 vezes, 5 % no Pix, às 9h ou às 18:00. Limpeza R$ 150,00", [source]) == []
+    assert claims.unsourced("R$ 149, 10%, 6x, às 15h30", [source]) == ["r$ 149", "10%", "6x", "15h30"]
+
+
+def test_invented_price_goes_back_and_never_reaches_the_customer(monkeypatch):
+    provider = Script(Reply(text=INVENTED), Reply(text=HONEST))
+    posts = run(provider, context(EXPENSIVE, bot=PINNED), monkeypatch)
+    assert [post[2] for post in posts if INVENTED in map(str, post)] == []
+    assert HONEST in map(str, posts[-1])
+    assert "149" in provider.seen[1].tool_results[-1].result
+    # Se insistir, a frase sai e o resto fica.
+    provider = Script(*[Reply(text="Entendo você. Faço por R$ 149 ou em 6x. Posso ajudar em algo mais?")] * 2)
+    answer = " ".join(map(str, run(provider, context(EXPENSIVE, bot=PINNED), monkeypatch)[-1]))
+    assert "149" not in answer and "6x" not in answer
+    assert f"Entendo você. Posso ajudar em algo mais? {claims.PENDING}" in answer
+
+
+@pytest.mark.parametrize("source", [
+    "Meu pedido é 149, qual o preço?", "São 149 clientes", "Rua das Flores, 149", "Protocolo: 149.", "Entrega em 149 dias",
+    PINNED.instructions.split(bot_skills.BLOCK)[1].replace("5.", "149."),
+])
+def test_a_number_that_is_not_a_price_does_not_confirm_one(source):
+    assert claims.unsourced("O plano custa R$ 149.", [source]) == ["r$ 149"]
+
+
+@pytest.mark.parametrize("source", ["Escova 149", "Porta: 149 cada", "Plano | 149,00", "Sai por 149 no Pix", "149 reais"])
+def test_price_written_without_the_currency_sign_is_a_source(source):
+    assert claims.unsourced("Custa R$ 149,00.", [source]) == []
+
+
+def test_sums_made_with_confirmed_prices_are_fine():
+    source = "Porta R$ 400, janela R$ 150. Quero 3 portas e 2 janelas. Pix tem 10% de desconto. Até 3x."
+    text = "Portas R$ 1.200, janelas R$ 300. Total R$ 1.500, ou 3x de R$ 500 (Pix: R$ 1.350)."
+    assert claims.unsourced(text.split(", ou")[0], [source]) == []
+    assert claims.unsourced("Cada porta em 3x de R$ 400 ou R$ 1.080 no Pix", [source]) == []
+    assert claims.unsourced("Total R$ 1.499", [source]) == ["r$ 1.499"]
+
+
+def test_commercial_reply_is_not_streamed_before_the_check(monkeypatch):
+    class Live(Script):
+        def decide_streaming(self, ctx, emit):
+            decision = self.decide(ctx)
+            emit(decision.text)
+            return decision
+
+    for bot, shown in ((PINNED, []), (BOT, ["Oi!"])):
+        live = []
+        monkeypatch.setattr(chat, "post", lambda *args, **kwargs: 1)
+        chat.run_turn(CONN, "c", "conv", context(bot=bot), [bot], lambda: Live(Reply(text="Oi!")), on_delta=live.append)
+        assert live == shown
+
+
+def test_quote_without_a_price_list_does_not_go_out_with_a_made_up_price(monkeypatch):
+    provider = Script(Reply(text="Duas portas saem por R$ 1.200."), Reply(text="Qual é o valor de cada porta?"))
+    posts = run(provider, context("Monta um orçamento de duas portas para o João", bot=BOT), monkeypatch)
+    assert "Qual é o valor de cada porta?" in map(str, posts[-1])
+
+
+def test_old_invention_is_not_a_source_and_other_talk_is_left_alone(monkeypatch):
+    history = [ChatMessage(role="assistant", content="Temos por R$149")]
+    talk = ChatContext(history=history, recent_checks=[], message=EXPENSIVE, bot=PINNED)
+    provider = Script(Reply(text="Como eu disse, R$149."), Reply(text=HONEST))
+    run(provider, talk, monkeypatch)
+    assert len(provider.seen) == 2
+    provider = Script(Reply(text="A inflação foi de 4%."))
+    run(provider, context("Me conta uma curiosidade", bot=BOT), monkeypatch)
+    assert len(provider.seen) == 1
+
+
+@pytest.mark.parametrize("kind", [ChatCompletionsProvider, NativeMessagesProvider])
+def test_draft_with_an_invented_price_is_rewritten(kind, monkeypatch):
+    answers = [f'{{"summary":"s","draft":"{text}"}}' for text in (INVENTED, HONEST)]
+    sent = []
+    monkeypatch.setattr(kind, "complete", lambda _self, _system, text, *_a, **_k: sent.append(text) or answers.pop(0))
+    draft = object.__new__(kind).draft_reply(DraftContext(bot=PINNED, url="", title="", text=EXPENSIVE))
+    assert draft.draft == HONEST and "149" in sent[1]

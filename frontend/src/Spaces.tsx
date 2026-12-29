@@ -151,7 +151,7 @@ function SpaceForm({ space, people, me, busy, save, remove, cancel }: {
     <SpacePeople people={people} members={members} me={me} locked={!space} onChange={setMembers} />
     <p className="muted">Quem participa lê todas as conversas dos bots deste espaço e pode usar as contas conectadas neles.</p>
     <div className="bot-delete-actions">
-      {space && <button type="button" className="secondary space-remove" disabled={busy} onClick={remove}><Trash2 size={16} /> Apagar espaço</button>}
+      {space && <button type="button" className="secondary space-remove" disabled={busy} onClick={remove}><Trash2 size={16} /> Excluir espaço</button>}
       <button type="button" className="secondary" disabled={busy} onClick={cancel}>Voltar</button>
       <button className="primary" disabled={busy || !name.trim()}>{busy ? 'Salvando…' : space ? 'Salvar' : 'Criar e abrir'}</button>
     </div>

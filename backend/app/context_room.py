@@ -25,6 +25,8 @@ class StepRecord:
     label: str
     ok: bool = True
     detail: str = ""
+    # Skill fixada no bot: aparece na resposta, mas não é um passo que o modelo precise reler.
+    pinned: bool = False
 
 
 def summarize_result(text: str, limit: int = LINE_LIMIT) -> str:
@@ -55,6 +57,7 @@ def fold_results(
 
 def render_step_history(records: Sequence[StepRecord], limit: int = HISTORY_LIMIT) -> str:
     """Passos do turno em texto curto para o modelo reler antes de decidir o próximo."""
+    records = [record for record in records if not record.pinned]
     if not records:
         return ""
     lines = []

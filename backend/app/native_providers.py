@@ -8,7 +8,7 @@ from typing import Literal
 import httpx
 from pydantic import ValidationError
 
-from . import python_sandbox
+from . import claims, python_sandbox
 from .providers import (
     ALERT_PROMPT,
     prompt_json,
@@ -248,13 +248,13 @@ class NativeMessagesProvider:
             raise ProviderError("A IA respondeu um passo de navegação inválido.") from exc
 
     def draft_reply(self, context: DraftContext) -> Draft:
-        return parse_draft(self.complete(DRAFT_PROMPT, reply_json(context)))
+        return claims.checked(context, lambda extra: parse_draft(self.complete(DRAFT_PROMPT, reply_json(context) + extra)))
 
     def triage(self, context: TriageContext) -> Triage:
         return parse_triage(self.complete(TRIAGE_PROMPT, prompt_json(context)))
 
     def alert(self, context: TriageContext) -> Alert:
-        return parse_alert(self.complete(ALERT_PROMPT, reply_json(context)))
+        return claims.checked(context, lambda extra: parse_alert(self.complete(ALERT_PROMPT, reply_json(context) + extra)))
 
     def run_builtin(self, context: BuiltinContext) -> BuiltinResult:
         if context.tool == "code_interpreter" and python_sandbox.runtime():
