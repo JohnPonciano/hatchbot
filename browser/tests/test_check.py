@@ -39,8 +39,8 @@ def test_unread_comes_from_the_tab_title():
 def test_login_pages_and_cookies():
     for url in ("https://www.instagram.com/accounts/login/?next=/direct/", "https://x.com/i/flow/login",
                 "https://accounts.google.com/v3/signin/identifier", "https://www.linkedin.com/login"):
-        assert service.LOGIN_URL.search(url), url
-    assert not service.LOGIN_URL.search("https://www.instagram.com/direct/inbox/")
+        assert service.site_login.LOGIN_URL.search(url), url
+    assert not service.site_login.LOGIN_URL.search("https://www.instagram.com/direct/inbox/")
     gmail = service.APP_CHECKS["gmail"]
     assert service.has_login([{"domain": ".google.com", "name": "SID"}], gmail)
     assert not service.has_login([{"domain": ".evilgoogle.com", "name": "SID"}], gmail)

@@ -412,7 +412,7 @@ export interface AccessPayload extends AccessCardBase {
 
 export interface BrowsePermissionPayload extends AccessCardBase {
   action: 'browse_permission'
-  need: 'permission' | 'confirm' | 'login'; form?: boolean | null; retry?: boolean | null
+  need: 'permission' | 'confirm' | 'login'; form?: boolean | null; retry?: boolean | null; manual?: boolean; saved?: string | null; code?: string | null; expired?: boolean; held?: boolean
   goal: string
   site: string
   step: string | null; single?: boolean | null

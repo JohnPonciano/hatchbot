@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { SecretForm } from './SecretForm'
 import { siteLogins } from './siteLogins'
+import { LoginCard, LoginHead } from './LoginCard'
 import { Check, Globe, Plug, ShieldCheck, X } from 'lucide-react'
 import { ToolResult } from './ToolData'
 import { api } from './api'
@@ -69,7 +70,11 @@ const browseTitle = {
 }
 
 /** O navegador parou numa ação externa, numa ação sem volta ou num login. */
-export function BrowsePermissionCard({ payload, onOpen, ...props }: CardProps<BrowsePermissionPayload> & { onOpen: () => void }) {
+export function BrowsePermissionCard(props: CardProps<BrowsePermissionPayload> & { onOpen: () => void }) {
+  return props.payload.manual ? <LoginCard {...props} /> : <TaskPermissionCard {...props} />
+}
+
+function TaskPermissionCard({ payload, onOpen, ...props }: CardProps<BrowsePermissionPayload> & { onOpen: () => void }) {
   const { busy, decide } = useDecision(props)
   const [byHand, setByHand] = useState(false)
   const [sending, setSending] = useState(false)
@@ -88,20 +93,22 @@ export function BrowsePermissionCard({ payload, onOpen, ...props }: CardProps<Br
   }
 
   const approve = { permission: !payload.single ? 'Permitir nesta tarefa' : payload.draft ? 'Aprovar este texto' : 'Permitir só este passo', confirm: 'Confirmar e continuar', login: 'Já entrei, continuar' }[payload.need]
+  if (form && payload.status === 'review') return <div className="card approval-card site-login-card review">
+    <LoginHead title="Entrar na conta" site={payload.site} />
+    <SecretForm withUser secret="Senha" action="Entrar e continuar" working="Entrando…" busy={sending}
+      problem={payload.retry && !sending ? 'O site não aceitou o login guardado. Confira e tente de novo.' : ''}
+      note="Vai criptografado para o cofre. A IA não vê." onSubmit={(password, username) => void fill(password, username)}>
+      <button type="button" className="text-button" disabled={sending || !!busy} onClick={() => setByHand(true)}><Globe size={15} /> Entrar pelo navegador</button>
+      <button type="button" className="text-button" disabled={sending || !!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Parando…' : 'Parar'}</button>
+    </SecretForm>
+  </div>
   return <div className={`card approval-card ${payload.status}`}>
     <div className="card-heading"><Globe size={16} /><strong>{browseTitle[payload.need]}</strong>
       <span className="mcp-server">{payload.site}</span></div>
-    <p className="card-summary">{form && payload.status === 'review'
-      ? payload.retry ? 'O site não aceitou o login guardado. Confira e tente de novo.' : `Preencha aqui, e não na conversa. ${payload.bot_name} entra e continua a tarefa.`
-      : payload.need === 'login' ? payload.status !== 'review' ? 'Para continuar, precisei entrar neste site.' : `Abra o navegador de ${payload.bot_name}, entre na conta e volte aqui.`
+    <p className="card-summary">{ payload.need === 'login' ? payload.status !== 'review' ? 'Para continuar, precisei entrar neste site.' : `Abra o navegador de ${payload.bot_name}, entre na conta e volte aqui.`
       : `Próximo passo: ${payload.step ?? payload.goal}`}</p>
     {payload.draft && <ToolResult text={payload.draft} failed={false} />}
-    {payload.status === 'review' ? form ? <SecretForm withUser secret="Senha" action="Entrar e continuar" busy={sending}
-      note={`Fica criptografado e não aparece no chat nem para a IA. Só ${payload.bot_name} usa, e só em ${payload.site}.`}
-      onSubmit={(password, username) => void fill(password, username)}>
-      <button type="button" className="secondary small" disabled={sending || !!busy} onClick={() => setByHand(true)}>Entrar pelo navegador</button>
-      <button type="button" className="secondary small" disabled={sending || !!busy} onClick={() => void decide('reject')}>{busy === 'reject' ? 'Parando…' : 'Parar'}</button>
-    </SecretForm> : <>
+    {payload.status === 'review' ? <>
       {payload.need === 'permission' && <p className="mcp-warning"><ShieldCheck size={14} /> {payload.single
         ? payload.draft ? 'Vale só para este texto, enviado uma vez. Outro texto pede outra aprovação.' : 'Vale só para este passo. O próximo pede outra aprovação.'
         : `${payload.bot_name} vai poder escrever, clicar e enviar até terminar este pedido. Botões de pagar ou apagar pedem outra confirmação.`}</p>}

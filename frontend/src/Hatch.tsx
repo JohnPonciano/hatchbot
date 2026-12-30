@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Check, Egg as EggIcon, Globe, MessageCircle, X } from 'lucide-react'
 import type { Bot, BotInput, User } from './api'
@@ -44,6 +44,9 @@ export function ConnectApps({ bot, shop = true }: { bot: Bot; shop?: boolean }) 
   const { status } = useBrowserStatus(bot.id)
   const [open, setOpen] = useState<string | null>(null)
   const [preparing, setPreparing] = useState(false)
+  // Aqui ainda não há conversa na tela: o cartão de login espera a pessoa lá.
+  const [waiting, setWaiting] = useState(false)
+  const askedLogin = useCallback(() => { setOpen(null); setWaiting(true) }, [])
   return <>
     <div className="hatch-apps">
       {(status?.apps ?? []).filter(app => shop || !shops.includes(app.id)).map(app => <button key={app.id} type="button" className={`hatch-app ${app.connected ? 'connected' : ''}`} onClick={() => app.id === 'whatsapp' && !app.connected ? setPreparing(true) : setOpen(app.id)}>
@@ -55,13 +58,14 @@ export function ConnectApps({ bot, shop = true }: { bot: Bot; shop?: boolean }) 
       </button>
     </div>
     {status && !status.available && <p className="hatch-hint">O navegador dos bots está fora do ar. Você pode conectar depois.</p>}
+    {waiting && <p className="hatch-hint" role="status">O site pediu login. Deixei os campos na conversa com {bot.name}: termine aqui e preencha lá.</p>}
     {preparing && <WhatsAppPrep name={bot.name} onClose={() => setPreparing(false)} onOpen={() => {
       setPreparing(false)
       setOpen('whatsapp')
       // Começa a acompanhar: assim que conectar, o app mostra aqui e em Hoje.
       void todayApi.follow(bot.id).catch(() => undefined)
     }} />}
-    {open !== null && <BrowserPanel bot={bot} initialApp={open || undefined} onClose={() => setOpen(null)} />}
+    {open !== null && <BrowserPanel bot={bot} initialApp={open || undefined} onLogin={askedLogin} onClose={() => setOpen(null)} />}
   </>
 }
 

@@ -1,0 +1,30 @@
+/* Cartão de login no chat e barra de digitação do navegador do bot. */
+.site-login-card { gap: 12px; width: min(100%, 420px); border-color: var(--line-strong); }
+.site-login-card p { margin: 0; }
+.site-login-head { display: flex; align-items: center; gap: 12px; }
+.site-login-head > span { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--raised); }
+.site-login-head > div { display: grid; min-width: 0; gap: 1px; }
+.site-login-head small { overflow: hidden; color: var(--muted); font-size: .82rem; text-overflow: ellipsis; white-space: nowrap; }
+.site-login-card .secret-form { gap: 10px; }
+/* 16px: menor que isso o iPhone dá zoom na tela ao abrir o teclado. */
+.site-login-card .secret-form input { width: 100%; min-width: 0; min-height: 44px; font-size: 16px; }
+.site-login-card input[autocomplete="one-time-code"] { font-size: 1.25rem; letter-spacing: .3em; text-align: center; }
+.site-login-card .card-actions { gap: 4px 12px; align-items: center; justify-content: center; }
+.site-login-card .card-actions .primary { flex: 1 0 100%; justify-content: center; min-height: 46px; }
+.site-login-card .mcp-warning { padding: 0; border: 0; background: none; color: var(--muted); font-size: .8rem; }
+.site-login-hint { font-size: .8rem; }
+.browser-type { display: flex; flex-shrink: 0; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--surface); }
+/* 16px: menor que isso o iPhone dá zoom na tela ao abrir o teclado. */
+.browser-type input { flex: 1; min-width: 0; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: 22px; background: var(--raised); color: var(--text); font: inherit; font-size: 16px; }
+.browser-type button { flex: none; min-height: 44px; }
+@media (max-width: 700px) {
+  /* A página nunca encolhe para caber: a janela rola, e os apps ficam numa linha só. */
+  .browser-window { overflow-y: auto; }
+  .browser-window .browser-screen { flex: none; max-height: none; }
+  .browser-window .browser-apps { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .browser-window .browser-apps > * { flex: none; }
+  .browser-window .browser-title { flex: none; }
+}
+.vault-panel { display: grid; gap: 14px; }
+.vault-panel > * { margin: 0; }
+.site-login-card .form-error { color: #fca5a5; font-size: .84rem; }

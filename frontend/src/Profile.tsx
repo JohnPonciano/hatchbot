@@ -1,3 +1,4 @@
+import { VaultPanel } from './SiteLogins'
 import { Brain, Check, KeyRound, LogOut, ShieldCheck, Sunrise, Trash2, UserRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ImportMemory } from './ImportMemory'
@@ -368,6 +369,7 @@ export function ProfileView({ user, onUser, onExpired }: {
             onChanged={() => { setError(''); setMessage('Senha trocada. Os outros aparelhos saíram da conta.') }} />}
       </div>
     </div>
+    {!support && <VaultPanel />}
     <AgentDocsPanel readOnly={support} onExpired={onExpired} />
     <MemoryPanel readOnly={support} onExpired={onExpired} />
     <ApprovalRulesPanel readOnly={support} onExpired={onExpired} />

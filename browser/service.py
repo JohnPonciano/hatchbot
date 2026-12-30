@@ -78,6 +78,8 @@ USER_AGENT = (
 INTERNAL_HOSTS = {"localhost", "api", "browser", "db", "web", "worker", "bootstrap"}
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9+]{1,40}$")
 BUTTONS = {"left", "right", "middle"}
+NOTICE_SECONDS = 0.6
+CODE_WAIT_SECONDS = 10 * 60
 CHROME_EPOCH_OFFSET = 11_644_473_600
 # Travas que o Chromium deixa no perfil. Se o contêiner cair sem fechar o navegador, elas
 # apontam para um processo que não existe mais e o perfil não abre: parece que o login sumiu.
@@ -170,9 +172,13 @@ class Session:
         self.want_look = False
         # Verificação periódica em andamento: o reaper e o limite de sessões não fecham.
         self.checking = False
+        self.noticing: asyncio.Task[None] | None = None
+        # Página à espera do código que a pessoa vai digitar no chat.
+        self.held_until = 0.0
 
     def in_use(self) -> bool:
-        return bool(self.viewers) or self.agent is not None or self.checking
+        return bool(self.viewers) or self.agent is not None or self.checking \
+            or time.monotonic() < self.held_until
 
     def broadcast(self, message: str) -> None:
         for queue in list(self.viewers):
@@ -265,8 +271,26 @@ class Session:
                 await self.cdp.send("Page.stopScreencast")
             self.casting = on
 
+    async def notice(self) -> None:
+        """Conta a quem assiste quando aparece um formulário de login ou um campo é tocado."""
+        last, repeat = "", 0
+        while self.viewers:
+            page = self.page
+            # Com o bot dirigindo, quem pede o login é o cartão do chat.
+            quiet = self.agent_driving() or page is None or page.is_closed()
+            seen = json.dumps({"type": "form", **(site_login.NOTHING if quiet or page is None
+                                                  else await site_login.look(page))})
+            repeat += 1
+            # A fila descarta o que é antigo quando os quadros apertam: repete de vez em quando.
+            if seen != last or repeat >= 5:
+                last, repeat = seen, 0
+                self.broadcast(seen)
+            await asyncio.sleep(NOTICE_SECONDS)
+
     async def watch(self, queue: asyncio.Queue[str]) -> None:
         self.viewers.add(queue)
+        if self.noticing is None or self.noticing.done():
+            self.noticing = asyncio.create_task(self.notice())
         async with self.switching:
             await self._cast(True)
 
@@ -739,10 +763,6 @@ APP_CHECKS: dict[str, AppCheck] = {
 }
 # Quase todo app põe as não lidas no título: "(3) WhatsApp", "Caixa de entrada (12) - Gmail".
 COUNTER = re.compile(r"\((\d{1,5})\+?\)")
-LOGIN_URL = re.compile(
-    r"/(login|signin|sign_in|accounts/login|i/flow/login|checkpoint)\b|//accounts\.google\.com/",
-    re.IGNORECASE,
-)
 MAX_LINES = 400
 SITE_TEXT_JS = "() => document.body ? document.body.innerText : ''"
 
@@ -790,8 +810,12 @@ def has_login(cookies: list[dict[str, Any]], check: AppCheck) -> bool:
 
 
 def on_host(page: Page, host: str) -> bool:
+    return on_url(page.url, host)
+
+
+def on_url(url: str, host: Any) -> bool:
     try:
-        return (urlsplit(page.url).hostname or "").lower() == host
+        return (urlsplit(url).hostname or "").lower() == host
     except ValueError:
         return False
 
@@ -804,7 +828,7 @@ async def wait_probe(page: Page, check: AppCheck, timeout: float) -> str | None:
         with contextlib.suppress(PlaywrightError):
             await page.wait_for_load_state("networkidle", timeout=min(timeout, 8) * 1000)
         await asyncio.sleep(1)
-        return "login" if LOGIN_URL.search(page.url) else "ready"
+        return "login" if site_login.LOGIN_URL.search(page.url) else "ready"
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         with contextlib.suppress(PlaywrightError):
@@ -1300,6 +1324,40 @@ async def page_snapshot(bot_id: UUID, x_browser_token: str | None = Header(None)
         raise HTTPException(404, "O navegador do bot está fechado.")
     session.last_used = time.monotonic()
     return await snapshot(session)
+
+
+@app.post("/sessions/{bot_id}/login")
+async def person_login(
+    bot_id: UUID, body: dict[str, Any], x_browser_token: str | None = Header(None)
+) -> dict[str, Any]:
+    """A pessoa preencheu o cartão de login no chat, com o navegador aberto ou não."""
+    session = await agent_session(bot_id, x_browser_token)
+    if session.agent is not None:
+        return {"error": "O bot está usando o navegador agora. Espere ele terminar e tente de novo."}
+    session.last_used = time.monotonic()
+    session.checking = True
+    try:
+        if session.page is None or session.page.is_closed():
+            await session.attach(await session.context.new_page())
+        page = session.page
+        assert page is not None
+        if body.get("code"):
+            result = await site_login.person_code(page, body)
+        else:
+            url = normalize_url(str(body.get("url") or ""))
+            # O navegador fecha sozinho quando ninguém assiste: volta para a página do cartão.
+            if (await site_login.look(page))["site"] != body.get("site") and url and on_url(url, body.get("site")):
+                await page.goto(url, wait_until="domcontentloaded", timeout=25_000)
+                await settle(page)
+            result = await site_login.person_login(page, body)
+    except PlaywrightError:
+        return {"error": "A página demorou para responder. Tente de novo."}
+    finally:
+        session.checking = False
+        session.last_used = time.monotonic()
+    # O código chega por SMS ou e-mail: a página espera por ele.
+    session.held_until = time.monotonic() + CODE_WAIT_SECONDS if result.get("code") else 0.0
+    return result
 
 
 @app.get("/sessions/{bot_id}/agent/snapshot")
