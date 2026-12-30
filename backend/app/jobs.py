@@ -18,7 +18,7 @@ from .actions import post
 from .auth import demo_mode
 from .chat import TaskBrowse, TaskDelivery, ToolHooks, memory_hooks, run_turn
 from .db import Connection, close_leftover_transaction, connect
-from .integrations import IntegrationOwner, load_integration, workspace_provider
+from .integrations import IntegrationOwner, active_integration, workspace_provider
 from .providers import (
     BotProfile, Browse, ChatContext, ChatMessage, Delegate, Develop, InstallMcp, LLMProvider,
     ProviderError, Reply, ToolResult, ToolSpec, UseTool,
@@ -748,7 +748,7 @@ def _execute_inner(conn: Connection, job: dict) -> None:
         if profile is None:
             conclude(conn, job, "error", "O bot responsável pela tarefa foi excluído.")
             return
-        integration = load_integration(conn, owner)
+        integration = active_integration(conn, owner)
         conn.execute("UPDATE agent_jobs SET state = 'running' WHERE id = %s", (job["id"],))
         if interrupted and not reattach:
             conn.execute(

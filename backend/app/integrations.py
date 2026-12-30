@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from functools import partial
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -76,6 +76,8 @@ class SavedIntegration:
     model_fast: str | None = None
     model_advanced: str | None = None
     local_endpoint: str | None = None
+    # De quem é a chave, quando a empresa usa a de quem administra.
+    owner: IntegrationOwner | None = None
 
     @property
     def local(self) -> bool:
@@ -101,6 +103,7 @@ class SavedIntegration:
     def build_provider(self, owner: IntegrationOwner, tier: str = "equilibrado") -> LLMProvider:
         if self.provider == "mock":
             return MockProvider()
+        owner = self.owner or owner
         model = self.model_for(tier)
         if self.provider == "ollama" or self.provider == "lmstudio":
             assert model is not None
@@ -123,6 +126,27 @@ def load_integration(
         query + (" FOR UPDATE" if lock else ""), (owner.company_id, owner.user_id)
     ).fetchone()
     return SavedIntegration(**row) if row else None
+
+
+def active_integration(conn: Connection, owner: IntegrationOwner) -> SavedIntegration | None:
+    """A chave que responde por esta pessoa: a dela ou, no plano com chave própria, a de quem administra a empresa.
+
+    Vale para os colegas e para os espaços de trabalho. A chave nunca aparece para eles.
+    """
+    if own := load_integration(conn, owner):
+        return own
+    row = conn.execute(
+        """SELECT u.id FROM llm_integrations i
+           JOIN users u ON u.id = i.user_id AND u.company_id = i.company_id
+           JOIN companies c ON c.id = i.company_id
+           WHERE i.company_id = %s AND c.own_key AND i.provider <> 'mock'
+             AND u.role = 'admin' AND u.disabled_at IS NULL AND NOT u.is_space
+           ORDER BY u.created_at, u.id LIMIT 1""", (owner.company_id,)).fetchone()
+    if row is None:
+        return None
+    admin = IntegrationOwner(owner.company_id, row["id"])
+    shared = load_integration(conn, admin)
+    return replace(shared, owner=admin) if shared else None
 
 
 def workspace_provider(

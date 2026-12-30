@@ -128,13 +128,15 @@ def plan_limits(row: dict) -> dict:
 
 def company_limits(conn: Connection, company_id: UUID) -> dict:
     row = conn.execute(
-        """SELECT plan, plan_status, extra_bots, extra_seats, extra_machines, monthly_credits
+        """SELECT plan, own_key, plan_status, extra_bots, extra_seats, extra_machines, monthly_credits
            FROM companies WHERE id = %s""",
         (company_id,),
     ).fetchone()
     limits = plan_limits(dict(row) if row else {})
     if row:
         limits["monthly_credits"] = int(row["monthly_credits"])
+        if row["own_key"] and row["plan_status"] != "trial":
+            limits["label"] += " com chave própria"
     return limits
 
 

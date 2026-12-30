@@ -155,7 +155,7 @@ def overview(conn: Connection, timezone: str) -> dict[str, Any]:
     ).fetchone()
     companies = conn.execute(
         f"""SELECT c.id, c.name, c.is_demo, c.created_at, c.suspended_at, c.monthly_credits,
-                  c.allow_external_ai, c.plan, c.plan_status, c.trial_ends_at, c.extra_bots, c.extra_seats, c.extra_machines,
+                  c.allow_external_ai, c.plan, c.own_key, c.plan_status, c.trial_ends_at, c.extra_bots, c.extra_seats, c.extra_machines,
                   (SELECT count(*) FROM users u
                    WHERE u.company_id = c.id AND u.disabled_at IS NULL AND NOT u.is_space) AS users,
                   (SELECT count(*) FROM bots b WHERE b.company_id = c.id) AS bots,
@@ -263,12 +263,14 @@ def update_company(
                        extra_bots = COALESCE(%s, extra_bots),
                        extra_seats = COALESCE(%s, extra_seats),
                        extra_machines = COALESCE(%s, extra_machines),
-                       monthly_credits = CASE WHEN %s::text IS NOT NULL
-                           THEN %s ELSE monthly_credits END
+                       monthly_credits = CASE WHEN %s::text IS NULL OR own_key AND plan = %s
+                           THEN monthly_credits ELSE %s END,
+                       -- Só os extras mudaram: a empresa segue com a chave dela, sem créditos.
+                       own_key = own_key AND plan = %s
                    WHERE id = %s""",
                 (
                     chosen, extra_bots, extra_seats, extra_machines,
-                    plan, PLANS[chosen]["monthly_credits"] if plan else None, company_id,
+                    plan, chosen, PLANS[chosen]["monthly_credits"], chosen, company_id,
                 ),
             )
             audit(

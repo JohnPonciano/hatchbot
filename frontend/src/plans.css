@@ -35,3 +35,18 @@
 .platform-links label { display: grid; gap: 6px; font-size: .84rem; }
 .plan-screen .plans-panel { margin-top: 8px; }
 .plan-screen.wide { width: min(100%, 860px); }
+.plan-card > a.secondary { justify-content: center; min-height: 44px; margin-top: 4px; }
+.plan-versions { display: flex; justify-self: start; gap: 4px; max-width: 100%; padding: 4px; border: 1px solid var(--line-strong); border-radius: 30px; }
+.plan-versions button { min-height: 40px; padding: 8px 16px; border: 0; border-radius: 30px; background: transparent; color: var(--muted); font: inherit; font-size: .88rem; cursor: pointer; }
+.plan-versions button[aria-pressed="true"] { background: var(--text); color: var(--bg); font-weight: 600; }
+.plan-extras { display: grid; justify-items: start; gap: 8px; }
+.plan-extras h2 { margin: 0; font-size: 1.05rem; }
+.plan-extras ul { display: grid; width: min(100%, 460px); margin: 0; padding: 0; list-style: none; }
+.plan-extras li { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: .92rem; }
+.plan-extras strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.plans-panel .muted { color: var(--muted); }
+.plan-card > p.muted { font-size: .9rem; }
+/* O Enterprise é uma conversa, não uma compra: faixa inteira embaixo dos três. */
+.plan-card.enterprise { grid-column: 1 / -1; justify-items: start; }
+.plan-card.enterprise ul { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); width: 100%; }
+@media (max-width: 560px) { .plan-versions { justify-self: stretch; } .plan-versions button { flex: 1; padding: 8px; } }

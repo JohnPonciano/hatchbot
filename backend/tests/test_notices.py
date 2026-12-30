@@ -17,14 +17,15 @@ def workday(hour=10, plus=0):
 
 
 def late_goal(database, title="Vendas"):  # noqa: F811
-    """Meta que está no dia 20 de 30 com 10% feito."""
+    """Meta que passou de um terço do prazo com 10% feito. A medição é da véspera do aviso: contada de
+    hoje, passaria de uma semana conforme o dia em que o teste roda, e sairia o aviso de número parado."""
     with database() as conn:
         user = conn.execute("SELECT id, company_id FROM users WHERE email = 'ana@demo.local'").fetchone()
         day = goals.today()
         conn.execute(
             """INSERT INTO goals (company_id, user_id, title, unit, target, current_value, measured_at, starts_on, due_on)
-               VALUES (%s, %s, %s, 'R$', 1000, 100, clock_timestamp(), %s, %s)""",
-            (user["company_id"], user["id"], title, day - timedelta(days=20), day + timedelta(days=40)))
+               VALUES (%s, %s, %s, 'R$', 1000, 100, %s, %s, %s)""",
+            (user["company_id"], user["id"], title, workday(plus=-1), day - timedelta(days=20), day + timedelta(days=40)))
     return user["company_id"], user["id"]
 
 

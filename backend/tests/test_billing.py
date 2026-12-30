@@ -1,6 +1,17 @@
 """Planos à venda e pedidos: pedir não muda nada, desistir é possível e só o pagamento libera."""
 
+import pytest
+from cryptography.fernet import Fernet
+
 from app import billing, credits, enterprise
+from app.integrations import (
+    IntegrationInput,
+    IntegrationOwner,
+    active_integration,
+    load_integration,
+    save_integration,
+    workspace_provider,
+)
 from tests.test_company import member
 from tests.test_flow import client, database, login  # noqa: F401
 from tests.test_flow import pytestmark  # noqa: F401
@@ -27,6 +38,11 @@ def test_plans_match_the_sales_page(database):  # noqa: F811
     assert [(plan["monthly_credits"], plan["bots"], plan["users"], plan["machines"]) for plan in view["plans"]] == [
         (1000, 3, 1, 1), (3000, 3, 2, 1), (10000, 3, 10, 1)]
     assert [(pack.credits, pack.price_cents) for pack in credits.PACKS.values()] == [(5000, 14900), (20000, 49000)]
+    # planos.js do site: versão com chave própria, Enterprise e adicionais.
+    assert [plan["own_key_cents"] for plan in view["plans"]] == [8990, 9790, 29990]
+    assert view["enterprise"] == {
+        "price_cents": 374900, "own_key_cents": 299900, "monthly_credits": 60000, "users": 50, "machines": 6}
+    assert [extra["price_cents"] for extra in view["extras"]] == [1990, 3990, 7900, 4900]
     assert view["order"] is None and view["current"]["for_sale"] is False
     for plan in view["plans"]:
         assert plan["replies"] == int(plan["monthly_credits"] / view["per_reply"])
@@ -138,3 +154,78 @@ def test_gateway_confirms_a_plan(database, monkeypatch):  # noqa: F811
     assert gateway.post(url, headers={"X-Billing-Token": "errado"}).status_code == 401
     assert gateway.post(url, headers={"X-Billing-Token": "segredo-do-gateway"}).status_code == 204
     assert company(database)["plan"] == "equipe"
+
+
+def own_key_plan(database, ana, plan="equipe"):  # noqa: F811
+    """A empresa pediu e pagou a versão com chave própria."""
+    order = ana.post("/api/plans/orders", json={"plan": plan, "own_key": True}).json()["order"]
+    assert ana.post(f"/api/platform/orders/plan/{order['id']}/paid").status_code == 204
+    return order
+
+
+def test_own_key_plan_costs_less_and_has_no_credits(database):  # noqa: F811
+    ana = login(client())
+    ana.put("/api/platform/orders/links", json={"links": {
+        "equipe": "https://pagar.example/ia", "equipe_chave": "https://pagar.example/chave"}})
+    order = own_key_plan(database, ana)
+    assert (order["price_cents"], order["label"], order["link"]) == (
+        29990, "Equipe com chave própria", "https://pagar.example/chave")
+    assert company(database) == {"plan": "equipe", "plan_status": "active", "monthly_credits": 0}
+    current = ana.get("/api/plans").json()["current"]
+    assert current["own_key"] is True and current["label"] == "Equipe com chave própria"
+    assert ana.post("/api/plans/orders", json={"plan": "equipe", "own_key": True}).status_code == 409
+    # Liberar um adicional pela Plataforma não devolve créditos nem muda a versão.
+    assert ana.post(f"/api/platform/companies/{AURORA}", json={"plan": "equipe", "extra_bots": 2}).status_code == 204
+    assert company(database)["monthly_credits"] == 0 and ana.get("/api/plans").json()["current"]["own_key"] is True
+    # Trocar para a versão com IA traz os créditos de volta.
+    order = ana.post("/api/plans/orders", json={"plan": "equipe"}).json()["order"]
+    assert ana.post(f"/api/platform/orders/plan/{order['id']}/paid").status_code == 204
+    assert company(database)["monthly_credits"] == 10000 and ana.get("/api/plans").json()["current"]["own_key"] is False
+
+
+def test_own_key_plan_without_a_key_never_spends_our_ai(database):  # noqa: F811
+    ana = login(client())
+    own_key_plan(database, ana)
+    status = ana.get("/api/credits").json()
+    assert status["mode"] == "blocked" and status["own_key"] is True
+    with database() as conn, conn.transaction():
+        person = conn.execute("SELECT id FROM users WHERE email = 'ana@demo.local'").fetchone()["id"]
+        meter = credits.Meter(conn, AURORA, person)
+        with pytest.raises(credits.LimitReached, match="conectar a chave em Integrações"):
+            meter.plan("equilibrado")
+        # O roteador ainda pode subir para o Avançado da própria chave.
+        assert not meter.snapshot().auto_advanced.full
+    # Voz e imagem não usam a chave: saem dos créditos extras.
+    with database() as conn, conn.transaction():
+        credits.buy_pack(conn, AURORA, person, "p5k", paid=True)
+        assert credits.Meter(conn, AURORA, person).plan("equilibrado").source == "pack"
+
+
+def test_the_admins_key_answers_for_the_company_only_on_this_plan(database, monkeypatch, tmp_path):  # noqa: F811
+    key = tmp_path / "integrations.key"
+    key.write_bytes(Fernet.generate_key())
+    monkeypatch.setenv("DOT_INTEGRATIONS_KEY_FILE", str(key))
+    login(client())
+    member()
+    with database() as conn, conn.transaction():
+        ids = {row["email"]: row["id"] for row in conn.execute(
+            "SELECT id, email FROM users WHERE company_id = %s", (AURORA,)).fetchall()}
+        admin = IntegrationOwner(AURORA, ids["ana@demo.local"])
+        colleague = IntegrationOwner(AURORA, ids["colega@demo.local"])
+        save_integration(conn, admin, IntegrationInput(provider="openai", model="gpt-x", api_key="sk-da-empresa"))
+        assert active_integration(conn, colleague) is None
+        conn.execute("UPDATE companies SET own_key = true, monthly_credits = 0 WHERE id = %s", (AURORA,))
+        shared = active_integration(conn, colleague)
+        build, byok = workspace_provider(colleague, shared, True)
+        assert byok and build("equilibrado").model == "gpt-x"
+        # A dela vem antes, e a tela do colega não mostra a chave de ninguém.
+        assert load_integration(conn, colleague) is None
+        save_integration(conn, colleague, IntegrationInput(provider="openai", model="gpt-dela", api_key="sk-dela"))
+        assert active_integration(conn, colleague).model == "gpt-dela"
+        # Outra empresa não alcança, nem uma pessoa suspensa empresta.
+        other = conn.execute("SELECT id FROM companies WHERE id <> %s LIMIT 1", (AURORA,)).fetchone()
+        if other:
+            assert active_integration(conn, IntegrationOwner(other["id"], ids["colega@demo.local"])) is None
+        conn.execute("DELETE FROM llm_integrations WHERE user_id = %s", (colleague.user_id,))
+        conn.execute("UPDATE users SET disabled_at = now() WHERE id = %s", (admin.user_id,))
+        assert active_integration(conn, colleague) is None
