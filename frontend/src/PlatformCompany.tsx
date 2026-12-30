@@ -8,6 +8,7 @@ import { eventLabel } from './auditLabels'
 import { ago, ApprovedNotice, day, money, number, when } from './PlatformShared'
 import type { Run } from './PlatformShared'
 import { CompanyBilling } from './PlatformBilling'
+import { CompanyPlan } from './PlatformPlan'
 
 const monthName = new Intl.DateTimeFormat('pt-BR', { month: 'short', timeZone: 'UTC' })
 const monthLong = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
@@ -40,10 +41,6 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<WorkspaceRole>('admin')
   const [invited, setInvited] = useState<ApprovedSignup | null>(null)
-  const [planName, setPlanName] = useState('essencial')
-  const [extraBots, setExtraBots] = useState(0)
-  const [extraSeats, setExtraSeats] = useState(0)
-  const [extraMachines, setExtraMachines] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -51,10 +48,6 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
       setData(detail)
       setName(detail.name)
       setNotes(detail.notes)
-      setPlanName(detail.plan)
-      setExtraBots(detail.extra_bots)
-      setExtraSeats(detail.extra_seats)
-      setExtraMachines(detail.extra_machines)
     }).catch(failure => { if (!controller.signal.aborted) fail(failure) })
     return () => controller.abort()
   }, [companyId, version, fail])
@@ -145,30 +138,7 @@ export function CompanyDrawer({ companyId, me, version, run, onClose, onImperson
               { label: 'Usuários', value: data.plan_usage.users, note: data.plan_limits.users === null ? 'sem teto' : `de ${number.format(data.plan_limits.users)}` },
               { label: 'Máquinas agora', value: data.plan_usage.machines_running, note: `de ${number.format(data.plan_limits.machines)} simultâneas` },
             ]} />
-            <form className="platform-inline-form" onSubmit={event => {
-              event.preventDefault()
-              void run(() => api.platformCompany(data.id, {
-                plan: planName, extra_bots: extraBots, extra_seats: extraSeats,
-                extra_machines: extraMachines,
-              }), `Plano de ${data.name} atualizado.`)
-            }}>
-              <label>Plano<select value={planName} onChange={event => setPlanName(event.target.value)}>
-                <option value="personal">Personal</option>
-                <option value="starter">Starter</option>
-                <option value="equipe">Equipe</option>
-                <option value="essencial">Essencial (antigo)</option>
-                <option value="profissional">Profissional (antigo)</option>
-                <option value="escala">Escala (antigo)</option>
-              </select></label>
-              <label>Bots extras<input type="number" min={0} max={100000} value={extraBots}
-                onChange={event => setExtraBots(Number(event.target.value))} /></label>
-              <label>Assentos extras<input type="number" min={0} max={100000} value={extraSeats}
-                onChange={event => setExtraSeats(Number(event.target.value))} /></label>
-              <label>Máquinas extras<input type="number" min={0} max={1000} value={extraMachines}
-                onChange={event => setExtraMachines(Number(event.target.value))} /></label>
-              <button className="secondary small">Salvar plano e extras</button>
-            </form>
-            <small className="muted">Trocar de plano redefine a franquia mensal para a do plano; créditos extras de pacotes continuam valendo.</small>
+            <CompanyPlan key={JSON.stringify([data.plan, data.plan_limits, data.custom_plan, data.plan_offer])} company={data} run={run} />
           </div>
           <Columns title="Créditos por mês" unit="créditos" caption="nos últimos 6 meses" points={data.usage.map(month => ({
             key: month.month, tick: monthName.format(new Date(month.month)),

@@ -1712,7 +1712,8 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
           if (confirm(`Apagar a rotina “${routineTitle(routine)}”?`)) void act(routine.id, async () => { await api.deleteRoutine(routine.id); setRoutines(await api.routines()) })
         }} />}
       {page === 'notifications' && <NoticesView notices={notices ?? []} ready={notices !== null} busy={busy} read={id => void act(id, async () => { await api.read(id); setNotices(await api.notifications()) })} />}
-      {page === 'today' && <TodayView data={today} user={user} refresh={async () => setToday(await todayApi.get())} openApprovals={() => setPage('approvals')} practise={practise}
+      {page === 'today' && <TodayView data={today} user={user} openBot={openBot}
+        refresh={async () => { const [day, next] = await Promise.all([todayApi.get(), approvalsApi.list()]); setToday(day); setQueue(next) }} openApprovals={() => setPage('approvals')} practise={practise}
         openCompany={() => setPage('workspace')} openBrowser={id => openBrowser({ id })} hatch={() => setHatching(true)}
         whatsappBot={(bots?.find(item => item.default_plugins?.includes('whatsapp')) ?? bots?.find(item => item.focus === 'messages') ?? bots?.[0])?.id} />}
       {page === 'approvals' && <ApprovalsView queue={queue} focus={approvalItem} refresh={async () => setQueue(await approvalsApi.list())} openBot={openBot} practise={bots?.length ? practise : undefined} />}

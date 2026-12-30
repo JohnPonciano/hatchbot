@@ -19,7 +19,7 @@ PaymentLink = Annotated[str, StringConstraints(
 
 
 class PlanOrder(Payload):
-    plan: Literal["personal", "starter", "equipe"]
+    plan: Literal["personal", "starter", "equipe", "custom"]
     own_key: bool = False
 
 
@@ -32,16 +32,16 @@ def plans(conn: DB, user: CurrentUser) -> dict:
     with conn.transaction():
         found = billing.view(conn, user.company_id)
     # O pedido e o link de pagamento são de quem administra a empresa.
-    return found if user.role == "admin" else {**found, "order": None}
+    return found if user.role == "admin" else {**found, "order": None, "offer": None, "current": {**found["current"], "price_cents": None}}
 
 
 @router.post("/plans/orders", status_code=201)
 def order_plan(payload: PlanOrder, conn: DB, user: WorkspaceAdmin) -> dict:
     with conn.transaction():
         billing.request_plan(conn, user.company_id, user.id, payload.plan, payload.own_key)
-        label = billing.ITEMS[billing.item(payload.model_dump())]
-        audit(conn, user.company_id, user.id, "plan.order", f"pedido do plano {label}")
-        return billing.view(conn, user.company_id)
+        found = billing.view(conn, user.company_id)
+        audit(conn, user.company_id, user.id, "plan.order", f"pedido do plano {found['order']['label']}")
+        return found
 
 
 @router.post("/plans/orders/cancel")
@@ -125,7 +125,7 @@ def platform_confirm(kind: Literal["plan", "pack"], order_id: UUID, conn: DB, us
     with conn.transaction():
         if kind == "plan":
             order = billing.confirm_plan(conn, order_id)
-            company, subject = order["company_id"], f"{order['name']}: plano {billing.ITEMS[billing.item(order)]} pago"
+            company, subject = order["company_id"], f"{order['name']}: plano {billing.label(order)} pago"
         else:
             row = conn.execute(
                 """SELECT p.company_id, p.sku, c.name FROM credit_packs p JOIN companies c ON c.id = p.company_id

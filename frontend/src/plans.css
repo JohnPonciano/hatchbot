@@ -50,3 +50,18 @@
 .plan-card.enterprise { grid-column: 1 / -1; justify-items: start; }
 .plan-card.enterprise ul { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); width: 100%; }
 @media (max-width: 560px) { .plan-versions { justify-self: stretch; } .plan-versions button { flex: 1; padding: 8px; } }
+.plan-offer { margin: 0 0 22px; border-color: #facc1588; }
+.plan-offer > div { display: grid; justify-items: start; gap: 6px; }
+.plan-offer .plan-tag { margin: 0; }
+.plan-notes { white-space: pre-line; }
+/* Ficha da empresa na Plataforma. */
+.platform-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border: 1px solid #facc1566; border-radius: 14px; }
+.platform-offer > div { display: grid; flex: 1 1 240px; gap: 3px; }
+.platform-offer small { color: var(--muted); }
+.platform-plan-pick, .platform-custom label { display: grid; gap: 4px; color: var(--muted); font-size: .8rem; }
+.platform-custom { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.platform-custom .wide { grid-column: 1 / -1; }
+.platform-plan-pick select, .platform-custom :is(input:not([type=checkbox]), textarea) { width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised); color: var(--text); font: inherit; font-size: .9rem; }
+.platform-custom .platform-check { display: flex; align-items: center; gap: 8px; }
+.platform-custom-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 700px) { .platform-plan-pick select, .platform-custom :is(input:not([type=checkbox]), textarea) { font-size: 16px; } }

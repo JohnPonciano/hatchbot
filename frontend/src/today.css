@@ -28,3 +28,6 @@ button.today-card:hover { border-color: #777; }
   .connection .today-actions button { flex: 1; justify-content: center; white-space: nowrap; }
   .today-actions .today-forget { flex-basis: 100%; }
 }
+.today-ready { display: grid; gap: 12px; margin-bottom: 26px; }
+.today-ready > * { margin: 0; }
+.today-ready > .secondary { justify-self: start; }

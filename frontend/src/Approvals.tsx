@@ -73,14 +73,15 @@ export function ApprovalsView({ queue, focus, refresh, openBot, practise }: {
           setNotice('')
           void run(practise).finally(() => setPractising(false))
         }}>{practising ? 'Preparando…' : 'Treinar com um cliente de teste'}</button>}</div>
-      : <ul className="approval-list">{sorted.map(item => <Item key={item.id} item={item} focused={item.id === focused}
+      : <ul className="approval-list">{sorted.map(item => <ApprovalCard key={item.id} item={item} focused={item.id === focused}
         openBot={openBot} onSettled={text => settled(item, text)} />)}</ul>}
     {cursor && <button className="secondary" onClick={() => void loadMore(cursor)}>Ver mais</button>}
     <Sends key={done.length} />
   </section>
 }
 
-function Item({ item, focused, onSettled, openBot }: {
+/** Um pedido com o texto pronto e os botões. Também aparece em Hoje. */
+export function ApprovalCard({ item, focused, onSettled, openBot }: {
   item: ApprovalItem; focused: boolean; onSettled: (text: string) => void; openBot: (id: string) => void
 }) {
   const [text, setText] = useState(item.body)
