@@ -236,13 +236,19 @@ def workspace_key(conn: Connection, owner: IntegrationOwner, agent: Agent) -> st
     return decrypt_key(owner.scope(provider), integration.encrypted_key)
 
 
+def server_pays(conn: Connection, owner: IntegrationOwner) -> bool:
+    """No plano com chave própria, a programação também não roda na IA do ZaiZai."""
+    row = conn.execute("SELECT own_key FROM companies WHERE id = %s", (owner.company_id,)).fetchone()
+    return row is not None and not row["own_key"]
+
+
 def describe(conn: Connection, owner: IntegrationOwner, bot_id: UUID) -> dict[str, Any] | None:
     machine = load(conn, owner, bot_id)
     if machine is None:
         return None
     shared = machine.encrypted_agent_key is None and (
         workspace_key(conn, owner, machine.agent) is not None
-        or (machine.agent in SERVER_ENDPOINT_AGENTS
+        or (machine.agent in SERVER_ENDPOINT_AGENTS and server_pays(conn, owner)
             and (server_coding_endpoint(machine.agent, conn) is not None
                  or server_coding_endpoint("opencode", conn) is not None))
     )
@@ -312,6 +318,10 @@ def secrets_for(conn: Connection, owner: IntegrationOwner, machine: Machine) -> 
         decrypt_key(scope(owner, machine.bot_id, "agent"), machine.encrypted_agent_key)
         if machine.encrypted_agent_key else workspace_key(conn, owner, machine.agent)
     )
+    if not key and not server_pays(conn, owner):
+        # A chave do administrador responde pelos colegas, mas não é copiada para a máquina deles.
+        raise SetupError(f"O plano da empresa usa chave própria. Informe uma chave para o "
+                         f"{AGENT_LABELS[machine.agent]} nas configurações desta máquina.")
     if not key and machine.agent in SERVER_ENDPOINT_AGENTS:
         server = server_coding_endpoint(machine.agent, conn) or server_coding_endpoint("opencode", conn)
         key = server[2] if server else None

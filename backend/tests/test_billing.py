@@ -1,9 +1,12 @@
 """Planos à venda e pedidos: pedir não muda nada, desistir é possível e só o pagamento libera."""
 
+from types import SimpleNamespace
+from uuid import uuid4
+
 import pytest
 from cryptography.fernet import Fernet
 
-from app import billing, credits, enterprise
+from app import billing, credits, enterprise, workstation
 from app.integrations import (
     IntegrationInput,
     IntegrationOwner,
@@ -229,3 +232,17 @@ def test_the_admins_key_answers_for_the_company_only_on_this_plan(database, monk
         conn.execute("DELETE FROM llm_integrations WHERE user_id = %s", (colleague.user_id,))
         conn.execute("UPDATE users SET disabled_at = now() WHERE id = %s", (admin.user_id,))
         assert active_integration(conn, colleague) is None
+
+
+def test_coding_never_runs_on_our_ai_with_the_own_key_plan(database, monkeypatch):  # noqa: F811
+    """A máquina de programação cairia na chave do servidor, que este plano não paga."""
+    monkeypatch.setattr(workstation, "server_coding_endpoint", lambda *_: ("https://ia.example/v1", "m", "chave-nossa"))
+    machine = SimpleNamespace(agent="opencode", bot_id=uuid4(), encrypted_github_token=None, encrypted_agent_key=None)
+    login(client())
+    with database() as conn, conn.transaction():
+        person = conn.execute("SELECT id FROM users WHERE email = 'ana@demo.local'").fetchone()["id"]
+        owner = IntegrationOwner(AURORA, person)
+        assert workstation.secrets_for(conn, owner, machine) == ("", "chave-nossa")
+        conn.execute("UPDATE companies SET own_key = true, monthly_credits = 0 WHERE id = %s", (AURORA,))
+        with pytest.raises(workstation.SetupError, match="chave própria"):
+            workstation.secrets_for(conn, owner, machine)
