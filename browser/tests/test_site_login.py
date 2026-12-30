@@ -181,17 +181,23 @@ all.forEach((el, i) => el.addEventListener('input', () => { if (all[i + 1]) all[
   if (all.map(x => x.value).join('') === '123456') document.body.innerHTML = '<p>Bem-vindo</p>' }))</script>"""
 
 
-@pytest.mark.parametrize("html", [CODE, BOXES])
+NUMBER = CODE.replace('name="verificationCode" aria-label="Código de segurança"', 'type="number" autocomplete="one-time-code"')
+# Só a primeira caixinha diz o que é, como em muitos sites.
+SPARSE = BOXES.replace("maxlength=1 size=1 aria-label='Dígito do código'>", "maxlength=1 size=1>").replace(
+    '<div id="r"><input', "<div id='r'><input aria-label='Código'")
+
+
+@pytest.mark.parametrize("html", [CODE, NUMBER, BOXES, SPARSE])
 def test_types_the_code_only_where_it_was_asked(html):
     async def work(page):
         step = {"site": "loja.example", "code": "123456"}
         elsewhere = await site_login.person_code(page, {**step, "site": "golpe.example"})
-        wrong = await site_login.person_code(page, {**step, "code": "000000"}) if html == CODE else None
+        wrong = await site_login.person_code(page, {**step, "code": "000000"})
         return elsewhere, wrong, await site_login.person_code(page, step), await site_login.person_code(page, step)
 
     elsewhere, wrong, right, gone = visit(html, work, "https://loja.example/login/two_factor")
     assert elsewhere == {"expired": True} == gone
-    assert wrong is None or wrong == {"code": "loja.example", "refused": True}
+    assert wrong == {"code": "loja.example", "refused": True}
     # A página não mudou de endereço neste teste: a tela diz que pode faltar uma confirmação, em vez de cantar vitória.
     assert right == {"held": True}
 
@@ -199,3 +205,11 @@ def test_types_the_code_only_where_it_was_asked(html):
 def test_a_postal_code_or_coupon_is_not_a_login_code():
     html = "<form><input name='postalCode' aria-label='Código postal'><input aria-label='Código do cupom'></form>"
     assert visit(html, site_login.look)["code"] is False
+
+
+def test_screenshots_cover_every_box_of_a_wrong_code():
+    async def work(page):
+        await site_login.person_code(page, {"site": "loja.example", "code": "000000"})
+        return await page.evaluate("[...document.querySelectorAll('input')].map(el => [el.value, el.hasAttribute('data-zz-secret')])")
+
+    assert visit(SPARSE, work, "https://loja.example/login/two_factor") == [["0", True]] * 6

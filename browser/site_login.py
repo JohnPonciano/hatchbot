@@ -14,6 +14,8 @@ from playwright.async_api import Error as PlaywrightError
 
 PASSWORD = "input[type=password]"
 USER = ("input[type=email],input[type=tel],input[type=text],input:not([type]),input[autocomplete~=username]")
+# O código pode ser um campo numérico, que nunca é usuário.
+CODE = f"{USER},input[type=number]"
 LOOKS_LIKE_USER = """el => {
   const said = [el.type, el.name, el.id, el.autocomplete, el.placeholder, el.getAttribute('aria-label'),
     ...[...(el.labels || [])].map(label => label.innerText)].join(' ').toLowerCase()
@@ -39,7 +41,7 @@ LOOK_JS = """loginUrl => {
   const users = [...document.querySelectorAll('__USER__')].filter(shown)
   const said = el => [el.name, el.id, el.autocomplete, el.placeholder, el.getAttribute('aria-label'),
     ...[...(el.labels || [])].map(label => label.innerText)].join(' ').toLowerCase()
-  const code = passwords.length ? undefined : users.find(el => /one-time-code/.test(el.autocomplete) ||
+  const code = passwords.length ? undefined : [...document.querySelectorAll('__CODE__')].filter(shown).find(el => /one-time-code/.test(el.autocomplete) ||
     /c[oó]digo|\\bcode|verificationcode|\\botp|2fa/.test(said(el)) && !/postal|cep|zip|cupom|promo|desconto|country|pa[ií]s/.test(said(el)))
   if (code) code.setAttribute('data-zz-code', '')
   const login = code ? false : passwords.length === 1
@@ -59,7 +61,8 @@ LOOK_JS = """loginUrl => {
   }
   return { login, field, code: !!code }
 }""".replace("__LOOKS_LIKE_USER__", LOOKS_LIKE_USER).replace("__SAME_FORM_BEFORE__", SAME_FORM_BEFORE) \
-    .replace("__PASSWORD__", PASSWORD).replace("__USER__", USER)
+    .replace("__PASSWORD__", PASSWORD).replace("__USER__", USER) \
+    .replace("__CODE__", CODE)
 NOTHING: dict[str, Any] = {"site": None, "field": None, "code": False}
 # O site segurou o login: captcha, aprovar em outro aparelho, confirmar que é você.
 HELD_URL = re.compile(r"challenge|checkpoint|captcha|two_?factor|verif", re.IGNORECASE)
@@ -120,7 +123,11 @@ async def person_code(page: Page, step: dict[str, Any], patience: float = 14) ->
         return {"expired": True}
     try:
         field = (await visible(page, "[data-zz-code]"))[0]
-        await field.evaluate("el => { el.setAttribute('data-zz-secret', ''); if (el.value) el.value = '' }")
+        # Uma caixinha por número: todas ficam cobertas nas capturas, e a tentativa anterior sai de todas.
+        for box in await visible(page, CODE):
+            await box.evaluate("el => el.setAttribute('data-zz-secret', '')")
+            if await box.evaluate("el => !!el.value && (el.maxLength === 1 || el.hasAttribute('data-zz-code'))"):
+                await box.fill("")
         await field.click()
         # Teclado, e não `fill`: há site com uma caixinha para cada número.
         await page.keyboard.type(str(step["code"]), delay=40)
