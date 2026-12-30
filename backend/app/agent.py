@@ -24,6 +24,7 @@ from .actions import post
 from .autonomy import FINAL_WORDS
 from .browse_steps import Message, OpenChat
 from .db import Connection
+from .login_page import needs_login
 from .providers import (
     AskUser,
     BotProfile,
@@ -249,16 +250,6 @@ def describe(step: BrowseStep, page: PageSnapshot) -> str:
 def field_of(step: TypeText, page: PageSnapshot) -> str | None:
     """Nome do campo em que o bot escreve: separa a mensagem da busca de contatos."""
     return next((element.label for element in page.elements if element.index == step.index), None)
-
-
-ACCOUNT_WORDS = re.compile(r"\b(login|logar|senha|conta|entrar|entre|acesso|usuario|credenciais)\b")
-
-
-def needs_login(step: BrowseStep, page: PageSnapshot) -> bool:
-    """O bot quer entrar numa conta, mesmo quando a IA tenta escrever a senha ou pergunta por ela."""
-    secret = {element.index for element in page.elements if element.kind == "password"}
-    return (isinstance(step, Login) or isinstance(step, TypeText) and step.index in secret
-            or isinstance(step, AskUser) and bool(secret) and bool(ACCOUNT_WORDS.search(normalize(step.question))))
 
 
 def collected_excerpt(reason: str, url: str, excerpt: str, notes: Sequence[str] = ()) -> str:
@@ -634,7 +625,7 @@ class Run:
             if step is None:
                 self.update(step="Relendo a página…")
                 continue
-            if isinstance(step, Finish):
+            if isinstance(step, Finish) and (job.read_only or not needs_login(step, page)):
                 return "done", step.summary
             if needs_login(step, page) and page.app_state != "login_required":
                 if (asked := self.login(page, thought)) is not None:

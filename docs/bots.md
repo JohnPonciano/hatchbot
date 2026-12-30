@@ -138,7 +138,13 @@ continua sozinho depois do toque, sem a pessoa repetir o pedido (`app/access.py`
   senha não vai para a conversa, para a IA (nem nas capturas de tela, que cobrem o campo) nem para a auditoria (`app/site_logins.py`, `browser/site_login.py`). O bot
   tenta uma vez por tarefa; se o site recusar, pede de novo. Quem prefere, ou precisa de código por SMS, toca em
   **Entrar pelo navegador**. No computador da pessoa, só existe esse caminho. Para apagar: **Configurações do bot →
-  Ferramentas → Logins guardados**.
+  Ferramentas → Cofre de logins**, ou o **Perfil**, que junta os de todos os bots.
+- **Navegador aberto.** Quando a página mostra um formulário de login, o navegador sai da frente e o cartão aparece na conversa
+  do bot, com campos de verdade: usuário e senha e, se o site pedir, o código do SMS ou e-mail no mesmo cartão. O login só vai
+  para o cofre depois que o site aceita, e da próxima vez entra com um toque; o código não é guardado. **Abrir o site** volta para
+  a página, onde, no celular, tocar num campo mostra uma barra que abre o teclado. WhatsApp continua por QR, e no navegador do
+  computador da pessoa o login é feito lá (`frontend/src/LoginCard.tsx`, `BrowserType.tsx`, `backend/app/site_logins_api.py`,
+  `browser/site_login.py`).
 - **Chave de ferramenta.** O GitHub e um servidor MCP novo recebem a chave no próprio cartão.
 - **Pagar e apagar.** Nenhuma permissão cobre essas ações: cada uma pede a própria confirmação.
   **Sempre permitir** muda o bot para o nível **Faz e me avisa**.

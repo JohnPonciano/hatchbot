@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, MouseEvent } from 'react'
-import { ArrowLeft, ArrowRight, Check, ClipboardCopy, Globe, Hand, LockKeyhole, MessageSquareReply, MousePointerClick, Play, Plus, QrCode, RotateCw, ShieldAlert, Sparkles, Square, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ClipboardCopy, Globe, Hand, Keyboard, LockKeyhole, MessageSquareReply, MousePointerClick, Play, Plus, QrCode, RotateCw, ShieldAlert, Sparkles, Square, Trash2, X } from 'lucide-react'
 import { api, browserStreamUrl, errorMessage } from './api'
 import type { Bot, BrowserStatus, ReplyDraft } from './api'
 import { BotAvatar } from './Egg'
+import { TypeBar, readForm } from './BrowserType'
+import type { PageForm } from './BrowserType'
+import { siteLogins } from './siteLogins'
 import { todayApi } from './todayApi'
 
 const WIDTH = 1280
@@ -18,6 +21,7 @@ type Agent = { name: string; goal: string; step: string; paused: boolean }
 type Incoming =
   | { type: 'frame'; data: string }
   | { type: 'state'; url: string; tabs: Tab[]; agent: Agent | null }
+  | { type: 'form'; form: PageForm }
   | { type: 'error'; message: string }
 
 function isTab(value: unknown): value is Tab {
@@ -133,6 +137,7 @@ function parse(raw: unknown): Incoming | null {
         agent: 'agent' in value ? readAgent(value.agent) : null,
       }
     }
+    if (value.type === 'form') return { type: 'form', form: readForm(value) }
     if (value.type === 'error' && 'message' in value && typeof value.message === 'string') return { type: 'error', message: value.message }
   } catch {
     return null
@@ -164,7 +169,9 @@ export function useBrowserStatus(botId: string, active = true) {
   return { status, error, refresh }
 }
 
-export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot; initialApp?: string; takeOver?: boolean; onClose: () => void }) {
+export function BrowserPanel({ bot, initialApp, takeOver, onLogin, onClose }: {
+  bot: Bot; initialApp?: string; takeOver?: boolean; onLogin: (botId: string) => void; onClose: () => void
+}) {
   const [agent, setAgent] = useState<Agent | null>(null)
   const tookOver = useRef(false)
   const [frame, setFrame] = useState<string | null>(null)
@@ -175,6 +182,10 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
   const [link, setLink] = useState<Link>('connecting')
   const [notice, setNotice] = useState('')
   const [copilot, setCopilot] = useState(false)
+  const [form, setForm] = useState<PageForm>({ site: null, field: null })
+  // No celular, tocar num campo da página não abre o teclado: a barra de digitação faz isso.
+  const [touch] = useState(() => window.matchMedia('(pointer: coarse)').matches)
+  const [typing, setTyping] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [resetting, setResetting] = useState(false)
   const socket = useRef<WebSocket | null>(null)
@@ -184,6 +195,8 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
   // Página em que o navegador estava quando pedimos outro app: a imagem dela não deve aparecer.
   const [leaving, setLeaving] = useState<string | null>(null)
   const greeted = useRef(false)
+  const pageUrl = useRef('')
+  const asked = useRef(false)
   const [confirming, setConfirming] = useState(false)
   const { status, error: statusError, refresh } = useBrowserStatus(bot.id)
   const startApp = attempt === 0 ? initialApp : undefined
@@ -202,11 +215,20 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
         const first = !greeted.current
         greeted.current = true
         setLeaving(current => first ? (startApp ? message.url : null) : current === message.url ? current : null)
+        pageUrl.current = message.url
         setUrl(message.url); setTabs(message.tabs); setAgent(message.agent)
         // Veio do botão "Assumir controle" do chat: pausa o bot assim que a tela abre.
         if (takeOver && !tookOver.current && message.agent && !message.agent.paused) {
           tookOver.current = true
           ws.send(JSON.stringify({ type: 'agent_pause' }))
+        }
+      }
+      else if (message.type === 'form') {
+        setForm(message.form)
+        // Login se preenche no chat, com campos de verdade. Quem veio de lá para entrar pelo site fica na página.
+        if (message.form.site && !takeOver && !asked.current) {
+          asked.current = true
+          siteLogins.ask(bot.id, pageUrl.current).then(() => onLogin(bot.id)).catch(failure => setNotice(errorMessage(failure)))
         }
       }
       else { setNotice(message.message); setLeaving(null) }
@@ -223,7 +245,7 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
       }
     }
     return () => { window.clearTimeout(retry); ws.onclose = null; ws.close() }
-  }, [bot.id, startApp, attempt, takeOver])
+  }, [bot.id, startApp, attempt, takeOver, onLogin])
 
   const currentUrl = url === 'about:blank' ? '' : url
   const driving = !!agent && !agent.paused
@@ -384,6 +406,7 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
           <button className="secondary" onClick={() => send({ type: 'reload' })}><RotateCw size={14} /> Recarregar</button>
         </div>
       </div>}
+      {!driving && link === 'live' && (typing || touch && form.field) && <TypeBar field={form.field} send={send} />}
       <div className="browser-screen" ref={screen} tabIndex={0} data-driving={driving}
         onMouseDown={event => mouse('down', event)} onMouseUp={event => mouse('up', event)} onMouseMove={event => mouse('move', event)}
         onContextMenu={event => event.preventDefault()} onKeyDown={key}
@@ -402,8 +425,9 @@ export function BrowserPanel({ bot, initialApp, takeOver, onClose }: { bot: Bot;
       {copilot && !driving && <Copilot bot={bot} messaging={isMessagingApp(currentUrl)} close={() => setCopilot(false)}
         paste={text => send({ type: 'text', text })} />}
       <footer className="browser-footer">
-        <span>{notice || (driving ? `Você está só assistindo. Clique em Assumir controle para mexer enquanto ${agent?.name ?? 'o bot'} trabalha.` : 'Clique na tela para digitar. Os logins ficam salvos só no navegador deste bot.')}</span>
+        <span>{notice || (driving ? `Você está só assistindo. Clique em Assumir controle para mexer enquanto ${agent?.name ?? 'o bot'} trabalha.` : touch ? 'Toque num campo da página para escrever. Os logins ficam salvos só no navegador deste bot.' : 'Clique na tela para digitar. Os logins ficam salvos só no navegador deste bot.')}</span>
         <div>
+          {touch && !driving && <button className="secondary" aria-pressed={typing} onClick={() => setTyping(value => !value)}><Keyboard size={15} /> Teclado</button>}
           {link === 'closed' && <button className="secondary" onClick={() => { setLink('connecting'); setAttempt(value => value + 1) }}><RotateCw size={15} /> Reconectar</button>}
           <button className="text-button" disabled={resetting} onClick={() => void reset()}><Trash2 size={15} /> {resetting ? 'Limpando…' : 'Limpar logins'}</button>
         </div>

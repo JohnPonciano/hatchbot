@@ -177,6 +177,18 @@ def _continue_message(conn: Connection, conversation_id: UUID, text: str) -> int
     return row["id"]
 
 
+def change_card(conn: Connection, approval: dict[str, Any], **changes: Any) -> None:
+    """O cartão continua aberto, com outra etapa: senha recusada, código do SMS."""
+    from .jobs import update_card
+
+    conn.execute("UPDATE approvals SET payload = payload || %s WHERE id = %s", (Jsonb(changes), approval["id"]))
+    update_card(conn, approval["message_id"], "review", **changes)
+
+
+def close_card(conn: Connection, approval: dict[str, Any], approved: bool, **changes: Any) -> None:
+    _set_card(conn, approval, approved, **changes)
+
+
 def _set_card(conn: Connection, approval: dict[str, Any], approved: bool, **changes: Any) -> None:
     from .jobs import update_card
 
@@ -220,6 +232,10 @@ def decide(
     aprovação; levanta sem mudar nada quando ainda falta conectar a conta."""
     data = approval["payload"]
     conversation_id = approval["conversation_id"]
+    if data.get("manual"):
+        # Login pedido pela página que a pessoa abriu: não há tarefa parada para continuar.
+        _set_card(conn, approval, approved)
+        return "approved" if approved else "rejected"
     if not approved:
         _set_card(conn, approval, False)
         if data.get("followup"):

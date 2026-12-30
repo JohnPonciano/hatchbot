@@ -7,6 +7,9 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import httpx
+
+from . import browser
 from .db import Connection
 from .secret_store import decrypt_key, encrypt_key
 
@@ -46,6 +49,33 @@ def find(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID, site: 
     if row is None:
         return None
     return row["username"], decrypt_key(_scope(company_id, user_id, bot_id, site), row["encrypted_password"])
+
+
+def enter(bot_id: UUID, step: dict[str, str]) -> dict[str, Any]:
+    """Leva o login ou o código para a página. Só no navegador da nuvem: a senha não vai para o computador da pessoa."""
+    if browser.on_computer(bot_id):
+        return {"error": "Este bot usa o navegador do seu computador. Entre na conta por lá."}
+    base, headers = browser._resolve(bot_id)
+    try:
+        with httpx.Client(timeout=75, trust_env=False) as client:
+            response = client.post(f"{base}/sessions/{bot_id}/login", headers=headers, json=step)
+    except httpx.HTTPError:
+        # Sem a causa: o pedido leva a senha, e ela não deve chegar a nenhum registro.
+        raise browser.BrowserUnavailable("O navegador dos bots está indisponível.") from None
+    if response.status_code != 200:
+        raise browser.BrowserUnavailable("O navegador do bot não abriu. Tente de novo em instantes.")
+    result = response.json()
+    return result if isinstance(result, dict) else {}
+
+
+def vault(conn: Connection, company_id: UUID, user_id: UUID) -> list[dict[str, Any]]:
+    """Tudo o que a pessoa guardou, de todos os bots dela. A senha não sai nem cifrada."""
+    return conn.execute(
+        """SELECT l.id, l.site, l.username, l.updated_at, b.name AS bot FROM site_logins l
+           JOIN bots b ON b.id = l.bot_id AND b.company_id = l.company_id AND b.user_id = l.user_id
+           WHERE l.company_id = %s AND l.user_id = %s ORDER BY l.site, b.name""",
+        (company_id, user_id),
+    ).fetchall()
 
 
 def listing(conn: Connection, company_id: UUID, user_id: UUID, bot_id: UUID) -> list[dict[str, Any]]:

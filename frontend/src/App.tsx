@@ -1320,6 +1320,15 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     return () => navigator.serviceWorker.removeEventListener('message', open)
   }, [])
 
+  // A página do navegador pediu login: o cartão chegou na conversa do bot, e é para lá que a tela vai.
+  const loginInChat = useCallback((id: string) => {
+    closeBrowser(id)
+    setActive(id)
+    setPage(null)
+    setSettings(false)
+    setRailOpen(false)
+    setPulse(value => value + 1)
+  }, [closeBrowser])
   const report = useCallback((error: unknown) => {
     if (error instanceof ApiError && error.status === 401) onLogout()
     else setError(errorMessage(error))
@@ -1771,7 +1780,8 @@ function Workspace({ user, onLogout, onUser, initialPage }: { user: User; onLogo
     {browsers.map(entry => {
       const entryBot = availableBots.find(item => item.id === entry.id)
       return entryBot && entryBot.id !== HANNI.id ? <div key={entry.id} hidden={entry.id !== shownBrowserId}>
-        <BrowserPanel bot={entryBot} initialApp={entry.app} takeOver={entry.takeOver} onClose={() => closeBrowser(entry.id)} />
+        <BrowserPanel bot={entryBot} initialApp={entry.app} takeOver={entry.takeOver}
+          onLogin={loginInChat} onClose={() => closeBrowser(entry.id)} />
       </div> : null
     })}
   </div>
