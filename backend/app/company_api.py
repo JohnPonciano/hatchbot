@@ -12,7 +12,7 @@ from . import company, credits, events, first_steps, public_pages, usage
 from .api import BOT_COLUMNS, DB, Bot, BotId, CurrentUser, Payload, User, WorkspaceAdmin, conversation_for, insert_bot, post
 from .db import Connection
 from .enterprise import audit
-from .integrations import IntegrationOwner, load_integration, workspace_provider
+from .integrations import IntegrationOwner, active_integration, workspace_provider
 from .providers import BotProfile, DraftContext, LLMProvider, ProviderError
 from .templates import BotInput
 
@@ -27,7 +27,7 @@ def with_ai[T](
     """Uma chamada de IA paga pelos créditos da empresa e registrada no extrato."""
     owner = IntegrationOwner(user.company_id, user.id)
     with conn.transaction():
-        integration = load_integration(conn, owner)
+        integration = active_integration(conn, owner)
     build, byok = workspace_provider(owner, integration, user.allow_external_ai)
     meter = credits.Meter(conn, user.company_id, user.id, byok)
     with usage.recording() as calls:

@@ -44,12 +44,13 @@ function repliesLeft(status: CreditStatus, window: CreditWindow) {
 export function modeText(status: CreditStatus) {
   switch (status.mode) {
     case 'byok':
-      return 'Você usa a sua própria chave de IA: nada sai da franquia. O extrato registra o gasto só para consulta.'
+      return 'A IA roda com a chave própria: nada sai da franquia. O extrato registra o gasto só para consulta.'
     case 'pack':
       return `Os limites da franquia foram atingidos (${status.reason}). As respostas estão saindo dos créditos extras: restam ${number.format(status.packs_left)}.`
     case 'econ':
       return `Modo econômico: ${status.reason}. Os bots seguem respondendo no nível Rápido, e o modo agente fica pausado até o limite renovar ou um admin comprar créditos extras.`
     case 'blocked':
+      if (status.own_key && !status.month.limit) return 'O seu plano usa a sua própria chave de IA. Quem administra a empresa conecta a chave em Integrações, e os bots de todos voltam a responder.'
       return `A IA parou: ${status.reason} e o modo econômico de hoje também acabou. Ela volta quando o limite renovar ou com créditos extras.`
     default:
       return 'Conta por respostas comuns. Tarefas longas e o nível Avançado gastam mais.'
@@ -128,7 +129,8 @@ export function CreditsPanel({ user, openPlan, onExpired }: { user: User; openPl
   }, [load])
 
   if (!status) return error ? <div className="feedback" role="alert">{error}</div> : null
-  const byok = status.mode === 'byok'
+  // Plano sem créditos: não há saldo para mostrar.
+  const byok = status.mode === 'byok' || !!status.own_key && !status.month.limit && status.packs_left === 0
   return <section className={`credits-panel mode-${status.mode}`} aria-label="Créditos de IA">
     <PlanLine user={user} plan={status.plan} openPlan={openPlan} />
     <div className="usage-credits-head">
@@ -137,7 +139,7 @@ export function CreditsPanel({ user, openPlan, onExpired }: { user: User; openPl
           : <strong>{number.format(repliesLeft(status, status.month))}<small> respostas, mais ou menos</small></strong>}</div>
       <p>{modeText(status)}</p>
     </div>
-    <Meter window={status.month} label="Créditos usados no mês" />
+    {!byok && <Meter window={status.month} label="Créditos usados no mês" />}
 
     {!byok && <p className="usage-empty">Uma resposta comum gasta cerca de {number.format(Math.max(1, repliesCost(status)))} créditos. O seu plano dá {number.format(status.month.limit)} créditos, ou cerca de {number.format(status.month.limit / repliesCost(status))} respostas por mês.</p>}
     {!byok && <p className="usage-empty">Hoje você ainda pode pedir cerca de {number.format(Math.min(repliesLeft(status, status.day), repliesLeft(status, status.person_day), repliesLeft(status, status.month)))}. Foram usados {decimal.format(status.month.used)} de {number.format(status.month.limit)} créditos no mês.</p>}

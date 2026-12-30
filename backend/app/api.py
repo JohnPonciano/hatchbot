@@ -78,6 +78,7 @@ from .integrations import (
     IntegrationInputError,
     IntegrationOwner,
     IntegrationStatus,
+    active_integration,
     load_integration,
     local_catalog,
     provider_for_test,
@@ -2432,7 +2433,7 @@ def usage_summary(conn: DB, user: CurrentUser) -> dict:
 
 
 def uses_own_ai(conn: Connection, user: User) -> bool:
-    integration = load_integration(conn, IntegrationOwner(user.company_id, user.id))
+    integration = active_integration(conn, IntegrationOwner(user.company_id, user.id))
     return bool(integration and (user.allow_external_ai or integration.local))
 
 
@@ -2502,7 +2503,7 @@ def suggest_reply(bot_id: UUID, payload: SuggestInput, conn: DB, user: CurrentUs
         if row is None:
             raise HTTPException(404, "Bot não encontrado.")
         owner = IntegrationOwner(user.company_id, user.id)
-        integration, card = load_integration(conn, owner), memory.company_text(conn, user.company_id, user.id)
+        integration, card = active_integration(conn, owner), memory.company_text(conn, user.company_id, user.id)
     profile = BotProfile(**{k: v for k, v in row.items() if k != "id"}).with_skills()
     try:
         page = browser.page_snapshot(bot_id)
@@ -3265,7 +3266,7 @@ def _compact_conversation(
                ORDER BY id LIMIT 400""",
             (conversation_id, cutoff, max_id),
         ).fetchall()
-        integration = load_integration(conn, owner)
+        integration = active_integration(conn, owner)
         tier = conv["model_tier"] or "equilibrado"
         conv_bot_id = conv["bot_id"]
         bot_name = conv["bot_name"] or HANNI_NAME
@@ -3488,7 +3489,7 @@ def send_message(payload: Message, conn: DB, user: CurrentUser) -> Response:
             payload = payload.model_copy(update={"bot_ids": [payload.bot_id]})
             # bot_ids recebe o dono da conversa; as menções podem trocar quem responde.
 
-        integration = load_integration(conn, owner)
+        integration = active_integration(conn, owner)
         rows = conn.execute(
             """SELECT id, name, instructions, focus, tone, model_tier, skills FROM bots
                WHERE company_id = %s AND user_id = %s ORDER BY created_at, id""",
@@ -3703,7 +3704,7 @@ def agui_run(
     if not content:
         raise HTTPException(422, "Envie ao menos uma mensagem do usuário.")
     owner = IntegrationOwner(user.company_id, user.id)
-    integration = load_integration(conn, owner)
+    integration = active_integration(conn, owner)
     rows = conn.execute(
         """SELECT id, name, instructions, focus, tone, model_tier, skills FROM bots
            WHERE company_id = %s AND user_id = %s ORDER BY created_at, id""",

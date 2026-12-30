@@ -681,7 +681,7 @@ export interface CreditStatus {
   person_day: CreditWindow
   econ_day: CreditWindow
   agent_tasks: CreditWindow; auto_advanced: CreditWindow // o que o Automático gastou no Avançado
-  agent_task_cap: number; plan?: string
+  agent_task_cap: number; plan?: string; own_key?: boolean
   packs_left: number
   packs: CreditPack[]
   catalog: { sku: string; credits: number; price_cents: number; label: string; link: string }[]
@@ -707,7 +707,7 @@ export interface PlatformCompany {
   suspended_at: string | null
   monthly_credits: number
   allow_external_ai: boolean
-  plan?: string
+  plan?: string; own_key?: boolean
   users: number
   bots: number
   credits_used: number

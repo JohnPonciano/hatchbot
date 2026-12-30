@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import StringConstraints
 
-from . import billing, credits, enterprise, platform
+from . import billing, credits, platform
 from .api import DB, CurrentUser, Payload, PlatformAdmin, WorkspaceAdmin, audit, demo_mode
 
 router = APIRouter(prefix="/api")
@@ -20,6 +20,7 @@ PaymentLink = Annotated[str, StringConstraints(
 
 class PlanOrder(Payload):
     plan: Literal["personal", "starter", "equipe"]
+    own_key: bool = False
 
 
 class PackInput(Payload):
@@ -37,8 +38,9 @@ def plans(conn: DB, user: CurrentUser) -> dict:
 @router.post("/plans/orders", status_code=201)
 def order_plan(payload: PlanOrder, conn: DB, user: WorkspaceAdmin) -> dict:
     with conn.transaction():
-        billing.request_plan(conn, user.company_id, user.id, payload.plan)
-        audit(conn, user.company_id, user.id, "plan.order", f"pedido do plano {enterprise.PLANS[payload.plan]['label']}")
+        billing.request_plan(conn, user.company_id, user.id, payload.plan, payload.own_key)
+        label = billing.ITEMS[billing.item(payload.model_dump())]
+        audit(conn, user.company_id, user.id, "plan.order", f"pedido do plano {label}")
         return billing.view(conn, user.company_id)
 
 
@@ -123,7 +125,7 @@ def platform_confirm(kind: Literal["plan", "pack"], order_id: UUID, conn: DB, us
     with conn.transaction():
         if kind == "plan":
             order = billing.confirm_plan(conn, order_id)
-            company, subject = order["company_id"], f"{order['name']}: plano {order['plan']} pago"
+            company, subject = order["company_id"], f"{order['name']}: plano {billing.ITEMS[billing.item(order)]} pago"
         else:
             row = conn.execute(
                 """SELECT p.company_id, p.sku, c.name FROM credit_packs p JOIN companies c ON c.id = p.company_id
@@ -136,7 +138,8 @@ def platform_confirm(kind: Literal["plan", "pack"], order_id: UUID, conn: DB, us
 
 
 class LinksInput(Payload):
-    links: dict[Literal["personal", "starter", "equipe", "p5k", "p20k"], PaymentLink]
+    links: dict[Literal["personal", "starter", "equipe", "personal_chave", "starter_chave", "equipe_chave", "p5k", "p20k"],
+                PaymentLink]
 
 
 @router.put("/platform/orders/links", status_code=204)

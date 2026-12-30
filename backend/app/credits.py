@@ -206,6 +206,9 @@ class Window:
         return {"used": round(self.used, 2), "limit": round(self.limit, 2)}
 
 
+OWN_KEY_REASON = "o plano da empresa usa a sua própria chave de IA e não inclui créditos"
+
+
 @dataclass(frozen=True)
 class Snapshot:
     month: Window
@@ -218,10 +221,14 @@ class Snapshot:
     agent_task_cap: int
     packs_left: float
     users: int
+    # Plano com chave própria: a mensalidade não inclui créditos.
+    own_key: bool = False
     settings: dict[str, Any] = field(default_factory=dict)
 
     def pool_reason(self) -> str | None:
         """O primeiro limite da franquia que já foi atingido."""
+        if self.own_key and not self.month.limit:
+            return OWN_KEY_REASON
         if self.month.full:
             return "a franquia do mês acabou"
         if self.week.full:
@@ -249,7 +256,7 @@ WITH bounds AS (
            date_trunc('week', now() AT TIME ZONE %(tz)s) AT TIME ZONE %(tz)s AS week0,
            date_trunc('day', now() AT TIME ZONE %(tz)s) AT TIME ZONE %(tz)s AS day0
 )
-SELECT c.monthly_credits, c.daily_pct, c.weekly_pct, c.person_factor, c.agent_task_cap,
+SELECT c.plan, c.own_key, c.monthly_credits, c.daily_pct, c.weekly_pct, c.person_factor, c.agent_task_cap,
        c.econ_daily_credits, c.agent_tasks_daily, c.auto_advanced_pct,
        (SELECT count(*) FROM users u
         WHERE u.company_id = c.id AND u.disabled_at IS NULL AND NOT u.is_space) AS users,
@@ -288,7 +295,10 @@ def snapshot(conn: Connection, company_id: UUID, user_id: UUID) -> Snapshot:
                AND used < credits""",
         (company_id,),
     ).fetchone()
+    from .enterprise import PLANS
+
     monthly = float(row["monthly_credits"])
+    included = PLANS[row["plan"]]["monthly_credits"]
     users = max(int(row["users"]), 1)
     daily = monthly * row["daily_pct"] / 100
     weekly = monthly * row["weekly_pct"] / 100
@@ -300,10 +310,12 @@ def snapshot(conn: Connection, company_id: UUID, user_id: UUID) -> Snapshot:
         person_day=Window(float(row["person_day_used"]), person_daily),
         econ_day=Window(float(row["econ_day_used"]), float(row["econ_daily_credits"])),
         agent_tasks=Window(float(row["agent_tasks_today"]), float(row["agent_tasks_daily"])),
-        auto_advanced=Window(float(row["auto_used"]), monthly * row["auto_advanced_pct"] / 100),
+        # Sem créditos no plano, o teto do Avançado automático segue a versão com IA inclusa.
+        auto_advanced=Window(float(row["auto_used"]), (included if row["own_key"] and not monthly else monthly) * row["auto_advanced_pct"] / 100),
         agent_task_cap=int(row["agent_task_cap"]),
         packs_left=float(packs["left"]) if packs else 0.0,
         users=users,
+        own_key=row["own_key"],
         # A tela devolve isto inteiro ao salvar: só entra o que CreditSettings aceita.
         settings={
             "daily_pct": row["daily_pct"],
@@ -318,6 +330,9 @@ def snapshot(conn: Connection, company_id: UUID, user_id: UUID) -> Snapshot:
 
 
 def blocked_text(reason: str | None) -> str:
+    if reason == OWN_KEY_REASON:
+        return (f"Parei por aqui: {reason}. Quem administra pode conectar a chave em Integrações "
+                "ou comprar créditos extras em Uso e limites.")
     because = f" ({reason})" if reason else ""
     return (
         f"Parei por aqui: os créditos de IA acabaram{because} e o modo econômico de hoje também. "
@@ -352,7 +367,8 @@ class Meter:
             ))
         if state.packs_left > 0:
             return Plan("pack", tier, reason, Decimal(str(state.packs_left)))
-        if not state.econ_day.full:
+        # O econômico roda na IA do ZaiZai, que este plano não paga.
+        if reason != OWN_KEY_REASON and not state.econ_day.full:
             return Plan(
                 "econ", "rapido", reason,
                 Decimal(str(state.econ_day.limit)) - Decimal(str(state.econ_day.used)),
@@ -523,7 +539,7 @@ def public_status(conn: Connection, company_id: UUID, user_id: UUID, byok: bool)
         mode = "normal"
     elif state.packs_left > 0:
         mode = "pack"
-    elif not state.econ_day.full:
+    elif reason != OWN_KEY_REASON and not state.econ_day.full:
         mode = "econ"
     else:
         mode = "blocked"
@@ -536,6 +552,7 @@ def public_status(conn: Connection, company_id: UUID, user_id: UUID, byok: bool)
     ).fetchall()
     return {
         "mode": mode,
+        "own_key": state.own_key,
         "reason": reason,
         "warning": None if byok else state.warning(),
         "month": state.month.public(),

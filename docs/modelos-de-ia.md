@@ -170,6 +170,10 @@ As telas estimam 5 créditos por resposta comum, ou 200 respostas a cada 1.000 c
 
 Preço, créditos e respostas estimadas de cada plano saem de `billing.catalog()`. A tela **Planos** usa essa função, e `GET /api/public/plans` entrega os mesmos números, sem login, para o site de vendas.
 
+Preços, limites, Enterprise e adicionais copiam `planos.js`, de xunseen.com, e ficam em `backend/app/billing.py` e `PLANS`, em `enterprise.py`. Mudou lá, mude aqui: `tests/test_billing.py` confere os valores. Enterprise e adicionais são pedidos pelo WhatsApp, e a Plataforma libera.
+
+Cada plano tem a versão **Com minha chave de IA**, mais barata e sem créditos (`companies.own_key`). Nela, a chave de um administrador responde por todos os colegas e espaços de trabalho; quem conecta a própria usa a dela. Sem chave, os bots param com um aviso, sem gastar a IA do ZaiZai. A ligação de voz usa créditos extras.
+
 ```dotenv
 CREDIT_PRICE_RAPIDO=0.5/3
 CREDIT_PRICE_EQUILIBRADO=2/10

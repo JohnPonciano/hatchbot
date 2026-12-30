@@ -28,7 +28,7 @@ from uuid import UUID
 from . import credits, memory, usage
 from .actions import campaign_failures, post
 from .db import Connection
-from .integrations import IntegrationOwner, load_integration, workspace_provider
+from .integrations import IntegrationOwner, active_integration, workspace_provider
 from .providers import (
     HANNI_NAME,
     BotProfile,
@@ -546,7 +546,7 @@ def builder(
 ) -> tuple[Callable[[str], LLMProvider], bool]:
     """O mesmo provedor que o chat usaria para essa pessoa, e se a chave é dela."""
     owner = IntegrationOwner(company_id, user_id)
-    return workspace_provider(owner, load_integration(conn, owner), allow_external_ai)
+    return workspace_provider(owner, active_integration(conn, owner), allow_external_ai)
 
 
 def hold(conn: Connection, watch_id: UUID, minutes: int, error: str) -> None:
