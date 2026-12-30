@@ -256,7 +256,7 @@ def update_company(
                 (company_id,),
             ).fetchone()
             chosen = plan or (current["plan"] if current else "essencial")
-            if chosen not in PLANS:
+            if plan is not None and plan not in PLANS:
                 raise PlatformError(422, "Plano desconhecido.")
             conn.execute(
                 """UPDATE companies SET plan = %s,
@@ -270,7 +270,7 @@ def update_company(
                    WHERE id = %s""",
                 (
                     chosen, extra_bots, extra_seats, extra_machines,
-                    plan, chosen, PLANS[chosen]["monthly_credits"], chosen, company_id,
+                    plan, chosen, PLANS[plan]["monthly_credits"] if plan else None, chosen, company_id,
                 ),
             )
             audit(

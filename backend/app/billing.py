@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
+from psycopg.types.json import Jsonb
 
 from . import credits, enterprise, trial
 from .db import Connection
@@ -41,7 +42,17 @@ def links(conn: Connection) -> dict[str, str]:
 
 
 def item(order: dict[str, Any]) -> str:
-    return order["plan"] + (OWN_KEY if order["own_key"] else "")
+    return order["plan"] + (OWN_KEY if order["own_key"] and order["plan"] != "custom" else "")
+
+
+def label(order: dict[str, Any]) -> str:
+    return order["terms"]["label"] if order["plan"] == "custom" else ITEMS[item(order)]
+
+
+def offer_for(company: dict[str, Any]) -> dict[str, Any] | None:
+    """O plano sob medida que a empresa pode pagar: a proposta nova ou, atrasada, o que ela já tem."""
+    renew = company["custom_plan"] if company["plan"] == "custom" and company["plan_status"] != "active" else None
+    return company["plan_offer"] or renew
 
 
 def usage(conn: Connection, company_id: UUID) -> dict[str, int]:
@@ -55,7 +66,7 @@ def usage(conn: Connection, company_id: UUID) -> dict[str, int]:
 
 def open_order(conn: Connection, company_id: UUID) -> dict[str, Any] | None:
     return conn.execute(
-        """SELECT id, plan, own_key, price_cents, created_at, paid_at, cancelled_at FROM plan_orders
+        """SELECT id, plan, own_key, terms, price_cents, created_at, paid_at, cancelled_at FROM plan_orders
            WHERE company_id = %s AND paid_at IS NULL AND cancelled_at IS NULL""", (company_id,)).fetchone()
 
 
@@ -71,19 +82,25 @@ def catalog() -> dict[str, Any]:
 
 def view(conn: Connection, company_id: UUID) -> dict[str, Any]:
     """A página de planos: o que está à venda, o plano de hoje e o pedido aberto."""
-    company = conn.execute("SELECT plan, own_key, payment_link FROM companies WHERE id = %s", (company_id,)).fetchone()
+    company = conn.execute(
+        "SELECT plan, plan_status, own_key, payment_link, custom_plan, plan_offer FROM companies WHERE id = %s", (company_id,)).fetchone()
     assert company is not None
     limits = enterprise.company_limits(conn, company_id)
     per_reply = credits.reply_cost("equilibrado")
     order = open_order(conn, company_id)
     link = links(conn)
+    offer = offer_for(company)
     return {
         "current": {**limits, "replies": int(limits["monthly_credits"] / per_reply),
-                    "own_key": company["own_key"], "for_sale": company["plan"] in PRICES},
+                    "own_key": company["own_key"], "for_sale": company["plan"] in PRICES,
+                    "price_cents": company["custom_plan"]["price_cents"] if company["plan"] == "custom" else None},
+        # Sem proposta nova, o que aparece é o próprio plano, para pagar de novo.
+        "renew": bool(offer and not company["plan_offer"]),
+        "offer": offer and {**offer, "replies": int(offer["monthly_credits"] / per_reply)},
         **catalog(),
         "usage": usage(conn, company_id),
         "order": order and {
-            "id": order["id"], "plan": order["plan"], "own_key": order["own_key"], "label": ITEMS[item(order)],
+            "id": order["id"], "plan": order["plan"], "own_key": order["own_key"], "label": label(order),
             "price_cents": order["price_cents"], "created_at": order["created_at"],
             "state": credits.order_state(order), "link": link.get(item(order)) or company["payment_link"]},
     }
@@ -92,15 +109,23 @@ def view(conn: Connection, company_id: UUID) -> dict[str, Any]:
 def request_plan(conn: Connection, company_id: UUID, user_id: UUID, plan: str, own_key: bool = False) -> None:
     """Abre o pedido. Um pedido anterior ainda aberto é trocado por este."""
     company = conn.execute(
-        "SELECT plan, plan_status, own_key, extra_bots, extra_seats FROM companies WHERE id = %s FOR UPDATE",
+        "SELECT plan, plan_status, own_key, extra_bots, extra_seats, custom_plan, plan_offer FROM companies WHERE id = %s FOR UPDATE",
         (company_id,)).fetchone()
     assert company is not None
-    if (company["plan"], company["own_key"]) == (plan, own_key) and company["plan_status"] == "active":
-        raise HTTPException(409, "Este já é o seu plano.")
-    base, used = enterprise.PLANS[plan], usage(conn, company_id)
-    # O que a empresa contratou à parte continua valendo no plano novo.
-    seats, bots = base["users"] + company["extra_seats"], base["bots"] + company["extra_bots"]
-    if used["users"] > seats:
+    used, terms = usage(conn, company_id), None
+    if plan == "custom":
+        terms = offer_for(company)
+        if terms is None:
+            raise HTTPException(409, "Não há proposta aberta para a sua empresa.")
+        base, own_key, price = terms, terms["own_key"], terms["price_cents"]
+        seats, bots = terms["users"], terms["bots"]
+    else:
+        if (company["plan"], company["own_key"]) == (plan, own_key) and company["plan_status"] == "active":
+            raise HTTPException(409, "Este já é o seu plano.")
+        base, price = enterprise.PLANS[plan], (OWN_KEY_PRICES if own_key else PRICES)[plan]
+        # O que a empresa contratou à parte continua valendo no plano novo.
+        seats, bots = base["users"] + company["extra_seats"], base["bots"] + company["extra_bots"]
+    if seats is not None and used["users"] > seats:
         raise HTTPException(409, f"O plano {base['label']} é para até {seats} "
                                  f"{'pessoa' if seats == 1 else 'pessoas'} e a empresa tem {used['users']}. "
                                  "Suspenda alguém em Empresa antes de trocar.")
@@ -109,8 +134,9 @@ def request_plan(conn: Connection, company_id: UUID, user_id: UUID, plan: str, o
                                  "Apague alguns antes de trocar.")
     cancel_plan(conn, company_id)
     conn.execute(
-        "INSERT INTO plan_orders (company_id, requested_by, plan, own_key, price_cents) VALUES (%s, %s, %s, %s, %s)",
-        (company_id, user_id, plan, own_key, (OWN_KEY_PRICES if own_key else PRICES)[plan]))
+        """INSERT INTO plan_orders (company_id, requested_by, plan, own_key, price_cents, terms)
+           VALUES (%s, %s, %s, %s, %s, %s)""",
+        (company_id, user_id, plan, own_key, price, Jsonb(terms) if terms else None))
 
 
 def cancel_plan(conn: Connection, company_id: UUID) -> bool:
@@ -128,22 +154,23 @@ def cancel_pack(conn: Connection, company_id: UUID, pack_id: UUID) -> bool:
 def orders(conn: Connection) -> list[dict[str, Any]]:
     """O que as empresas pediram e ainda não foi pago nem cancelado, para a Plataforma."""
     rows = conn.execute(
-        """SELECT o.kind, o.id, o.item, o.price_cents, o.created_at, o.paid_at, o.cancelled_at,
+        """SELECT o.kind, o.id, o.item, o.label, o.price_cents, o.created_at, o.paid_at, o.cancelled_at,
                   c.id AS company_id, c.name AS company, u.name AS person, u.email
-           FROM (SELECT 'plan' AS kind, id, plan || CASE WHEN own_key THEN '_chave' ELSE '' END AS item, price_cents, created_at, paid_at, cancelled_at,
+           FROM (SELECT 'plan' AS kind, id, plan || CASE WHEN own_key THEN '_chave' ELSE '' END AS item,
+                        terms->>'label' AS label, price_cents, created_at, paid_at, cancelled_at,
                         company_id, requested_by AS person_id FROM plan_orders
                  UNION ALL
-                 SELECT 'pack', id, sku, price_cents, created_at, paid_at, cancelled_at, company_id, bought_by
+                 SELECT 'pack', id, sku, NULL, price_cents, created_at, paid_at, cancelled_at, company_id, bought_by
                  FROM credit_packs) o
            JOIN companies c ON c.id = o.company_id LEFT JOIN users u ON u.id = o.person_id
            WHERE o.paid_at IS NULL AND o.cancelled_at IS NULL ORDER BY o.created_at DESC LIMIT 200""").fetchall()
-    return [{**row, "label": ITEMS.get(row["item"], row["item"]), "state": credits.order_state(row)} for row in rows]
+    return [{**row, "label": row["label"] or ITEMS.get(row["item"], row["item"]), "state": credits.order_state(row)} for row in rows]
 
 
 def confirm_plan(conn: Connection, order_id: UUID) -> dict[str, Any]:
     """O pagamento do plano entrou: troca o plano e libera a empresa. Repetir não muda nada."""
     order = conn.execute(
-        """SELECT o.company_id, o.plan, o.own_key, o.paid_at, o.cancelled_at, c.name, c.trial_ends_at, c.payment_link
+        """SELECT o.company_id, o.plan, o.own_key, o.terms, o.paid_at, o.cancelled_at, c.name, c.trial_ends_at, c.payment_link
            FROM plan_orders o JOIN companies c ON c.id = o.company_id WHERE o.id = %s FOR UPDATE""",
         (order_id,)).fetchone()
     if order is None:
@@ -152,8 +179,13 @@ def confirm_plan(conn: Connection, order_id: UUID) -> dict[str, Any]:
         raise HTTPException(409, "Este pedido foi cancelado. Mude o plano na ficha da empresa.")
     if not order["paid_at"]:
         conn.execute("UPDATE plan_orders SET paid_at = clock_timestamp() WHERE id = %s", (order_id,))
-        conn.execute("UPDATE companies SET plan = %s, own_key = %s, monthly_credits = %s WHERE id = %s",
-                     (order["plan"], order["own_key"],
-                      0 if order["own_key"] else enterprise.PLANS[order["plan"]]["monthly_credits"], order["company_id"]))
+        if order["plan"] == "custom":
+            from .custom_plans import activate
+
+            activate(conn, order["company_id"], order["terms"])
+        else:
+            conn.execute("UPDATE companies SET plan = %s, own_key = %s, monthly_credits = %s WHERE id = %s",
+                         (order["plan"], order["own_key"],
+                          0 if order["own_key"] else enterprise.PLANS[order["plan"]]["monthly_credits"], order["company_id"]))
         trial.change(conn, order["company_id"], "active", None, order["payment_link"])
     return order

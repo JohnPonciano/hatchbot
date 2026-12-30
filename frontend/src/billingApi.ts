@@ -2,11 +2,15 @@ import { request } from './api'
 
 export type OrderState = 'paid' | 'pending' | 'cancelled' | 'expired'
 export type PlanId = 'personal' | 'starter' | 'equipe'
+/** O que foi combinado com uma empresa só. Sem número em `users`, não há limite de pessoas. */
+export interface CustomTerms { label: string; price_cents: number; monthly_credits: number; bots: number; users: number | null; machines: number; own_key: boolean; notes: string }
 interface PlanBase { label: string; monthly_credits: number; bots: number; users: number | null; machines: number; replies: number }
 export interface PlanForSale extends PlanBase { id: PlanId; price_cents: number; own_key_cents: number }
-export interface PlanOrder { id: string; plan: PlanId; own_key: boolean; label: string; price_cents: number; created_at: string; state: OrderState; link: string }
+export interface PlanOrder { id: string; plan: PlanId | 'custom'; own_key: boolean; label: string; price_cents: number; created_at: string; state: OrderState; link: string }
 export interface PlansView {
-  current: PlanBase & { plan: string; own_key: boolean; for_sale: boolean }
+  current: PlanBase & { plan: string; own_key: boolean; for_sale: boolean; price_cents: number | null }
+  offer: (CustomTerms & { replies: number }) | null
+  renew: boolean
   per_reply: number
   usage: { bots: number; users: number }
   plans: PlanForSale[]
@@ -27,7 +31,7 @@ export const orderStates: Record<OrderState, string> = {
 
 export const billingApi = {
   plans: () => request<PlansView>('/plans'),
-  orderPlan: (plan: PlanId, own_key: boolean) => request<PlansView>('/plans/orders', { method: 'POST', body: { plan, own_key } }),
+  orderPlan: (plan: PlanId | 'custom', own_key: boolean) => request<PlansView>('/plans/orders', { method: 'POST', body: { plan, own_key } }),
   cancelPlan: () => request<PlansView>('/plans/orders/cancel', { method: 'POST' }),
   cancelPack: (id: string) => request<void>(`/credits/packs/${id}/cancel`, { method: 'POST' }),
   orders: () => request<PlatformOrders>('/platform/orders'),

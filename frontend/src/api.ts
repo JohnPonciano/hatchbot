@@ -890,7 +890,7 @@ export interface PlatformCompanyDetail {
   suspended_at: string | null
   monthly_credits: number
   allow_external_ai: boolean
-  plan: string
+  plan: string; own_key: boolean; custom_plan: import('./billingApi').CustomTerms | null; plan_offer: import('./billingApi').CustomTerms | null
   extra_bots: number
   extra_seats: number
   extra_machines: number

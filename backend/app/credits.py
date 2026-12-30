@@ -256,7 +256,7 @@ WITH bounds AS (
            date_trunc('week', now() AT TIME ZONE %(tz)s) AT TIME ZONE %(tz)s AS week0,
            date_trunc('day', now() AT TIME ZONE %(tz)s) AT TIME ZONE %(tz)s AS day0
 )
-SELECT c.plan, c.own_key, c.monthly_credits, c.daily_pct, c.weekly_pct, c.person_factor, c.agent_task_cap,
+SELECT c.plan, c.custom_plan, c.own_key, c.monthly_credits, c.daily_pct, c.weekly_pct, c.person_factor, c.agent_task_cap,
        c.econ_daily_credits, c.agent_tasks_daily, c.auto_advanced_pct,
        (SELECT count(*) FROM users u
         WHERE u.company_id = c.id AND u.disabled_at IS NULL AND NOT u.is_space) AS users,
@@ -295,10 +295,10 @@ def snapshot(conn: Connection, company_id: UUID, user_id: UUID) -> Snapshot:
                AND used < credits""",
         (company_id,),
     ).fetchone()
-    from .enterprise import PLANS
+    from .enterprise import PLANS, base_plan
 
     monthly = float(row["monthly_credits"])
-    included = PLANS[row["plan"]]["monthly_credits"]
+    included = base_plan(row)["monthly_credits"] or PLANS["equipe"]["monthly_credits"]
     users = max(int(row["users"]), 1)
     daily = monthly * row["daily_pct"] / 100
     weekly = monthly * row["weekly_pct"] / 100

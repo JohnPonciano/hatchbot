@@ -2,6 +2,8 @@ import { Check, ChevronRight, CircleCheck, InboxIcon, MessageCircle, Plug, Refre
 import { useState } from 'react'
 import { errorMessage } from './api'
 import type { User } from './api'
+import { ApprovalCard } from './Approvals'
+import type { ApprovalItem } from './approvalsApi'
 import { SpaceCompany } from './SpaceCompany'
 import { todayApi } from './todayApi'
 import type { Connection, Today } from './todayApi'
@@ -20,14 +22,18 @@ const steps = {
   approval: { title: 'Aprove a primeira resposta', text: 'Um cliente de teste pergunta, o bot escreve e você aprova. Nada é enviado.' },
 }
 
+const SHOWN = 3
+
 /** O dia do espaço aberto em uma tela: quem espera, o que a equipe fez e se os apps seguem conectados. */
-export function TodayView({ data, user, whatsappBot, refresh, openApprovals, openCompany, openBrowser, hatch, practise }: {
-  data: Today | null; user: User; whatsappBot: string | undefined; refresh: () => Promise<void>
+export function TodayView({ data, user, queue, openBot, whatsappBot, refresh, openApprovals, openCompany, openBrowser, hatch, practise }: {
+  data: Today | null; user: User; queue: ApprovalItem[] | null; openBot: (botId: string) => void; whatsappBot: string | undefined; refresh: () => Promise<void>
   openApprovals: () => void; openCompany: () => void; openBrowser: (botId: string) => void; hatch: () => void; practise: () => Promise<void>
 }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [choosing, setChoosing] = useState(false)
+  const [settled, setSettled] = useState<string[]>([])
+  const [notice, setNotice] = useState('')
 
   async function run(key: string, work: () => Promise<void>) {
     setBusy(key)
@@ -53,6 +59,18 @@ export function TodayView({ data, user, whatsappBot, refresh, openApprovals, ope
   const open = { company: choose ? () => setChoosing(true) : openCompany, whatsapp: connect, approval: () => data?.pending_approvals ? openApprovals() : void run('practice', () => practise()) }
   // Conexão caída vem antes de tudo: enquanto isso, ninguém está sendo atendido.
   const broken = data?.connections.some(item => item.status !== 'connected' && item.status !== 'new')
+  // O trabalho pronto, com o OK aqui mesmo. O que é de outro espaço fica na fila completa.
+  const ready = (queue ?? []).filter(item => (user.space || !item.space) && !settled.includes(item.id))
+  const approvals = (ready.length > 0 || notice) && <section className="today-ready" aria-label="Pronto para o seu OK">
+    {ready.length > 0 && <h2 className="section-title">Pronto para o seu OK</h2>}
+    {notice && <p className="integration-success" role="status"><Check size={16} /> {notice}</p>}
+    <ul className="approval-list">{ready.slice(0, SHOWN).map(item => <ApprovalCard key={item.id} item={item} focused={false} openBot={openBot} onSettled={text => {
+      setSettled(current => [...current, item.id])
+      setNotice(text)
+      void run('approvals', async () => {})
+    }} />)}</ul>
+    {ready.length > SHOWN && <button className="secondary" onClick={openApprovals}>Ver todos os pedidos <ChevronRight size={14} /></button>}
+  </section>
   const checklist = data && missing.length > 0 && <>
     <h2 className="section-title">Para a equipe render mais</h2>
     <ul className="today-list">{data.checklist.map(step => {
@@ -105,7 +123,7 @@ export function TodayView({ data, user, whatsappBot, refresh, openApprovals, ope
           <span>{data.drafts_approved === 1 ? 'resposta aprovada' : 'respostas aprovadas'} hoje</span>
           {data.drafts_edited > 0 && <small>{data.drafts_edited} com a sua edição</small>}</div>
       </div>
-      {broken ? <>{connections}{checklist}</> : <>{checklist}{connections}</>}
+      {broken ? <>{connections}{approvals}{checklist}</> : <>{approvals}{checklist}{connections}</>}
     </>}
   </section>
 }

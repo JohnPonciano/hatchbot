@@ -10,6 +10,8 @@ A empresa vê os planos nas duas versões do site (com IA inclusa ou com a próp
 - `planos-teste`: dias que faltam, na página e em um botão no rodapé da lateral.
 - `planos-confirmar`: valor, o que inclui e forma de pagamento. Sem `Confirmar pedido`, nada é criado.
 - `planos-pedido`: `Aguardando pagamento`, link e `Cancelar pedido`.
+- `planos-proposta`: o plano sob medida da empresa, com `Aceitar proposta` ou `Renovar`.
+- `ficha-plano`: em Plataforma → `Empresas` → `Ficha`, plano fixo com extras ou sob medida, com `Enviar proposta`, `Aplicar agora` e `Retirar proposta`.
 - `creditos-extras`: a mesma confirmação em `Uso e limites`.
 - `pedidos`: em Plataforma → `Pedidos`, confirmar o pagamento e guardar o link de cada item.
 
@@ -20,6 +22,8 @@ A empresa vê os planos nas duas versões do site (com IA inclusa ou com a próp
 ## Como verificar
 
 `drive.cjs plans` escolhe, volta, confirma e cancela um plano, confere créditos e libera pela Plataforma.
+
+`drive.cjs offer` propõe um plano sob medida, aceita pela empresa e confirma o pagamento. As regras estão em `backend/tests/test_custom_plans.py`.
 
 Sem jornada: um pagamento de verdade. As regras estão em `backend/tests/test_billing.py`.
 

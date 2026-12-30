@@ -105,10 +105,19 @@ PLANS = {
 TRIAL_PLAN = "profissional"
 
 
+def base_plan(row: dict) -> dict:
+    """O plano da empresa sem extras: um dos fixos ou o sob medida. users=0 é sem teto."""
+    if row.get("plan") == "custom":
+        terms = row["custom_plan"]
+        return {key: terms[key] or 0 for key in ("label", "monthly_credits", "bots", "users", "machines")}
+    return PLANS.get(str(row.get("plan") or "essencial"), PLANS["essencial"])
+
+
 def plan_limits(row: dict) -> dict:
     """Limites efetivos da empresa: plano + extras liberados. users=0 no plano = sem teto (None)."""
-    base = PLANS.get(str(row.get("plan") or "essencial"), PLANS["essencial"])
-    if row.get("plan_status") == "trial":
+    base = base_plan(row)
+    # Plano sob medida vale também no teste: foi combinado com esta empresa.
+    if row.get("plan_status") == "trial" and row.get("plan") != "custom":
         # O teste mostra o plano maior, mas a franquia de créditos continua a da empresa.
         base = {**PLANS[TRIAL_PLAN], "label": f"{PLANS[TRIAL_PLAN]['label']} (teste)",
                 "monthly_credits": int(row.get("monthly_credits") or 0)}
@@ -128,7 +137,7 @@ def plan_limits(row: dict) -> dict:
 
 def company_limits(conn: Connection, company_id: UUID) -> dict:
     row = conn.execute(
-        """SELECT plan, own_key, plan_status, extra_bots, extra_seats, extra_machines, monthly_credits
+        """SELECT plan, custom_plan, own_key, plan_status, extra_bots, extra_seats, extra_machines, monthly_credits
            FROM companies WHERE id = %s""",
         (company_id,),
     ).fetchone()
@@ -302,7 +311,7 @@ def change_access(
 
 def workspace_overview(conn: Connection, company_id: UUID) -> dict:
     company = conn.execute(
-        """SELECT name, allow_external_ai, plan, plan_status, extra_bots, extra_seats, extra_machines,
+        """SELECT name, allow_external_ai, plan, custom_plan, plan_status, extra_bots, extra_seats, extra_machines,
                   monthly_credits
            FROM companies WHERE id = %s""",
         (company_id,),
@@ -331,9 +340,10 @@ def workspace_overview(conn: Connection, company_id: UUID) -> dict:
     bots_count = conn.execute(
         "SELECT count(*) AS n FROM bots WHERE company_id = %s", (company_id,),
     ).fetchone()["n"]
+    limits = plan_limits(dict(company))
     return {
-        **company,
-        "plan_limits": plan_limits(dict(company)),
+        **{key: value for key, value in company.items() if key != "custom_plan"},
+        "plan_limits": limits,
         "usage": {
             "users": sum(1 for member in members if member["enabled"]),
             "bots": int(bots_count),

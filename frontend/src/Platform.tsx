@@ -55,7 +55,7 @@ function CompanyRow({ company, run, open }: { company: PlatformCompany; run: Run
     <div className="platform-company-head">
       <div>
         <button type="button" className="link-button platform-company-name" onClick={open}>{company.name}</button>
-        <small>{company.plan && <span className="status-pill soon">{company.plan}{company.own_key && ' · chave própria'}</span>}{' '}
+        <small>{company.plan && <span className="status-pill soon">{company.plan === 'custom' ? 'sob medida' : company.plan}{company.own_key && ' · chave própria'}</span>}{' '}
           {company.is_demo && <span className="platform-tag">demonstração</span>}
           {suspended && <span className="platform-tag danger">suspensa desde {day.format(new Date(company.suspended_at!))}</span>}
           {company.plan_status !== 'active' && <span className={`platform-tag ${company.plan_status === 'trial' ? '' : 'danger'}`}>{billingLabel(company)}</span>}
