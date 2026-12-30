@@ -12,6 +12,7 @@ from .db import Connection
 
 # As conexões são da pessoa (spaces.PERSONAL). O painel é só do espaço aberto.
 router = APIRouter(prefix="/api")
+READY = 3
 ESSENTIAL = ("services", "hours", "delivery")
 
 
@@ -96,7 +97,7 @@ def today(conn: DB, user: CurrentUser) -> dict:
         # Em "Meus bots", a pessoa também alcança os espaços dela: aqui ficam de fora.
         here = user.space["id"] if user.space else None
         connections = [row for row in connections_of(conn, user) if (str(row["space_id"]) if row["space_id"] else None) == here]
-        pending = sum(1 for item in inbox.pending(conn, user.company_id, user.id) if user.space or item.space is None)
+        waiting = [item for item in inbox.pending(conn, user.company_id, user.id) if user.space or item.space is None]
         card = company.load_for(conn, user.company_id, user.id).model_dump()
         choose = company.unchosen(conn, user.company_id, user.id)
     counted = [row for row in connections if row["app"] == "whatsapp" and row["status"] == "connected"
@@ -104,7 +105,9 @@ def today(conn: DB, user: CurrentUser) -> dict:
     return {
         "waiting_conversations": sum(row["waiting"] for row in counted) if counted else None,
         "waiting_checked_at": min(row["checked_at"] for row in counted) if counted else None,
-        "pending_approvals": pending,
+        "pending_approvals": len(waiting),
+        # Os cartões saem da mesma lista do número: só o espaço aberto.
+        "ready": waiting[:READY],
         "drafts_approved": done["approved"],
         "drafts_edited": done["edited"],
         # Ainda sem fonte confiável: a tela esconde. Nunca inventar número.

@@ -1,4 +1,5 @@
 import { request } from './api'
+import type { ApprovalItem } from './approvalsApi'
 
 export interface Connection {
   bot_id: string; bot_name: string; app: string; name: string
@@ -10,6 +11,8 @@ export interface Today {
   waiting_conversations: number | null
   waiting_checked_at: string | null
   pending_approvals: number
+  /** Os primeiros pedidos do espaço aberto. O resto fica em Aprovações. */
+  ready: ApprovalItem[]
   drafts_approved: number
   drafts_edited: number
   connections: Connection[]

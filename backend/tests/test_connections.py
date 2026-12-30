@@ -251,3 +251,24 @@ def test_agent_notices_the_drop(database, monkeypatch):  # noqa: F811
         state["app_state"] = "login_required"
     # O cartão de login já avisou: nada de segundo aviso.
     assert alerts(database) == 0 and inbox(ana)["items"][0]["need"] == "login"
+
+
+def test_ready_cards_are_only_of_the_open_space(database):  # noqa: F811
+    ana = login(client())
+    mine = new_bot(ana, "Pessoal")
+    for task in ("Um", "Dois", "Três", "Quatro"):
+        delegate(ana, mine, task)
+    spaces = {name: new_space(ana, name=name) for name in ("Vendas", "Suporte")}
+    for name, space in spaces.items():
+        enter(ana, space)
+        delegate(ana, new_bot(ana, f"Bot {name}"), f"Tarefa de {name}")
+    # Os pedidos pessoais são mais antigos e encheriam os três cartões.
+    for name, space in spaces.items():
+        enter(ana, space)
+        found = today(ana)
+        assert [item["body"] for item in found["ready"]] == [f"Tarefa de {name}"] and found["pending_approvals"] == 1
+    enter(ana, None)
+    found = today(ana)
+    assert [item["body"] for item in found["ready"]] == ["Um", "Dois", "Três"] and found["pending_approvals"] == 4
+    assert decide(ana, found["ready"][0]).status_code == 200
+    assert [item["body"] for item in today(ana)["ready"]] == ["Dois", "Três", "Quatro"]
