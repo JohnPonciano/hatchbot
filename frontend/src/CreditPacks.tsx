@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { api, errorMessage } from './api'
 import type { CreditStatus } from './api'
 import { billingApi, orderStates } from './billingApi'
-import { Payment, PixPayment } from './Payment'
+import { OrderWatch, Payment, PixPayment } from './Payment'
 import { Modal } from './Spaces'
 import './plans.css'
 
@@ -37,6 +37,7 @@ export function CreditPacks({ status, reload }: { status: CreditStatus; reload: 
   const orders = status.packs.filter(pack => pack.state !== 'paid')
 
   return <div className="credit-packs">
+    {status.admin && orders.some(pack => pack.state === 'pending') && <OrderWatch reload={reload} />}
     <h2><Coins size={16} /> Créditos extras</h2>
     <p className="usage-empty">Usados só quando o seu plano chega ao limite. Valem 90 dias.</p>
     {active.length > 0 && <ul className="credit-pack-list">{active.map(pack => <li key={pack.id}>
@@ -51,7 +52,7 @@ export function CreditPacks({ status, reload }: { status: CreditStatus; reload: 
         <small className="muted">Pedido em {date.format(new Date(pack.created_at))}</small>
         <span className={`order-state ${pack.state}`}>{orderStates[pack.state]}</span>
         {pack.state === 'pending' && <>
-          {pack.pix || status.pix ? <PixPayment pix={pack.pix ?? null} reload={reload} />
+          {pack.pix || status.pix ? <PixPayment pix={pack.pix ?? null} />
             : link ? <Payment link={link} /> : <small className="muted">O link de pagamento aparece aqui assim que for criado.</small>}
           <button className="text-button" disabled={busy} onClick={() => void run(async () => {
             await billingApi.cancelPack(pack.id)

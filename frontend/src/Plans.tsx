@@ -4,7 +4,7 @@ import { errorMessage } from './api'
 import type { User } from './api'
 import { billingApi, orderStates } from './billingApi'
 import type { PlanForSale, PlansView } from './billingApi'
-import { Payment, PixPayment } from './Payment'
+import { OrderWatch, Payment, PixPayment } from './Payment'
 import { Modal } from './Spaces'
 import { trialDays, trialLeft } from './trialNotice'
 import './plans.css'
@@ -132,9 +132,10 @@ export function PlansPanel({ user }: { user: User }) {
       {!trial && !view.current.for_sale && <p className="plan-now"><strong>Seu plano hoje: {view.current.label}</strong>
         <span>Combinado direto com a ZaiZai: {view.current.price_cents ? `${money.format(view.current.price_cents / 100)} por mês, ` : ''}{number.format(view.current.monthly_credits)} créditos por mês, {people(view.current.users).toLowerCase()} e até {number.format(view.current.bots)} bots. Ele continua valendo até você trocar.</span></p>}
       {admin && (order || link) && <section className="plan-order" aria-label="Pagamento do plano">
+        {order?.state === 'pending' && <OrderWatch reload={async () => setView(await billingApi.plans())} />}
         {order && <h2>Plano {order.label} · {money.format(order.price_cents / 100)} por mês <span className={`order-state ${order.state}`}>{orderStates[order.state]}</span></h2>}
         {order?.state === 'expired' ? <p>Este pedido passou de 7 dias sem pagamento. Escolha o plano de novo para continuar.</p>
-          : order && (order.pix || view.pix) ? <PixPayment key={order.id} pix={order.pix} reload={async () => setView(await billingApi.plans())} />
+          : order && (order.pix || view.pix) ? <PixPayment pix={order.pix} />
           : link ? <><Payment link={link} />
             <p className="muted">O plano muda quando o pagamento for confirmado. Seus bots e conversas continuam iguais.</p></>
             : <p>Recebemos o seu pedido. O link de pagamento aparece aqui assim que for criado, e nada muda até você pagar.</p>}

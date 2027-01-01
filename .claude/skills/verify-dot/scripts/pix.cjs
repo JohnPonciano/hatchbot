@@ -22,6 +22,10 @@ module.exports = async dot => {
     await dot.page.getByRole('dialog').getByText('Pix, com o QR code').waitFor()
     await dot.button('Confirmar pedido').click()
     await dot.page.getByText('Gerando o seu Pix…').waitFor()
+    // O banco falha e volta com a tela aberta: o código aparece sem reabrir a página.
+    state({ env: 'producao', ok: false, error: 'sem resposta' })
+    await dot.page.getByText('Recebemos o seu pedido').waitFor()
+    state({ env: 'producao', ok: true, error: '' })
     charge('plan_order_id', 'plan_orders')
     await dot.page.getByRole('img', { name: 'QR code do Pix' }).waitFor()
     dot.check(await dot.page.getByRole('img', { name: 'QR code do Pix' }).evaluate(image => image.naturalWidth > 0), 'o QR code não carregou')
