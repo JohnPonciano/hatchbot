@@ -3,7 +3,7 @@ import os
 
 from psycopg import Error
 
-from . import briefing, computer, connections, cost_guard, followups, heartbeat, notices, platform_tools, routines, sends, shutdown
+from . import briefing, computer, connections, cost_guard, followups, heartbeat, notices, pix, platform_tools, routines, sends, shutdown
 from .actions import run_routine_action
 from .auth import demo_mode
 from .computer import Checks
@@ -168,6 +168,7 @@ def main() -> None:
     heartbeat.start()
     checks = Checks(int(os.getenv("WORKER_COMPUTER_CHECKS", "2")))
     stop = shutdown.stop_on_sigterm()
+    pix.start(stop)
     while not stop.is_set():
         try:
             with connect() as conn:

@@ -4,7 +4,7 @@ import { errorMessage } from './api'
 import type { User } from './api'
 import { billingApi, orderStates } from './billingApi'
 import type { PlanForSale, PlansView } from './billingApi'
-import { Payment } from './Payment'
+import { OrderWatch, Payment, PixPayment } from './Payment'
 import { Modal } from './Spaces'
 import { trialDays, trialLeft } from './trialNotice'
 import './plans.css'
@@ -125,13 +125,17 @@ export function PlansPanel({ user }: { user: User }) {
   return <div className="plans-panel" ref={loader}>
     {error && !chosen && <p className="feedback" role="alert">{error}</p>}
     {!view ? !error && <p className="loading" role="status">Carregando planos…</p> : <>
-      {trial && user.trial_ends_at && <p className="plan-now"><strong>{trialDays(user.trial_ends_at) > 0 ? `Teste grátis: ${trialLeft(user.trial_ends_at)}` : 'Seu teste grátis acabou'}</strong>
+      {view.paid && <p className="plan-now" role="status"><strong>Pagamento confirmado: plano {view.paid.label}</strong>
+        <span>O plano já vale para a sua empresa. <button className="text-button" onClick={() => window.location.reload()}>Continuar</button></span></p>}
+      {!view.paid && trial && user.trial_ends_at && <p className="plan-now"><strong>{trialDays(user.trial_ends_at) > 0 ? `Teste grátis: ${trialLeft(user.trial_ends_at)}` : 'Seu teste grátis acabou'}</strong>
         <span>{trialDays(user.trial_ends_at) > 0 ? `Vai até ${day.format(new Date(user.trial_ends_at))}, sem cartão. Escolha um plano para continuar depois.` : 'Escolha um plano para os bots voltarem.'}</span></p>}
       {!trial && !view.current.for_sale && <p className="plan-now"><strong>Seu plano hoje: {view.current.label}</strong>
         <span>Combinado direto com a ZaiZai: {view.current.price_cents ? `${money.format(view.current.price_cents / 100)} por mês, ` : ''}{number.format(view.current.monthly_credits)} créditos por mês, {people(view.current.users).toLowerCase()} e até {number.format(view.current.bots)} bots. Ele continua valendo até você trocar.</span></p>}
       {admin && (order || link) && <section className="plan-order" aria-label="Pagamento do plano">
+        {order?.state === 'pending' && <OrderWatch reload={async () => setView(await billingApi.plans())} />}
         {order && <h2>Plano {order.label} · {money.format(order.price_cents / 100)} por mês <span className={`order-state ${order.state}`}>{orderStates[order.state]}</span></h2>}
         {order?.state === 'expired' ? <p>Este pedido passou de 7 dias sem pagamento. Escolha o plano de novo para continuar.</p>
+          : order && (order.pix || view.pix) ? <PixPayment pix={order.pix} />
           : link ? <><Payment link={link} />
             <p className="muted">O plano muda quando o pagamento for confirmado. Seus bots e conversas continuam iguais.</p></>
             : <p>Recebemos o seu pedido. O link de pagamento aparece aqui assim que for criado, e nada muda até você pagar.</p>}
@@ -168,7 +172,7 @@ export function PlansPanel({ user }: { user: User }) {
         <div><dt>Valor</dt><dd>{money.format(chosen.price / 100)} por mês</dd></div>
         <div><dt>Inclui</dt><dd>{people(chosen.users)}, até {number.format(chosen.bots)} bots e {chosen.ownKey ? 'nenhum crédito: a IA roda com a sua chave' : `${number.format(chosen.credits)} créditos por mês`}</dd></div>
         <div><dt>Versão</dt><dd>{chosen.ownKey ? 'Com minha chave de IA' : 'Com IA inclusa'}</dd></div>
-        <div><dt>Pagamento</dt><dd>Pelo link que aparece depois de confirmar</dd></div>
+        <div><dt>Pagamento</dt><dd>{view?.pix ? 'Pix, com o QR code que aparece depois de confirmar' : 'Pelo link que aparece depois de confirmar'}</dd></div>
       </dl>
       <p className="muted">Nada é cobrado agora. O plano muda só quando o pagamento for confirmado, e você pode cancelar o pedido antes disso.</p>
       <div className="bot-delete-actions">

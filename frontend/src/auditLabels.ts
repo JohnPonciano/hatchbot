@@ -9,6 +9,7 @@ const labels: Record<string, string> = {
   'company.reactivated': 'Reativou a empresa',
   'company.plan': 'Mudou a franquia',
   'company.plan_changed': 'Trocou o plano',
+  'company.pix_resolved': 'Resolveu um Pix',
   'company.plan_offer': 'Propôs um plano sob medida',
   'company.plan_custom': 'Aplicou um plano sob medida',
   'company.plan_offer_removed': 'Retirou a proposta de plano',

@@ -87,8 +87,13 @@ def view(conn: Connection, company_id: UUID) -> dict[str, Any]:
     assert company is not None
     limits = enterprise.company_limits(conn, company_id)
     per_reply = credits.reply_cost("equilibrado")
+    from . import pix
+
     order = open_order(conn, company_id)
     link = links(conn)
+    paid = conn.execute(
+        """SELECT id, plan, own_key, terms FROM plan_orders WHERE company_id = %s
+               AND paid_at > clock_timestamp() - interval '10 minutes' ORDER BY paid_at DESC LIMIT 1""", (company_id,)).fetchone()
     offer = offer_for(company)
     return {
         "current": {**limits, "replies": int(limits["monthly_credits"] / per_reply),
@@ -99,10 +104,14 @@ def view(conn: Connection, company_id: UUID) -> dict[str, Any]:
         "offer": offer and {**offer, "replies": int(offer["monthly_credits"] / per_reply)},
         **catalog(),
         "usage": usage(conn, company_id),
+        # Pix automático ligado: o código aparece no pedido, e o pagamento libera sozinho.
+        "pix": pix.on(conn, company_id),
+        "paid": paid and {"id": paid["id"], "label": label(paid)},
         "order": order and {
             "id": order["id"], "plan": order["plan"], "own_key": order["own_key"], "label": label(order),
             "price_cents": order["price_cents"], "created_at": order["created_at"],
-            "state": credits.order_state(order), "link": link.get(item(order)) or company["payment_link"]},
+            "state": credits.order_state(order), "link": link.get(item(order)) or company["payment_link"],
+            "pix": pix.charge_of(conn, company_id, order["id"])},
     }
 
 

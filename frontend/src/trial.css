@@ -15,3 +15,7 @@
   .plan-actions > *, .plan-pay, .plan-code .primary { flex: 1 1 100%; justify-content: center; width: 100%; min-height: 44px; }
   .platform-billing .platform-billing-row { grid-template-columns: 1fr; }
 }
+.pix-pay { display: grid; flex: 0 0 100%; justify-items: start; gap: 12px; }
+.pix-pay img { border-radius: 14px; background: #fff; }
+.pix-pay .plan-code { width: 100%; }
+.pix-pay p { margin: 0; }

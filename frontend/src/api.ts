@@ -648,7 +648,7 @@ export interface Usage {
 export interface CreditWindow { used: number; limit: number }
 
 export interface CreditPack {
-  id: string
+  id: string; pix?: import('./billingApi').Pix | null
   sku: string
   label: string
   credits: number
@@ -689,7 +689,7 @@ export interface CreditStatus {
   settings: CreditSettings & { monthly_credits: number }
   users: number
   admin: boolean
-  demo: boolean
+  demo: boolean; pix?: boolean
 }
 
 export interface ReplyDraft {

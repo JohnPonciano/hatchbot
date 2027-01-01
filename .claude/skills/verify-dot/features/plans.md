@@ -12,6 +12,8 @@ A empresa vê os planos nas duas versões do site (com IA inclusa ou com a próp
 - `planos-pedido`: `Aguardando pagamento`, link e `Cancelar pedido`.
 - `planos-proposta`: o plano sob medida da empresa, com `Aceitar proposta` ou `Renovar`.
 - `ficha-plano`: em Plataforma → `Empresas` → `Ficha`, plano fixo com extras ou sob medida, com `Enviar proposta`, `Aplicar agora` e `Retirar proposta`.
+- `planos-pix`: com o Pix do C6 ligado, QR code e código no pedido. A tela percebe o pagamento sozinha.
+- `pedidos-banco` e `pedidos-conferir`: em Plataforma → `Pedidos`, a situação do banco e o Pix que entrou sem liberar nada.
 - `creditos-extras`: a mesma confirmação em `Uso e limites`.
 - `pedidos`: em Plataforma → `Pedidos`, confirmar o pagamento e guardar o link de cada item.
 
@@ -24,6 +26,8 @@ A empresa vê os planos nas duas versões do site (com IA inclusa ou com a próp
 `drive.cjs plans` escolhe, volta, confirma e cancela um plano, confere créditos e libera pela Plataforma.
 
 `drive.cjs offer` propõe um plano sob medida, aceita pela empresa e confirma o pagamento. As regras estão em `backend/tests/test_custom_plans.py`.
+
+`drive.cjs pix` simula no banco de dados o código, o pagamento e a falha. O C6 de verdade não entra. As regras estão em `backend/tests/test_pix.py`.
 
 Sem jornada: um pagamento de verdade. As regras estão em `backend/tests/test_billing.py`.
 
