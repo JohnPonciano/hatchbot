@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import StringConstraints
 
-from . import billing, credits, platform
+from . import billing, credits, pix, platform
 from .api import DB, CurrentUser, Payload, PlatformAdmin, WorkspaceAdmin, audit, demo_mode
 
 router = APIRouter(prefix="/api")
@@ -32,7 +32,7 @@ def plans(conn: DB, user: CurrentUser) -> dict:
     with conn.transaction():
         found = billing.view(conn, user.company_id)
     # O pedido e o link de pagamento são de quem administra a empresa.
-    return found if user.role == "admin" else {**found, "order": None, "offer": None, "current": {**found["current"], "price_cents": None}}
+    return found if user.role == "admin" else {**found, "order": None, "paid": None, "offer": None, "current": {**found["current"], "price_cents": None}}
 
 
 @router.post("/plans/orders", status_code=201)
@@ -116,7 +116,8 @@ def confirm_plan(
 @router.get("/platform/orders")
 def platform_orders(conn: DB, user: PlatformAdmin) -> dict:
     with conn.transaction():
-        return {"orders": billing.orders(conn), "links": billing.links(conn), "items": billing.ITEMS}
+        return {"orders": billing.orders(conn), "links": billing.links(conn), "items": billing.ITEMS,
+                "bank": pix.bank(conn), "reviews": pix.reviews(conn)}
 
 
 @router.post("/platform/orders/{kind}/{order_id}/paid", status_code=204)
@@ -134,6 +135,17 @@ def platform_confirm(kind: Literal["plan", "pack"], order_id: UUID, conn: DB, us
                 raise HTTPException(404, "Pedido não encontrado.")
             company, subject = row["company_id"], f"{row['name']}: {row['sku']} pago"
         platform.audit(conn, user.id, company, "company.order_paid", subject)
+    return Response(status_code=204)
+
+
+@router.post("/platform/orders/pix/{txid}/resolved", status_code=204)
+def resolve_pix(txid: Annotated[str, StringConstraints(max_length=35)], conn: DB, user: PlatformAdmin) -> Response:
+    """Alguém olhou o Pix que não liberou nada sozinho e já acertou com a empresa."""
+    with conn.transaction():
+        row = pix.resolve(conn, txid)
+        if row is None:
+            raise HTTPException(404, "Este Pix já foi resolvido.")
+        platform.audit(conn, user.id, row["company_id"], "company.pix_resolved", row["name"])
     return Response(status_code=204)
 
 

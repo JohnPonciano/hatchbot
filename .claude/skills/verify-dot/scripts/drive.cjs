@@ -86,7 +86,7 @@ async function session(context, name) {
 
 const unique = prefix => `${prefix}${Date.now().toString(36).slice(-5)}`
 
-const journeys = { offer: require('./offer.cjs'), vault: require('./vault.cjs'), visual: require('./visual.cjs'), newspace: require('./newspace.cjs'), sends: require('./sends.cjs'), start: require('./start.cjs'), keyboard: require('./keyboard.cjs'), plans: require('./plans.cjs'), practice: require('./practice.cjs'), skills: require('./skills.cjs'), memory: require('./memory.cjs'), goals: require('./goals.cjs'), customers: require('./customers.cjs'),
+const journeys = { pix: require('./pix.cjs'), offer: require('./offer.cjs'), vault: require('./vault.cjs'), visual: require('./visual.cjs'), newspace: require('./newspace.cjs'), sends: require('./sends.cjs'), start: require('./start.cjs'), keyboard: require('./keyboard.cjs'), plans: require('./plans.cjs'), practice: require('./practice.cjs'), skills: require('./skills.cjs'), memory: require('./memory.cjs'), goals: require('./goals.cjs'), customers: require('./customers.cjs'),
   async login(dot) {
     await dot.page.goto(dot.base)
     await dot.page.getByRole('textbox', { name: 'E-mail' }).fill('bruno@demo.local')

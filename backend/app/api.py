@@ -41,7 +41,7 @@ from starlette.requests import Request
 
 from . import (
     access, billing,
-    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, connections, cost_guard, credits, desktop, enterprise, fallback, first_steps, google_plugins, jobs, mcp, memory, platform, platform_tools, profile, progress, push, routines, sessions,
+    agui, approval_rules, attachments, bot_skills, browser, chat_history, computer, connections, cost_guard, credits, desktop, enterprise, fallback, first_steps, google_plugins, jobs, mcp, memory, pix, platform, platform_tools, profile, progress, push, routines, sessions,
     signups, spaces,
     password_recovery,
     templates, trace, trial, usage, voice, watch, workstation,
@@ -2447,7 +2447,10 @@ def credit_status(conn: DB, user: CurrentUser) -> dict:
         status["plan"] = enterprise.company_limits(conn, user.company_id)["label"]
         links = billing.links(conn)
         status["catalog"] = [{**item, "link": links.get(item["sku"], "")} for item in status["catalog"]]
-    status["admin"] = user.role == "admin"
+        status["admin"] = user.role == "admin"
+        status["pix"] = pix.on(conn, user.company_id)
+        if status["admin"]:
+            status["packs"] = [{**pack, "pix": pix.charge_of(conn, user.company_id, pack["id"])} for pack in status["packs"]]
     status["demo"] = demo_mode()
     return status
 

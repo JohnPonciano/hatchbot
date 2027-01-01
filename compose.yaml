@@ -310,6 +310,13 @@ services:
       BROWSER_URL: http://browser:9000
       BROWSER_SUPERVISOR_URL: ${BROWSER_SUPERVISOR_URL:-http://browser-supervisor:9100}
       BROWSER_TOKEN: ${BROWSER_TOKEN:-dot-browser-local}
+      # Pix automático dos pedidos pelo C6. C6_ENV vazio desliga. Só o worker fala com o banco.
+      C6_ENV: ${C6_ENV:-}
+      C6_CLIENT_ID: ${C6_CLIENT_ID:-}
+      C6_CLIENT_SECRET: ${C6_CLIENT_SECRET:-}
+      C6_CERT: ${C6_CERT:-}
+      C6_KEY: ${C6_KEY:-}
+      C6_PIX_KEY: ${C6_PIX_KEY:-}
       WORKER_COMPUTER_CHECKS: ${WORKER_COMPUTER_CHECKS:-2}
     extra_hosts:
       - host.docker.internal:host-gateway

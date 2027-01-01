@@ -20,6 +20,18 @@ export function PlatformOrdersView({ run }: { run: Run }) {
   const [loader] = useState(() => (element: HTMLDivElement | null) => { if (element) void load().catch(() => setFailed(true)) })
   return <div ref={loader}>
     {!data ? <p className="loading" role="status">{failed ? 'Não consegui carregar os pedidos. Abra a aba de novo.' : 'Carregando pedidos…'}</p> : <>
+      {data.bank && <p className={data.bank.ok ? 'muted' : 'feedback'} role="status">{data.bank.ok
+        ? data.bank.env === 'sandbox' ? 'Pix do C6 em teste: só a sua empresa vê o QR code, e nada é cobrado de verdade.' : 'Pix do C6 ligado: o pagamento libera o pedido sozinho.'
+        : `Pix do C6 com problema. ${data.bank.error}`} Conferido em {when.format(new Date(data.bank.checked_at))}.</p>}
+      {data.reviews.length > 0 && <section className="platform-section">
+        <h2>Pix para conferir</h2>
+        <p className="muted">O dinheiro entrou e nada foi liberado. Acerte com a empresa: mude o plano na ficha dela ou devolva pelo app do C6.</p>
+        <ul className="item-list">{data.reviews.map(item => <li key={item.txid} className="list-item">
+          <div className="platform-user-info"><strong>{item.company} · {money.format(item.price_cents / 100)}</strong>
+            <small>{item.note} · {when.format(new Date(item.checked_at))} · {item.txid}</small></div>
+          <button className="secondary small" onClick={() => void run(async () => { await billingApi.resolvePix(item.txid); await load() }, 'Pix resolvido.')}>Já resolvi</button>
+        </li>)}</ul>
+      </section>}
       {data.orders.length === 0 ? <p className="usage-empty">Nenhum pedido esperando pagamento.</p>
         : <ul className="item-list">{data.orders.map(order => <li key={order.id} className="list-item">
           <div className="platform-user-info">
